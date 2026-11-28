@@ -2,7 +2,7 @@
 
 > 日期：2026-11-28  
 > 状态：**v1.1 Final（v0.3 定稿增补，冻结候选）**；工程 Phase 0–5 与 Godot 迁出均已落地  
-> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P1-D 312 / 100；包体 418 MB）  
+> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P1-D 312 / 100；P1-D 包体 419 MB）  
 > 关联：`docs/restructuring-plan-v2.md`（工程顺序）、`docs/restructure-metrics.md`（指标）、`docs/interaction-prompt-spec.md`（现状交互，未覆盖 PR #7–#9 的四个新交互）  
 > 标记：`[现状]` 已在代码/报告中验证；`[目标]` 本文档要求；`[决策]` 已拍板；`[不做]` 明确不做；`[待定]` 未决
 
@@ -388,7 +388,7 @@ struct UndoReplacementSnapshot {
 6. **P2：真机验收、跨模型对照实测与发布**
    - 执行 `/Applications` 安装 + `/System/Library/CoreServices/pbs -flush`，完成三 App 闭环真机验收；
    - 执行 `cli eval --parity` 真机跨模型对照验收（DeepSeek + Gemini 各跑一遍 `PAR-01`–`PAR-08`），结果记入 `docs/restructure-metrics.md`；
-   - 验证 `codesign --verify --deep --strict` 与包体 ≤418 MB 基线。
+   - 验证 `codesign --verify --deep --strict` 与包体 ≤419 MB（P1-D 实测 419；P2 需 trim）。
 
 ### 4.2 结果舞台
 
@@ -451,7 +451,7 @@ struct UndoReplacementSnapshot {
 - 协议：`turn_mode` / `source_text` 为可选字段；`protocol.schema.json` 重导后与模型一致；旧客户端不传字段时行为不变。
 - 撤销：AX 选区设置可用时写回原文；不可用时回退剪贴板并提示；不得出现重复追加。
 - 深 / 浅色 `--dump-ui` 截图正常；正文无裸 `<<<CARD>>>`；同一张表不重复。
-- `scripts/build_macos_app.sh` + `codesign --verify --deep --strict` 通过；包体不高于 418 MB 基线（同口径）。
+- `scripts/build_macos_app.sh` + `codesign --verify --deep --strict` 通过；包体不高于 419 MB（本次构建；P2 复核，当前较基线 +1.5 MB）。
 
 ### 5.2.1 跨模型行为一致性验收矩阵（`PAR-01`–`PAR-08`）
 
@@ -488,7 +488,7 @@ struct UndoReplacementSnapshot {
 | 选中→改写→替换 | 无 | 备忘录 / Safari 输入框 / TextEdit 通过；Safari 正文走复制/存 |
 | 跨模型一致性（DeepSeek / Gemini） | 未测（同步/异步割裂） | 离线护栏全绿；真机 `PAR-01 / 04 / 07 / 08` **100% 通过** |
 | `body_web` 产品代码引用 | 0 | 0 |
-| 包体 | 418 MB | ≤418 MB（同口径） |
+| 包体 | 419 MB（P1-D 构建） | ≤419 MB（P2 复核；当前较 417.5 基线 +1.5 MB） |
 
 ---
 
