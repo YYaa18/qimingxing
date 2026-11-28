@@ -20,7 +20,7 @@
 4. 只读动作直接执行；可逆写入直接执行 + 预览/撤销；不可逆或外部动作审批。
 5. 数字人 / 语音是后置的可替换壳与模态，不得反向绑架当前架构。
 
-**v1.1 主题**：**选中即用**——选中文字 → Services 或快捷键 → QE → 替换 / 插入。
+**v1.1 主题**：**选中即用**——选中文字 → Services 或快捷键 → QE → 替换（`insert` 后续版本）。
 
 ### 0.1 v0.2 修订（针对 review 的 4 个缺口 + 3 个暗坑）
 
@@ -144,7 +144,7 @@ turn result = 文本 + 内容卡 + 媒体 + 产物 + 任务
 
 | 层 | 作用对象 | 动作 | 执行方 |
 |---|---|---|---|
-| 顶部结果条 | 整轮 `primary_payload` | `replace` / `insert` / `copy` / `save` / `open` | 客户端 |
+| 顶部结果条 | 整轮 `primary_payload` | `replace` / `copy` / `save` / `open`（`insert` 在 v1.2） | 客户端 |
 | 卡片内动作 | 该卡片自身 | `copy`（卡片正文）/ `dismiss` / `more_hint` | 客户端（`more_hint` 除外） |
 
 - 卡片默认不出现 `replace` / `insert`，除非它被显式标记为整轮 `primary_payload`。
@@ -392,10 +392,10 @@ struct UndoReplacementSnapshot {
 
 ### 4.2 结果舞台
 
-- 增加顶部结果条：`replace` / `insert` / `copy` / `save` / `open`，只作用于 `primary_payload`。
+- 增加顶部结果条：`replace` / `copy` / `save` / `open`（`insert` 在 v1.2），只作用于 `primary_payload`。
 - 协议：`InputTextPayload` / `InputActionPayload` 增加可选 `turn_mode`、`source_text`；重导 `protocol.schema.json`，旧客户端不传时行为不变。
 - 卡片内动作只作用于卡片自身；`replace` / `insert` 默认不出现在卡片上。
-- 动作可用性由 `TurnSourceContext` 决定：有可编辑选区才显示 `replace`，有写入能力才显示 `insert`，有文件才显示 `open` / `save`。
+- 动作可用性由 `TurnSourceContext` 决定：有可编辑选区才显示 `replace`，有文件才显示 `open` / `save`；`insert` 后续版本。
 - 动作路由按 §2.5 白名单：本地动作不经过 WebSocket；`more_hint` 才发 `sendCardAction`。
 - 动作条在结果完成后出现，位于顶部 / 结论旁；卡片与媒体可折叠。
 
@@ -412,7 +412,7 @@ struct UndoReplacementSnapshot {
 
 - `NSServices`：在选中文字上提供「用启明星改写 / 解释 / 总结」；handler 只捕获 `TurnSourceContext`，立即拉起 QE。
 - 快捷键：若当前有选中文字，自动带入 QE；没有则普通提问。
-- 结果落到 QE，顶部主动作为 `replace`（`isEditable`）或 `insert`（无选区但有目标 App）；`replace` 带 10 秒撤销。
+- 结果落到 QE，顶部主动作为 `replace`（`isEditable`），带 10 秒撤销；`insert` 在 v1.2。
 - 写回前校验前台 App / pid / AX 元素 / 选区文本；允许 QE 自身或目标 pid，只在切到第三个 App 时降级为复制 + notice。
 - 追问继承：同一 `TurnSourceContext` 有效期内，续轮继承 `turn_mode` 与选区；`replace` 保持可用；点重置 / 切换源 / 超时才失效。
 - 撤销：写回前保存 `originalText` / `insertedText` / `startLocation`；撤销先重选区再写回原文；不支持设置选区的 App 回退剪贴板。
@@ -429,7 +429,7 @@ struct UndoReplacementSnapshot {
 ### 5.1 产品场景
 
 1. 纯卡片回答在 QE 可见；SQLite 有 assistant 行；重启后 Workspace 仍能渲染卡片。
-2. 选中文字 → Services / 快捷键 → QE → 「替换」或「插入」可用；替换可撤销；外部动作走审批。
+2. 选中文字 → Services / 快捷键 → QE → 「替换」可用；替换可撤销；外部动作走审批。
 3. Safari 只读正文：不出现 `replace` / `insert`，只提供解释 / 总结 / 复制 / 存工作区；Safari 输入框：允许改写 → 替换。
 4. 改写后追一句「再正式一点」不需要重新选中；QE 仍只显示最新 turn；点「重置」后不再承接。
 5. 改写结果点 `replace`，写回内容不含「好的」「以下是」「希望这能帮到你」等前后缀。
@@ -503,6 +503,7 @@ struct UndoReplacementSnapshot {
 - Services / Shortcuts / App Intents 全量目录（v1.1 只做 3 个动作）。
 - 数字人 / Godot 壳回流主仓（已迁出）。
 - Windows 壳、App-Aware Sidecar、卡片协议大改。
+- `insert` 动作（无选区插入）：v1.1 只做有选区替换；insert 放 v1.2。
 - 向 Drop Pocket 写入结果。
 
 ---
