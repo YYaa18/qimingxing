@@ -51,6 +51,7 @@
 | Phase 3 窗口仲裁 | **已完成** | `Core/Window/`（WindowRole / WindowCoordinator / FocusArbitrator）；QE/Settings/Media/Workspace/Approval 已接线 |
 | Phase 4–5 测试与拆分 | **已完成** | 90 XCTest；`main.py` 1,161→502、`hub/core.py` 3,207→1,617、`sqlite_store.py` 2,517→264、`config.py` 2,069→72 |
 | 产品增量 | **已完成（P1-A–D）** | 结果动作条 / 本地路由 / 折叠；rewrite 提示词 / 模式继承 / 撤销 / 跨模型；表面审计 / 任务角标 / Workspace note；Services + 焦点校验 |
+| v1.1 验收 | **Conditional Pass** | `docs/v1.1-acceptance-report.md`：核心闭环 / 替换撤销 / Safari 只读 / Services PASS；PAR 矩阵、Safari 输入框、包体 trim 待 P2 |
 
 **成功标准**：纯卡片回答可见且可回放；选中文字在三类 App 里走完「改写 → 替换」；QE 没有历史列表；承载结果的表面不增加。
 
