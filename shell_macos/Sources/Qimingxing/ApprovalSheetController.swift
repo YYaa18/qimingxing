@@ -518,10 +518,11 @@ struct ApprovalModalView: View {
     @ViewBuilder
     private var rememberRow: some View {
         if item.allowRemember {
-            Toggle("记住本次选择", isOn: $rememberChoice)
+            Toggle("允许本次相同操作", isOn: $rememberChoice)
                 .font(.system(size: 12))
                 .toggleStyle(.checkbox)
                 .foregroundStyle(QMXTheme.textSecondary)
+                .help("相同工具与参数会自动通过；换参数会重新确认")
         }
     }
 

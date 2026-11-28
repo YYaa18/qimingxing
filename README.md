@@ -1,6 +1,6 @@
-# 启明星（Qimingxing）— v1.0.4
+# 启明星（Qimingxing）— v1.0.4（main 为 v1.1 开发线）
 
-通用 AI 桌面数字人助手 — v1.0.4（原生 macOS SwiftUI 壳 + Python Brain + Router–Worker 调度 + 长期记忆/上下文工程 + 联网搜索与富媒体）。
+原生 macOS AI 助手 — v1.0.4 已发布；main 为 v1.1 开发线（原生卡片、窗口仲裁、安全门禁已合入，数字人壳迁出为可选/外部插件）。
 
 ## 架构概览
 
@@ -10,7 +10,7 @@
 - `brain/`：FastAPI WebSocket 大脑服务：
   - `context_builder.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（`L0 静态人设` → `L1 稳定画像` → `L2 滚动摘要/近期原文` → `L3 召回记忆/焦点/OCR`）、硬性 Token 预算分配与超长 OCR 头尾保留截断。
   - `memory/`：后端无关的三层长期记忆子包（`MemoryBackend` + 默认 `SQLiteMemoryStore` WAL/FTS5 + 动态分类注册表 `memory_categories` + 热/冷消息分离 `messages_archive`、`NullEmbeddingProvider` + `OpenAICompatibleEmbeddingProvider` RRF 混合留槽、`MemoryExtractor` 异步批量/口令提炼与 `ADD/UPDATE/DELETE/NONE` 冲突消解、日常闲聊分级沉淀、会话滚动压缩、脱敏桌面足迹沉淀、运维 `cli.py`）。
-  - `hub.py`、`artifact_store.py`、`context_store.py`、`intent_detector.py`、`screen_router.py`、`stream_parser.py`、`llm_router.py`。
+  - `hub/`（core / turns / approvals / media / connection / ui_state）、`artifact_store.py`、`context_store.py`、`intent_detector.py`、`screen_router.py`、`stream_parser.py`、`llm_router.py`。
   - `worker.py`、`watchdog.py`、`task_runner.py`：Router/Worker 物理隔离、Capability Packs、租约锁、运行中追问、两级 Watchdog 与断点恢复。
   - `doc_office.py`、`tools/doc_tools.py`：PDF/Excel/CSV/Word/Markdown 结构读取、确定性表格加工、PDF 拆分合并与 XLSX/DOCX/PDF 生成。
   - `browser_runtime.py`、`tools/browser_tools.py`：双模式浏览器自动化（默认隔离 Chrome Profile；live 经审批复用主浏览器 CDP），ARIA/ref 快照、SSRF/域名门禁、高危动作审批与人工接管。
@@ -20,7 +20,7 @@
 - `mock_senses/`：离线模拟感官客户端（供无桌面环境或单测使用）。
 - `shell_macos/`：原生 Swift 6 壳，包含 Quick Entry、Live Line、工作区/媒体预览双宿主、设置中心、审批与菜单栏。**这是唯一 UI**；历史 Web 控制台（`body_web`）已于 v1.1 移除，`GET /` 现在只返回服务描述 JSON。
 - 桌面头像（Godot）：已迁出主仓，独立维护于 [YYaa18/qimingxing-avatar](https://github.com/YYaa18/qimingxing-avatar)（private），需自行启动并连接 `ws://127.0.0.1:18790/ws`。
-- `tests/`：全量自动化测试集（296 项用例，覆盖上下文、记忆、联网、图片搜索、富媒体、Router–Worker 调度、文档/表格/PDF 处理、双模式浏览器自动化与壳侧模型/缓存约束）。
+- `tests/`：全量自动化测试集（298 项用例，覆盖上下文、记忆、联网、图片搜索、富媒体、Router–Worker 调度、文档/表格/PDF 处理、双模式浏览器自动化与壳侧模型/缓存约束）。
 
 ## 快速开始
 

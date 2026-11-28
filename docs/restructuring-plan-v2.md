@@ -1,10 +1,12 @@
 # 启明星改造方案 v2.1（review 修正版）
 
 > 导出：2026-11-27（v2）／修正：2026-11-27（v2.1）  
-> 状态：**方案定稿，未开发**。基线 `main@22ca135`（tag `pre-restructure-2026-11-27`）：276 个 Python 测试、0 个 Swift XCTest、无 CI。  
-> 本轮范围：**Phase 0 / 1a / 1b / 1c**（v1.1）。Phase 2 单独排期；Phase 3–8 仅作路线图。  
+> 状态：**Phase 0–5 已合入 main**（`e7b4bf4`；298 pytest / 90 XCTest / 418 MB）。本文档保留为工程记录与背景，不再作为待办清单。  
+> 本轮范围：Phase 0 / 1a / 1b / 1c 已落地；Phase 2–5 已合入 main；v1.1 产品切片见 `docs/product-design-v1.1.md`。  
 > 比对口径：`docs/restructure-metrics.md`；机械指标由 `scripts/metrics_report.py` 复现。  
 > 标记：`[现状]` 已验证（含 file:line）；`[计划]` 未实现；`[决策]` 已定；`[待定]` 明确未决。
+
+> **2026-11-28 更新**：Phase 0–5 已全部合入 `main @ e7b4bf4`。本文件不再驱动开发；新的产品切片、验收标准与跨模型一致性要求以 `docs/product-design-v1.1.md` 为准。
 
 ## 修订说明（v2.1）
 

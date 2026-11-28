@@ -248,13 +248,14 @@ def test_hub_approval_allow_deny_remember_and_turn_cancel() -> None:
     confirm_tool = DummyTool("confirm_op", risk="confirm")
     reg = ToolRegistry([confirm_tool])
 
-    # Router emits confirm_op twice across turns so we can test deny -> allow+remember -> auto-allow -> cancel
+    # Router emits confirm_op across turns so we can test deny -> allow+remember
+    # -> same-args auto-allow -> different-args re-prompt (args-scoped remember).
     script = [
         LLMCompletionResult(tool_calls=[ToolCallRequest(id="a1", name="confirm_op", arguments_json='{"x":"first"}')]),
         LLMCompletionResult(content="[EMOTION:neutral]\n好的，已跳过该操作。"),
         LLMCompletionResult(tool_calls=[ToolCallRequest(id="a2", name="confirm_op", arguments_json='{"x":"second"}')]),
         LLMCompletionResult(content="[EMOTION:happy]\n已允许并完成。"),
-        LLMCompletionResult(tool_calls=[ToolCallRequest(id="a3", name="confirm_op", arguments_json='{"x":"third"}')]),
+        LLMCompletionResult(tool_calls=[ToolCallRequest(id="a3", name="confirm_op", arguments_json='{"x":"second"}')]),
         LLMCompletionResult(content="[EMOTION:happy]\n记住授权后直接完成。"),
         LLMCompletionResult(tool_calls=[ToolCallRequest(id="a4", name="confirm_op", arguments_json='{"x":"fourth"}')]),
     ]
