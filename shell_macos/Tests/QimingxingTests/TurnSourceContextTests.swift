@@ -81,4 +81,46 @@ final class TurnSourceContextTests: XCTestCase {
         """
         XCTAssertEqual(qmxCleanRewritePayload(text), "let x = 1")
     }
+
+    func testFocusPolicyAllowsSelfOrSourceApp() {
+        XCTAssertTrue(
+            GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: "com.qimingxing.desktop",
+                frontmostPid: 10,
+                selfBundleId: "com.qimingxing.desktop",
+                sourcePid: 42,
+                isEditable: true
+            )
+        )
+        XCTAssertTrue(
+            GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: "com.apple.TextEdit",
+                frontmostPid: 42,
+                selfBundleId: "com.qimingxing.desktop",
+                sourcePid: 42,
+                isEditable: true
+            )
+        )
+    }
+
+    func testFocusPolicyBlocksThirdAppAndReadOnlySelection() {
+        XCTAssertFalse(
+            GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: "com.apple.Safari",
+                frontmostPid: 99,
+                selfBundleId: "com.qimingxing.desktop",
+                sourcePid: 42,
+                isEditable: true
+            )
+        )
+        XCTAssertFalse(
+            GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: "com.apple.Safari",
+                frontmostPid: 42,
+                selfBundleId: "com.qimingxing.desktop",
+                sourcePid: 42,
+                isEditable: false
+            )
+        )
+    }
 }

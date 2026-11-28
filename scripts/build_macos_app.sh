@@ -230,6 +230,54 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 	<string>启明星在您主动请求“看屏”时采集当前屏幕画面以辅助问答分析。</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>启明星需要与 macOS 备忘录、日历、提醒事项、邮件、浏览器及访达联动。</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星改写</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>rewriteSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星解释</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>explainSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星总结</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>summarizeSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 EOF

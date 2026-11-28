@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -16,6 +17,7 @@ final class MenuBarController: NSObject {
     private let onOpenDropPocket: (() -> Void)?
     private let onSpatialLasso: (() -> Void)?
     private var dropPocketBadgeCount: Int = 0
+    private var cancellables = Set<AnyCancellable>()
 
     init(
         brainClient: BrainClient,
@@ -41,14 +43,34 @@ final class MenuBarController: NSObject {
         configureButton()
         configurePopover()
         configureContextMenu()
+        brainClient.$backgroundTasks
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshBadge() }
+            .store(in: &cancellables)
     }
 
     func setDropPocketBadgeCount(_ count: Int) {
         dropPocketBadgeCount = max(0, count)
-        statusItem.button?.image = Self.makeStarImage(size: 16, hasBadge: dropPocketBadgeCount > 0)
-        statusItem.button?.toolTip = dropPocketBadgeCount > 0
-            ? "启明星 Qimingxing（投喂口袋中有 \(dropPocketBadgeCount) 项素材）"
-            : "启明星 Qimingxing"
+        refreshBadge()
+    }
+
+    private var activeTaskCount: Int {
+        brainClient.backgroundTasks.filter(\.isActive).count
+    }
+
+    private func refreshBadge() {
+        let tasks = activeTaskCount
+        let hasBadge = dropPocketBadgeCount > 0 || tasks > 0
+        statusItem.button?.image = Self.makeStarImage(size: 16, hasBadge: hasBadge)
+        if tasks > 0, dropPocketBadgeCount > 0 {
+            statusItem.button?.toolTip = "启明星 Qimingxing（\(tasks) 个后台任务 · 投喂口袋 \(dropPocketBadgeCount) 项素材）"
+        } else if tasks > 0 {
+            statusItem.button?.toolTip = "启明星 Qimingxing（\(tasks) 个后台任务）"
+        } else if dropPocketBadgeCount > 0 {
+            statusItem.button?.toolTip = "启明星 Qimingxing（投喂口袋中有 \(dropPocketBadgeCount) 项素材）"
+        } else {
+            statusItem.button?.toolTip = "启明星 Qimingxing"
+        }
     }
 
     private func configureButton() {

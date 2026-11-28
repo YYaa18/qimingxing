@@ -344,7 +344,16 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             previousApp = front
         }
         if !wasVisible && inputState.capturedSelection == nil && !brainClient.isGenerating {
-            inputState.capturedSelection = GhostWriteEngine.captureSelection(from: previousApp)
+            if let context = GhostWriteEngine.captureTurnSource(from: previousApp) {
+                inputState.sourceContext = context
+                inputState.capturedSelection = CapturedSelectionContext.make(
+                    text: context.selectedText,
+                    appName: context.appName,
+                    bundleId: context.bundleId
+                )
+            } else {
+                inputState.capturedSelection = nil
+            }
         }
         ensurePanel()
         guard let panel else { return }
@@ -446,8 +455,81 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         brainClient.sendText(trimmed, attachments: [], includeScreen: false)
     }
 
+    /// Entry point for the three NSServices actions. Captures the source app
+    /// and immediately starts the rewrite/explain/summarize turn.
+    func beginServiceTurn(text: String, mode: TurnMode, sourceApp: NSRunningApplication?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let context = GhostWriteEngine.captureTurnSource(from: sourceApp)
+            ?? TurnSourceContext(
+                appName: sourceApp?.localizedName ?? "当前应用",
+                bundleId: sourceApp?.bundleIdentifier ?? "",
+                pid: sourceApp?.processIdentifier ?? 0,
+                selectedText: trimmed,
+                isEditable: mode == .rewrite
+            )
+        previousApp = sourceApp ?? previousApp
+        inputState.sourceContext = context
+        inputState.capturedSelection = CapturedSelectionContext.make(
+            text: context.selectedText,
+            appName: context.appName,
+            bundleId: context.bundleId
+        )
+        inputState.activeTurnMode = mode
+        inputState.activeSourceText = context.selectedText
+        inputState.activeSourceAt = Date()
+        inputState.forceExpanded = true
+        inputState.text = ""
+        show()
+        guard let selection = inputState.capturedSelection else { return }
+
+        let instruction: String
+        switch mode {
+        case .rewrite: instruction = "请改写这段文字"
+        case .explain: instruction = "请解释这段文字"
+        case .summarize: instruction = "请总结这段文字"
+        case .default: instruction = trimmed
+        }
+        let prompt = GhostWriteEngine.formatPromptWithSelection(
+            userPrompt: instruction,
+            selection: selection
+        )
+        brainClient.sendText(prompt, turnMode: mode, sourceText: context.selectedText)
+        if mode == .rewrite {
+            inputState.ghostWriteTurnId = brainClient.currentTurnId
+        }
+    }
+
     func performGhostWriteReplace(answer: String) {
         let targetApp = previousApp
+        if let source = inputState.sourceContext {
+            let front = NSWorkspace.shared.frontmostApplication
+            let allowed = GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: front?.bundleIdentifier,
+                frontmostPid: front?.processIdentifier,
+                selfBundleId: Bundle.main.bundleIdentifier,
+                sourcePid: source.pid,
+                isEditable: source.isEditable
+            )
+            guard allowed else {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(answer, forType: .string)
+                TaskToastController.shared.show(
+                    title: "已复制结果",
+                    message: source.isEditable
+                        ? "你已经切换到其他应用，未自动写回"
+                        : "目标区域不可编辑，结果已复制",
+                    style: .info,
+                    actionTitle: "查看结果",
+                    route: .quickEntry,
+                    mirrorToSystem: false
+                ) {
+                    self.show()
+                }
+                return
+            }
+        }
         let originalText = inputState.activeSourceText ?? inputState.capturedSelection?.text ?? ""
         inputState.ghostWriteTurnId = nil
         hideAndRestoreFocus()
@@ -460,6 +542,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             self.inputState.activeTurnMode = nil
             self.inputState.activeSourceText = nil
             self.inputState.activeSourceAt = nil
+            self.inputState.sourceContext = nil
             TaskToastController.shared.show(
                 title: "已原位替换",
                 message: "10 秒内可撤销",
@@ -760,6 +843,7 @@ final class QuickEntryInputState: ObservableObject {
     @Published var stagedAttachments: [StagedAttachment] = []
     @Published var uploadingNames: [String] = []
     @Published var capturedSelection: CapturedSelectionContext? = nil
+    @Published var sourceContext: TurnSourceContext? = nil
     @Published var ghostWriteTurnId: String? = nil
     @Published var activeTurnMode: TurnMode? = nil
     @Published var activeSourceText: String? = nil
@@ -1469,7 +1553,9 @@ struct QuickEntryRootView: View {
                 NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
             }
 
-            if inputState.ghostWriteTurnId == turn.id, !turn.answer.isEmpty {
+            if inputState.ghostWriteTurnId == turn.id,
+               !turn.answer.isEmpty,
+               inputState.sourceContext?.isEditable != false {
                 Button {
                     onGhostWriteReplace(turn.answer)
                 } label: {
@@ -1565,6 +1651,7 @@ struct QuickEntryRootView: View {
         inputState.activeTurnMode = nil
         inputState.activeSourceText = nil
         inputState.activeSourceAt = nil
+        inputState.sourceContext = nil
     }
 
     private func saveResult(_ turn: LiveTurn) {
@@ -2034,6 +2121,7 @@ struct QuickEntryRootView: View {
         inputState.activeTurnMode = nil
         inputState.activeSourceText = nil
         inputState.activeSourceAt = nil
+        inputState.sourceContext = nil
         brainClient.clearHistory()
         scrollController.resetForNewTurn()
         inputState.focusRequestToken = UUID()
@@ -2085,6 +2173,7 @@ struct QuickEntryRootView: View {
                 inputState.activeTurnMode = nil
                 inputState.activeSourceText = nil
                 inputState.activeSourceAt = nil
+                inputState.sourceContext = nil
             }
         }
         let outgoingPrompt: String

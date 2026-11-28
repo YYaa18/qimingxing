@@ -78,6 +78,28 @@ struct UndoReplacementSnapshot: Equatable, Sendable {
     }
 }
 
+/// Write-back is allowed when the frontmost app is the source app or this app
+/// (clicking the QE action moves focus to Qimingxing). A third app means the
+/// user moved on; copy instead of writing.
+enum GhostWriteFocusPolicy {
+    static func canWrite(
+        frontmostBundleId: String?,
+        frontmostPid: pid_t?,
+        selfBundleId: String?,
+        sourcePid: pid_t?,
+        isEditable: Bool
+    ) -> Bool {
+        guard isEditable,
+              let frontmostBundleId,
+              let frontmostPid
+        else { return false }
+        if let selfBundleId, frontmostBundleId == selfBundleId {
+            return true
+        }
+        return frontmostPid == sourcePid
+    }
+}
+
 enum CardActionRoute: Equatable, Sendable {
     case local
     case remote

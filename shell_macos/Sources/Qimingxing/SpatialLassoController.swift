@@ -157,27 +157,6 @@ final class LassoPopoverPanel: NSPanel {
     }
 }
 
-@MainActor
-final class PinnedNotePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    var onCancel: (() -> Void)?
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
-    }
-}
-
-struct PinnedNoteItem: Identifiable, Equatable {
-    let id: UUID
-    let thumbnail: NSImage?
-    let question: String
-    let answer: String
-    var artifactFiles: [LassoArtifactRef] = []
-}
-
-// MARK: - Full-Screen Crosshair Selection View
-
 private final class LassoSelectionView: NSView {
     var screenFrame: CGRect = .zero
     var windowResolver: ((CGPoint) -> CGRect?)?
@@ -346,6 +325,7 @@ final class LassoPopoverState: ObservableObject {
 @MainActor
 final class SpatialLassoController: NSObject {
     private let brainClient: BrainClient
+    private let workspaceStore: WorkspaceStore
     private var overlayPanel: LassoOverlayPanel?
     private var cursorPushed = false
     private var popoverPanel: LassoPopoverPanel?
@@ -353,10 +333,10 @@ final class SpatialLassoController: NSObject {
     private var activeSelectionRect: CGRect = .zero
     private var activeVisibleFrame: CGRect = .zero
     private var cancellables = Set<AnyCancellable>()
-    private var pinnedPanels: [UUID: PinnedNotePanel] = [:]
 
-    init(brainClient: BrainClient) {
+    init(brainClient: BrainClient, workspaceStore: WorkspaceStore) {
         self.brainClient = brainClient
+        self.workspaceStore = workspaceStore
         super.init()
         bindBrainMessages()
     }
@@ -692,67 +672,32 @@ final class SpatialLassoController: NSObject {
         .store(in: &cancellables)
     }
 
-    // MARK: - Pinned Floating Note
+    // MARK: - Save to Workspace
 
     private func pinCurrentAnswer() {
-        let note = PinnedNoteItem(
-            id: UUID(),
-            thumbnail: popoverState.thumbnail,
-            question: popoverState.submittedQuestion.isEmpty ? "屏幕圈选问答" : popoverState.submittedQuestion,
-            answer: popoverState.answerText,
-            artifactFiles: popoverState.artifactFiles
-        )
-        let origin = popoverPanel?.frame.origin ?? activeSelectionRect.origin
+        let question = popoverState.submittedQuestion.isEmpty
+            ? "屏幕圈选问答"
+            : popoverState.submittedQuestion
+        var body = popoverState.answerText
+        for file in popoverState.artifactFiles where !file.path.isEmpty {
+            let url = URL(fileURLWithPath: file.path).absoluteString
+            let label = file.title.isEmpty ? file.path : file.title
+            body += "\n\n[\(label)](\(url))"
+        }
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        workspaceStore.addNote(title: question, body: body, question: question)
         closePopover()
-        openPinnedNote(note, near: origin)
-    }
-
-    private func openPinnedNote(_ note: PinnedNoteItem, near origin: CGPoint) {
-        let size = NSSize(width: 320, height: 260)
-        let rect = NSRect(origin: origin, size: size)
-        let noteId = note.id
-
-        let p = PinnedNotePanel(
-            contentRect: rect,
-            styleMask: [.nonactivatingPanel, .borderless, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        p.title = "桌面便签"
-        p.isFloatingPanel = true
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.isMovableByWindowBackground = true
-        p.hidesOnDeactivate = false
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.alphaValue = 0.94
-        p.hasShadow = true
-        p.appearance = NSAppearance(named: .darkAqua)
-        p.minSize = NSSize(width: 240, height: 180)
-        p.onCancel = { [weak self] in self?.closePinnedNote(id: noteId) }
-
-        let view = PinnedNoteView(note: note) { [weak self] in
-            self?.closePinnedNote(id: noteId)
+        TaskToastController.shared.show(
+            title: "已存入工作区",
+            message: "圈选笔记已保存",
+            style: .success,
+            actionTitle: "打开工作区",
+            route: .workspace(taskId: ""),
+            mirrorToSystem: false
+        ) {
+            NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
         }
-        let hosting = NSHostingController(rootView: view)
-        hosting.sizingOptions = []
-        if #available(macOS 13.3, *) {
-            hosting.safeAreaRegions = []
-        }
-        hosting.view.wantsLayer = true
-        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
-        hosting.view.frame = NSRect(origin: .zero, size: size)
-        p.contentView = hosting.view
-        p.contentViewController = hosting
-
-        pinnedPanels[noteId] = p
-        p.makeKeyAndOrderFront(nil)
-    }
-
-    private func closePinnedNote(id: UUID) {
-        pinnedPanels[id]?.orderOut(nil)
-        pinnedPanels.removeValue(forKey: id)
     }
 
     private func topWindowBounds(at appKitPoint: CGPoint, on screen: NSScreen) -> CGRect? {
@@ -1035,101 +980,3 @@ struct LassoPopoverView: View {
     }
 }
 
-struct PinnedNoteView: View {
-    let note: PinnedNoteItem
-    let onClose: () -> Void
-    @State private var copied = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                if let thumb = note.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 38, height: 26)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                }
-                Text(note.question)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(note.answer, forType: .string)
-                    copied = true
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(copied ? QMXTheme.success : Color.white.opacity(0.75))
-                        .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("复制内容")
-
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.70))
-                        .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("关闭便签 (Esc)")
-            }
-
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(height: 0.5)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(note.answer)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.white.opacity(0.90))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if !note.artifactFiles.isEmpty {
-                        ForEach(note.artifactFiles) { ref in
-                            Button {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: ref.path))
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "doc.text")
-                                        .font(.system(size: 10, weight: .medium))
-                                    Text(ref.title)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 1.0))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .help("打开 \(ref.path)")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            ZStack {
-                if !QMXTheme.isHeadlessDump {
-                    VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active, cornerRadius: 0)
-                }
-                Color(red: 0.067, green: 0.078, blue: 0.102)
-                    .opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.88)
-            }
-        )
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
-        .environment(\.colorScheme, .dark)
-    }
-}

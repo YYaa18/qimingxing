@@ -188,7 +188,7 @@ extension WindowRole {
     var canOwnKey: Bool {
         switch self {
         case .quickEntry, .workspaceWindow, .mediaDetached, .settings,
-             .pinnedNote, .approval:
+             .approval:
             return true
         default:
             return false

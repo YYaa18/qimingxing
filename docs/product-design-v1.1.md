@@ -2,7 +2,7 @@
 
 > 日期：2026-11-28  
 > 状态：**v1.1 Final（v0.3 定稿增补，冻结候选）**；工程 Phase 0–5 与 Godot 迁出均已落地  
-> 基线：`main @ e7b4bf4`（Phase 0–5；P0 后 298 / 90；P1-B 后 312 / 98；包体 418 MB）  
+> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P1-D 312 / 100；包体 418 MB）  
 > 关联：`docs/restructuring-plan-v2.md`（工程顺序）、`docs/restructure-metrics.md`（指标）、`docs/interaction-prompt-spec.md`（现状交互，未覆盖 PR #7–#9 的四个新交互）  
 > 标记：`[现状]` 已在代码/报告中验证；`[目标]` 本文档要求；`[决策]` 已拍板；`[不做]` 明确不做；`[待定]` 未决
 
@@ -44,13 +44,13 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、312 Python / 98 Swift（P1-B 后） |
+| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、312 Python / 100 Swift（P1-D 后） |
 | Phase 1b 删除 body_web | **已完成** | `body_web/` 不存在；`/` 返回 JSON；产品代码 0 引用；包体 418 MB |
 | Phase 1c 安全门禁 | **已完成（代码 + 测试）** | loopback 绑定、Host/Origin/Content-Type 门禁、artifact 穿越修复、shell 默认拒绝、MCP env allowlist；`tests/test_security_gate.py` |
 | Phase 2 Godot 迁出 | **已完成（主仓移除）** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
 | Phase 3 窗口仲裁 | **已完成** | `Core/Window/`（WindowRole / WindowCoordinator / FocusArbitrator）；QE/Settings/Media/Workspace/Approval 已接线 |
 | Phase 4–5 测试与拆分 | **已完成** | 90 XCTest；`main.py` 1,161→502、`hub/core.py` 3,207→1,617、`sqlite_store.py` 2,517→264、`config.py` 2,069→72 |
-| 产品增量 | **进行中** | P1-A 完成：结果动作条 / 本地动作路由 / 折叠；P1-B 完成：rewrite 提示词、模式继承、10 秒重选区撤销、跨模型 L0 / Gemini 检索过渡态；P1-C–D 未完成 |
+| 产品增量 | **已完成（P1-A–D）** | 结果动作条 / 本地路由 / 折叠；rewrite 提示词 / 模式继承 / 撤销 / 跨模型；表面审计 / 任务角标 / Workspace note；Services + 焦点校验 |
 
 **成功标准**：纯卡片回答可见且可回放；选中文字在三类 App 里走完「改写 → 替换」；QE 没有历史列表；承载结果的表面不增加。
 
@@ -91,11 +91,11 @@
 
 | 入口 | `[现状]` | `[目标]` | v1.1 |
 |---|---|---|---|
-| 选中文字 + Services / 快捷键 | 快捷键可开 QE；无 Services；无自动捕获选中文字 | 改写 / 解释 / 总结三动作 | **是** |
-| 拖拽 / Drop Pocket | `DropPocketController` 存在，带暂存架 | 纯输入队列，结果进 QE / Workspace | 审计 |
-| 圈选 / Spatial Lasso | `SpatialLassoController` 存在，带悬浮便签 | 输入浮层；便签进 Workspace | 审计 |
-| Ghost Write | Accessibility API 就地把结果写回目标 App | 保留；预览 / 撤销 / 焦点校验 | 保持 |
-| 菜单栏 Popover | 启动器 + 状态 + 最多 2 条任务 | 只做启动器 / 状态；不展示完整结果 | 审计 |
+| 选中文字 + Services / 快捷键 | P1-D 已接：3 个 Services + 快捷键 `captureTurnSource` | 改写 / 解释 / 总结三动作 | **已完成** |
+| 拖拽 / Drop Pocket | `DropPocketController` 存在，带暂存架 | 纯输入队列，结果进 QE / Workspace | 已完成（P1-C 审计） |
+| 圈选 / Spatial Lasso | 圈选输入；便签已进 Workspace `note` | 输入浮层；便签进 Workspace | 已完成（P1-C） |
+| Ghost Write | Accessibility API 就地写回；焦点校验 / 10 秒撤销 | 保留；预览 / 撤销 / 焦点校验 | 已完成（P1-D） |
+| 菜单栏 Popover | 启动器 + 状态 + 最多 2 条任务 | 只做启动器 / 状态；不展示完整结果 | 已完成（P1-C 审计） |
 | Shortcuts / App Intents | 无 | 后续版本全量 | `[不做]` v1.1 |
 
 规则：所有入口都把上下文包成同一个 turn；入口本身不拥有结果。
@@ -214,7 +214,7 @@ struct UndoReplacementSnapshot {
      3. 若目标 App 不支持设置 `AXSelectedTextRange` 或核对不一致，**中止自动改写**，将 `originalText` 写入剪贴板并提示「当前应用不支持自动撤销，原文已复制到剪贴板」。
 5. **验收 App**：备忘录、Safari（只读正文 + 输入框两种）、TextEdit；不承诺全 App。
 
-`[现状]` `GhostWriteEngine` 已有 AX 改写 + 剪贴板回落（`GhostWriteEngine.swift:93-262`）；P1-A 已定义 `TurnSourceContext` / `UndoReplacementSnapshot`（`Core/Interaction/TurnSourceContext.swift`），但焦点校验、重选区撤销与写回接线尚未落地（P1-D）。
+`[现状]` `GhostWriteEngine` 已有 AX 改写 + 剪贴板回落；P1-D 已接 `captureTurnSource`、`GhostWriteFocusPolicy`、重选区撤销与 10 秒 Toast；3 个 `NSServices` plist + `QMXServiceProvider` 已加。真机 Services 菜单需按 `/Applications` + `pbs -flush` 验收（P2）。
 
 ### 2.7 动作与安全三档
 
@@ -255,10 +255,10 @@ struct UndoReplacementSnapshot {
 | Media 独立窗 | 独立预览 | Detail deep | 保留 |
 | Approval / Clarification | 独立浮窗，主动激活 | Decision overlay | 保留 |
 | Settings | 独立窗口 | Stage（配置） | 保留 |
-| Task Toast | 非激活顶部横幅 | Passive | 保留；补任务角标 |
+| Task Toast | 非激活顶部横幅 | Passive | 保留；任务角标已补 |
 | Drop Pocket | 拖拽暂存架 | **纯输入队列** | 禁止写入结果 |
 | Spatial Lasso | 圈选输入 + 浮窗 | Input overlay | 保留输入 |
-| PinnedNotePanel | 悬浮便签结果 | **删除** | 迁移到 Workspace 结果项 |
+| PinnedNotePanel | 已删除（P1-C） | **删除** | 便签已迁移到 Workspace `note` |
 | Walkie-Talkie | 独立语音浮层 | Input overlay | 保留实验 |
 | Permission Guide | 权限引导 | Decision / security | 保留 |
 | 菜单栏 Popover | 启动器 + 状态 + 任务 | Launcher / status | 不展示完整结果 |
@@ -268,8 +268,8 @@ struct UndoReplacementSnapshot {
 **硬指标** `[决策]`：
 
 - **常驻窗口 / 入口 ≤5**：QE、Workspace、Settings、菜单栏、Drop 队列（仅在可见时计）。现状 `12+` 是全部窗口 / 面板拥有者，包含审批、权限、Walkie 等不承载结果的浮层。
-- **承载最终结果的表面 ≤3**：QE、Workspace、目标 App 内联（Ghost Write）。现状是 **4 个**：上述 3 个 + `PinnedNotePanel`；Media viewer 视为结果的 detail view，不计入。
-- **`PinnedNotePanel` 删除**，单列验收项；Lasso 便签只能进 Workspace 结果项。
+- **承载最终结果的表面 ≤3**：QE、Workspace、目标 App 内联（Ghost Write）。P1-C 后现状为 **3**；Media viewer 视为结果的 detail view，不计入。
+- **`PinnedNotePanel` 已删除（P1-C）**；Lasso 便签只进 Workspace `note`。
 - 其他表面只能是输入浮层、决策浮层、被动通知或 detail view；不得展示最终结果。
 
 ### 2.12 禁止清单
@@ -342,19 +342,19 @@ struct UndoReplacementSnapshot {
 | body_web 删除 / `/` JSON | **已完成** | `body_web/` 不存在；产品代码 0 引用 |
 | Phase 1c 安全门禁 | **已完成（代码 + 测试）** | `tests/test_security_gate.py`；loopback 绑定（`main.py:1138-1143`）；shell 凭据 denylist（`shell_tool.py:19`）；artifact 穿越校验（`artifact_store.py:258-280`）；MCP env allowlist（`mcp_client.py:45-46`） |
 | Godot 主仓移除 | **已完成** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
-| CI + Swift XCTest | **已完成** | `.github/workflows/ci.yml`；312 Python / 98 Swift |
+| CI + Swift XCTest | **已完成** | `.github/workflows/ci.yml`；312 Python / 100 Swift |
 | 卡片本地动作（copy/dismiss；replace/insert/save/open 只在顶部条） | **部分（P1-A）** | `CardActionRouter`：本地 whitelist + `more_hint` 远端；未知忽略 |
-| 顶部主动作条 / `primary_payload` | **部分（P1-A）** | 复制 / 保存 / 工作区 / 原位替换；`insert` 待 P1-D |
+| 顶部主动作条 / `primary_payload` | **部分（P1-A/P1-D）** | 复制 / 保存 / 工作区 / 原位替换；`insert` 尚未实现 |
 | 改写纯净输出 | **已完成（P1-B）** | rewrite 提示词契约 + `qmxCleanRewritePayload` 外层围栏剥离 + fixture |
 | `turn_mode` / `source_text` 协议字段 | **已完成（P1-A）** | `protocol/models.py:202-214`；`protocol.schema.json` 已重导 |
 | 追问继承 `TurnSourceContext` / `turn_mode` | **已完成（P1-B）** | `activeTurnMode` / `activeSourceText` 5 分钟继承；「承接改写 · 重置」chip |
-| `TurnSourceContext` / 焦点校验 / 撤销快照 | **部分（P1-B）** | 模型 + 10 秒重选区撤销 + Toast 已接；焦点校验 / 真实写回待 P1-D |
+| `TurnSourceContext` / 焦点校验 / 撤销快照 | **已完成（P1-D，真机待 P2）** | `captureTurnSource` + `GhostWriteFocusPolicy` + 10 秒重选区撤销；第三 App / 只读选区降级复制 |
 | 跨模型 L0 / Gemini 检索过渡态 | **已完成（P1-B）** | L0 三档节奏、`task_dispatch` 反例、1.5s 检索状态、grounding 来源归一化 |
 | 卡片 / 媒体折叠 | **已完成（P1-A）** | QE 顶部「收起 / 展开」；高度计算同步 |
 | code/table 卡片版式 | **部分** | Markdown 可渲染，但无独立卡片类型/徽标 |
-| 表面审计 | **未完成** | `PinnedNotePanel` 仍在（`SpatialLassoController.swift:161`）；Wing 未标注；Drop 仍有暂存架 |
-| 任务角标 | **未完成** | 角标只反映 Drop Pocket（`MenuBarController.swift:48`） |
-| 原生闭环（Services / 选中捕获） | **未完成** | 无 `NSServices` / `AppIntents`；快捷键只开 QE |
+| 表面审计 | **已完成（P1-C）** | `PinnedNotePanel` / `WindowRole.pinnedNote` 已删除；Lasso 便签进 `WorkspaceKind.note`；Wing 标注「最近」；Drop 仍为输入队列 |
+| 任务角标 | **已完成（P1-C）** | 菜单栏角标合并 Drop 暂存与活跃任务；Popover 任务详情保留 |
+| 原生闭环（Services / 选中捕获） | **已完成（P1-D，真机菜单待 P2）** | 3 个 `NSServices` plist + `QMXServiceProvider` + 快捷键 `captureTurnSource`；`insert` 未做 |
 | 审批 scope 到 `tool + args` | **已完成（P0）** | 默认 `tool + canonical args`（`tools/base.py:174-190`）；shell 前缀；MCP/后台任务不缓存；`tests/test_approval_scope.py` |
 | 文档同步 | **已完成（P0）** | `restructuring-plan-v2` 已加「Phase 0–5 已合入」横幅；README 身份改为原生 macOS AI；`SECURITY.md` 已新增；版本号随发布更新 |
 
@@ -380,9 +380,11 @@ struct UndoReplacementSnapshot {
    - `2026-11-28`：rewrite 提示词、模式继承、10 秒重选区撤销、L0 三档、`task_dispatch` 反例、Gemini 1.5s 检索状态已完成（312 pytest / 98 Swift）。
 4. **P1-C：表面审计**
    - 删除 `PinnedNotePanel`（Lasso 便签迁入 Workspace）；Wing 标注「最近」且只读；Drop Pocket 锁定纯输入队列；菜单栏补活跃任务角标。
+   - `2026-11-28`：已完成；`WorkspaceKind.note` + `addNote`，`WindowRole.pinnedNote` 与测试移除，菜单栏角标合并任务 / Drop。
 5. **P1-D：原生闭环**
    - `Info.plist` 注册 3 个 `NSServices`（改写 / 解释 / 总结）+ 快捷键选区捕获；
    - 落地防自阻焦点校验与 Safari 只读正文 vs 可编辑输入框双口径。
+   - `2026-11-28`：Services plist/provider、`captureTurnSource`、`GhostWriteFocusPolicy`、10 秒重选区撤销已落地；真机 Services 菜单待 P2；`insert` 未做。
 6. **P2：真机验收、跨模型对照实测与发布**
    - 执行 `/Applications` 安装 + `/System/Library/CoreServices/pbs -flush`，完成三 App 闭环真机验收；
    - 执行 `cli eval --parity` 真机跨模型对照验收（DeepSeek + Gemini 各跑一遍 `PAR-01`–`PAR-08`），结果记入 `docs/restructure-metrics.md`；
@@ -442,7 +444,7 @@ struct UndoReplacementSnapshot {
 
 ### 5.2 技术 / 回归
 
-- Python ≥312、Swift ≥98；新增动作 / 上下文 / 撤销 / 原生闭环测试，目标 Swift ≥100。
+- Python ≥312、Swift ≥100；新增动作 / 上下文 / 撤销 / 原生闭环测试，目标 Swift ≥100。
 - `body_web` 产品代码零引用；`/app.js`、`/styles.css` 404；`/` 返回 JSON。
 - 1c 探针通过：外部 Origin、非法 Host、`text/plain` 写请求 403/415；artifact 路径穿越拒绝；`cat ~/.aws/credentials` 需审批；MCP env allowlist 生效。
 - 审批 scope 验收：shell 变更命令不记住；非变更前缀可记住；其他写工具在切换参数后必须重新审批（目标 `tool + args`）。
@@ -478,10 +480,10 @@ struct UndoReplacementSnapshot {
 | 指标 | 基线 | v1.1 目标 |
 |---|---:|---:|
 | Python 测试 | 312 | ≥312 |
-| Swift 测试 | 98 | ≥100（动作 / 上下文 / 撤销 / 原生闭环） |
+| Swift 测试 | 100 | ≥100（动作 / 上下文 / 撤销 / 原生闭环） |
 | 常驻窗口 / 入口 | 12+（全部窗口/面板拥有者） | **≤5**（QE、Workspace、Settings、菜单栏、Drop 队列） |
-| 承载最终结果的表面 | **4**（QE、Workspace、Ghost Write、`PinnedNotePanel`） | **≤3**（删除 `PinnedNotePanel`） |
-| `PinnedNotePanel` | 存在 | **删除** |
+| 承载最终结果的表面 | **4**（P1-C 前） | **3**（P1-C 后：QE、Workspace、Ghost Write） |
+| `PinnedNotePanel` | 存在 | **已删除（P1-C）** |
 | 纯卡片回答可见 | 是 | 是（回归） |
 | 选中→改写→替换 | 无 | 备忘录 / Safari 输入框 / TextEdit 通过；Safari 正文走复制/存 |
 | 跨模型一致性（DeepSeek / Gemini） | 未测（同步/异步割裂） | 离线护栏全绿；真机 `PAR-01 / 04 / 07 / 08` **100% 通过** |
@@ -548,3 +550,5 @@ struct UndoReplacementSnapshot {
 | 2026-11-28 | 开工基线对齐：基线改为 `main @ e7b4bf4`；Swift 90 / 目标 ≥100；修正 Phase 5 后的 `hub` 行号与 QE 行号；补 Phase 3 `pinnedNote`/`WorkspaceKind` 依赖；审批 scope 默认 `tool + canonical args` 已落地 |
 | 2026-11-28 | P1-A：`TurnSourceContext` / `UndoReplacementSnapshot` / `TurnMode` 模型；`turn_mode` / `source_text` 协议 + schema；QE 顶部动作条（复制 / 保存 / 工作区 / 原位替换）；本地动作路由；卡片 / 媒体折叠；303 pytest / 95 Swift |
 | 2026-11-28 | P1-B：rewrite 提示词契约 + 外层围栏剥离；5 分钟模式继承 + 重置 chip；10 秒重选区撤销 + Toast；Router L0 三档；`task_dispatch` 反例；Gemini 1.5s 检索状态；312 pytest / 98 Swift |
+| 2026-11-28 | P1-C：删除 `PinnedNotePanel` / `WindowRole.pinnedNote`；新增 `WorkspaceKind.note` + `addNote`；Wing 标注「最近」；菜单栏任务角标；承载结果表面 4→3；312 pytest / 98 Swift |
+| 2026-11-28 | P1-D：3 个 `NSServices` + `QMXServiceProvider`；`captureTurnSource` + `GhostWriteFocusPolicy`；第三 App / 只读选区降级复制；100 Swift / 312 pytest |

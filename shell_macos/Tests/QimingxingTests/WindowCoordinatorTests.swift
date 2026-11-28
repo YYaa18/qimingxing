@@ -127,17 +127,6 @@ final class WindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.keyOwner, .quickEntry)
     }
 
-    func testPinnedNotesAllowMultipleInstances() {
-        let coordinator = makeCoordinator()
-        let first = coordinator.present(WindowRequest(role: .pinnedNote))
-        let second = coordinator.present(WindowRequest(role: .pinnedNote))
-        XCTAssertNotEqual(first.generation, second.generation)
-        XCTAssertEqual(coordinator.activeRoles.filter { $0 == .pinnedNote }.count, 2)
-
-        coordinator.dismiss(first)
-        XCTAssertEqual(coordinator.activeRoles.filter { $0 == .pinnedNote }.count, 1)
-    }
-
     func testSingleInstanceReplacementInvalidatesOldLease() {
         let coordinator = makeCoordinator()
         let first = coordinator.present(WindowRequest(role: .settings))

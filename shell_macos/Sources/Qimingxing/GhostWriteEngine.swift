@@ -113,6 +113,38 @@ enum GhostWriteEngine {
         return nil
     }
 
+    /// Capture the richer write-back context used by P1-D focus validation.
+    static func captureTurnSource(from frontApp: NSRunningApplication?) -> TurnSourceContext? {
+        guard let frontApp, frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        let appName = frontApp.localizedName ?? "前台应用"
+        let bundleId = frontApp.bundleIdentifier ?? ""
+        let pid = frontApp.processIdentifier
+        guard AXIsProcessTrusted() else { return nil }
+
+        let raw: String?
+        if let axText = readSelectedTextViaAX(pid: pid) {
+            raw = axText
+        } else if let clipText = readSelectedTextViaSilentCopy() {
+            raw = clipText
+        } else {
+            raw = nil
+        }
+        guard let selected = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !selected.isEmpty
+        else { return nil }
+        let capped = selected.count > 16_000 ? String(selected.prefix(16_000)) : selected
+        return TurnSourceContext(
+            appName: appName,
+            bundleId: bundleId,
+            pid: pid,
+            selectedText: capped,
+            isEditable: isSelectedTextSettable(pid: pid),
+            selectionRange: readSelectedRangeViaAX(pid: pid)
+        )
+    }
+
     static func replaceSelection(
         with text: String,
         originalText: String,
@@ -246,6 +278,17 @@ enum GhostWriteEngine {
     }
 
     // MARK: - Private AX & CGEvent Helpers
+
+    private static func isSelectedTextSettable(pid: pid_t) -> Bool {
+        guard let element = focusedAXElement(pid: pid) else { return false }
+        var settable = DarwinBoolean(false)
+        let status = AXUIElementIsAttributeSettable(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &settable
+        )
+        return status == .success && settable.boolValue
+    }
 
     private static func readSelectedRangeViaAX(pid: pid_t) -> NSRange? {
         guard let element = focusedAXElement(pid: pid) else { return nil }

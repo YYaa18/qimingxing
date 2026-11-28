@@ -22,7 +22,7 @@ git worktree add /tmp/qmx-baseline 22ca135
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
 | Python 测试 | 276 | ≥276 | **312**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5，P1-B +9） |
-| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **98**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5 + P1-B 3） |
+| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **100**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5 + P1-B 3 + P1-D 2） |
 | `body_web` 产品代码引用 | 5 文件 / 11 次 | 0 | **0**（Phase 1b） |
 | `body_web` 代码行 | 1,933 | 0 | **0**（Phase 1b） |
 | `body_web` 打包产物 | 随 `Resources/app/body_web` 打入 | 不打包 | **不在产物内**（Phase 1b） |

@@ -21,7 +21,6 @@ enum WindowRole: String, CaseIterable, Sendable {
     case mediaAttached
     case mediaDetached
     case settings
-    case pinnedNote
 
     // modal: takes key, does not suspend content
     case approval
@@ -36,7 +35,7 @@ enum WindowRole: String, CaseIterable, Sendable {
         case .dropPocket, .spatialLasso, .walkieTalkie, .menuBarPopover, .quickLookPanel:
             return .transient
         case .quickEntry, .workspaceWing, .workspaceWindow,
-             .mediaAttached, .mediaDetached, .settings, .pinnedNote:
+             .mediaAttached, .mediaDetached, .settings:
             return .content
         case .approval:
             return .modal
@@ -45,9 +44,10 @@ enum WindowRole: String, CaseIterable, Sendable {
         }
     }
 
-    /// Only pinned notes may have several live instances at once.
+    /// No current role allows multiple live instances. Kept as an explicit
+    /// policy hook for future surfaces.
     var allowsMultipleInstances: Bool {
-        self == .pinnedNote
+        false
     }
 
     /// Opening one of these suspends QuickEntry (plan §5.4).

@@ -8,12 +8,14 @@ enum WorkspaceKind: String, Codable, CaseIterable {
     case answer
     case task
     case artifact
+    case note
 
     var label: String {
         switch self {
         case .answer: return "回答"
         case .task: return "任务"
         case .artifact: return "产物"
+        case .note: return "笔记"
         }
     }
 
@@ -22,6 +24,7 @@ enum WorkspaceKind: String, Codable, CaseIterable {
         case .answer: return "bubble.left"
         case .task: return "clock"
         case .artifact: return "doc.richtext"
+        case .note: return "note.text"
         }
     }
 }
@@ -205,6 +208,23 @@ final class WorkspaceStore: ObservableObject {
         case .ignore:
             break
         }
+    }
+
+    func addNote(title: String, body: String, question: String = "") {
+        let now = Date()
+        let note = WorkspaceItem(
+            id: "note_\(UUID().uuidString.prefix(12).lowercased())",
+            kind: .note,
+            title: title,
+            prompt: question,
+            body: body,
+            status: "completed",
+            progress: 100,
+            path: "",
+            createdAt: now,
+            updatedAt: now
+        )
+        upsert(note)
     }
 
     /// Card tables are deduped out of the media strip; the notice inside the
@@ -1012,7 +1032,7 @@ struct WorkspaceRootView: View {
     @ViewBuilder
     private func itemBody(_ item: WorkspaceItem) -> some View {
         switch item.kind {
-        case .answer:
+        case .answer, .note:
             if !item.body.isEmpty {
                 MarkdownMessageView(text: item.body)
             }
