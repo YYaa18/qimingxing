@@ -332,6 +332,14 @@ rsync -a \
   --exclude 'distutils-precedence.pth' \
   "${SITE_SRC}/" "${PY_DEST}/lib/python3.12/site-packages/"
 
+# Drop build-only packages copied with the host Python or venv. The packaged
+# Brain/Senses never import pip or pygments; keeping them only inflates the app.
+rm -rf \
+  "${PY_DEST}/lib/python3.12/site-packages/pip" \
+  "${PY_DEST}/lib/python3.12/site-packages/pip-"* \
+  "${PY_DEST}/lib/python3.12/site-packages/pygments" \
+  "${PY_DEST}/lib/python3.12/site-packages/pygments-"*
+
 # 6. Precompile bytecode, strip quarantine/resource forks and sign
 echo "🧹 清理旧字节码缓存..."
 find "${APP_BUNDLE}" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true

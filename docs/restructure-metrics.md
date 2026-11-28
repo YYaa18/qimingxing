@@ -28,7 +28,7 @@ git worktree add /tmp/qmx-baseline 22ca135
 | `body_web` 打包产物 | 随 `Resources/app/body_web` 打入 | 不打包 | **不在产物内**（Phase 1b） |
 | `body_godot` 产品代码引用 | 7 文件 / 20 次 | 0（Phase 2） | **2 文件 / 5 次**（仅协议兼容面：client type + schema） |
 | `body_godot` 代码行 | 6,521 | 0 | **0**（Phase 2） |
-| 应用包体 | 417.5 MB | ≤ 基线 | **419 MB**（P1-D 构建；+1.5 MB，含 dev site-packages 与签名；P2 需 trim） |
+| 应用包体 | 417.5 MB | ≤ 基线 | **395 MB**（P2 trim：排除 pip / pygments；-22.5 MB） |
 | `brain/hub/core.py` | 3,135 行 | 不增长 | **1,617**（Phase 5；`hub` 已拆为包） |
 | `QuickEntryPanel.swift` | 2,548 行 | 不增长 | **2,614**（1a 净增 66） |
 | `UIPreviewDumper.swift` | 1,342 行 | 移出生产 target | **1,371**（新增卡片 fixture） |

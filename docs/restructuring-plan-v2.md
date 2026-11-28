@@ -1,7 +1,7 @@
 # 启明星改造方案 v2.1（review 修正版）
 
 > 导出：2026-11-27（v2）／修正：2026-11-27（v2.1）  
-> 状态：**Phase 0–5 已合入 main**（`e7b4bf4`；312 pytest / 100 XCTest / 418 MB）。本文档保留为工程记录与背景，不再作为待办清单。  
+> 状态：**Phase 0–5 已合入 main**（`e7b4bf4`；312 pytest / 100 XCTest / 395 MB）。本文档保留为工程记录与背景，不再作为待办清单。  
 > 本轮范围：Phase 0 / 1a / 1b / 1c 已落地；Phase 2–5 已合入 main；v1.1 产品切片见 `docs/product-design-v1.1.md`。  
 > 比对口径：`docs/restructure-metrics.md`；机械指标由 `scripts/metrics_report.py` 复现。  
 > 标记：`[现状]` 已验证（含 file:line）；`[计划]` 未实现；`[决策]` 已定；`[待定]` 明确未决。
