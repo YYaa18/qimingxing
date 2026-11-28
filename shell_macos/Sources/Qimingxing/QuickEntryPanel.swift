@@ -64,6 +64,9 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     private let windowCoordinator: WindowCoordinator?
     private let focusArbitrator: FocusArbitrator?
     private var windowLease: WindowLease?
+    /// Last non-Qimingxing app that became frontmost. Services are delivered
+    /// after macOS activates this app, so the handler cannot read it live.
+    private var lastExternalApp: NSRunningApplication?
     private let inputState = QuickEntryInputState()
     private var cancellables = Set<AnyCancellable>()
     private var preWingOriginX: CGFloat?
@@ -96,10 +99,23 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         super.init()
         wireExpansion()
         installFocusRecovery()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleAppActivation(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
         inputState.$isWorkspaceWingOpen
             .removeDuplicates()
             .sink { [weak self] open in self?.layoutWing(open: open) }
             .store(in: &cancellables)
+    }
+
+    @objc private func handleAppActivation(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier
+        else { return }
+        lastExternalApp = app
     }
 
     /// Auxiliary windows (settings, workspace, media viewer) can take key
@@ -460,15 +476,21 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     func beginServiceTurn(text: String, mode: TurnMode, sourceApp: NSRunningApplication?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let context = GhostWriteEngine.captureTurnSource(from: sourceApp)
+        let resolvedSource: NSRunningApplication? = {
+            if let sourceApp, sourceApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+                return sourceApp
+            }
+            return lastExternalApp ?? previousApp
+        }()
+        let context = GhostWriteEngine.captureTurnSource(from: resolvedSource)
             ?? TurnSourceContext(
-                appName: sourceApp?.localizedName ?? "当前应用",
-                bundleId: sourceApp?.bundleIdentifier ?? "",
-                pid: sourceApp?.processIdentifier ?? 0,
+                appName: resolvedSource?.localizedName ?? "当前应用",
+                bundleId: resolvedSource?.bundleIdentifier ?? "",
+                pid: resolvedSource?.processIdentifier ?? 0,
                 selectedText: trimmed,
-                isEditable: mode == .rewrite
+                isEditable: false
             )
-        previousApp = sourceApp ?? previousApp
+        previousApp = resolvedSource ?? previousApp
         inputState.sourceContext = context
         inputState.capturedSelection = CapturedSelectionContext.make(
             text: context.selectedText,

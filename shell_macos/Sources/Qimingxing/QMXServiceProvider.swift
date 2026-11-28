@@ -44,7 +44,10 @@ final class QMXServiceProvider: NSObject {
             error.pointee = "没有选中文字" as NSString
             return
         }
-        let sourceApp = NSWorkspace.shared.frontmostApplication
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let sourceApp = frontmost?.bundleIdentifier == Bundle.main.bundleIdentifier
+            ? nil
+            : frontmost
         guard let controller = quickEntryController else {
             error.pointee = "启明星尚未就绪" as NSString
             return
