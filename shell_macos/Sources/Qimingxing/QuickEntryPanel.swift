@@ -764,6 +764,7 @@ struct QuickEntryRootView: View {
     @State private var appeared = QMXTheme.isHeadlessDump
     @State private var answerContentHeight: CGFloat = 0
     @State private var cardsContentHeight: CGFloat = 0
+    @State private var auxiliaryCollapsed = false
     @State private var turnPeakHeight: CGFloat = 0
     @State private var answerRevealFinished = QMXTheme.isHeadlessDump
     @State private var caughtUpAnswerCount = -1
@@ -937,6 +938,7 @@ struct QuickEntryRootView: View {
         .onChange(of: latestTurn?.id) { _ in
             answerContentHeight = 0
             cardsContentHeight = 0
+            auxiliaryCollapsed = false
             turnPeakHeight = 0
             answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
             caughtUpAnswerCount = -1
@@ -1238,20 +1240,21 @@ struct QuickEntryRootView: View {
                     .transition(reduceMotion ? .identity : .opacity)
                 }
 
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
                 answerView(turn)
 
-                if !turn.cards.isEmpty {
+                if !auxiliaryCollapsed, !turn.cards.isEmpty {
                     cardsView(turn)
                 }
 
-                if !turn.sources.isEmpty {
+                if !auxiliaryCollapsed, !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !stripMedia.isEmpty {
+                if !auxiliaryCollapsed, !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
@@ -1259,17 +1262,18 @@ struct QuickEntryRootView: View {
             } else if let turn = latestTurn,
                       !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
                 // Card-only answers have no spoken text; the card is the answer.
-                if !turn.cards.isEmpty {
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
+                if !auxiliaryCollapsed, !turn.cards.isEmpty {
                     cardsView(turn)
                 }
-                if !turn.sources.isEmpty {
+                if !auxiliaryCollapsed, !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !stripMedia.isEmpty {
+                if !auxiliaryCollapsed, !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
@@ -1339,13 +1343,23 @@ struct QuickEntryRootView: View {
                 QMXOutputCardView(
                     card: card,
                     isBusy: brainClient.isGenerating,
-                    onOpenTable: { table in openCardTable(table, turn: turn) }
+                    onOpenTable: { table in openCardTable(table, turn: turn) },
+                    onCopy: { copyText($0) }
                 ) { action in
-                    brainClient.sendCardAction(
-                        cardId: card.cardId,
-                        action: action.id,
-                        turnId: turn.id
-                    )
+                    switch CardActionRouter.route(action.id) {
+                    case .remote:
+                        brainClient.sendCardAction(
+                            cardId: card.cardId,
+                            action: action.id,
+                            turnId: turn.id
+                        )
+                    case .local:
+                        if action.id == "copy" {
+                            copyText(card.contentMarkdown)
+                        }
+                    case .ignore:
+                        break
+                    }
                 }
             }
         }
@@ -1416,6 +1430,118 @@ struct QuickEntryRootView: View {
                 completeRevealIfReady()
             }
         )
+    }
+
+    private func resultActionBar(_ turn: LiveTurn, isEnabled: Bool) -> some View {
+        HStack(spacing: 8) {
+            resultAction("复制", systemImage: "doc.on.doc", isEnabled: isEnabled) {
+                copyResult(turn)
+            }
+            resultAction("保存", systemImage: "square.and.arrow.down", isEnabled: isEnabled) {
+                saveResult(turn)
+            }
+            resultAction("工作区", systemImage: "arrow.up.right.square") {
+                NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+            }
+
+            if inputState.ghostWriteTurnId == turn.id, !turn.answer.isEmpty {
+                Button {
+                    onGhostWriteReplace(turn.answer)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("原位替换")
+                        Text("⌘↩")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .opacity(0.75)
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.primaryText)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(QMXTheme.primaryFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!isEnabled)
+                .opacity(isEnabled ? 1 : 0.5)
+                .qmxTooltip("覆盖写回原应用选区 (⌘↩)")
+            }
+
+            if hasAuxiliary(turn) {
+                resultAction(
+                    auxiliaryCollapsed ? "展开" : "收起",
+                    systemImage: auxiliaryCollapsed ? "chevron.down" : "chevron.up"
+                ) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        auxiliaryCollapsed.toggle()
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: 24, alignment: .leading)
+    }
+
+    private func resultAction(
+        _ title: String,
+        systemImage: String,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(QMXTheme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private func hasAuxiliary(_ turn: LiveTurn) -> Bool {
+        !turn.cards.isEmpty || !turn.sources.isEmpty || !turn.media.isEmpty
+    }
+
+    private func primaryPayload(_ turn: LiveTurn) -> String {
+        if !turn.answer.isEmpty { return turn.answer }
+        return turn.cards.map(\.contentMarkdown).joined(separator: "\n\n")
+    }
+
+    private func copyResult(_ turn: LiveTurn) {
+        copyText(QMXCardMarkers.strip(primaryPayload(turn)))
+    }
+
+    private func copyText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        copiedAnswer = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            copiedAnswer = false
+        }
+    }
+
+    private func saveResult(_ turn: LiveTurn) {
+        let body = QMXCardMarkers.strip(primaryPayload(turn))
+        guard !body.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "启明星回答.md"
+        if let markdown = UTType(filenameExtension: "md") {
+            panel.allowedContentTypes = [markdown]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? body.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private var workspaceLink: some View {
@@ -1501,28 +1627,6 @@ struct QuickEntryRootView: View {
                         help: "没帮助",
                         action: { rateAnswer("down", turn: turn) }
                     )
-
-                    if inputState.ghostWriteTurnId == turn.id {
-                        Button {
-                            onGhostWriteReplace(turn.answer)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("原位替换")
-                                Text("⌘↩")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                    .opacity(0.75)
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(QMXTheme.primaryText)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .background(QMXTheme.primaryFill, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .padding(.leading, 6)
-                        .qmxTooltip("覆盖写回原应用选区 (⌘↩)")
-                    }
                 }
                 .transition(reduceMotion ? .identity : .opacity)
             }
@@ -1630,15 +1734,17 @@ struct QuickEntryRootView: View {
     /// The screen height is a hard upper bound so a tall setting can never
     /// push the window off the display.
     private var sourceBarHeight: CGFloat {
-        (latestTurn?.sources.isEmpty == false) ? 36 : 0
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.sources.isEmpty else { return 0 }
+        return 36
     }
 
     private var mediaBarHeight: CGFloat {
-        (latestTurn?.media.isEmpty == false) ? 94 : 0
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.media.isEmpty else { return 0 }
+        return 94
     }
 
     private var cardsBarHeight: CGFloat {
-        guard let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
         if cardsContentHeight > 0 { return cardsContentHeight }
         // Headless dumps render synchronously and may not receive the
         // GeometryReader preference before the second pass.
@@ -1682,6 +1788,15 @@ struct QuickEntryRootView: View {
         (foldedStatusSummary != nil && hasAnswer) ? 28 : 0
     }
 
+    private var resultActionBarHeight: CGFloat {
+        guard let turn = latestTurn,
+              !turn.answer.isEmpty || !turn.cards.isEmpty
+        else { return 0 }
+        // 24pt bar + 10pt VStack spacing. Reserved during streaming so the
+        // panel does not jump when the actions become enabled.
+        return 34
+    }
+
     private var maxLinesContentHeight: CGFloat {
         let visibleHeight = NSScreen.main?.visibleFrame.height ?? 960
         let prompt = promptBlockHeight
@@ -1694,7 +1809,7 @@ struct QuickEntryRootView: View {
             visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight - 40 - prompt - promptSpacing
                 - foldedStatusHeight - 26 - 10
                 - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap - cardsBarHeight - cardsGap
-                - attachmentBarHeight - errorBannerHeight
+                - resultActionBarHeight - attachmentBarHeight - errorBannerHeight
         )
         return min(CGFloat(answerMaxLines) * answerLineHeight, screenCap)
     }
@@ -1706,7 +1821,7 @@ struct QuickEntryRootView: View {
             inputExtraHeight: inputExtraHeight
         )
         let measured = answerContentHeight
-        guard measured > 0 || cardsBarHeight > 0 else {
+        guard measured > 0 || cardsBarHeight > 0 || resultActionBarHeight > 0 else {
             return thinkingBase
         }
         let promptBlock = promptBlockHeight
@@ -1717,6 +1832,7 @@ struct QuickEntryRootView: View {
         let capped = min(measured, maxLinesContentHeight)
         let stage = 40 + promptBlock + promptSpacing + foldedStatusHeight + capped
             + sourceBarHeight + sourceGap + mediaBarHeight + mediaGap + cardsBarHeight + cardsGap
+            + resultActionBarHeight
             + ghostCapsuleHeight + attachmentBarHeight + errorBannerHeight + 26 + 10
         return max(
             thinkingBase,

@@ -196,7 +196,13 @@ final class BrainClient: ObservableObject {
 
     // MARK: - Outbound User Actions
 
-    func sendText(_ text: String, attachments: [StagedAttachment] = [], includeScreen: Bool = false) {
+    func sendText(
+        _ text: String,
+        attachments: [StagedAttachment] = [],
+        includeScreen: Bool = false,
+        turnMode: TurnMode? = nil,
+        sourceText: String? = nil
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         if isGenerating {
@@ -218,16 +224,20 @@ final class BrainClient: ObservableObject {
         trimMessagesIfNeeded()
 
         if includeScreen && attachments.isEmpty {
-            sendEnvelope(
-                type: "input.action",
-                payload: ["action": "ask_with_screen", "data": ["text": effectiveText]],
-                turnId: turnId
-            )
+            var p: [String: Any] = [
+                "action": "ask_with_screen",
+                "data": ["text": effectiveText],
+            ]
+            if let turnMode { p["turn_mode"] = turnMode.rawValue }
+            if let sourceText { p["source_text"] = sourceText }
+            sendEnvelope(type: "input.action", payload: p, turnId: turnId)
         } else {
             var p: [String: Any] = ["text": effectiveText]
             if !attachments.isEmpty {
                 p["attachments"] = attachments.map(\.artifactId)
             }
+            if let turnMode { p["turn_mode"] = turnMode.rawValue }
+            if let sourceText { p["source_text"] = sourceText }
             sendEnvelope(type: "input.text", payload: p, turnId: turnId)
         }
         scheduleTurnAckWatchdog(turnId)

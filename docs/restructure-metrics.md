@@ -21,8 +21,8 @@ git worktree add /tmp/qmx-baseline 22ca135
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| Python 测试 | 276 | ≥276 | **298**（1a +6，1c +11，Phase 2 +3，P0 +2） |
-| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **90**（Phase 1a 27 + Phase 3 33 + Phase 4 30） |
+| Python 测试 | 276 | ≥276 | **303**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5） |
+| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **95**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5） |
 | `body_web` 产品代码引用 | 5 文件 / 11 次 | 0 | **0**（Phase 1b） |
 | `body_web` 代码行 | 1,933 | 0 | **0**（Phase 1b） |
 | `body_web` 打包产物 | 随 `Resources/app/body_web` 打入 | 不打包 | **不在产物内**（Phase 1b） |
@@ -155,7 +155,7 @@ cd /tmp/qmx-baseline && <repo>/.venv/bin/python -m pytest tests/test_security_ga
 
 ```bash
 cp body_godot/assets/sprites/happy.png assets/app_icon.png
-.venv/bin/python -m pytest -q            # 298 passed
+.venv/bin/python -m pytest -q            # 303 passed
 cd shell_macos && swift test             # 27 passed
 
 git subtree split -P body_godot -b split/body-godot
@@ -211,7 +211,7 @@ swift test --build-path /tmp/qmx-noflags2             # 90 passed，无并发诊
 ### 3.7 Phase 5 证据（路由层 + rich_content）
 
 ```bash
-.venv/bin/python -m pytest -q   # 298 passed
+.venv/bin/python -m pytest -q   # 303 passed
 wc -l brain/main.py brain/rich_content.py brain/rich/*.py brain/app/routes/*.py
 ```
 
@@ -227,7 +227,7 @@ wc -l brain/main.py brain/rich_content.py brain/rich/*.py brain/app/routes/*.py
 ### 3.8 Phase 5b 证据（hub 包）
 
 ```bash
-.venv/bin/python -m pytest -q   # 298 passed
+.venv/bin/python -m pytest -q   # 303 passed
 wc -l brain/hub/*.py
 ```
 

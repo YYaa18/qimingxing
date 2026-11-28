@@ -6,6 +6,7 @@ struct QMXOutputCardView: View {
     let card: OutputCardItem
     var isBusy: Bool = false
     var onOpenTable: ((QMXMarkdownTable) -> Void)? = nil
+    var onCopy: ((String) -> Void)? = nil
     var onAction: (CardActionItem) -> Void = { _ in }
 
     @State private var isCollapsed = false
@@ -68,6 +69,16 @@ struct QMXOutputCardView: View {
 
     private var actionRow: some View {
         HStack(spacing: 8) {
+            if let onCopy, !card.actions.contains(where: { $0.id == "copy" }) {
+                Button("复制") { onCopy(card.contentMarkdown) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
+            }
+
             ForEach(card.actions) { action in
                 Button(action.label) { handle(action) }
                     .buttonStyle(.plain)
@@ -93,13 +104,17 @@ struct QMXOutputCardView: View {
     }
 
     private func isActionDisabled(_ action: CardActionItem) -> Bool {
-        guard action.id != "dismiss" else { return false }
+        guard action.id != "dismiss", action.id != "copy" else { return false }
         return isBusy || pendingActionId != nil
     }
 
     private func handle(_ action: CardActionItem) {
         if action.id == "dismiss" {
             withAnimation(.easeOut(duration: 0.16)) { isCollapsed.toggle() }
+            return
+        }
+        if action.id == "copy", let onCopy {
+            onCopy(card.contentMarkdown)
             return
         }
         guard pendingActionId == nil, !isBusy else { return }

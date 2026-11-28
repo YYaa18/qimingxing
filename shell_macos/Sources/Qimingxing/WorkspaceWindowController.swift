@@ -189,11 +189,22 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func sendCardAction(_ card: OutputCardItem, action: CardActionItem, turnItemID: String) {
-        guard let brainClient else { return }
-        let turnId = turnItemID.hasPrefix("turn_")
-            ? String(turnItemID.dropFirst("turn_".count))
-            : turnItemID
-        brainClient.sendCardAction(cardId: card.cardId, action: action.id, turnId: turnId)
+        switch CardActionRouter.route(action.id) {
+        case .remote:
+            guard let brainClient else { return }
+            let turnId = turnItemID.hasPrefix("turn_")
+                ? String(turnItemID.dropFirst("turn_".count))
+                : turnItemID
+            brainClient.sendCardAction(cardId: card.cardId, action: action.id, turnId: turnId)
+        case .local:
+            if action.id == "copy" {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(card.contentMarkdown, forType: .string)
+            }
+        case .ignore:
+            break
+        }
     }
 
     /// Card tables are deduped out of the media strip; the notice inside the
@@ -941,10 +952,11 @@ struct WorkspaceRootView: View {
                                     media: turn.media,
                                     contextTitle: "工作区"
                                 )
+                            },
+                            onAction: { action in
+                                store.sendCardAction(card, action: action, turnItemID: turn.id)
                             }
-                        ) { action in
-                            store.sendCardAction(card, action: action, turnItemID: turn.id)
-                        }
+                        )
                     }
                 }
                 if let sources = turn.sources, !sources.isEmpty {
@@ -1014,10 +1026,11 @@ struct WorkspaceRootView: View {
                                 media: item.media,
                                 contextTitle: "工作区"
                             )
+                        },
+                        onAction: { action in
+                            store.sendCardAction(card, action: action, turnItemID: item.id)
                         }
-                    ) { action in
-                        store.sendCardAction(card, action: action, turnItemID: item.id)
-                    }
+                    )
                 }
             }
             if let sources = item.sources, !sources.isEmpty {
