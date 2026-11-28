@@ -21,7 +21,7 @@ git worktree add /tmp/qmx-baseline 22ca135
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| Python 测试 | 276 | ≥276 | **312**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5，P1-B +9） |
+| Python 测试 | 276 | ≥276 | **314**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5，P1-B +9，P2 +2） |
 | Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **100**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5 + P1-B 3 + P1-D 2） |
 | `body_web` 产品代码引用 | 5 文件 / 11 次 | 0 | **0**（Phase 1b） |
 | `body_web` 代码行 | 1,933 | 0 | **0**（Phase 1b） |
@@ -32,6 +32,18 @@ git worktree add /tmp/qmx-baseline 22ca135
 | `brain/hub/core.py` | 3,135 行 | 不增长 | **1,617**（Phase 5；`hub` 已拆为包） |
 | `QuickEntryPanel.swift` | 2,548 行 | 不增长 | **2,614**（1a 净增 66） |
 | `UIPreviewDumper.swift` | 1,342 行 | 移出生产 target | **1,371**（新增卡片 fixture） |
+
+### 1.1 跨模型 PAR 实测（2026-11-28）
+
+命令：`.venv/bin/python -m brain.memory.cli eval --parity --profile deepseek_flash`
+
+| profile | Hard gates | 全量 | 备注 |
+|---|---|---|---|
+| DeepSeek | **4/4** | **6/8** | PAR-05/06 未派 `task_dispatch`（常规跟踪失败） |
+| Gemini | 未跑 CLI | — | App 真实改写 PAR-07 核心行为 PASS；配置未暴露可选的 Gemini profile |
+
+- Hard gates：`PAR-01 / PAR-04 / PAR-07 / PAR-08`。
+- 新增 `brain/parity_runner.py` + `cli eval --parity`；2 条离线逻辑测试。
 
 基线代码量：
 

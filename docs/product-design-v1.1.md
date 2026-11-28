@@ -2,7 +2,7 @@
 
 > 日期：2026-11-28  
 > 状态：**v1.1 Final（v0.3 定稿增补，冻结候选）**；工程 Phase 0–5 与 Godot 迁出均已落地  
-> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P1-D 312 / 100；P2 trim 后包体 395 MB）  
+> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P2 314 / 100；P2 trim 后包体 395 MB）  
 > 关联：`docs/restructuring-plan-v2.md`（工程顺序）、`docs/restructure-metrics.md`（指标）、`docs/interaction-prompt-spec.md`（现状交互，未覆盖 PR #7–#9 的四个新交互）  
 > 标记：`[现状]` 已在代码/报告中验证；`[目标]` 本文档要求；`[决策]` 已拍板；`[不做]` 明确不做；`[待定]` 未决
 
@@ -44,7 +44,7 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、312 Python / 100 Swift（P1-D 后） |
+| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、314 Python / 100 Swift（P2 后） |
 | Phase 1b 删除 body_web | **已完成** | `body_web/` 不存在；`/` 返回 JSON；产品代码 0 引用；包体 418 MB |
 | Phase 1c 安全门禁 | **已完成（代码 + 测试）** | loopback 绑定、Host/Origin/Content-Type 门禁、artifact 穿越修复、shell 默认拒绝、MCP env allowlist；`tests/test_security_gate.py` |
 | Phase 2 Godot 迁出 | **已完成（主仓移除）** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
@@ -69,7 +69,7 @@
 | 推理位置 | 云端为主；本地 LLM 只有小到几百 MB 且明显划算才考虑，否则不做；`NATIVE` 指交互原生，不是运行时原生 | `[决策]` |
 | 离线 | 不作为产品承诺；网络失败只做明确报错 + 重试 | `[决策]` |
 
-`[现状]` README 已改为「原生 macOS AI 助手」；版本仍 v1.0.4，随 v1.1 发布更新；测试数已更新到 312（`README.md:23`）。
+`[现状]` README 已改为「原生 macOS AI 助手」；版本仍 v1.0.4，随 v1.1 发布更新；测试数已更新到 314（`README.md:23`）。
 
 ### 1.2 用户与场景
 
@@ -286,7 +286,7 @@ struct UndoReplacementSnapshot {
 
 > 目标：单模型用户（无论仅配置 DeepSeek、仅配置 Gemini，或后续接入 Claude / OpenAI / Qwen）在启明星前台获得**完全一致的执行节奏与等待体感**——体验跟任务轻重走，不跟模型厂商走。
 
-`[现状]` `brain/prompts.py:30` 只有一条「后台任务」说明，没有同步/异步三档准则；`GeminiNativeAdapter` 存在（`brain/providers.py:194`），`groundingChunks` 已有归一化函数（`brain/gemini_native.py:276`），但没有 1.5s 检索过渡态；`cli eval --parity` 尚不存在（现有 `brain/eval_runner.py` 可复用）。以下均为 `[目标]`。
+`[现状]` L0 三档节奏、`task_dispatch` 反例、1.5s Gemini 检索状态与 grounding 归一化已实现；`cli eval --parity` 已加（`brain/parity_runner.py` + `brain.memory.cli eval --parity`）。DeepSeek 实测 hard gates 4/4、全量 6/8（PAR-05/06 未派单）；Gemini 真实改写通过，CLI 待可选 profile。
 
 #### 2.13.1 Router L0 统一路由准则（静态前缀，零破坏 Prefix Cache）
 
@@ -343,7 +343,7 @@ struct UndoReplacementSnapshot {
 | body_web 删除 / `/` JSON | **已完成** | `body_web/` 不存在；产品代码 0 引用 |
 | Phase 1c 安全门禁 | **已完成（代码 + 测试）** | `tests/test_security_gate.py`；loopback 绑定（`main.py:1138-1143`）；shell 凭据 denylist（`shell_tool.py:19`）；artifact 穿越校验（`artifact_store.py:258-280`）；MCP env allowlist（`mcp_client.py:45-46`） |
 | Godot 主仓移除 | **已完成** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
-| CI + Swift XCTest | **已完成** | `.github/workflows/ci.yml`；312 Python / 100 Swift |
+| CI + Swift XCTest | **已完成** | `.github/workflows/ci.yml`；314 Python / 100 Swift |
 | 卡片本地动作（copy/dismiss；replace/insert/save/open 只在顶部条） | **部分（P1-A）** | `CardActionRouter`：本地 whitelist + `more_hint` 远端；未知忽略 |
 | 顶部主动作条 / `primary_payload` | **部分（P1-A/P1-D）** | 复制 / 保存 / 工作区 / 原位替换；`insert` 尚未实现 |
 | 改写纯净输出 | **已完成（P1-B）** | rewrite 提示词契约 + `qmxCleanRewritePayload` 外层围栏剥离 + fixture |
@@ -445,7 +445,7 @@ struct UndoReplacementSnapshot {
 
 ### 5.2 技术 / 回归
 
-- Python ≥312、Swift ≥100；新增动作 / 上下文 / 撤销 / 原生闭环测试，目标 Swift ≥100。
+- Python ≥314、Swift ≥100；新增动作 / 上下文 / 撤销 / 原生闭环测试，目标 Swift ≥100。
 - `body_web` 产品代码零引用；`/app.js`、`/styles.css` 404；`/` 返回 JSON。
 - 1c 探针通过：外部 Origin、非法 Host、`text/plain` 写请求 403/415；artifact 路径穿越拒绝；`cat ~/.aws/credentials` 需审批；MCP env allowlist 生效。
 - 审批 scope 验收：shell 变更命令不记住；非变更前缀可记住；其他写工具在切换参数后必须重新审批（目标 `tool + args`）。
@@ -474,13 +474,13 @@ struct UndoReplacementSnapshot {
   - `task_dispatch` 描述包含明确禁止反例；
   - `GeminiNativeAdapter` 1.5s 无首字触发检索状态帧，首字后清除，且 `groundingChunks` 正确归一化为 `sources`；
   - `turn_mode=rewrite` 提示词路由与废话前后缀检测 fixture 通过。
-- **真机实测门禁（新增 `cli eval --parity`，复用 `brain/eval_runner.py`）**：发版前对 DeepSeek 与 Gemini 真实配置各跑 1 轮，`PAR-01 / PAR-04 / PAR-07 / PAR-08` 必须 100% 通过，其余项记录对照结果存档。
+- **真机实测门禁（`cli eval --parity` 已实现，`brain/parity_runner.py`）**：DeepSeek 实测 hard gates 4/4、全量 6/8（PAR-05/06 未派单）；Gemini 真实改写通过，CLI 可选 profile 待配置。发版前两边各跑一轮 `PAR-01`–`PAR-08`。
 
 ### 5.3 指标（硬口径）
 
 | 指标 | 基线 | v1.1 目标 |
 |---|---:|---:|
-| Python 测试 | 312 | ≥312 |
+| Python 测试 | 314 | ≥314 |
 | Swift 测试 | 100 | ≥100（动作 / 上下文 / 撤销 / 原生闭环） |
 | 常驻窗口 / 入口 | 12+（全部窗口/面板拥有者） | **≤5**（QE、Workspace、Settings、菜单栏、Drop 队列） |
 | 承载最终结果的表面 | **4**（P1-C 前） | **3**（P1-C 后：QE、Workspace、Ghost Write） |
@@ -554,4 +554,4 @@ struct UndoReplacementSnapshot {
 | 2026-11-28 | P1-B：rewrite 提示词契约 + 外层围栏剥离；5 分钟模式继承 + 重置 chip；10 秒重选区撤销 + Toast；Router L0 三档；`task_dispatch` 反例；Gemini 1.5s 检索状态；312 pytest / 98 Swift |
 | 2026-11-28 | P1-C：删除 `PinnedNotePanel` / `WindowRole.pinnedNote`；新增 `WorkspaceKind.note` + `addNote`；Wing 标注「最近」；菜单栏任务角标；承载结果表面 4→3；312 pytest / 98 Swift |
 | 2026-11-28 | P1-D：3 个 `NSServices` + `QMXServiceProvider`；`captureTurnSource` + `GhostWriteFocusPolicy`；第三 App / 只读选区降级复制；100 Swift / 312 pytest |
-| 2026-11-28 | P2 包体 trim：构建排除 pip / pygments，419→395 MB；验收报告 `docs/v1.1-acceptance-report.md` |
+| 2026-11-28 | P2 包体 trim + `cli eval --parity`：419→395 MB；DeepSeek hard 4/4、全量 6/8；314 pytest / 100 Swift；验收报告 `docs/v1.1-acceptance-report.md` |
