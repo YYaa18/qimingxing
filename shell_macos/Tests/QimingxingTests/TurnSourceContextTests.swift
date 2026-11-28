@@ -64,4 +64,21 @@ final class TurnSourceContextTests: XCTestCase {
         XCTAssertEqual(CardActionRouter.route("delete_everything"), .ignore)
         XCTAssertEqual(CardActionRouter.route(""), .ignore)
     }
+
+    func testRewritePayloadStripsOneOuterFence() {
+        XCTAssertEqual(qmxCleanRewritePayload("```\n改写后的正文\n```"), "改写后的正文")
+    }
+
+    func testRewritePayloadKeepsPlainText() {
+        XCTAssertEqual(qmxCleanRewritePayload("普通改写结果"), "普通改写结果")
+    }
+
+    func testRewritePayloadUnwrapsCodeResult() {
+        let text = """
+        ```swift
+        let x = 1
+        ```
+        """
+        XCTAssertEqual(qmxCleanRewritePayload(text), "let x = 1")
+    }
 }

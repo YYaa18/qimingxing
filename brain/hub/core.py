@@ -655,6 +655,8 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 payload.text,
                 force_screen=False,
                 attachments=list(payload.attachments or []),
+                turn_mode=payload.turn_mode or "default",
+                source_text=payload.source_text or "",
             )
             return
 
@@ -701,7 +703,14 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         turn_id = env.turn_id or new_turn_id()
         if payload.action == "ask_with_screen":
             user_text = str(payload.data.get("text") or "").strip() or "帮我看看我现在正在看的屏幕内容。"
-            await self._start_turn(conn, turn_id, user_text, force_screen=True)
+            await self._start_turn(
+                conn,
+                turn_id,
+                user_text,
+                force_screen=True,
+                turn_mode=payload.turn_mode or "default",
+                source_text=payload.source_text or "",
+            )
             return
 
         # Card actions must match a card the server just issued. This is both

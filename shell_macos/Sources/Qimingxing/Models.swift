@@ -434,3 +434,19 @@ func qmxCleanAssistantText(_ raw: String) -> String {
     text = text.replacingOccurrences(of: "\u{FEFF}", with: "")
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
+
+/// Rewrite turns should return the replacement text itself. If a model still
+/// wraps the whole result in one code fence, strip only that outer fence.
+func qmxCleanRewritePayload(_ raw: String) -> String {
+    let trimmed = qmxCleanAssistantText(raw)
+    let lines = trimmed.components(separatedBy: "\n")
+    guard lines.count >= 3,
+          lines.first?.trimmingCharacters(in: .whitespaces).hasPrefix("```") == true,
+          lines.last?.trimmingCharacters(in: .whitespaces) == "```"
+    else { return trimmed }
+    return lines
+        .dropFirst()
+        .dropLast()
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}

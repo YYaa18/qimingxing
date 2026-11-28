@@ -7,6 +7,15 @@ enum TurnMode: String, Codable, CaseIterable, Sendable {
     case rewrite
     case explain
     case summarize
+
+    var label: String {
+        switch self {
+        case .default: return "普通"
+        case .rewrite: return "改写"
+        case .explain: return "解释"
+        case .summarize: return "总结"
+        }
+    }
 }
 
 /// Everything needed to write a result back to the app that supplied the

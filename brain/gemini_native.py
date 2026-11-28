@@ -29,6 +29,15 @@ def supports_google_search(model: str) -> bool:
     return _gemini_major(model) >= 3
 
 
+def gemini_search_enabled(profile: ProfileConfig, config: AppConfig) -> bool:
+    """True when the native Gemini request will actually run server-side search."""
+    return (
+        is_gemini_native_profile(profile)
+        and supports_google_search(profile.model)
+        and bool(config.gemini.google_search or config.gemini.url_context)
+    )
+
+
 def supports_thinking_level(model: str) -> bool:
     return _gemini_major(model) >= 3
 

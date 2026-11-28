@@ -78,6 +78,10 @@ class ToolExecutor:
             if on_text_delta is not None:
                 await on_text_delta(tok)
 
+        async def _on_search_status(status: str) -> None:
+            label = "正在联网检索…" if status == "running" else "联网检索完成"
+            await ctx.emit_status(status, "gemini_web_search", label, None, None)
+
         stopped_reason = "completed"
         circuit_broken = False
 
@@ -98,6 +102,8 @@ class ToolExecutor:
                 "profile_name": profile_name,
                 "on_text_delta": _emit_delta,
             }
+            if self._supports_search_status():
+                completion_kwargs["on_search_status"] = _on_search_status
             if on_server_tool_event is not None and self._supports_server_events():
                 completion_kwargs["on_server_tool_event"] = on_server_tool_event
             # Text deltas are per-round; a previous round's leaked DSML must
@@ -477,6 +483,8 @@ class ToolExecutor:
                 "profile_name": profile_name,
                 "on_text_delta": _emit_delta,
             }
+            if self._supports_search_status():
+                wrap_kwargs["on_search_status"] = _on_search_status
             if on_server_tool_event is not None and self._supports_server_events():
                 wrap_kwargs["on_server_tool_event"] = on_server_tool_event
             final_res = await self.llm_router.complete_with_tools(
@@ -538,6 +546,13 @@ class ToolExecutor:
         except (TypeError, ValueError):
             return False
         return "on_server_tool_event" in params
+
+    def _supports_search_status(self) -> bool:
+        try:
+            params = inspect.signature(self.llm_router.complete_with_tools).parameters
+        except (TypeError, ValueError):
+            return False
+        return "on_search_status" in params
 
     @staticmethod
     def _message_tokens(messages: List[Dict[str, Any]]) -> int:
