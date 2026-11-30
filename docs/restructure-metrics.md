@@ -361,6 +361,19 @@ wc -l brain/hub/*.py
 | 截图 / verifier | 29 张 + 4 verifier | `--dump-ui` 深/浅各 **32 张**，PANEL_VERIFY PASS；5 verifier（含 `--verify-insert`）全 PASS |
 | 未完成 | — | `UIPreviewDumper` 暂仍在 library 内；移出到独立 target 需要 public API 面 |
 
+### 3.21 Phase 6b 证据（QuickEntryPanel 文件拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Features/QuickEntry/QuickEntryPanel.swift` | 0（原 3,165，已删除） |
+| `QuickEntryLayout.swift` | 43 |
+| `FloatingQuickEntryPanel.swift` | 16 |
+| `QuickEntryController.swift` | 908 |
+| `QuickEntryInputState.swift` | 33 |
+| `QuickEntryRootView.swift` | 2,184 |
+
+按顶层类型做 move-only 拆分；`QuickEntryRootView` 仍需下一步提取 Live Line / Composer / 媒体侧翼子视图。101 XCTest、32 张截图、5 verifier 均通过。
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
