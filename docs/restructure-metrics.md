@@ -453,15 +453,23 @@ wc -l brain/hub/*.py
 
 把 RootView 之后的 5 个顶层子视图/编辑器 move-only 拆出；跨文件类型从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
 
+### 3.28 Phase 7 证据（CI 加固 / 打包 / 性能）
+
+| 项 | 结果 |
+|---|---|
+| CI 最小权限 + 超时 | 顶层 `permissions: contents: read`；各 job `timeout-minutes` |
+| schema 漂移 | python job 执行 `protocol.export_schema` 后 `git diff --exit-code` |
+| `ui-snapshots` | debug 构建离屏渲染 `--dump-ui --no-panel-lifecycle`，28 张 PNG artifact |
+| `package-smoke` | 构建 `.app` 后校验 bundle 内容、无 Godot、无 dump fixture、`codesign --deep --strict`、版本一致、`--verify-streaming` PASS、包体 artifact |
+| 性能采样 | `scripts/perf_snapshot.sh`：冷启动到 QE **0.96–1.40 s**，空闲 RSS **345–346 MB**，包体 **388 MB** |
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| 冷启动到可输入 | 未采集（改造 PR 不得回退 >10%） | ≤ 基线 | 待填 |
-| 空闲内存 | 未采集 | ≤ 基线 | 待填 |
+| 冷启动到可输入 | 未采集（改造 PR 不得回退 >10%） | ≤ 基线 | **0.96–1.40 s**（launch → QE present；两次采样） |
+| 空闲内存 | 未采集 | ≤ 基线 | **345–346 MB**（shell + brain + senses RSS） |
 | Swift debug 构建（`swift test`） | 18.5 s | 不回退 >10% | 18.5 s（Phase 0） |
-| Swift release 构建 | 27.6 s | 不回退 >10% | 27.6 s（Phase 0） |
+| Swift release 构建 | 27.6 s | 不回退 >10% | 24.5 s（Phase 7 采样） |
 
-> 构建时间为本机 arm64 实测，仅用于同一台机器上的前后对比。
-
-> 性能基线需要真实启动 App 采样，在 Phase 1b 前补采一次；本轮不以性能为主目标，只做防回退。
+> 冷启动/内存由 `scripts/perf_snapshot.sh --json` 采样：先确认无残留进程，启动安装包，轮询 `/health` 后再发 QE 通知，读 `[QMXWindow] present quickEntry` 时间戳；内存取 shell + brain + senses 的 RSS 之和。首次采样即作为基线，后续 PR 不得回退 >10%。

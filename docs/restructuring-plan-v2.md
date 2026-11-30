@@ -476,6 +476,8 @@ Sources/QimingxingUI/
 
 `[现状]` Phase 6e–6h 已完成：`MediaViewer`（1,253→Models/Window/Content 906/AuxWing）、`SettingsWindowController`（1,990→114 + 5 文件）、`UIPreviewDumper` 改为 `#if DEBUG` 并拆出 `Verifiers.swift`（release 不编译 dumper）、`QuickEntryRootView` 2,184→1,440（另拆 5 个子视图/编辑器）。
 
+`[现状]` Phase 7 已完成：CI 增加最小权限/超时、schema 漂移检查、`ui-snapshots`（离屏 28 张）、`package-smoke`（bundle/Godot/签名/版本/无 dump fixture/`--verify-streaming`）；`scripts/perf_snapshot.sh` 采得冷启动到 QE **0.96–1.40 s**、空闲 RSS **345–346 MB**、包体 **388 MB**。
+
 重点拆分（Phase 6 全部完成）：
 
 - `[已完成]` `QuickEntryPanel.swift` 3,165 行 → 5 文件；`QuickEntryRootView` 再拆 5 个子视图/编辑器（2,184 → 1,440）；
