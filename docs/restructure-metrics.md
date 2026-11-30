@@ -21,17 +21,18 @@ git worktree add /tmp/qmx-baseline 22ca135
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| Python 测试 | 276 | ≥276 | **314**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5，P1-B +9，P2 +2） |
-| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **100**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5 + P1-B 3 + P1-D 2） |
+| Python 测试 | 276 | ≥276 | **317**（Phase 6 收口时） |
+| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **101**（Phase 6 收口时） |
 | `body_web` 产品代码引用 | 5 文件 / 11 次 | 0 | **0**（Phase 1b） |
 | `body_web` 代码行 | 1,933 | 0 | **0**（Phase 1b） |
 | `body_web` 打包产物 | 随 `Resources/app/body_web` 打入 | 不打包 | **不在产物内**（Phase 1b） |
 | `body_godot` 产品代码引用 | 7 文件 / 20 次 | 0（Phase 2） | **2 文件 / 5 次**（仅协议兼容面：client type + schema） |
 | `body_godot` 代码行 | 6,521 | 0 | **0**（Phase 2） |
-| 应用包体 | 417.5 MB | ≤ 基线 | **395 MB**（P2 trim：排除 pip / pygments；-22.5 MB） |
+| 应用包体 | 417.5 MB | ≤ 基线 | **388 MB**（P2 trim + Phase 6 收口；-29.5 MB） |
 | `brain/hub/core.py` | 3,135 行 | 不增长 | **1,617**（Phase 5；`hub` 已拆为包） |
-| `QuickEntryPanel.swift` | 2,548 行 | 不增长 | **2,614**（1a 净增 66） |
-| `UIPreviewDumper.swift` | 1,342 行 | 移出生产 target | **1,371**（新增卡片 fixture） |
+| `QuickEntryPanel.swift` | 2,548 行 | 不增长 | **0**（Phase 6b 拆为 5 文件，RootView 2,184 → Phase 6h 后 1,440） |
+| `UIPreviewDumper.swift` | 1,342 行 | 移出生产 target | **release 不编译**（Phase 6g：`#if DEBUG`；debug 757 行 + `Verifiers.swift` 603 行） |
+| Swift 目标结构 | 单 executableTarget | library + 薄可执行 | **`QimingxingUI` library + `QimingxingApp` 可执行**（Phase 6a） |
 
 ### 1.1 跨模型 PAR 实测（2026-11-28）
 
