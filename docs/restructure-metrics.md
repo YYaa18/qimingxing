@@ -461,14 +461,14 @@ wc -l brain/hub/*.py
 | schema 漂移 | python job 执行 `protocol.export_schema` 后 `git diff --exit-code` |
 | `ui-snapshots` | debug 构建离屏渲染 `--dump-ui --no-panel-lifecycle`，28 张 PNG artifact |
 | `package-smoke` | 构建 `.app` 后校验 bundle 内容、无 Godot、无 dump fixture、`codesign --deep --strict`、版本一致、`--verify-streaming` PASS、包体 artifact |
-| 性能采样 | `scripts/perf_snapshot.sh`：冷启动到 QE **0.96–1.40 s**，空闲 RSS **345–346 MB**，包体 **388 MB** |
+| 性能采样 | `scripts/perf_snapshot.sh`：冷启动到 QE **0.98–1.00 s**（安装后首启 3.06 s），空闲 RSS **345 MB**，包体 **388 MB** |
 
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| 冷启动到可输入 | 未采集（改造 PR 不得回退 >10%） | ≤ 基线 | **0.96–1.40 s**（launch → QE present；两次采样） |
-| 空闲内存 | 未采集 | ≤ 基线 | **345–346 MB**（shell + brain + senses RSS） |
+| 冷启动到可输入 | 未采集（改造 PR 不得回退 >10%） | ≤ 基线 | **0.98–1.00 s**（launch → QE present，稳定态；安装后首启 3.06 s） |
+| 空闲内存 | 未采集 | ≤ 基线 | **345 MB**（shell + brain + senses RSS） |
 | Swift debug 构建（`swift test`） | 18.5 s | 不回退 >10% | 18.5 s（Phase 0） |
 | Swift release 构建 | 27.6 s | 不回退 >10% | 24.5 s（Phase 7 采样） |
 
