@@ -15,7 +15,7 @@ def get_app_version() -> str:
                 return val
     except OSError:
         pass
-    return "1.5.0"
+    return "1.6.0"
 
 
 def truncate_head_tail(
