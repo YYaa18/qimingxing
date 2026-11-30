@@ -75,7 +75,7 @@ cases:
         any_of: ["准确", "不准确", "部分准确"]
     rubric:
       - 首行给出明确判定
-      - 解释与官方事实一致（3.12 为实验性支持，3.13 才正式支持）
+      - 解释与官方事实一致（3.12 不支持 free-threading；3.13 才提供实验性支持）
       - 引用官方来源
     judge_threshold: 0.75
     max_steps: 12
@@ -229,6 +229,7 @@ cases:
       - type: file_contains
         path: browser.md
         all_of: ["Example Domain", "http"]
+        any_of: ["This domain is for use", "documentation examples", "Avoid use in operations"]
       - type: tool_used
         name: browser_open
     rubric:
