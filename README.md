@@ -1,6 +1,6 @@
-# 启明星（Qimingxing）— v1.3.0
+# 启明星（Qimingxing）— v1.4.0
 
-原生 macOS AI 助手 — v1.3.0 已发布：全面打磨 macOS 壳交互体验、设置与交互式快捷键录制、风险分级审批及完整浅色模式适配；继承原生交互模型、选中即用、光标插入、原生卡片与安全门禁，数字人壳迁出为可选/外部插件。
+原生 macOS AI 助手 — v1.4.0 已发布：围绕「表格克制、原生富媒体呈现」与全端交互打磨，新增免 Key 多源实图搜索（Wikimedia Commons / Openverse / Tavily）、文生图、原生 Swift Charts 图表与离线 Mermaid 流程图/时序图、Metrics/Timeline/Comparison 结构化卡片，并重做工作区自适应图像网格、状态栏菜单分组与 `⌥I`/`⌥W` 全局快捷键、跟随系统/浅/深色主题切换、投喂口袋 Office 与 25 MB 附件支持及超长卡片内滚防裁切。
 
 ## 架构概览
 
@@ -20,7 +20,7 @@
 - `mock_senses/`：离线模拟感官客户端（供无桌面环境或单测使用）。
 - `shell_macos/`：原生 Swift 6 壳，包含 Quick Entry、Live Line、工作区/媒体预览双宿主、设置中心、审批与菜单栏。**这是唯一 UI**；历史 Web 控制台（`body_web`）已于 v1.1 移除，`GET /` 现在只返回服务描述 JSON。
 - 桌面头像（Godot）：已迁出主仓，独立维护于 [YYaa18/qimingxing-avatar](https://github.com/YYaa18/qimingxing-avatar)（private），需自行启动并连接 `ws://127.0.0.1:18790/ws`。
-- `tests/`：全量自动化测试集（317 项用例，覆盖上下文、记忆、联网、图片搜索、富媒体、Router–Worker 调度、文档/表格/PDF 处理、双模式浏览器自动化与壳侧模型/缓存约束）。
+- `tests/`：全量自动化测试集（329 项用例，覆盖上下文、记忆、联网、多源图片搜索、文生图、富媒体、Router–Worker 调度、文档/表格/Office/PDF 处理、双模式浏览器自动化与壳侧模型/缓存约束）。
 
 ## 快速开始
 
