@@ -7,12 +7,13 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "Qimingxing", targets: ["Qimingxing"])
+        .executable(name: "Qimingxing", targets: ["QimingxingApp"]),
+        .library(name: "QimingxingUI", targets: ["QimingxingUI"])
     ],
     targets: [
-        .executableTarget(
-            name: "Qimingxing",
-            path: "Sources/Qimingxing",
+        .target(
+            name: "QimingxingUI",
+            path: "Sources/QimingxingUI",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -26,9 +27,14 @@ let package = Package(
                 .linkedFramework("ServiceManagement")
             ]
         ),
+        .executableTarget(
+            name: "QimingxingApp",
+            dependencies: ["QimingxingUI"],
+            path: "Sources/QimingxingApp"
+        ),
         .testTarget(
             name: "QimingxingTests",
-            dependencies: ["Qimingxing"],
+            dependencies: ["QimingxingUI"],
             path: "Tests/QimingxingTests"
         )
     ]

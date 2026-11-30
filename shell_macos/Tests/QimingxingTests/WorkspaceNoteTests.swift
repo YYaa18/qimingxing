@@ -1,5 +1,5 @@
 import XCTest
-@testable import Qimingxing
+@testable import QimingxingUI
 
 @MainActor
 final class WorkspaceNoteTests: XCTestCase {

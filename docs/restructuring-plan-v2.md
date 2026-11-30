@@ -451,16 +451,20 @@ brain/
 ### 7.2 Swift 目标结构
 
 ```text
-Sources/Qimingxing/
+Sources/QimingxingUI/
   App/
   Core/Window/{WindowCoordinator,FocusArbitrator,HotkeyArbitrator,PanelFactory,WindowRole}.swift
   Core/Transport/{BrainClient,WebSocketTransport,ReconnectPolicy,MessageDecoding}.swift
   Core/Process/ProcessSupervisor.swift
   Core/Services/{DesktopActions,NotificationService,PermissionService,MediaCache}.swift
-  Features/{QuickEntry,Workspace,Media,Settings,Approval,Interactions}/...
+  Features/{QuickEntry,Workspace,Media,Settings,Approval,Interactions,Cards}/...
   UI/DesignSystem/...
+  Preview/UIPreviewDumper.swift
+Sources/QimingxingApp/main.swift
 Tools/UIPreviewDumper/
 ```
+
+`[现状]` Phase 6a 已完成目标拆分：`QimingxingUI` library + 薄 `QimingxingApp` 可执行 + 测试依赖 library；源码已按上图搬入 `App/Core/Features/UI/Preview`（`UIPreviewDumper` 暂在 `Preview/`，仍在 library 内；移出到 `Tools/` 需要先 public 化它引用的 UI 类型）。
 
 重点拆分：
 

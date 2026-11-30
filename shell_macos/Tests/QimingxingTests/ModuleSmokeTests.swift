@@ -1,5 +1,5 @@
 import XCTest
-@testable import Qimingxing
+@testable import QimingxingUI
 
 /// Phase 0 smoke test: proves `swift test` can import the executable module.
 /// If this target ever needs to move to a library, keep this assertion.

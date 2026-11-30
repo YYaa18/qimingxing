@@ -350,6 +350,17 @@ wc -l brain/hub/*.py
 | `brain/config_io.py` | 1,370 |
 | `brain/config.py` | 72（原 2,069） |
 
+### 3.20 Phase 6a 证据（Swift 目标拆分）
+
+| 项 | 改造前 | 实测 |
+|---|---|---|
+| Swift 目标结构 | 单 `executableTarget` + 测试直连可执行模块 | `QimingxingUI` library + `QimingxingApp` 薄可执行 + `QimingxingTests` 依赖 library |
+| 源码布局 | `Sources/Qimingxing/*.swift` 平铺 + `Core/` | `App/Core/{Transport,Process,Services,Window,Interaction}/Features/{QuickEntry,Workspace,Media,Settings,Approval,Interactions,Cards}/UI/Preview/` |
+| 入口 | `@main AppDelegate` | `App/QimingxingApp.swift` 导出 `public AppDelegate.main()`；`Sources/QimingxingApp/main.swift` 调用 |
+| 构建 / 测试 | 100 XCTest | `swift build` 通过；**101 XCTest** 全绿 |
+| 截图 / verifier | 29 张 + 4 verifier | `--dump-ui` 深/浅各 **32 张**，PANEL_VERIFY PASS；5 verifier（含 `--verify-insert`）全 PASS |
+| 未完成 | — | `UIPreviewDumper` 暂仍在 library 内；移出到独立 target 需要 public API 面 |
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
