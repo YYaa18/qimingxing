@@ -94,10 +94,104 @@ async def test_gemini_decisions_protocol_and_answer_parsing() -> None:
     assert answers["action"].confidence == pytest.approx(0.91)
     assert answers["stalled"].noul == pytest.approx(0.82)
     assert usage.slot == "decision"
+    assert usage.estimated_cost_cny > 0
     assert seen and seen[0].headers["x-goog-api-key"] == "decision-key"
     body = json.loads(seen[0].content)
     assert body["model"] == "gemini-decision-1"
+    assert "input" in body and "state" not in body
     assert body["questions"]["action"]["type"] == "choice"
+    await decision.aclose()
+    await router.aclose()
+
+
+async def test_gemini_decisions_strips_openai_compat_base_url() -> None:
+    seen: List[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/v1beta/decisions":
+            return httpx.Response(
+                200,
+                json={"answers": {"ok": {"noul": 0.95}}},
+            )
+        return httpx.Response(404)
+
+    cfg = _decision_config()
+    cfg.providers["gemini"].base_url = (
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    )
+    router = LLMRouter(cfg)
+    decision = DecisionRouter(
+        cfg, router, transport=httpx.MockTransport(handler)
+    )
+    answers, usage, backend = await decision.decide(
+        state="check",
+        questions={"ok": {"type": "noul", "instructions": "pass?"}},
+    )
+    assert backend == "gemini_decisions"
+    assert answers["ok"].noul == pytest.approx(0.95)
+    assert usage.estimated_cost_cny > 0
+    assert seen and seen[0].url.path == "/v1beta/decisions"
+    body = json.loads(seen[0].content)
+    assert body["input"] == "check"
+    assert "state" not in body
+    await decision.aclose()
+    await router.aclose()
+
+
+async def test_typesafe_jev_protocol_uses_state_and_estimates_cost() -> None:
+    seen: List[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/v1/systemone":
+            return httpx.Response(
+                200,
+                json={"answers": {"route": {"choice": "fast", "confidence": 0.88}}},
+            )
+        return httpx.Response(404)
+
+    cfg = AppConfig(
+        default_profile="main",
+        profiles={
+            "main": ProfileConfig(
+                name="main",
+                label="Main",
+                provider="openai_compatible",
+                model="main-model",
+                base_url="https://example.invalid/v1",
+            )
+        },
+        providers={
+            "typesafe": ProviderConfig(
+                name="typesafe",
+                label="TypeSafe",
+                protocol="openai_compatible",
+                base_url="https://api.typesafe.ai",
+                api_key="ts-key",
+                auth_required=False,
+                models=["jev-1.14"],
+            )
+        },
+        has_explicit_routing=True,
+    )
+    cfg.model_routing.decision = SlotRouteConfig("typesafe", "jev-1.14")
+    router = LLMRouter(cfg)
+    decision = DecisionRouter(
+        cfg, router, transport=httpx.MockTransport(handler)
+    )
+    answers, usage, backend = await decision.decide(
+        state="route me",
+        questions={"route": {"type": "choice", "options": ["fast", "deep"]}},
+    )
+    assert backend == "jev"
+    assert answers["route"].choice == "fast"
+    assert usage.estimated_cost_cny > 0
+    assert seen and seen[0].url.path == "/v1/systemone"
+    assert seen[0].headers["authorization"] == "Bearer ts-key"
+    body = json.loads(seen[0].content)
+    assert body["state"] == "route me"
+    assert "input" not in body
     await decision.aclose()
     await router.aclose()
 
@@ -375,3 +469,139 @@ def test_decision_config_yaml_parsing(tmp_path: Path) -> None:
     assert cfg.model_routing.decision.model == "gemini-decision-1"
     assert cfg.decision.watchdog_min_confidence == pytest.approx(0.8)
     assert cfg.wiki.read_min_noul == pytest.approx(0.72)
+
+
+async def test_watchdog_and_recall_decision_usages_recorded_in_ledger(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    from brain.memory.models import BackgroundTaskRecord
+    from brain.task_runner import BackgroundTaskRunner
+    from brain.tools.registry import ToolRegistry
+
+    cfg = _decision_config()
+    cfg.memory.sqlite_path = str(tmp_path / "ledger.db")
+    cfg.background_tasks.plan_enabled = False
+    cfg.background_tasks.critic_enabled = False
+    cfg.wiki.enabled = False
+    backend = SQLiteMemoryStore(tmp_path / "ledger.db")
+    await backend.initialize()
+
+    class _DoneLLM(LLMRouter):
+        async def complete_with_tools(
+            self,
+            messages,
+            tools,
+            *,
+            profile_name=None,
+            on_text_delta=None,
+            **kwargs,
+        ) -> LLMCompletionResult:
+            return LLMCompletionResult(
+                content="任务完成。",
+                usage=LLMUsage(
+                    prompt_tokens=30,
+                    completion_tokens=10,
+                    total_tokens=40,
+                    estimated_cost_cny=0.0001,
+                    model="main-model",
+                    profile="main",
+                    provider="openai_compatible",
+                ),
+            )
+
+    class _Retriever:
+        async def search(self, query, *, top_k=5, min_score=0.0):
+            return (
+                [
+                    RetrievedMemory(
+                        item_id="m1",
+                        item_type="episode",
+                        content="Relevant recall item",
+                        category="work_log",
+                        importance=0.8,
+                        score=0.5,
+                        updated_at=0.0,
+                    )
+                ],
+                1.0,
+            )
+
+    class _TrackedDecision:
+        available = True
+
+        async def decide(self, *, state, questions, timeout_sec=None):
+            answers = {
+                key: (
+                    DecisionAnswer(choice="nudge", confidence=0.92)
+                    if spec.get("type") == "choice"
+                    else DecisionAnswer(noul=0.91, confidence=0.91)
+                )
+                for key, spec in questions.items()
+            }
+            return (
+                answers,
+                LLMUsage(
+                    prompt_tokens=120,
+                    completion_tokens=0,
+                    total_tokens=120,
+                    estimated_cost_cny=0.000086,
+                    model="gemini-decision-1",
+                    profile="slot_decision",
+                    provider="gemini",
+                    slot="decision",
+                ),
+                "gemini_decisions",
+            )
+
+    runner = BackgroundTaskRunner(
+        backend,
+        _DoneLLM(cfg),
+        cfg,
+        ToolRegistry(),
+        artifact_dir=tmp_path / "artifacts",
+        memory_retriever=_Retriever(),
+        decision_router=_TrackedDecision(),
+    )
+    # 1. Watchdog decision usage is written to usage_ledger with slot="decision"
+    await backend.add_background_task(
+        BackgroundTaskRecord(
+            task_id="bg_wd_1",
+            title="Watchdog test",
+            goal_prompt="test",
+            source_session_id="sess_wd",
+            status="running",
+        )
+    )
+    verdict_raw = await runner._semantic_watchdog_verdict(
+        {"task_id": "bg_wd_1", "goal": "test"}
+    )
+    assert json.loads(verdict_raw)["action"] == "nudge"
+
+    # 2. Worker recall filtering decision usage is written to usage_ledger
+    rec = await runner.submit(
+        title="Recall ledger test",
+        goal_prompt="find relevant context",
+        source_session_id="sess_rc",
+    )
+    for _ in range(50):
+        cur = await runner.get_task(rec.task_id)
+        if cur and cur.status == "completed":
+            break
+        await asyncio.sleep(0.02)
+
+    records = await backend.list_usage_records(limit=20)
+    decision_records = [r for r in records if r.slot == "decision"]
+    assert any(
+        r.turn_id == "bg_wd_1"
+        and r.session_id == "sess_wd"
+        and r.prompt_tokens == 120
+        for r in decision_records
+    )
+    assert any(
+        r.turn_id == rec.task_id
+        and r.session_id == "sess_rc"
+        and r.prompt_tokens == 120
+        for r in decision_records
+    )
+    await backend.close()

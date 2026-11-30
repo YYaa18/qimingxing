@@ -181,6 +181,41 @@ class WikiStore:
         items.sort(key=lambda item: item["updated_at"], reverse=True)
         return items[: max(1, int(limit))]
 
+    async def _enrich_neighbor(
+        self, entry: Dict[str, Any], other: str
+    ) -> None:
+        """Attach display metadata so the UI never has to show raw link paths."""
+        if other.startswith("skill:"):
+            skill_id = other.split(":", 1)[1].strip()
+            if (
+                not skill_id
+                or self.backend is None
+                or not hasattr(self.backend, "get_skill")
+            ):
+                return
+            try:
+                skill = await self.backend.get_skill(skill_id)
+            except Exception:
+                return
+            if skill is None:
+                return
+            entry["title"] = skill.name
+            entry["summary"] = skill.trigger_intent
+            entry["anti_patterns"] = list(skill.anti_patterns)
+            entry["pack_tags"] = list(skill.pack_tags)
+            return
+        if other.startswith("pitfall:"):
+            entry["title"] = other.split(":", 1)[1].strip()
+            return
+        try:
+            target = self._path(other)
+            if not target.is_file():
+                return
+            meta, body = split_frontmatter(target.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return
+        entry["title"] = _title(meta, body, target.stem)
+
     async def read_page(self, path: str) -> Dict[str, Any]:
         self.ensure()
         target = self._path(path, must_exist=True)
@@ -208,6 +243,7 @@ class WikiStore:
                     "relation": link["relation"],
                     "weight": link["weight"],
                 }
+                await self._enrich_neighbor(entry, other)
                 if other.startswith("topics/"):
                     neighbors["topics"].append(entry)
                 elif other.startswith("sources/"):

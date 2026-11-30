@@ -890,6 +890,22 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "write_min_noul": cfg.wiki.write_min_noul,
             "journal_min_noul": cfg.wiki.journal_min_noul,
         },
+        "python_sandbox": {
+            "enabled": cfg.tools.python_sandbox.enabled,
+            "timeout_sec": cfg.tools.python_sandbox.timeout_sec,
+            "max_timeout_sec": cfg.tools.python_sandbox.max_timeout_sec,
+            "max_memory_mb": cfg.tools.python_sandbox.max_memory_mb,
+            "max_output_bytes": cfg.tools.python_sandbox.max_output_bytes,
+            "max_stdout_chars": cfg.tools.python_sandbox.max_stdout_chars,
+            "use_seatbelt": cfg.tools.python_sandbox.use_seatbelt,
+        },
+        "skills": {
+            "auto_learn": cfg.tools.skills.auto_learn,
+            "max_recalled_skills": cfg.tools.skills.max_recalled_skills,
+            "learn_profile": cfg.tools.skills.learn_profile,
+            "min_score": cfg.tools.skills.min_score,
+            "pack_filter_enabled": cfg.tools.skills.pack_filter_enabled,
+        },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
             "chat_input_hotkey": cfg.shortcuts.chat_input_hotkey,
@@ -1322,6 +1338,102 @@ def save_settings_to_yaml(
             ):
                 if flag in bg_up:
                     bg_sec[flag] = bool(bg_up[flag])
+
+    # 6b-2. System One / Wiki / sandbox / skill learning toggles
+    decision_up = updates.get("decision")
+    if isinstance(decision_up, dict):
+        dec_sec = raw.setdefault("decision", {})
+        if isinstance(dec_sec, dict):
+            if "enabled" in decision_up:
+                dec_sec["enabled"] = bool(decision_up["enabled"])
+            if "timeout_sec" in decision_up and decision_up["timeout_sec"] is not None:
+                dec_sec["timeout_sec"] = max(1.0, min(30.0, float(decision_up["timeout_sec"])))
+            for key in (
+                "watchdog_min_confidence",
+                "recall_min_noul",
+                "critic_fastpass_noul",
+                "critic_fastpass_score",
+            ):
+                if key in decision_up and decision_up[key] is not None:
+                    val = float(decision_up[key])
+                    if key == "critic_fastpass_score":
+                        dec_sec[key] = max(0.0, min(5.0, val))
+                    else:
+                        dec_sec[key] = max(0.0, min(1.0, val))
+
+    wiki_up = updates.get("wiki")
+    if isinstance(wiki_up, dict):
+        wiki_sec = raw.setdefault("wiki", {})
+        if isinstance(wiki_sec, dict):
+            if "enabled" in wiki_up:
+                wiki_sec["enabled"] = bool(wiki_up["enabled"])
+            if "auto_compile_enabled" in wiki_up:
+                wiki_sec["auto_compile_enabled"] = bool(wiki_up["auto_compile_enabled"])
+            root_dir = str(wiki_up.get("root_dir") or "").strip()
+            if root_dir:
+                wiki_sec["root_dir"] = root_dir
+            for key in ("read_min_noul", "write_min_noul", "journal_min_noul"):
+                if key in wiki_up and wiki_up[key] is not None:
+                    wiki_sec[key] = max(0.0, min(1.0, float(wiki_up[key])))
+
+    sandbox_up = updates.get("python_sandbox")
+    if isinstance(sandbox_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            sb_sec = tools_sec.setdefault("python_sandbox", {})
+            if isinstance(sb_sec, dict):
+                if "enabled" in sandbox_up:
+                    sb_sec["enabled"] = bool(sandbox_up["enabled"])
+                if "use_seatbelt" in sandbox_up:
+                    sb_sec["use_seatbelt"] = bool(sandbox_up["use_seatbelt"])
+                for key, floor, ceiling in (
+                    ("timeout_sec", 1, 600),
+                    ("max_timeout_sec", 1, 600),
+                    ("max_memory_mb", 64, 16384),
+                ):
+                    if key in sandbox_up and sandbox_up[key] is not None:
+                        sb_sec[key] = max(floor, min(ceiling, int(sandbox_up[key])))
+                if (
+                    "max_output_bytes" in sandbox_up
+                    and sandbox_up["max_output_bytes"] is not None
+                ):
+                    sb_sec["max_output_bytes"] = max(
+                        1024, int(sandbox_up["max_output_bytes"])
+                    )
+                if (
+                    "max_stdout_chars" in sandbox_up
+                    and sandbox_up["max_stdout_chars"] is not None
+                ):
+                    sb_sec["max_stdout_chars"] = max(
+                        500, int(sandbox_up["max_stdout_chars"])
+                    )
+
+    skills_up = updates.get("skills")
+    if isinstance(skills_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            sk_sec = tools_sec.setdefault("skills", {})
+            if isinstance(sk_sec, dict):
+                if "auto_learn" in skills_up:
+                    sk_sec["auto_learn"] = bool(skills_up["auto_learn"])
+                if "pack_filter_enabled" in skills_up:
+                    sk_sec["pack_filter_enabled"] = bool(
+                        skills_up["pack_filter_enabled"]
+                    )
+                if (
+                    "max_recalled_skills" in skills_up
+                    and skills_up["max_recalled_skills"] is not None
+                ):
+                    sk_sec["max_recalled_skills"] = max(
+                        0, min(8, int(skills_up["max_recalled_skills"]))
+                    )
+                if "min_score" in skills_up and skills_up["min_score"] is not None:
+                    sk_sec["min_score"] = max(
+                        0.0, min(1.0, float(skills_up["min_score"]))
+                    )
+                learn_profile = str(skills_up.get("learn_profile") or "").strip()
+                if learn_profile:
+                    sk_sec["learn_profile"] = learn_profile
 
     browser_up = updates.get("browser")
     if isinstance(browser_up, dict):

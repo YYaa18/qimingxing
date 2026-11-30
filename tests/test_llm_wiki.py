@@ -224,3 +224,45 @@ def test_wiki_http_routes(tmp_path: Path) -> None:
     assert privacy.status_code == 200
     assert privacy.json()["private"] is True
     assert client.get("/api/wiki/page?path=../x").status_code == 400
+
+
+async def test_neighbor_display_titles_and_skill_metadata(tmp_path: Path) -> None:
+    from brain.memory.models import MemorySkill
+
+    store, backend = await _setup(tmp_path)
+    try:
+        await backend.upsert_skill(
+            MemorySkill(
+                skill_id="skill_invoice",
+                name="发票金额核对",
+                trigger_intent="当表格里出现含税/未税两列时",
+                kind="pitfall",
+                anti_patterns_json='["不要直接相加未税金额"]',
+                pack_tags_json='["doc_office"]',
+            )
+        )
+        await store.write_page(
+            "topics/invoice.md",
+            (
+                "# 发票核对\n\n"
+                "[[topics/other.md]]\n"
+                "[[sources/2026/12/src_a.md]]\n"
+                "[[skill:skill_invoice]]\n"
+            ),
+            frontmatter={"title": "发票核对"},
+        )
+        await store.write_page(
+            "topics/other.md",
+            "# 另一主题\n\n正文\n",
+            frontmatter={"title": "另一主题"},
+        )
+        page = await store.read_page("topics/invoice.md")
+        topic = page["neighbors"]["topics"][0]
+        assert topic["title"] == "另一主题"
+        pitfall = page["neighbors"]["pitfalls"][0]
+        assert pitfall["title"] == "发票金额核对"
+        assert pitfall["summary"] == "当表格里出现含税/未税两列时"
+        assert pitfall["anti_patterns"] == ["不要直接相加未税金额"]
+        assert pitfall["pack_tags"] == ["doc_office"]
+    finally:
+        await backend.close()

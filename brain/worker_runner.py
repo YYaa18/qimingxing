@@ -286,7 +286,7 @@ class WorkerRunMixin:
                     if page["path"].startswith("topics/")
                     and page["path"].endswith(".md")
                 ][:20]
-                answers, _usage, backend = await decision_router.decide(
+                answers, decision_usage, backend = await decision_router.decide(
                     state={
                         "goal": record.goal_prompt[:1500],
                         "summary": summary[:2500],
@@ -323,6 +323,18 @@ class WorkerRunMixin:
                     },
                     timeout_sec=min(2.0, self.config.decision.timeout_sec),
                 )
+                if decision_usage is not None and (
+                    int(decision_usage.prompt_tokens or 0)
+                    + int(decision_usage.completion_tokens or 0)
+                    > 0
+                    or float(decision_usage.estimated_cost_cny or 0.0) > 0.0
+                ):
+                    await self._record_bg_usage(
+                        record.source_session_id,
+                        record.task_id,
+                        [decision_usage],
+                        slot="decision",
+                    )
                 if backend != "fast_utility" and answers:
                     worth_answer = answers.get("worth_archiving")
                     worth = bool(
@@ -583,6 +595,14 @@ class WorkerRunMixin:
                     wiki_store=getattr(self, "wiki_store", None),
                     wiki_min_noul=self.config.wiki.read_min_noul,
                 )
+                if context_bundle.decision_usages:
+                    usages.extend(context_bundle.decision_usages)
+                    await self._record_bg_usage(
+                        record.source_session_id,
+                        task_id,
+                        context_bundle.decision_usages,
+                        slot="decision",
+                    )
                 injected_skill_ids = list(context_bundle.injected_skill_ids)
                 context_checkpoint = dict(record.checkpoint or {})
                 if injected_skill_ids:

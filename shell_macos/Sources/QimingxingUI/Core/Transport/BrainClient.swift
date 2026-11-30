@@ -1027,7 +1027,11 @@ final class BrainClient: ObservableObject {
             return WikiNeighborItem(
                 path: path,
                 relation: (item["relation"] as? String) ?? "mentions",
-                weight: (item["weight"] as? Double) ?? 1.0
+                weight: (item["weight"] as? Double) ?? 1.0,
+                title: (item["title"] as? String) ?? "",
+                summary: (item["summary"] as? String) ?? "",
+                antiPatterns: (item["anti_patterns"] as? [String]) ?? [],
+                packTags: (item["pack_tags"] as? [String]) ?? []
             )
         }
     }
@@ -1106,6 +1110,25 @@ final class BrainClient: ObservableObject {
             }
         } catch {}
         return false
+    }
+
+    func fetchTodayUsage() async -> TodayUsageSnapshot? {
+        guard let url = URL(string: "\(httpBase)/api/memory/debug") else { return nil }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let usage = obj["today_usage"] as? [String: Any] else { return nil }
+            return TodayUsageSnapshot(
+                calls: (usage["calls"] as? Int) ?? 0,
+                promptTokens: (usage["prompt_tokens"] as? Int) ?? 0,
+                cachedInputTokens: (usage["cached_input_tokens"] as? Int) ?? 0,
+                completionTokens: (usage["completion_tokens"] as? Int) ?? 0,
+                totalCostCny: (usage["total_cost_cny"] as? Double) ?? 0,
+                cacheHitRate: (usage["cache_hit_rate"] as? Double) ?? 0
+            )
+        } catch {
+            return nil
+        }
     }
 
     func fetchSettings() async -> [String: Any]? {

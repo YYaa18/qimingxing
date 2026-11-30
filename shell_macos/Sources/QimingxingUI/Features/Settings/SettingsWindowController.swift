@@ -75,6 +75,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "general": return .general
         case "routing", "models": return .routing
         case "voice", "privacy": return .voicePrivacy
+        case "knowledge", "wiki", "sandbox": return .knowledge
         case "shortcuts": return .shortcuts
         case "browser": return .browser
         case "mcp": return .mcp

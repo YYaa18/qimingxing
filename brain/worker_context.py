@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from brain.context_builder import estimate_tokens
+from brain.llm_router import LLMUsage
 from brain.memory.backend import MemoryBackend
 from brain.memory.models import (
     MemoryCategory,
@@ -43,6 +44,7 @@ class WorkerContextBundle:
     injected_skill_ids: List[str] = field(default_factory=list)
     injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
+    decision_usages: List[LLMUsage] = field(default_factory=list)
 
 
 TokenCounter = Callable[[str], int]
@@ -139,6 +141,17 @@ async def _load_l1_profile(
     return block, count(block)
 
 
+def _has_usage(usage: Optional[LLMUsage]) -> bool:
+    if usage is None:
+        return False
+    return (
+        int(usage.prompt_tokens or 0) > 0
+        or int(usage.completion_tokens or 0) > 0
+        or int(usage.total_tokens or 0) > 0
+        or float(usage.estimated_cost_cny or 0.0) > 0.0
+    )
+
+
 async def _load_recalled_memories(
     retriever: Optional[MemoryRetriever],
     goal_prompt: str,
@@ -148,6 +161,7 @@ async def _load_recalled_memories(
     min_score: float = 0.0,
     decision_router: Any = None,
     recall_min_noul: float = 0.65,
+    decision_usages: Optional[List[LLMUsage]] = None,
 ) -> tuple[str, int]:
     if retriever is None:
         return "", 0
@@ -170,7 +184,7 @@ async def _load_recalled_memories(
                 }
                 for index in range(len(memories))
             }
-            answers, _usage, backend = await decision_router.decide(
+            answers, usage, backend = await decision_router.decide(
                 state={
                     "goal": goal_prompt[:800],
                     "candidates": [
@@ -185,6 +199,8 @@ async def _load_recalled_memories(
                 questions=questions,
                 timeout_sec=1.5,
             )
+            if decision_usages is not None and _has_usage(usage):
+                decision_usages.append(usage)
             if backend != "fast_utility" and answers:
                 scored = []
                 for index, item in enumerate(memories):
@@ -341,6 +357,7 @@ async def _load_wiki_navigation(
     count: TokenCounter,
     decision_router: Any = None,
     min_noul: float = 0.70,
+    decision_usages: Optional[List[LLMUsage]] = None,
 ) -> tuple[str, int, List[str]]:
     if wiki_store is None:
         return "", 0, []
@@ -364,7 +381,7 @@ async def _load_wiki_navigation(
                 }
                 for index in range(len(pages))
             }
-            answers, _usage, backend = await decision_router.decide(
+            answers, usage, backend = await decision_router.decide(
                 state={
                     "goal": goal_prompt[:800],
                     "topics": [
@@ -379,6 +396,8 @@ async def _load_wiki_navigation(
                 questions=questions,
                 timeout_sec=1.5,
             )
+            if decision_usages is not None and _has_usage(usage):
+                decision_usages.append(usage)
             if backend != "fast_utility" and answers:
                 scored = []
                 for index, page in enumerate(pages):
@@ -460,6 +479,7 @@ async def build_worker_context(
 
     meter = getattr(context_builder, "meter", None)
     count: TokenCounter = meter.count if meter is not None else estimate_tokens
+    decision_usages: List[LLMUsage] = []
 
     l1_result, memory_result, skills_result, history_result, wiki_result = await asyncio.gather(
         _safe_load(
@@ -476,6 +496,7 @@ async def build_worker_context(
                 min_score=recall_min_score,
                 decision_router=decision_router,
                 recall_min_noul=recall_min_noul,
+                decision_usages=decision_usages,
             ),
             label="recalled_memories",
             fallback=("", 0),
@@ -510,6 +531,7 @@ async def build_worker_context(
                 count=count,
                 decision_router=decision_router,
                 min_noul=wiki_min_noul,
+                decision_usages=decision_usages,
             ),
             label="wiki_navigation",
             fallback=("", 0, []),
@@ -541,7 +563,8 @@ async def build_worker_context(
                 "skills": skills_tokens,
                 "work_history": history_tokens,
                 "wiki_navigation": wiki_tokens,
-            }
+            },
+            decision_usages=decision_usages,
         )
 
     body = "\n\n".join(sections)
@@ -557,4 +580,5 @@ async def build_worker_context(
             "work_history": history_tokens,
             "wiki_navigation": wiki_tokens,
         },
+        decision_usages=decision_usages,
     )

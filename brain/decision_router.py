@@ -88,21 +88,60 @@ def _answers_from_payload(payload: Dict[str, Any]) -> Dict[str, DecisionAnswer]:
     return answers
 
 
+_DEFAULT_INPUT_CNY_PER_1M = {
+    "gemini_decisions": 0.72,  # ~$0.10 / 1M input tokens, output free
+    "jev": 0.3024,             # ~$0.042 / 1M input tokens, output free
+}
+
+
+def _normalize_gemini_decisions_endpoint(base_url: str) -> str:
+    root = base_url.rstrip("/")
+    for suffix in ("/v1beta/openai", "/v1/openai", "/openai", "/v1beta", "/v1"):
+        if root.lower().endswith(suffix):
+            root = root[: -len(suffix)].rstrip("/")
+            break
+    return f"{root}/v1beta/decisions"
+
+
+def _estimate_decision_cost_cny(
+    profile: Any,
+    prompt_tokens: int,
+    *,
+    backend: str = "",
+) -> float:
+    if prompt_tokens <= 0:
+        return 0.0
+    explicit = getattr(profile, "input_cny_per_1m", None)
+    if isinstance(explicit, (int, float)) and explicit >= 0:
+        rate = float(explicit)
+    else:
+        rate = _DEFAULT_INPUT_CNY_PER_1M.get(backend, 0.0)
+    if rate <= 0:
+        return 0.0
+    return round((prompt_tokens / 1_000_000.0) * rate, 8)
+
+
 def _usage_for(
     profile: Any,
     state_text: str,
     questions: Dict[str, Any],
     *,
-    cost: float = 0.0,
+    backend: str = "",
+    cost: Optional[float] = None,
 ) -> LLMUsage:
     prompt_tokens = estimate_tokens(
         state_text + "\n" + json.dumps(questions, ensure_ascii=False)
+    )
+    resolved_cost = (
+        max(0.0, float(cost))
+        if cost is not None
+        else _estimate_decision_cost_cny(profile, prompt_tokens, backend=backend)
     )
     return LLMUsage(
         prompt_tokens=prompt_tokens,
         completion_tokens=0,
         total_tokens=prompt_tokens,
-        estimated_cost_cny=max(0.0, float(cost)),
+        estimated_cost_cny=resolved_cost,
         model=str(getattr(profile, "model", "") or ""),
         profile=str(getattr(profile, "name", "") or ""),
         provider=str(
@@ -207,7 +246,11 @@ class DecisionRouter:
                 self._call_backend(profile, backend, state_text, questions, timeout),
                 timeout=timeout,
             )
-            return answers, _usage_for(profile, state_text, questions), backend
+            return (
+                answers,
+                _usage_for(profile, state_text, questions, backend=backend),
+                backend,
+            )
         except Exception as exc:
             logger.info(
                 "Decision backend %s failed (%s); falling back to fast_utility",
@@ -230,12 +273,13 @@ class DecisionRouter:
         if not base:
             raise RuntimeError("decision slot has no base_url")
         if backend == "gemini_decisions":
-            endpoint = (
-                f"{base}/decisions"
-                if base.endswith("/v1beta")
-                else f"{base}/v1beta/decisions"
-            )
+            endpoint = _normalize_gemini_decisions_endpoint(base)
             headers = {"x-goog-api-key": str(getattr(profile, "api_key", "") or "")}
+            payload = {
+                "model": str(getattr(profile, "model", "") or ""),
+                "input": state_text,
+                "questions": questions,
+            }
         elif backend == "jev" and (
             "openrouter" in str(getattr(profile, "provider_id", "") or "").lower()
             or "openrouter" in base.lower()
@@ -243,6 +287,11 @@ class DecisionRouter:
             endpoint = f"{base}/decisions"
             headers = {
                 "Authorization": f"Bearer {getattr(profile, 'api_key', '') or ''}"
+            }
+            payload = {
+                "model": str(getattr(profile, "model", "") or ""),
+                "state": state_text,
+                "questions": questions,
             }
         else:
             endpoint = (
@@ -253,12 +302,12 @@ class DecisionRouter:
             headers = {
                 "Authorization": f"Bearer {getattr(profile, 'api_key', '') or ''}"
             }
+            payload = {
+                "model": str(getattr(profile, "model", "") or ""),
+                "state": state_text,
+                "questions": questions,
+            }
         timeout_obj = httpx.Timeout(timeout, connect=min(8.0, timeout))
-        payload = {
-            "model": str(getattr(profile, "model", "") or ""),
-            "state": state_text,
-            "questions": questions,
-        }
         client = self._http_client(timeout_obj)
         response = await client.post(
             endpoint, headers=headers, json=payload, timeout=timeout_obj
