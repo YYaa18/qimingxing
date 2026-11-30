@@ -62,7 +62,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--dump-ui"), idx + 1 < args.count {
             let dirURL = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
             let appearance: NSAppearance.Name = args.contains("--light") ? .aqua : .darkAqua
-            UIPreviewDumper.dumpAll(to: dirURL, appearance: appearance)
+            UIPreviewDumper.dumpAll(
+                to: dirURL,
+                appearance: appearance,
+                includePanelLifecycle: !args.contains("--no-panel-lifecycle")
+            )
             NSApp.terminate(nil)
             return
         }

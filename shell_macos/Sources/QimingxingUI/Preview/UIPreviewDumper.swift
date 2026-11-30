@@ -4,7 +4,11 @@ import SwiftUI
 
 @MainActor
 enum UIPreviewDumper {
-    static func dumpAll(to outputDir: URL, appearance: NSAppearance.Name = .darkAqua) {
+    static func dumpAll(
+        to outputDir: URL,
+        appearance: NSAppearance.Name = .darkAqua,
+        includePanelLifecycle: Bool = true
+    ) {
         try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
         NSApp.appearance = NSAppearance(named: appearance)
 
@@ -590,12 +594,15 @@ enum UIPreviewDumper {
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))
         render(workspaceView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
 
-        // 7. Real NSPanel lifecycle verification (idle -> Q&A -> New Chat)
-        verifyRealPanelLifecycle(
-            outputDir: outputDir,
-            desktop: desktop,
-            audio: audio
-        )
+        // 7. Real NSPanel lifecycle verification (idle -> Q&A -> New Chat).
+        // Offscreen-only CI runs pass includePanelLifecycle=false.
+        if includePanelLifecycle {
+            verifyRealPanelLifecycle(
+                outputDir: outputDir,
+                desktop: desktop,
+                audio: audio
+            )
+        }
     }
 
     private static func verifyRealPanelLifecycle(
