@@ -71,6 +71,11 @@ _SENSITIVE_RE = re.compile(
 )
 _OUTPUT_EXTENSIONS = (".xlsx", ".xlsm", ".csv", ".pdf", ".json", ".md", ".txt")
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(char) < 32 for char in str(text))
 
 
 def _call_name(node: ast.AST) -> str:
@@ -125,15 +130,41 @@ def _snapshot(path: Path) -> Dict[str, Tuple[int, int]]:
     out: Dict[str, Tuple[int, int]] = {}
     if not path.exists():
         return out
-    for item in path.rglob("*"):
-        if not item.is_file():
-            continue
-        try:
-            stat = item.stat()
-        except OSError:
-            continue
-        out[str(item.resolve())] = (stat.st_mtime_ns, stat.st_size)
+    for root, dirs, files in os.walk(path, followlinks=False):
+        dirs[:] = [
+            name
+            for name in dirs
+            if not (Path(root) / name).is_symlink()
+        ]
+        for name in files:
+            item = Path(root) / name
+            if item.is_symlink() or not item.is_file():
+                continue
+            try:
+                resolved = item.resolve()
+                if not _within(resolved, [str(path)]):
+                    continue
+                stat = item.stat()
+            except OSError:
+                continue
+            out[str(resolved)] = (stat.st_mtime_ns, stat.st_size)
     return out
+
+
+def _symlinks(path: Path) -> Set[str]:
+    links: Set[str] = set()
+    if not path.exists():
+        return links
+    for root, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs:
+            item = Path(root) / name
+            if item.is_symlink():
+                links.add(str(item))
+        for name in files:
+            item = Path(root) / name
+            if item.is_symlink():
+                links.add(str(item))
+    return links
 
 
 def _within(path: Path, roots: Iterable[str]) -> bool:
@@ -251,6 +282,8 @@ class PythonSandboxTool(Tool):
         writable = list(getattr(mandate, "writable_paths", []) or [])
         inputs: List[Path] = []
         for raw in arguments.get("input_paths") or []:
+            if _has_control_chars(str(raw)):
+                raise ValueError("输入路径包含控制字符")
             path = Path(str(raw)).expanduser()
             if not path.is_absolute():
                 path = (Path(writable[0]) if writable else Path.cwd()) / path
@@ -263,6 +296,8 @@ class PythonSandboxTool(Tool):
 
         work_dir = Path(tempfile.mkdtemp(prefix="qmx_pysandbox_")).resolve()
         raw_out = str(arguments.get("output_dir") or "").strip()
+        if raw_out and _has_control_chars(raw_out):
+            raise ValueError("输出目录包含控制字符")
         if raw_out:
             output_dir = Path(raw_out).expanduser()
             if not output_dir.is_absolute():
@@ -314,6 +349,20 @@ class PythonSandboxTool(Tool):
                 summary="静态安全预检拒绝",
                 status="blocked",
             )
+        if (
+            self.config.use_seatbelt
+            and sys.platform == "darwin"
+            and not _SANDBOX_EXEC.exists()
+        ):
+            return ToolResult(
+                ok=False,
+                output=(
+                    "BLOCKED: 已启用 Seatbelt，但 /usr/bin/sandbox-exec "
+                    "不可用；拒绝降级为无内核隔离执行。"
+                ),
+                summary="Seatbelt 不可用，已拒绝执行",
+                status="blocked",
+            )
         try:
             input_paths, work_dir, output_dir = self._resolve_paths(arguments, ctx)
         except Exception as exc:
@@ -331,6 +380,7 @@ class PythonSandboxTool(Tool):
         script = work_dir / "analysis.py"
         script.write_text(code, encoding="utf-8")
         before = _snapshot(output_dir)
+        links_before = _symlinks(output_dir)
 
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
@@ -345,14 +395,14 @@ class PythonSandboxTool(Tool):
         if (
             self.config.use_seatbelt
             and sys.platform == "darwin"
-            and Path("/usr/bin/sandbox-exec").exists()
+            and _SANDBOX_EXEC.exists()
         ):
             profile = _seatbelt_profile(
                 work_dir=work_dir,
                 output_dir=output_dir,
                 input_paths=input_paths,
             )
-            command = ["/usr/bin/sandbox-exec", "-p", profile, *command]
+            command = [str(_SANDBOX_EXEC), "-p", profile, *command]
 
         proc: Optional[asyncio.subprocess.Process] = None
         try:
@@ -416,6 +466,18 @@ class PythonSandboxTool(Tool):
                 + f"\n…（完整 stdout 已落盘: {stdout_path}）"
             )
 
+        links_after = _symlinks(output_dir)
+        new_links = sorted(links_after - links_before)
+        if new_links:
+            return ToolResult(
+                ok=False,
+                output=(
+                    "BLOCKED: 产物目录出现符号链接，已拒绝交付："
+                    + "；".join(new_links[:5])
+                ),
+                summary="产物符号链接逃逸已拦截",
+                status="blocked",
+            )
         after = _snapshot(output_dir)
         changed = [
             path
