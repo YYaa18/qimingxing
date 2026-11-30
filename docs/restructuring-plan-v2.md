@@ -470,6 +470,8 @@ Tools/UIPreviewDumper/
 
 `[现状]` Phase 6c 已完成 `StreamingEngine.swift`（1,326 行）按 section 拆分为 6 个文件：`DisplayLinkDriver` / `AdaptiveStreamRevealer` / `StreamingMarkdownSanitizer` / `StreamingBlockParser` / `StreamingScrollSupport` / `QMXNativeAnswerScrollView`。
 
+`[现状]` Phase 6d 已完成 `WorkspaceWindowController.swift`（1,239 行）按顶层类型拆分为 5 个文件：`WorkspaceModels` / `WorkspaceStore` / `WorkspaceThreads` / `WorkspaceWindowController`（149）/ `WorkspaceRootView`（611）。
+
 重点拆分：
 
 - `QuickEntryPanel.swift` 2,548 行：面板、布局、Live Line、Composer、媒体侧翼分离；
