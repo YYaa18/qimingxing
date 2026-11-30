@@ -1,0 +1,92 @@
+import Foundation
+
+struct SkillOverlay: Equatable, Sendable {
+    var whenToUse: [String] = []
+    var whenNotToUse: [String] = []
+    var bestPractices: [String] = []
+    var localPitfalls: [String] = []
+
+    static func parse(_ raw: Any?) -> SkillOverlay {
+        guard let dict = raw as? [String: Any] else { return SkillOverlay() }
+        func list(_ key: String) -> [String] {
+            (dict[key] as? [String]) ?? []
+        }
+        return SkillOverlay(
+            whenToUse: list("when_to_use"),
+            whenNotToUse: list("when_not_to_use"),
+            bestPractices: list("best_practices"),
+            localPitfalls: list("local_pitfalls")
+        )
+    }
+
+    var isEmpty: Bool {
+        whenToUse.isEmpty && whenNotToUse.isEmpty
+            && bestPractices.isEmpty && localPitfalls.isEmpty
+    }
+}
+
+struct SkillListItem: Identifiable, Equatable, Sendable {
+    let skillId: String
+    let name: String
+    let kind: String
+    let status: String
+    let triggerIntent: String
+    let prerequisites: String
+    let steps: [String]
+    let antiPatterns: [String]
+    let packTags: [String]
+    let successCount: Int
+    let failureCount: Int
+    let useCount: Int
+    let successRate: Double
+    let updatedAt: Date
+    let source: String
+    let sourceTier: String
+    let overlay: SkillOverlay
+
+    var id: String { skillId }
+    var enabled: Bool { status == "active" }
+    var isPitfall: Bool { kind == "pitfall" }
+    var isExternal: Bool { source == "external" }
+    var isQuarantined: Bool { status == "quarantined" }
+    var typeLabel: String { isPitfall ? "避坑" : "经验" }
+    var statsLabel: String {
+        if isExternal {
+            return "使用 \(useCount) 次 · 一次通过率 \(Int((successRate * 100).rounded()))%"
+        }
+        return "已复用 \(useCount) 次"
+    }
+}
+
+struct SkillsSnapshot: Equatable, Sendable {
+    var autoLearn: Bool = true
+    var items: [SkillListItem] = []
+    var external: [SkillListItem] = []
+}
+
+struct ScheduledTaskListItem: Identifiable, Equatable, Sendable {
+    let taskId: String
+    let title: String
+    let taskType: String
+    let scheduleKind: String
+    let scheduleExpr: String
+    let nextRunAt: Date?
+    let lastRunAt: Date?
+    let status: String
+    let createdAt: Date
+
+    var id: String { taskId }
+    var isActive: Bool { status == "active" }
+    var typeLabel: String {
+        taskType == "llm_summary" ? "定时摘要" : "纯提醒 · 零 Token"
+    }
+    var scheduleLabel: String {
+        let expr = scheduleExpr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !expr.isEmpty { return expr }
+        switch scheduleKind {
+        case "daily": return "每日"
+        case "interval": return "周期"
+        default: return "单次"
+        }
+    }
+}

@@ -375,6 +375,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         checkpoint = rec.checkpoint if isinstance(rec.checkpoint, dict) else {}
         wiki_topic_path = str(checkpoint.get("wiki_topic_path") or "")
         wiki_topic_title = str(checkpoint.get("wiki_topic_title") or "")
+        rework_count = max(0, int(checkpoint.get("rework_count") or 0))
+        sandbox_used = bool(checkpoint.get("sandbox_used"))
         if self.on_task_status is not None:
             payload = TaskStatusPayload(
                 task_id=rec.task_id,
@@ -390,6 +392,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 result_media=result_media,
                 wiki_topic_path=wiki_topic_path,
                 wiki_topic_title=wiki_topic_title,
+                rework_count=rework_count,
+                sandbox_used=sandbox_used,
                 error_message=rec.error_message,
             )
             try:
@@ -416,6 +420,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                             or rec.error_message
                             or ""
                         ),
+                        watchdog_reason=str(state.get("last_reason") or ""),
+                        rework_count=rework_count,
+                        sandbox_used=sandbox_used,
                         result_refs=list(rec.result_refs),
                         bundle_path=rec.bundle_path,
                         result_files=list(rec.result_files),

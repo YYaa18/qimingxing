@@ -458,6 +458,93 @@ enum UIPreviewDumper {
         render(settingsKnowledge, size: CGSize(width: 860, height: 1280), to: outputDir.appendingPathComponent("settings_knowledge.png"))
         render(settingsKnowledge, size: CGSize(width: 760, height: 900), to: outputDir.appendingPathComponent("settings_knowledge_narrow.png"))
 
+        let demoSkills = SkillsSnapshot(
+            autoLearn: true,
+            items: [
+                SkillListItem(
+                    skillId: "skill_invoice",
+                    name: "发票金额核对",
+                    kind: "pitfall",
+                    status: "active",
+                    triggerIntent: "含税金额与未税金额两列并存时，直接相加会重复计税。",
+                    prerequisites: "表格中同时存在税率列与含税列",
+                    steps: ["先确认列含义", "按税率反算未税金额", "用合计行做交叉校验"],
+                    antiPatterns: ["不要直接相加未税金额", "不要用含税合计反推单行税额"],
+                    packTags: ["doc_office"],
+                    successCount: 4,
+                    failureCount: 1,
+                    useCount: 5,
+                    successRate: 0.8,
+                    updatedAt: now,
+                    source: "learned",
+                    sourceTier: "",
+                    overlay: SkillOverlay()
+                ),
+                SkillListItem(
+                    skillId: "skill_weekly",
+                    name: "周报汇总流程",
+                    kind: "procedure",
+                    status: "active",
+                    triggerIntent: "每周五汇总本周任务与产物时。",
+                    prerequisites: "工作区存在本周任务记录",
+                    steps: ["按主题归类任务", "提取关键产物", "生成三段式周报"],
+                    antiPatterns: [],
+                    packTags: ["general", "web_research"],
+                    successCount: 7,
+                    failureCount: 0,
+                    useCount: 7,
+                    successRate: 1,
+                    updatedAt: now.addingTimeInterval(-86_400),
+                    source: "learned",
+                    sourceTier: "",
+                    overlay: SkillOverlay()
+                )
+            ],
+            external: []
+        )
+        let demoScheduledTasks = [
+            ScheduledTaskListItem(
+                taskId: "sched_demo_1",
+                title: "每日 22:00 复盘今天的工作区",
+                taskType: "llm_summary",
+                scheduleKind: "daily",
+                scheduleExpr: "每日 22:00",
+                nextRunAt: now.addingTimeInterval(3 * 3600),
+                lastRunAt: now.addingTimeInterval(-86_400),
+                status: "active",
+                createdAt: now.addingTimeInterval(-7 * 86_400)
+            ),
+            ScheduledTaskListItem(
+                taskId: "sched_demo_2",
+                title: "周五提醒提交周报",
+                taskType: "reminder",
+                scheduleKind: "once",
+                scheduleExpr: "周五 17:30",
+                nextRunAt: now.addingTimeInterval(2 * 86_400),
+                lastRunAt: nil,
+                status: "active",
+                createdAt: now.addingTimeInterval(-2 * 86_400)
+            )
+        ]
+        store.selectedSection = .skills
+        for (previewTab, suffix) in [(0, ""), (1, "_external"), (2, "_scheduled")] {
+            let pane = SettingsRootView(
+                store: store,
+                brainClient: client,
+                supervisor: supervisor,
+                desktopActions: desktop,
+                onClose: {},
+                previewSkills: demoSkills,
+                previewScheduledTasks: demoScheduledTasks,
+                previewSkillsTab: previewTab
+            )
+            render(
+                pane,
+                size: CGSize(width: 860, height: 760),
+                to: outputDir.appendingPathComponent("settings_skills\(suffix).png")
+            )
+        }
+
         store.selectedSection = .shortcuts
         render(
             SettingsRootView(store: store, brainClient: client, supervisor: supervisor, desktopActions: desktop, onClose: {}),
@@ -523,6 +610,31 @@ enum UIPreviewDumper {
             queueTotal: 1
         ) { _, _, _ in }
         render(aprHighView, size: CGSize(width: 440, height: 372), to: outputDir.appendingPathComponent("approval_modal_high.png"))
+
+        let aprScanItem = PendingApprovalItem(
+            approvalId: "apr-demo-skill",
+            turnId: "t-demo-skill",
+            toolName: "skill_install",
+            riskLevel: "confirm",
+            summary: "安装外部技能「财务表格核对」并写入本地技能库",
+            details: [
+                "source_tier": "Tier B",
+                "scan_summary": "规则扫描：通过；语义扫描：需人工复核（包含外部网络读取）",
+                "risk_flags": "warning: outbound network",
+                "writable_paths": "data/external_skills/finance-check",
+                "topic_path": "topics/finance-check.md",
+            ],
+            options: [],
+            isClarification: false,
+            allowRemember: false,
+            timeoutSec: 60
+        )
+        let aprScanView = ApprovalModalView(
+            item: aprScanItem,
+            queueIndex: 0,
+            queueTotal: 1
+        ) { _, _, _ in }
+        render(aprScanView, size: CGSize(width: 440, height: 420), to: outputDir.appendingPathComponent("approval_modal_skill_scan.png"))
 
         // 5a. Drop Shelf (Scheme C: 3 states)
         let pocketController = DropPocketController(brainClient: client)
@@ -862,6 +974,31 @@ enum UIPreviewDumper {
         )
         render(wikiView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace_wiki.png"))
         render(wikiView, size: CGSize(width: 820, height: 620), to: outputDir.appendingPathComponent("workspace_wiki_narrow.png"))
+
+        let taskPreviewStore = WorkspaceStore(previewItems: [
+            WorkspaceItem(
+                id: "task_phase_demo",
+                kind: .task,
+                title: "分析销售明细并生成异常清单",
+                prompt: "",
+                body: "正在校验沙箱输出与产物清单…",
+                status: "waiting_input",
+                progress: 68,
+                path: "/tmp/qmx_demo_sales.xlsx",
+                createdAt: now.addingTimeInterval(-1800),
+                updatedAt: now,
+                reworkCount: 1,
+                sandboxUsed: true,
+                blockReason: "沙箱脚本尝试通过符号链接访问授权目录外的文件，已安全中止本次执行。",
+                watchdogReason: "连续两次读取被拒绝，等待你确认是否放宽授权目录。"
+            )
+        ])
+        let taskView = WorkspaceRootView(
+            store: taskPreviewStore,
+            brainClient: client,
+            initialFilter: .tasks
+        )
+        render(taskView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace_task_phase.png"))
 
         // 7. Real NSPanel lifecycle verification (idle -> Q&A -> New Chat).
         // Offscreen-only CI runs pass includePanelLifecycle=false.

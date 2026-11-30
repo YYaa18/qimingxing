@@ -1,10 +1,79 @@
 from __future__ import annotations
 
+import json
+from typing import Any, Dict
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from brain.app.routes._deps import RouteDeps
 from brain.rich_content import collect_media
+
+
+def _task_payload(t: Any) -> Dict[str, Any]:
+    checkpoint = t.checkpoint if isinstance(t.checkpoint, dict) else {}
+    watchdog = t.watchdog_state if isinstance(t.watchdog_state, dict) else {}
+    return {
+        "task_id": t.task_id,
+        "title": t.title,
+        "status": t.status,
+        "progress_pct": t.progress_pct,
+        "current_step": t.current_step,
+        "result_summary": t.result_summary,
+        "artifact_path": t.artifact_path,
+        "bundle_path": t.bundle_path,
+        "wiki_topic_path": str(checkpoint.get("wiki_topic_path") or ""),
+        "wiki_topic_title": str(checkpoint.get("wiki_topic_title") or ""),
+        "rework_count": max(0, int(checkpoint.get("rework_count") or 0)),
+        "sandbox_used": bool(checkpoint.get("sandbox_used")),
+        "block_reason": str(
+            watchdog.get("block_reason")
+            or (
+                t.current_step
+                if t.status in ("waiting_approval", "waiting_input")
+                else ""
+            )
+            or (t.error_message if t.status in ("failed", "stalled") else "")
+            or ""
+        ),
+        "watchdog_reason": str(watchdog.get("last_reason") or ""),
+        "result_files": list(t.result_files),
+        "result_media": (
+            collect_media(t.result_files)
+            if t.status
+            in (
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "stalled",
+            )
+            else []
+        ),
+        "error_message": t.error_message,
+        "created_at": t.created_at,
+        "started_at": t.started_at,
+        "finished_at": t.finished_at,
+    }
+
+
+def _scheduled_payload(t: Any) -> Dict[str, Any]:
+    try:
+        payload = json.loads(t.payload_json or "{}")
+    except (TypeError, ValueError):
+        payload = {}
+    return {
+        "task_id": t.task_id,
+        "title": t.title,
+        "task_type": t.task_type,
+        "schedule_kind": t.schedule_kind,
+        "schedule_expr": t.schedule_expr,
+        "next_run_at": t.next_run_at,
+        "last_run_at": t.last_run_at,
+        "status": t.status,
+        "created_at": t.created_at,
+        "payload": payload if isinstance(payload, dict) else {},
+    }
 
 
 def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
@@ -26,46 +95,7 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
             {
                 "status": "ok",
                 "active_count": deps.task_runner.active_count(),
-                "tasks": [
-                    {
-                        "task_id": t.task_id,
-                        "title": t.title,
-                        "status": t.status,
-                        "progress_pct": t.progress_pct,
-                        "current_step": t.current_step,
-                        "result_summary": t.result_summary,
-                        "artifact_path": t.artifact_path,
-                        "bundle_path": t.bundle_path,
-                        "wiki_topic_path": (
-                            (t.checkpoint or {}).get("wiki_topic_path", "")
-                            if isinstance(t.checkpoint, dict)
-                            else ""
-                        ),
-                        "wiki_topic_title": (
-                            (t.checkpoint or {}).get("wiki_topic_title", "")
-                            if isinstance(t.checkpoint, dict)
-                            else ""
-                        ),
-                        "result_files": list(t.result_files),
-                        "result_media": (
-                            collect_media(t.result_files)
-                            if t.status
-                            in (
-                                "completed",
-                                "failed",
-                                "cancelled",
-                                "interrupted",
-                                "stalled",
-                            )
-                            else []
-                        ),
-                        "error_message": t.error_message,
-                        "created_at": t.created_at,
-                        "started_at": t.started_at,
-                        "finished_at": t.finished_at,
-                    }
-                    for t in tasks
-                ],
+                "tasks": [_task_payload(t) for t in tasks],
             }
         )
 
@@ -81,6 +111,72 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=404, detail=msg)
         return JSONResponse(
             {"status": "ok" if ok else "noop", "ok": ok, "message": msg}
+        )
+
+    @router.get("/api/scheduled_tasks")
+    async def list_scheduled_tasks(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403,
+                detail="Scheduled task access is restricted to localhost.",
+            )
+        status_filter = request.query_params.get("status") or None
+        if status_filter in ("all", ""):
+            status_filter = None
+        limit = max(1, min(200, int(request.query_params.get("limit") or 100)))
+        tasks = await deps.backend.list_scheduled_tasks(
+            status=status_filter, limit=limit  # type: ignore[arg-type]
+        )
+        return JSONResponse(
+            {
+                "status": "ok",
+                "tasks": [_scheduled_payload(t) for t in tasks],
+            }
+        )
+
+    @router.delete("/api/scheduled_tasks/{task_id}")
+    async def cancel_scheduled_task(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403,
+                detail="Scheduled task control is restricted to localhost.",
+            )
+        updated = await deps.backend.update_scheduled_task(
+            task_id, status="cancelled"
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Scheduled task not found.")
+        return JSONResponse(
+            {"status": "ok", "task": _scheduled_payload(updated)}
+        )
+
+    @router.post("/api/scheduled_tasks/{task_id}/toggle")
+    async def toggle_scheduled_task(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403,
+                detail="Scheduled task control is restricted to localhost.",
+            )
+        current = await deps.backend.get_scheduled_task(task_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Scheduled task not found.")
+        enabled = current.status != "active"
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict) and "enabled" in body:
+            enabled = bool(body.get("enabled"))
+        updated = await deps.backend.update_scheduled_task(
+            task_id, status="active" if enabled else "paused"
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Scheduled task not found.")
+        return JSONResponse(
+            {"status": "ok", "enabled": enabled, "task": _scheduled_payload(updated)}
         )
 
     return router

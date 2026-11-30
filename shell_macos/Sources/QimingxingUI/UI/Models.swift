@@ -34,6 +34,8 @@ struct BackgroundTaskItem: Identifiable, Equatable, Sendable {
     var resultMedia: [MediaItem] = []
     var wikiTopicPath: String = ""
     var wikiTopicTitle: String = ""
+    var reworkCount: Int = 0
+    var sandboxUsed: Bool = false
 
     var id: String { taskId }
 

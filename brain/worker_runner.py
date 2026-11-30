@@ -609,6 +609,23 @@ class WorkerRunMixin:
                     context_checkpoint["injected_skill_ids"] = injected_skill_ids
                 record.checkpoint = context_checkpoint
 
+                async def _checkpoint_with(patch: Dict[str, Any]) -> Dict[str, Any]:
+                    """Merge checkpoint telemetry against the latest DB row.
+
+                    Plan updates and Wiki archiving also write checkpoints; a
+                    stale in-memory base would otherwise roll them back.
+                    """
+                    latest = await self.backend.get_background_task(task_id)
+                    base = dict(
+                        (latest.checkpoint if latest is not None else None)
+                        or context_checkpoint
+                        or {}
+                    )
+                    base.update(patch)
+                    context_checkpoint.update(base)
+                    record.checkpoint = base
+                    return base
+
                 plan = WorkerPlan.from_dict(context_checkpoint.get("plan"))
                 resumed_with_plan = plan is not None
                 should_plan = (
@@ -694,11 +711,19 @@ class WorkerRunMixin:
                         plan_label = plan_obj.progress_label()
                         if plan_label and not display.startswith("["):
                             display = f"{plan_label} · {display}"
+                    sandbox_checkpoint = None
+                    if tool_name == "python_sandbox" and not (
+                        record.checkpoint or {}
+                    ).get("sandbox_used"):
+                        sandbox_checkpoint = await _checkpoint_with(
+                            {"sandbox_used": True}
+                        )
                     upd = await self.backend.update_background_task(
                         task_id,
                         status="running",
                         progress_pct=pct,
                         current_step=display,
+                        checkpoint=sandbox_checkpoint,
                     )
                     if upd is not None:
                         await self._emit_status(upd)
@@ -1047,10 +1072,15 @@ class WorkerRunMixin:
                         semantic.issues or ["独立验收 Critic 未通过"]
                     )
                 if not verify_ok:
+                    rework_checkpoint = await _checkpoint_with({})
+                    rework_checkpoint["rework_count"] = (
+                        int(rework_checkpoint.get("rework_count") or 0) + 1
+                    )
                     await self.backend.update_background_task(
                         task_id,
                         status="verifying",
                         current_step="交付自检未通过，正在局部返工…",
+                        checkpoint=rework_checkpoint,
                     )
                     rework_instruction = (
                         "交付验收发现以下问题，请仅修正它们并重新给出最终结论，"

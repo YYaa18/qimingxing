@@ -17,6 +17,9 @@ struct SettingsRootView: View {
     let supervisor: ProcessSupervisor
     @ObservedObject var desktopActions: DesktopActions
     let onClose: () -> Void
+    var previewSkills: SkillsSnapshot? = nil
+    var previewScheduledTasks: [ScheduledTaskListItem] = []
+    var previewSkillsTab: Int = 0
 
     @State private var showingCustomProvider = false
     @State private var providerPendingRemoval: String?
@@ -99,7 +102,7 @@ struct SettingsRootView: View {
             VStack(alignment: .leading, spacing: 0) {
                 brand
                 navSection("核心设置", items: [.general, .routing, .voicePrivacy])
-                navSection("知识与能力", items: [.knowledge])
+                navSection("知识与能力", items: [.knowledge, .skills])
                 navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
                 Spacer(minLength: 0)
             }
@@ -112,20 +115,30 @@ struct SettingsRootView: View {
             VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
             VStack(spacing: 0) {
                 detailHeader
-                Form {
-                    switch store.selectedSection {
-                    case .general: generalPane
-                    case .routing: routingPane
-                    case .voicePrivacy: voicePrivacyPane
-                    case .knowledge: knowledgePane
-                    case .shortcuts: shortcutsPane
-                    case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
-                    case .mcp: mcpPane
+                if store.selectedSection == .skills {
+                    SkillsSettingsPane(
+                        brainClient: brainClient,
+                        previewSnapshot: previewSkills,
+                        previewTasks: previewScheduledTasks,
+                        previewTab: previewSkillsTab
+                    )
+                } else {
+                    Form {
+                        switch store.selectedSection {
+                        case .general: generalPane
+                        case .routing: routingPane
+                        case .voicePrivacy: voicePrivacyPane
+                        case .knowledge: knowledgePane
+                        case .skills: EmptyView()
+                        case .shortcuts: shortcutsPane
+                        case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
+                        case .mcp: mcpPane
+                        }
                     }
+                    .formStyle(.grouped)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 38)
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                .environment(\.defaultMinListRowHeight, 38)
 
                 Divider().opacity(0.5)
                 footer
@@ -220,7 +233,9 @@ struct SettingsRootView: View {
     }
 
     private var showsSaveFooterButton: Bool {
-        store.selectedSection != .general && store.selectedSection != .mcp
+        store.selectedSection != .general
+            && store.selectedSection != .mcp
+            && store.selectedSection != .skills
     }
 
     private var footer: some View {

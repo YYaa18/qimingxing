@@ -46,6 +46,10 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var bundlePath: String? = nil
     var wikiTopicPath: String? = nil
     var wikiTopicTitle: String? = nil
+    var reworkCount: Int? = nil
+    var sandboxUsed: Bool? = nil
+    var blockReason: String? = nil
+    var watchdogReason: String? = nil
 }
 
 struct WikiPageSummary: Identifiable, Equatable, Sendable {
@@ -111,4 +115,30 @@ func reconciledWikiTag(
 ) -> String {
     guard !selected.isEmpty else { return "" }
     return pages.contains(where: { $0.tags.contains(selected) }) ? selected : ""
+}
+
+/// Keeps task block reasons human-readable and drops Python stack frames.
+func sanitizedTaskReason(_ raw: String) -> String {
+    let ignoredPrefixes = [
+        "Traceback (most recent call last):",
+        "During handling of the above exception",
+        "The above exception was the direct cause",
+        "File \"",
+        "^",
+    ]
+    let lines = raw
+        .components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { line in
+            !line.isEmpty && !ignoredPrefixes.contains(where: { line.hasPrefix($0) })
+        }
+    guard let first = lines.first(where: { !$0.hasPrefix("raise ") }) ?? lines.first else {
+        return ""
+    }
+    let redacted = first.replacingOccurrences(
+        of: #"(?<![\w])/(?:[^\s'"]+/)+[^\s'"]*"#,
+        with: "<路径>",
+        options: .regularExpression
+    )
+    return String(redacted.prefix(240))
 }
