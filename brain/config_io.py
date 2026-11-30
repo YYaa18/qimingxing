@@ -225,6 +225,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         sqlite_path=str(mem_raw.get("sqlite_path", "data/qimingxing_memory.db")),
         hot_message_limit=int(mem_raw.get("hot_message_limit", 10000)),
         archive_batch_size=int(mem_raw.get("archive_batch_size", 2000)),
+        recall_min_score=max(0.0, float(mem_raw.get("recall_min_score", 0.0))),
         extraction=MemoryExtractionConfig(
             enabled=bool(ext_raw.get("enabled", True)),
             profile=ext_profile,
@@ -332,6 +333,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             auto_learn=bool(skills_raw.get("auto_learn", True)),
             max_recalled_skills=int(skills_raw.get("max_recalled_skills", 2)),
             learn_profile=learn_prof,
+            min_score=max(0.0, float(skills_raw.get("min_score", 0.05))),
+            pack_filter_enabled=bool(skills_raw.get("pack_filter_enabled", True)),
         ),
         usage_alert=UsageAlertConfig(
             enabled=bool(usage_raw.get("enabled", True)),

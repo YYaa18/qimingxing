@@ -89,8 +89,10 @@ def _row_to_skill(row: Any) -> MemorySkill:
         failure_count=int(row["failure_count"] or 0),
         status=row["status"],  # type: ignore[arg-type]
         updated_at=float(row["updated_at"]),
+        kind=str(row["kind"] or "procedure"),  # type: ignore[arg-type]
+        anti_patterns_json=str(row["anti_patterns_json"] or "[]"),
+        pack_tags_json=str(row["pack_tags_json"] or "[]"),
     )
-
 
 def _row_to_work_history(row: Any) -> WorkHistoryRecord:
     return WorkHistoryRecord(
@@ -195,77 +197,4 @@ def _row_to_episode(row: Any) -> MemoryEpisode:
         created_at=float(row["created_at"]),
         embedding=bytes(row["embedding"]) if row["embedding"] is not None else None,
         embedding_model=str(row["embedding_model"]) if row["embedding_model"] else None,
-    )
-
-
-def _row_to_skill(row: Any) -> MemorySkill:
-    return MemorySkill(
-        skill_id=str(row["skill_id"]),
-        name=str(row["name"]),
-        trigger_intent=str(row["trigger_intent"]),
-        tool_preference=str(row["tool_preference"] or "shell"),
-        prerequisites=str(row["prerequisites"] or ""),
-        steps_json=str(row["steps_json"] or "[]"),
-        success_count=int(row["success_count"] or 0),
-        failure_count=int(row["failure_count"] or 0),
-        status=row["status"],  # type: ignore[arg-type]
-        updated_at=float(row["updated_at"]),
-    )
-
-
-def _row_to_work_history(row: Any) -> WorkHistoryRecord:
-    return WorkHistoryRecord(
-        work_id=str(row["work_id"]),
-        session_id=str(row["session_id"] or ""),
-        turn_id=str(row["turn_id"] or ""),
-        goal=str(row["goal"]),
-        result_summary=str(row["result_summary"]),
-        trace_json=str(row["trace_json"] or "[]"),
-        step_count=int(row["step_count"] or 0),
-        status=str(row["status"] or "completed"),
-        created_at=float(row["created_at"]),
-    )
-
-
-def _row_to_scheduled_task(row: Any) -> ScheduledTaskRecord:
-    return ScheduledTaskRecord(
-        task_id=str(row["task_id"]),
-        title=str(row["title"]),
-        task_type=row["task_type"],  # type: ignore[arg-type]
-        schedule_kind=row["schedule_kind"],  # type: ignore[arg-type]
-        schedule_expr=str(row["schedule_expr"] or ""),
-        payload_json=str(row["payload_json"] or "{}"),
-        next_run_at=float(row["next_run_at"]),
-        last_run_at=float(row["last_run_at"]) if row["last_run_at"] is not None else None,
-        status=row["status"],  # type: ignore[arg-type]
-        created_at=float(row["created_at"]),
-    )
-
-
-def _row_to_background_task(row: Any) -> BackgroundTaskRecord:
-    keys = set(row.keys())
-    return BackgroundTaskRecord(
-        task_id=str(row["task_id"]),
-        title=str(row["title"]),
-        goal_prompt=str(row["goal_prompt"] or ""),
-        source_session_id=str(row["source_session_id"] or ""),
-        status=row["status"],  # type: ignore[arg-type]
-        progress_pct=int(row["progress_pct"] or 0),
-        current_step=str(row["current_step"] or ""),
-        result_summary=str(row["result_summary"] or ""),
-        artifact_path=str(row["artifact_path"] or ""),
-        bundle_path=str(row["bundle_path"] or "") if "bundle_path" in keys else "",
-        result_files=_parse_str_list(row["result_files_json"]) if "result_files_json" in keys else [],
-        error_message=str(row["error_message"] or ""),
-        slot_used=str(row["slot_used"] or "bg_task"),
-        worker_session_id=str(row["worker_session_id"] or "") if "worker_session_id" in keys else "",
-        origin=str(row["origin"] or "explicit_user") if "origin" in keys else "explicit_user",
-        mandate=_parse_json_dict(row["mandate_json"]) if "mandate_json" in keys else {},
-        checkpoint=_parse_json_dict(row["checkpoint_json"]) if "checkpoint_json" in keys else {},
-        result_refs=_parse_str_list(row["result_refs_json"]) if "result_refs_json" in keys else [],
-        watchdog_state=_parse_json_dict(row["watchdog_state_json"]) if "watchdog_state_json" in keys else {},
-        last_heartbeat_at=float(row["last_heartbeat_at"] or 0) if "last_heartbeat_at" in keys else 0.0,
-        created_at=float(row["created_at"]),
-        started_at=float(row["started_at"]) if row["started_at"] is not None else None,
-        finished_at=float(row["finished_at"]) if row["finished_at"] is not None else None,
     )

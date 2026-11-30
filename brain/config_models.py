@@ -214,6 +214,8 @@ class MemoryConfig:
     sqlite_path: str = "data/qimingxing_memory.db"
     hot_message_limit: int = 10000
     archive_batch_size: int = 2000
+    # Absolute relevance gate for recalled memories (0 = keep legacy behavior).
+    recall_min_score: float = 0.0
     extraction: MemoryExtractionConfig = field(default_factory=MemoryExtractionConfig)
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
 
@@ -293,6 +295,9 @@ class SkillsConfig:
     auto_learn: bool = True
     max_recalled_skills: int = 2
     learn_profile: str = "fast_deepseek"
+    # Absolute relevance gate: never fill top_k with unrelated skills.
+    min_score: float = 0.05
+    pack_filter_enabled: bool = True
 
 
 @dataclass

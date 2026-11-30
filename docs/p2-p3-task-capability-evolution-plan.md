@@ -306,16 +306,82 @@ data/external_skills/<slug>/
 
 ---
 
-## 5. 全量文件改动清单与推荐排期
+## 5. 可选 System One 决策层（`decision` 槽位：Gemini Decisions / TypeSafe Jev）
 
-### 5.1 推荐实施节奏
+将高频、有界的结构化判别任务（分类、相关度筛选、验收快筛、风险定级）从生成式 LLM 剥离，交由可选的 System One 判别模型（[Gemini Decisions](https://codelabs.developers.google.com/codelabs/discriminative-models) 或 [TypeSafe Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)）在百毫秒级完成；**未配置时 100% 优雅回退至现有 `@slot:fast_utility` JSON 模式**，不增加强制依赖。
+
+### 5.1 路由槽位与持久化同步
+
+- **`brain/config_models.py`、`brain/config_io.py`、`config.example.yaml`**：
+  - 在 `ModelRoutingConfig` 新增可选槽位 `decision: SlotRouteConfig`（默认 `provider=""`, `model=""`）。
+  - 在 `AppConfig.resolve_slot_profile("decision")` 中支持未配置时返回 `None`（由 `DecisionRouter` 显式回退至 `@slot:fast_utility`），避免误把决策请求发到普通 Chat 槽位。
+- **`brain/model_config_store.py`**：
+  - 同步将 `"decision"` 加入 `models.db` 的槽位初始化 / 加载 / 重置白名单，保证生产环境配置不丢槽位。
+- **用量记账**：`UsageLedgerRecord.slot` 统一记为 `"decision"`（输入按各服务商定价估算，[Gemini Decisions](https://codelabs.developers.google.com/codelabs/discriminative-models) 与 [Jev 1.14](https://openrouter.ai/typesafe/jev-1.14) 输出均计 `$0`）。
+
+### 5.2 统一决策适配器（新增 `brain/decision_router.py`）
+
+System One 模型不走 OpenAI `/chat/completions`，因此用极薄适配器屏蔽底层协议差异，向上层仅暴露统一原语：
+
+```python
+@dataclass
+class DecisionAnswer:
+    choice: Optional[str] = None     # Choice 选中项
+    score: Optional[float] = None    # Score 加权分
+    noul: Optional[float] = None     # Noul 是/否概率 [0, 1]
+    confidence: float = 0.0
+    probabilities: Dict[str, float] = field(default_factory=dict)
+
+class DecisionRouter:
+    async def decide(
+        self,
+        *,
+        state: Union[str, Dict[str, Any], List[Dict[str, Any]]],
+        questions: Dict[str, Dict[str, Any]],  # type: "choice" | "score" | "noul"
+        timeout_sec: float = 8.0,
+    ) -> Tuple[Dict[str, DecisionAnswer], LLMUsage, str]:
+        ...
+```
+
+- **后端适配（3 路自动路由）**：
+  1. **Gemini Decisions（`gemini-decision-1`）**：走 `POST /v1beta/decisions`（`x-goog-api-key` 复用已有 `GEMINI_API_KEY`，原生支持文本 + 图片/PDF 状态输入）。
+  2. **TypeSafe Jev（`jev-latest` / `jev-1.14`）**：支持 TypeSafe 原生 `POST /v1/systemone`（`TYPESAFE_API_KEY`）及 OpenRouter Decisions API（`OPENROUTER_API_KEY`）。
+  3. **自动回退（`@slot:fast_utility`）**：当 `decision` 槽位未配置、当前为 `mock`、或上游超时/异常时，自动将 `questions` 渲染为严格 JSON 提示词交由 `@slot:fast_utility` 执行并解析回相同 `DecisionAnswer` 结构，确保调用方零分支感知。
+
+### 5.3 三个高收益接入点
+
+1. **语义看门狗（`brain/worker_watchdog.py` `_semantic_watchdog_verdict`）**：
+   - 将原 `stream_chat(..., json_mode=True)` 替换为 1 次 `Choice` + `Noul` 并行决策：
+     - `action`: `Choice(["continue", "nudge", "escalate", "abort"])`
+     - `stalled`: `Noul("Is the worker stuck in a non-productive loop?")`
+   - 规则门控：`confidence >= 0.70` 直接执行对应动作；低置信度保守返回 `continue` 避免误杀正在推进的长任务。
+2. **上下文召回精筛（`brain/worker_context.py`）**：
+   - FTS5 + Pack 过滤粗召回最多 8 条候选（情景记忆 + 技能 + 避坑规则）后，当 `decision` 槽位可用时，打包 1 次请求并行问每条 `Noul("Is this candidate genuinely useful for the current task goal?")`。
+   - 仅保留 `noul >= 0.65` 的条目并按概率降序截断，彻底过滤词面偶发重合噪声；超时（> 1.5s）或未配置时直接退回第 4.2 节的 `min_score` 门槛。
+3. **Critic 验收前置快筛（`brain/worker_verifier.py`）**：
+   - Layer 1 确定性结构检查通过后、调用完整生成式 Critic 前，先对 `acceptance_criteria` 每条验收标准并行发一组 `Noul` + 整体 `Score`（`1..5`）：
+     - 若**所有验收项 `noul >= 0.85` 且 `score >= 4.0`**，高置信度直接放行，跳过昂贵的生成式 Critic 调用；
+     - 任一项不达标或置信度偏低，再唤醒 `@slot:worker_critic` 生成详细 `issues` 与 `rework_hint` 触发定向返工。
+   - 同步作为 P3 `security_scanner.py` 的可选快速风险初筛层（`Noul` 注入检测 + `Score` 风险定级）。
+
+### 5.4 验收测试（`tests/test_decision_router.py`）
+
+- 覆盖 `Gemini Decisions` / `TypeSafe Jev` HTTP 协议拼装与解析、`decision` 未配置及上游超时时无缝回退 `@slot:fast_utility`。
+- 验证 Watchdog 低置信度保守 `continue`、召回精筛丢弃 `noul < 0.65` 噪声项、Critic 前置快筛全高置信度通过时跳过生成式 Critic 调用。
+
+---
+
+## 6. 全量文件改动清单与推荐排期
+
+### 6.1 推荐实施节奏
 
 1. **Sprint 1（P2-2 避坑技能 + 召回门控）**：无 OS 依赖、改动集中，先打通负向学习闭环，并同步落地 Pack 前置过滤与 `min_score` 相关性门槛。
 2. **Sprint 2（P2-1 Python 沙箱 + 大输出指针化）**：补齐长尾数据计算与安全脚本执行底座。
-3. **Sprint 3（P3 MVP：Tier A 外部技能 + 安全扫描 + 三级渐进披露 + Overlay 心得）**：跑通外部领域技能发现、审查、安装、`skill_load` 懒加载与自进化闭环。
-4. **Sprint 4（P3-2：Tier B 脚本技能接入 `python_sandbox` + L2 评测扩展）**：放开带 Python 脚本的外部技能，并在 `evals/l2_task_cases.yaml` 补充复杂数据分析与外部技能对比用例，跑真实 L2 基线验证整体收益与缓存命中率。
+3. **Sprint 3（可选 `decision` 决策层）**：落地 `brain/decision_router.py` 与 `decision` 槽位，接入 Watchdog、召回精筛与 Critic 前置快筛，用 L2 评测对比延迟与成本降幅。
+4. **Sprint 4（P3 MVP：Tier A 外部技能 + 安全扫描 + 三级渐进披露 + Overlay 心得）**：跑通外部领域技能发现、审查、安装、`skill_load` 懒加载与自进化闭环。
+5. **Sprint 5（P3-2：Tier B 脚本技能接入 `python_sandbox` + L2 评测扩展）**：放开带 Python 脚本的外部技能，并在 `evals/l2_task_cases.yaml` 补充复杂数据分析与外部技能对比用例，跑 3 次重复 L2 基线取中位数验证整体收益。
 
-### 5.2 文件改动总表
+### 6.2 文件改动总表
 
 | 阶段 | 文件路径 | 操作 | 核心职责 |
 | :--- | :--- | :--- | :--- |
@@ -323,9 +389,11 @@ data/external_skills/<slug>/
 | **P2-2** | `brain/memory/skills.py`、`skills_usage.py` | 修改 | 负向避坑提炼、FTS 同步 `anti_patterns_json`、`pitfall` 独立衰减、`min_score` 门控与 Pack 过滤 |
 | **P2-2** | `brain/worker_context.py`、`worker_runner.py` | 修改 | 分栏注入 `【历史踩坑提醒】`、传入 `allowed_packs` 过滤、在弯路/返工/中止路径触发避坑学习 |
 | **P2-1** | `brain/tools/python_sandbox.py` | 新增 | AST 预检、macOS `sandbox-exec` 策略、洁净子进程、产物 Diff 回流与大输出指针化 |
-| **P2-1** | `brain/config_models.py`、`config_io.py`、`config.example.yaml` | 修改 | 新增 `PythonSandboxConfig`、`ExternalSkillsConfig` 及召回门控阈值配置 |
+| **P2-1** | `brain/config_models.py`、`config_io.py`、`model_config_store.py`、`config.example.yaml` | 修改 | 新增 `PythonSandboxConfig`、`ExternalSkillsConfig`、`decision` 路由槽位及召回门控阈值配置 |
 | **P2-1** | `brain/tools/__init__.py`、`brain/worker.py`、`brain/tools/executor.py` | 修改 | 注册 `python_sandbox`、归入 `doc_office`/`dev_ops` 与 `_MANDATE_COVERED_WRITE_TOOLS` |
-| **P3** | `brain/skills/__init__.py`、`security_scanner.py` | 新增 | 确定性规则/AST 扫描 + 独立零工具安全审计 Critic |
+| **System One** | `brain/decision_router.py` | 新增 | 统一决策适配器（Gemini Decisions / TypeSafe Jev / OpenRouter，自动回退 `@slot:fast_utility`） |
+| **System One** | `brain/worker_watchdog.py`、`brain/worker_context.py`、`brain/worker_verifier.py` | 修改 | Watchdog 置信度决策、召回 `Noul` 精筛、Critic 前置快筛（高置信度直通） |
+| **P3** | `brain/skills/__init__.py`、`security_scanner.py` | 新增 | 确定性规则/AST 扫描 + 独立零工具安全审计 Critic（可选 `decision` 初筛） |
 | **P3** | `brain/skills/external_store.py`、`discovery.py`、`overlay_learner.py` | 新增 | 外部技能落盘/SHA-256 校验、可信源发现、`overlay.json` 固定槽位伴生心得演化 |
 | **P3** | `brain/tools/skill_tools.py`、`brain/worker_context.py`、`worker_runner.py` | 新增/修改 | `skill_discover` / `skill_load`（L1/L2 懒加载）/ `skill_install` / `skill_manage`、L0 目录卡注入与战绩回写 |
-| **测试** | `tests/test_skill_antipatterns.py`、`test_python_sandbox.py`、`test_external_skills.py`、`test_worker_context.py` | 新增/修改 | 覆盖避坑闭环、Pack 过滤与阈值门控、沙箱安全、外部技能扫描与三级渐进披露 |
+| **测试** | `tests/test_skill_antipatterns.py`、`test_python_sandbox.py`、`test_decision_router.py`、`test_external_skills.py`、`test_worker_context.py` | 新增/修改 | 覆盖避坑闭环、Pack 过滤与阈值门控、沙箱安全、决策层回退与快筛、外部技能扫描与三级渐进披露 |

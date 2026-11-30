@@ -306,8 +306,9 @@ class SnapshotMixin:
                             """
                             INSERT OR REPLACE INTO memory_skills (
                                 skill_id, name, trigger_intent, tool_preference, prerequisites,
-                                steps_json, success_count, failure_count, status, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                steps_json, success_count, failure_count, status, updated_at,
+                                kind, anti_patterns_json, pack_tags_json
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 rec["skill_id"],
@@ -320,6 +321,9 @@ class SnapshotMixin:
                                 rec.get("failure_count", 0),
                                 rec.get("status", "active"),
                                 rec["updated_at"],
+                                rec.get("kind") or "procedure",
+                                rec.get("anti_patterns_json") or "[]",
+                                rec.get("pack_tags_json") or "[]",
                             ),
                         )
                         if rec.get("status", "active") == "active":
@@ -327,7 +331,14 @@ class SnapshotMixin:
                                 conn,
                                 rec["skill_id"],
                                 "skill",
-                                f"{rec['name']} {rec['trigger_intent']} {rec.get('prerequisites', '')} {rec.get('steps_json', '[]')}",
+                                self._skill_fts_text(
+                                    str(rec["name"]),
+                                    str(rec["trigger_intent"]),
+                                    str(rec.get("prerequisites", "")),
+                                    str(rec.get("steps_json", "[]")),
+                                    str(rec.get("anti_patterns_json") or "[]"),
+                                    str(rec.get("pack_tags_json") or "[]"),
+                                ),
                             )
                         count += 1
                     elif rtype == "work_history":

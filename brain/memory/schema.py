@@ -121,7 +121,10 @@ CREATE TABLE IF NOT EXISTS memory_skills (
     success_count INTEGER NOT NULL DEFAULT 1,
     failure_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'procedure',
+    anti_patterns_json TEXT NOT NULL DEFAULT '[]',
+    pack_tags_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE INDEX IF NOT EXISTS idx_skills_status_score

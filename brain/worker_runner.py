@@ -197,6 +197,15 @@ class WorkerRunMixin:
                     exc_info=True,
                 )
 
+    @staticmethod
+    def _record_pack_tags(record: BackgroundTaskRecord) -> List[str]:
+        raw = record.mandate if isinstance(record.mandate, dict) else {}
+        return [
+            str(pack)
+            for pack in (raw.get("allowed_packs") or [])
+            if str(pack).strip()
+        ]
+
     def _schedule_skill_learning(
         self,
         record: BackgroundTaskRecord,
@@ -211,9 +220,31 @@ class WorkerRunMixin:
                 user_text=record.goal_prompt,
                 trace_steps=list(trace_steps),
                 final_summary=summary_text,
+                pack_tags=self._record_pack_tags(record),
             )
         except Exception:
             logger.debug("Failed scheduling skill distillation", exc_info=True)
+
+    def _schedule_pitfall_learning(
+        self,
+        record: BackgroundTaskRecord,
+        trace_steps: list,
+        summary_text: str,
+        signal: str,
+    ) -> None:
+        manager = getattr(self, "skill_manager", None)
+        if manager is None:
+            return
+        try:
+            manager.schedule_learn_pitfall(
+                user_text=record.goal_prompt,
+                trace_steps=list(trace_steps),
+                final_summary=summary_text,
+                signal=signal,
+                pack_tags=self._record_pack_tags(record),
+            )
+        except Exception:
+            logger.debug("Failed scheduling pitfall distillation", exc_info=True)
 
     def _worker_is_mock(self) -> bool:
         try:
@@ -351,6 +382,7 @@ class WorkerRunMixin:
         planner_usages: List[LLMUsage] = []
         rework_usages: List[LLMUsage] = []
         phase_routing_used = False
+        rework_done = False
         trace_steps = []
         held_locks: List[str] = []
         usage_slot = "worker" if mandate.allowed_packs else "bg_task"
@@ -409,6 +441,10 @@ class WorkerRunMixin:
                     skill_manager=getattr(self, "skill_manager", None),
                     context_builder=getattr(self, "context_builder", None),
                     current_turn_id=task_id,
+                    allowed_packs=mandate.allowed_packs or None,
+                    recall_min_score=float(
+                        getattr(self.config.memory, "recall_min_score", 0.0)
+                    ),
                 )
                 injected_skill_ids = list(context_bundle.injected_skill_ids)
                 context_checkpoint = dict(record.checkpoint or {})
@@ -869,6 +905,7 @@ class WorkerRunMixin:
                     )
                     # Replan/rework is a cognition phase: use the planner route
                     # and book its cost separately from normal execution.
+                    rework_done = True
                     replan_profile = self._resolve_worker_phase_profile("replan")
                     rework = await asyncio.wait_for(
                         executor.run(
@@ -948,6 +985,24 @@ class WorkerRunMixin:
                     self._schedule_skill_learning(
                         record, trace_steps, summary_text
                     )
+                failed_steps = any(
+                    step.status in ("error", "denied", "blocked")
+                    for step in trace_steps
+                )
+                if verify_ok and (rework_done or failed_steps):
+                    self._schedule_pitfall_learning(
+                        record,
+                        trace_steps,
+                        summary_text,
+                        "critic_rework" if rework_done else "detour_success",
+                    )
+                elif not verify_ok:
+                    self._schedule_pitfall_learning(
+                        record,
+                        trace_steps,
+                        summary_text,
+                        "task_failure",
+                    )
 
                 done_rec = await self.backend.update_background_task(
                     task_id,
@@ -975,6 +1030,13 @@ class WorkerRunMixin:
                 slot=exec_usage_slot,
             )
             cur = await self.backend.get_background_task(task_id)
+            if cur is not None and cur.status == "failed":
+                self._schedule_pitfall_learning(
+                    record,
+                    trace_steps,
+                    cur.error_message or "Watchdog 中止",
+                    "watchdog_abort",
+                )
             if cur is not None and cur.status not in ("cancelled", "failed", "stalled"):
                 cancelled_rec = await self.backend.update_background_task(
                     task_id,
@@ -1021,6 +1083,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, err_msg, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            self._schedule_pitfall_learning(
+                record, trace_steps, err_msg, "task_failure"
+            )
             friendly = await self._humanize_failure(record, err_msg)
             fail_rec = await self.backend.update_background_task(
                 task_id,
@@ -1043,6 +1108,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, safe_err, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            self._schedule_pitfall_learning(
+                record, trace_steps, safe_err, "task_failure"
+            )
             friendly = await self._humanize_failure(record, safe_err)
             fail_rec = await self.backend.update_background_task(
                 task_id,
