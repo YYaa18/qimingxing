@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+APP_VERSION = (Path(__file__).resolve().parents[1] / "version.txt").read_text(encoding="utf-8").strip()
+
 from brain.config import AppConfig, ProfileConfig
 from brain.main import create_app, is_allowed_ws_origin
 from brain.memory import create_memory_backend
@@ -67,7 +69,7 @@ def test_ws_origin_guard_rejects_evil_origins(tmp_path: Path) -> None:
             )
             welcome = json.loads(ws.receive_text())
             assert welcome["type"] == "system.welcome"
-            assert welcome["payload"]["server_version"] == "1.0.4"
+            assert welcome["payload"]["server_version"] == APP_VERSION
 
 
 def test_ui_state_ui_command_and_approval_reconnect_sync(tmp_path: Path) -> None:
