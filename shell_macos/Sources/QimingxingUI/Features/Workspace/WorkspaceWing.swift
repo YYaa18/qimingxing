@@ -186,7 +186,7 @@ struct WorkspaceWingView: View {
             }
 
             if turn.body.isEmpty {
-                Text(wingStatusLabel(turn.status))
+                Text(WorkspaceThread.isStaleWaiting(turn) ? "未完成" : wingStatusLabel(turn.status))
                     .font(.system(size: 11))
                     .foregroundStyle(QMXTheme.textTertiary)
             } else {
@@ -351,17 +351,30 @@ struct WorkspaceWingView: View {
     // MARK: Helpers
 
     private func compactText(_ raw: String) -> String {
-        var text = QMXMarkdownTables.replacingTables(in: qmxCleanAssistantText(raw)) { table in
+        let text = QMXMarkdownTables.replacingTables(in: qmxCleanAssistantText(raw)) { table in
             "表格：\(table.title)（\(table.summary)）"
         }
-        for token in ["**", "`"] {
-            text = text.replacingOccurrences(of: token, with: "")
+        var lines: [String] = []
+        var inCode = false
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                if !inCode {
+                    let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    lines.append(lang.isEmpty ? "[代码片段]" : "[\(lang) 代码]")
+                }
+                inCode.toggle()
+                continue
+            }
+            if !inCode {
+                lines.append(line)
+            }
         }
-        let lines = text
-            .components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
-        return lines.joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var joined = lines.joined(separator: "\n")
+        for token in ["**", "`"] {
+            joined = joined.replacingOccurrences(of: token, with: "")
+        }
+        return joined.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func timeLabel(_ date: Date) -> String {

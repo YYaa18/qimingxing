@@ -26,7 +26,8 @@ struct MonotonicPanelHeightEngine {
         measured: CGFloat,
         maxAllowed: CGFloat,
         currentHeight: CGFloat,
-        isExpanded: Bool
+        isExpanded: Bool,
+        allowShrink: Bool = false
     ) -> (target: CGFloat, shouldUpdate: Bool) {
         let boundedMax = max(baseHeight, maxAllowed)
         guard isExpanded else {
@@ -35,8 +36,13 @@ struct MonotonicPanelHeightEngine {
             return (idleTarget, abs(idleTarget - currentHeight) >= 0.5)
         }
 
-        let candidate = max(baseHeight, measured)
-        let nextMonotonic = min(boundedMax, max(monotonicHeight, candidate))
+        let candidate = min(boundedMax, max(baseHeight, measured))
+        if allowShrink {
+            monotonicHeight = candidate
+            return (candidate, abs(candidate - currentHeight) >= 0.5)
+        }
+
+        let nextMonotonic = max(monotonicHeight, candidate)
         monotonicHeight = nextMonotonic
 
         let diff = nextMonotonic - currentHeight

@@ -310,7 +310,7 @@ final class WalkieTalkieVoiceController: ObservableObject {
     // MARK: - Floating Capsule Panel
 
     private func showCapsulePanel() {
-        let size = NSSize(width: 360, height: 58)
+        let size = NSSize(width: 360, height: 62)
         if panel == nil {
             let p = WalkieTalkieCapsulePanel(
                 contentRect: NSRect(origin: .zero, size: size),
@@ -327,7 +327,6 @@ final class WalkieTalkieVoiceController: ObservableObject {
             p.isOpaque = false
             p.backgroundColor = .clear
             p.hasShadow = true
-            p.appearance = NSAppearance(named: .darkAqua)
 
             let view = WalkieTalkieCapsuleView(
                 controller: self,
@@ -367,21 +366,23 @@ struct WalkieTalkieCapsuleView: View {
     let onCancel: () -> Void
     var onDone: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private let barScales: [CGFloat] = [0.45, 0.80, 1.0, 0.72, 0.50]
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 31, style: .continuous)
+        let isDark = colorScheme == .dark
         ZStack {
             if !QMXTheme.isHeadlessDump {
                 VisualEffectBlur(
-                    material: .hudWindow,
+                    material: .popover,
                     blendingMode: .behindWindow,
                     state: .active,
                     cornerRadius: 0
                 )
             }
-            Color(red: 0.067, green: 0.078, blue: 0.102)
+            (isDark ? Color(red: 0.067, green: 0.078, blue: 0.102) : Color.white)
                 .opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.84)
 
             HStack(spacing: 12) {
@@ -390,10 +391,10 @@ struct WalkieTalkieCapsuleView: View {
                 Group {
                     if controller.transcript.isEmpty {
                         Text(controller.statusText)
-                            .foregroundStyle(Color.white.opacity(0.65))
+                            .foregroundStyle(QMXTheme.textSecondary)
                     } else {
                         Text(controller.transcript)
-                            .foregroundStyle(Color.white.opacity(0.95))
+                            .foregroundStyle(QMXTheme.textPrimary)
                     }
                 }
                 .font(.system(size: 13, weight: .medium))
@@ -405,7 +406,7 @@ struct WalkieTalkieCapsuleView: View {
                     Button(action: { onDone?() }) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 18))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(QMXTheme.primaryFill)
                     }
                     .buttonStyle(.plain)
                     .help("立即发送")
@@ -414,33 +415,34 @@ struct WalkieTalkieCapsuleView: View {
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .foregroundStyle(QMXTheme.textSecondary)
                         .frame(width: 22, height: 22)
-                        .background(Color.white.opacity(0.10), in: Circle())
+                        .background(QMXTheme.surfaceMuted, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("取消 (Esc)")
             }
             .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .frame(width: 360, height: 58)
+        .frame(width: 360, height: 62)
         .clipShape(shape)
         .overlay(
-            AmbientRimLight(isActive: true, cornerRadius: 29)
+            AmbientRimLight(isActive: true, cornerRadius: 31)
         )
         .overlay(
-            shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+            shape.strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
-        .environment(\.colorScheme, .dark)
     }
 
     private var waveformIndicator: some View {
         let level = reduceMotion ? 0.45 : max(0.18, controller.audioLevel)
+        let barColor = colorScheme == .dark ? Color(red: 0.36, green: 0.88, blue: 1.0) : QMXTheme.accent
         return HStack(spacing: 3) {
             ForEach(0..<barScales.count, id: \.self) { idx in
                 let height = max(5, 22 * barScales[idx] * level)
                 Capsule()
-                    .fill(Color(red: 0.36, green: 0.88, blue: 1.0))
+                    .fill(barColor)
                     .frame(width: 3, height: height)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: controller.audioLevel)
             }

@@ -118,7 +118,8 @@ struct StreamingAnswerContentView: View {
                 InlineMarkdownText(
                     text: display,
                     fontSize: fontSize,
-                    lineSpacing: 3,
+                    lineSpacing: 4.5,
+                    weight: .regular,
                     selectable: !isTail || !isServerStreaming
                 )
                 .foregroundStyle(QMXTheme.textPrimary)
@@ -132,7 +133,7 @@ struct StreamingAnswerContentView: View {
             InlineMarkdownText(
                 text: display,
                 fontSize: headingSize,
-                lineSpacing: 3,
+                lineSpacing: 4,
                 weight: .semibold,
                 selectable: !isTail || !isServerStreaming
             )
@@ -144,12 +145,13 @@ struct StreamingAnswerContentView: View {
             let display = isTail ? StreamingMarkdownSanitizer.sanitizeInline(itemText) : itemText
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(prefix)
-                    .font(.system(size: fontSize, weight: .medium))
+                    .font(.system(size: fontSize, weight: .regular))
                     .foregroundStyle(QMXTheme.textSecondary)
                 InlineMarkdownText(
                     text: display,
                     fontSize: fontSize,
-                    lineSpacing: 3,
+                    lineSpacing: 4.5,
+                    weight: .regular,
                     selectable: !isTail || !isServerStreaming
                 )
                 .foregroundStyle(QMXTheme.textPrimary)
@@ -166,7 +168,8 @@ struct StreamingAnswerContentView: View {
                 InlineMarkdownText(
                     text: display,
                     fontSize: fontSize,
-                    lineSpacing: 3,
+                    lineSpacing: 4.5,
+                    weight: .regular,
                     selectable: !isTail || !isServerStreaming
                 )
                 .foregroundStyle(QMXTheme.textSecondary)
@@ -175,34 +178,12 @@ struct StreamingAnswerContentView: View {
             }
 
         case .codeBlock(let language, let code, let isClosed):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    if !language.isEmpty {
-                        Text(language)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-                    Spacer(minLength: 0)
-                    if isClosed, !code.isEmpty, !QMXTheme.isHeadlessDump {
-                        QMXDragOutHandle(payload: .code(language: language, code: code))
-                            .frame(width: 22, height: 22)
-                    }
-                }
-                Text(code.isEmpty ? " " : code)
-                    .font(.system(size: codeFontSize, design: .monospaced))
-                    .lineSpacing(2)
-                    .modifier(QMXTextSelectable(enabled: !isTail || !isServerStreaming))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            StreamingCodeBlockCard(
+                language: language,
+                code: code,
+                codeFontSize: codeFontSize,
+                isClosed: isClosed,
+                selectable: !isTail || !isServerStreaming
             )
 
         case .inlineTable(
@@ -262,6 +243,68 @@ struct StreamingAnswerContentView: View {
                 onOpen: (media != nil || !isStreaming) ? { onOpenTable(tableIndex, parsed) } : nil
             )
         }
+    }
+}
+
+private struct StreamingCodeBlockCard: View {
+    let language: String
+    let code: String
+    let codeFontSize: CGFloat
+    let isClosed: Bool
+    let selectable: Bool
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(language.isEmpty ? "code" : language)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Spacer(minLength: 0)
+                if isClosed, !code.isEmpty, !QMXTheme.isHeadlessDump {
+                    QMXDragOutHandle(payload: .code(language: language, code: code))
+                        .frame(width: 22, height: 22)
+                }
+                if !code.isEmpty {
+                    Button {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(code, forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copied = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10))
+                            Text(copied ? "已复制" : "复制")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textTertiary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(code.isEmpty ? " " : code)
+                .font(.system(size: codeFontSize, design: .monospaced))
+                .lineSpacing(2)
+                .modifier(QMXTextSelectable(enabled: selectable))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+        )
     }
 }
 

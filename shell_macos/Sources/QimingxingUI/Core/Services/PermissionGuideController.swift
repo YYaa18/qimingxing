@@ -76,13 +76,40 @@ enum PermissionGuideHelper {
 
     @MainActor
     static func appDisplayIcon(for url: URL = resolvedAppBundleURL()) -> NSImage {
-        if FileManager.default.fileExists(atPath: url.path) {
+        if url.pathExtension == "app", FileManager.default.fileExists(atPath: url.path) {
             return NSWorkspace.shared.icon(forFile: url.path)
         }
-        if let appIcon = NSApp.applicationIconImage {
+        let installed = URL(fileURLWithPath: "/Applications/Qimingxing.app")
+        if FileManager.default.fileExists(atPath: installed.path) {
+            return NSWorkspace.shared.icon(forFile: installed.path)
+        }
+        let bundleDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let repoIcon = bundleDir.appendingPathComponent("assets/app_icon.png")
+        if FileManager.default.fileExists(atPath: repoIcon.path),
+           let image = NSImage(contentsOf: repoIcon) {
+            return image
+        }
+        if let appIcon = NSApp?.applicationIconImage, appIcon.isValid {
             return appIcon
         }
-        return NSWorkspace.shared.icon(for: .applicationBundle)
+        let fallback = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            let bg = NSBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14)
+            NSColor.labelColor.withAlphaComponent(0.88).setFill()
+            bg.fill()
+            if let sym = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) {
+                let config = NSImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
+                let tinted = sym.withSymbolConfiguration(config)
+                tinted?.draw(in: rect.insetBy(dx: 16, dy: 16))
+            }
+            return true
+        }
+        return fallback
     }
 
     @MainActor
@@ -359,20 +386,27 @@ struct PermissionGuideCardView: View {
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(isGranted ? QMXTheme.success : QMXTheme.textPrimary)
                 }
-                Text("系统设置 · \(kind.title)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(QMXTheme.textPrimary)
+                Text("系统设置窗口（示意）")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .lineLimit(1)
+                Text(kind.title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 82)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(QMXTheme.surfaceRaised.opacity(0.65))
+                    .fill(QMXTheme.surfaceRaised.opacity(0.45))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isGranted ? QMXTheme.success.opacity(0.5) : QMXTheme.hairline, lineWidth: 0.75)
+                    .strokeBorder(
+                        isGranted ? QMXTheme.success.opacity(0.55) : QMXTheme.textTertiary.opacity(0.45),
+                        style: StrokeStyle(lineWidth: 1, dash: isGranted ? [] : [4, 3])
+                    )
             )
         }
     }
@@ -392,10 +426,17 @@ struct PermissionGuideCardView: View {
     private var footerRow: some View {
         HStack(spacing: 8) {
             Spacer()
-            Button("打开「\(kind.title)」设置", action: onOpenSettings)
-                .buttonStyle(.qmxSecondary)
-            Button(isGranted ? "完成" : "稍后再说", action: onClose)
-                .buttonStyle(isGranted ? .qmxProminent : .qmxSecondary)
+            if isGranted {
+                Button("打开「\(kind.title)」设置", action: onOpenSettings)
+                    .buttonStyle(.qmxSecondary)
+                Button("完成", action: onClose)
+                    .buttonStyle(.qmxProminent)
+            } else {
+                Button("稍后再说", action: onClose)
+                    .buttonStyle(.qmxSecondary)
+                Button("打开「\(kind.title)」设置", action: onOpenSettings)
+                    .buttonStyle(.qmxProminent)
+            }
         }
     }
 }

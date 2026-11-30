@@ -542,7 +542,6 @@ final class SpatialLassoController: NSObject {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        p.appearance = NSAppearance(named: .darkAqua)
         p.onCancel = { [weak self] in self?.closePopover() }
 
         let view = LassoPopoverView(
@@ -595,7 +594,15 @@ final class SpatialLassoController: NSObject {
 
     private func resizePopover(expanded: Bool) {
         guard let panel = popoverPanel else { return }
-        let targetHeight = expanded ? SpatialLassoGeometry.answeredHeight : SpatialLassoGeometry.inputHeight
+        let targetHeight: CGFloat
+        if expanded {
+            let textLen = popoverState.answerText.count
+            let estimatedLines = max(2, Int(ceil(Double(max(textLen, 40)) / 24.0)))
+            let contentH = CGFloat(estimatedLines) * 19 + 150
+            targetHeight = min(SpatialLassoGeometry.answeredHeight, max(220, contentH))
+        } else {
+            targetHeight = SpatialLassoGeometry.inputHeight
+        }
         let targetSize = CGSize(width: SpatialLassoGeometry.popoverWidth, height: targetHeight)
         let nextFrame = SpatialLassoGeometry.popoverFrame(
             for: activeSelectionRect,
@@ -742,6 +749,8 @@ struct LassoPopoverView: View {
     let onSubmit: (String, String?) -> Void
     let onPin: () -> Void
     let onClose: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var copiedAnswer = false
 
     private let quickChips: [LassoQuickChip] = [
         LassoQuickChip(
@@ -763,6 +772,7 @@ struct LassoPopoverView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let isDark = colorScheme == .dark
         VStack(alignment: .leading, spacing: 10) {
             headerRow
 
@@ -785,17 +795,16 @@ struct LassoPopoverView: View {
         .background(
             ZStack {
                 if !QMXTheme.isHeadlessDump {
-                    VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active, cornerRadius: 0)
+                    VisualEffectBlur(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 0)
                 }
-                Color(red: 0.067, green: 0.078, blue: 0.102)
-                    .opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.86)
+                (isDark ? Color(red: 0.067, green: 0.078, blue: 0.102) : QMXTheme.surface)
+                    .opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.86)
             }
         )
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+            shape.strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
         )
-        .environment(\.colorScheme, .dark)
     }
 
     private var headerRow: some View {
@@ -808,46 +817,64 @@ struct LassoPopoverView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                     )
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.submittedQuestion.isEmpty ? "圈选区域" : state.submittedQuestion)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                 if state.isUploading {
                     Text("正在准备截图…")
                         .font(.system(size: 10))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 } else if state.isStreamingAnswer {
                     Text("思考中…")
                         .font(.system(size: 10))
-                        .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 1.0))
+                        .foregroundStyle(QMXTheme.accent)
                 }
             }
 
             Spacer(minLength: 4)
 
             if !state.answerText.isEmpty {
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(state.answerText, forType: .string)
+                    copiedAnswer = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        copiedAnswer = false
+                    }
+                } label: {
+                    Image(systemName: copiedAnswer ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(copiedAnswer ? QMXTheme.success : QMXTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .background(QMXTheme.surfaceMuted, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(copiedAnswer ? "已复制" : "复制结果")
+
                 Button(action: onPin) {
                     Image(systemName: "pin")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(QMXTheme.textSecondary)
                         .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.10), in: Circle())
+                        .background(QMXTheme.surfaceMuted, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help("钉在桌面")
+                .help("存入工作区")
             }
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.65))
+                    .foregroundStyle(QMXTheme.textSecondary)
                     .frame(width: 24, height: 24)
-                    .background(Color.white.opacity(0.08), in: Circle())
+                    .background(QMXTheme.surfaceMuted, in: Circle())
             }
             .buttonStyle(.plain)
             .help("关闭 (Esc)")
@@ -862,11 +889,11 @@ struct LassoPopoverView: View {
                 } label: {
                     Text(chip.title)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.86))
+                        .foregroundStyle(QMXTheme.textPrimary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                        .background(QMXTheme.surfaceRaised, in: Capsule())
+                        .overlay(Capsule().strokeBorder(QMXTheme.hairline, lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
                 .disabled(state.isUploading)
@@ -878,11 +905,11 @@ struct LassoPopoverView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if !state.answerText.isEmpty {
-                    Text(state.answerText)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color.white.opacity(0.92))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MarkdownMessageView(
+                        text: state.answerText,
+                        inlineMaxColumns: 3,
+                        fontSize: 12.5
+                    )
                 } else if !state.statusNote.isEmpty {
                     Text(state.statusNote)
                         .font(.system(size: 12))
@@ -892,7 +919,7 @@ struct LassoPopoverView: View {
                         ProgressView().controlSize(.small)
                         Text("正在识别并分析选区内容…")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.62))
+                            .foregroundStyle(QMXTheme.textSecondary)
                     }
                 }
 
@@ -921,13 +948,13 @@ struct LassoPopoverView: View {
                             .font(.system(size: 9))
                             .opacity(0.7)
                     }
-                    .foregroundStyle(Color(red: 0.36, green: 0.88, blue: 1.0))
+                    .foregroundStyle(QMXTheme.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(QMXTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                     )
                 }
                 .buttonStyle(.plain)
@@ -937,11 +964,12 @@ struct LassoPopoverView: View {
     }
 
     private var inputRow: some View {
-        HStack(spacing: 8) {
+        let canAsk = !state.isUploading && !state.questionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
             TextField("问问选中区域…", text: $state.questionText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(QMXTheme.textPrimary)
                 .onSubmit {
                     onSubmit(state.questionText, nil)
                 }
@@ -951,31 +979,25 @@ struct LassoPopoverView: View {
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.black)
+                    .foregroundStyle(canAsk ? QMXTheme.primaryText : QMXTheme.textTertiary)
                     .frame(width: 26, height: 26)
                     .background(
-                        Color.white.opacity(
-                            state.isUploading || state.questionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? 0.35 : 1.0
-                        ),
+                        canAsk ? QMXTheme.primaryFill : QMXTheme.surfaceMuted,
                         in: Circle()
                     )
             }
             .buttonStyle(.plain)
-            .disabled(
-                state.isUploading
-                    || state.questionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            )
+            .disabled(!canAsk)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(QMXTheme.field)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
     }
 }

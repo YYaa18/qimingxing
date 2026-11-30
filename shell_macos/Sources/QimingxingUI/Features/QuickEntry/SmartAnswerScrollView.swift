@@ -9,6 +9,7 @@ struct SmartAnswerScrollView: View {
     let turnID: String
     let width: CGFloat
     let maxHeight: CGFloat
+    var contentHeight: CGFloat = 0
     let isServerStreaming: Bool
     let isScrollable: Bool
     @ObservedObject var scrollController: SmartAutoScrollController
@@ -53,7 +54,14 @@ struct SmartAnswerScrollView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(
+            height: !isScrollable && contentHeight > 0
+                ? min(contentHeight, maxHeight)
+                : (isScrollable ? maxHeight : nil),
+            alignment: .topLeading
+        )
+        .frame(maxHeight: isScrollable || contentHeight > 0 ? nil : .infinity, alignment: .topLeading)
         .overlay(alignment: .bottomTrailing) {
             if !scrollController.isPinnedToBottom && (isServerStreaming || scrollController.hasUnreadContentBelow) {
                 Button {

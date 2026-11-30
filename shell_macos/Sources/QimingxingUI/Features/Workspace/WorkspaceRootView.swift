@@ -31,6 +31,7 @@ struct WorkspaceRootView: View {
     @State private var filter: WorkspaceFilter = .today
     @State private var search = ""
     @State private var selectedID: String?
+    @State private var copiedThreadID: String?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -201,7 +202,7 @@ struct WorkspaceRootView: View {
     private func entryTitle(_ entry: WorkspaceEntry) -> String {
         switch entry {
         case .thread(let thread):
-            return thread.lastPrompt.isEmpty ? "对话" : thread.lastPrompt
+            return thread.displayTitle
         case .item(let item):
             return item.title
         }
@@ -254,59 +255,86 @@ struct WorkspaceRootView: View {
     }
 
     private func threadDetail(_ thread: WorkspaceThread) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+        let lastAnswer = thread.turns.last(where: { !$0.body.isEmpty })?.body ?? ""
+        let isCopied = copiedThreadID == thread.id
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(QMXTheme.textSecondary)
-                        Text("对话")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                        Text(dayLabel(thread.day))
+                        Text("对话 · \(dayLabel(thread.day)) · \(thread.turnCount) 轮")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(QMXTheme.textTertiary)
-                        Text("· \(thread.turnCount) 轮")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        Spacer()
                     }
-
                     Text("\(dayLabel(thread.day))的对话")
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                }
 
-                    LazyVStack(alignment: .leading, spacing: 26) {
+                Spacer(minLength: 8)
+
+                if !lastAnswer.isEmpty {
+                    Button {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(QMXCardMarkers.strip(lastAnswer), forType: .string)
+                        copiedThreadID = thread.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            if copiedThreadID == thread.id {
+                                copiedThreadID = nil
+                            }
+                        }
+                    } label: {
+                        Label(isCopied ? "已复制" : "复制最近回答", systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+
+                Button("继续对话") {
+                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                }
+                .buttonStyle(.qmxSecondary)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+
+            Divider().opacity(0.45)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 24) {
                         ForEach(thread.turns) { turn in
                             turnView(turn)
                                 .id(turn.id)
                         }
-                    }
-                    .padding(.top, 4)
 
-                    Color.clear
-                        .frame(height: 1)
-                        .id("workspace-thread-bottom")
+                        Color.clear
+                            .frame(height: 1)
+                            .id("workspace-thread-bottom")
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollIndicators(.hidden)
-            .onAppear {
-                scrollThreadToBottom(proxy)
-            }
-            .onChange(of: thread.id) { _ in
-                scrollThreadToBottom(proxy)
-            }
-            .onChange(of: thread.turns.last?.body) { _ in
-                scrollThreadToBottom(proxy)
-            }
-            .onChange(of: thread.turns.last?.media?.count) { _ in
-                scrollThreadToBottom(proxy)
-            }
-            .onChange(of: thread.updatedAt) { _ in
-                scrollThreadToBottom(proxy)
+                .scrollIndicators(.hidden)
+                .onAppear {
+                    scrollThreadToBottom(proxy)
+                }
+                .onChange(of: thread.id) { _ in
+                    scrollThreadToBottom(proxy)
+                }
+                .onChange(of: thread.turns.last?.body) { _ in
+                    scrollThreadToBottom(proxy)
+                }
+                .onChange(of: thread.turns.last?.media?.count) { _ in
+                    scrollThreadToBottom(proxy)
+                }
+                .onChange(of: thread.updatedAt) { _ in
+                    scrollThreadToBottom(proxy)
+                }
             }
         }
     }
@@ -327,12 +355,22 @@ struct WorkspaceRootView: View {
             }
 
             if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
-                Text(turn.status == "waiting" ? "等待回复…" : statusLabel(turn.status))
+                Text(turn.status == "waiting" ? (WorkspaceThread.isStaleWaiting(turn) ? "未完成" : "等待回复…") : statusLabel(turn.status))
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textTertiary)
             } else {
                 if !turn.body.isEmpty {
-                    MarkdownMessageView(text: turn.body)
+                    MarkdownMessageView(
+                        text: turn.body,
+                        inlineMaxColumns: 4,
+                        onOpenTable: { table in
+                            store.openCardTable(
+                                table,
+                                media: turn.media,
+                                contextTitle: "工作区"
+                            )
+                        }
+                    )
                 }
                 if let cards = turn.cards, !cards.isEmpty {
                     ForEach(cards) { card in
@@ -406,7 +444,17 @@ struct WorkspaceRootView: View {
         switch item.kind {
         case .answer, .note:
             if !item.body.isEmpty {
-                MarkdownMessageView(text: item.body)
+                MarkdownMessageView(
+                    text: item.body,
+                    inlineMaxColumns: 4,
+                    onOpenTable: { table in
+                        store.openCardTable(
+                            table,
+                            media: item.media,
+                            contextTitle: "工作区"
+                        )
+                    }
+                )
             }
             if let cards = item.cards, !cards.isEmpty {
                 ForEach(cards) { card in

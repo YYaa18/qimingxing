@@ -339,6 +339,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 chatInput: chatHk,
                 settings: settingsHk,
                 cancel: cancelHk,
+                dropPocket: self.brainClient.dropPocketHotkey,
+                spatialLasso: self.brainClient.spatialLassoHotkey,
                 onQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
                 onQuickEntryHoldStart: { [weak self] in self?.walkieTalkieController.startHoldRecording() },
                 onQuickEntryHoldEnd: { [weak self] in self?.walkieTalkieController.endHoldAndSubmit() },
@@ -348,6 +350,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onDropPocket: { [weak self] in self?.dropPocketController.toggleAtCursor() },
                 onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() }
             )
+            self.menuBarController.refreshShortcuts()
         }
         TaskToastController.shared.nativeNotificationHandler = { [weak self] title, message, route, _ in
             self?.desktopActions.deliverNativeNotification(

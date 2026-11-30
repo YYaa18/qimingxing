@@ -57,6 +57,11 @@ final class MenuBarController: NSObject {
         refreshBadge()
     }
 
+    func refreshShortcuts() {
+        contextMenu.removeAllItems()
+        configureContextMenu()
+    }
+
     private var activeTaskCount: Int {
         brainClient.backgroundTasks.filter(\.isActive).count
     }
@@ -132,6 +137,10 @@ final class MenuBarController: NSObject {
                 self?.popover.performClose(nil)
                 self?.onOpenDropPocket?()
             },
+            onSpatialLasso: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.onSpatialLasso?()
+            },
             onOpenSettings: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.onOpenSettings()
@@ -149,19 +158,27 @@ final class MenuBarController: NSObject {
 
     private func updatePopoverSize() {
         let taskRows = min(2, brainClient.backgroundTasks.filter(\.isActive).count)
-        let insertRow: CGFloat = onOpenInsert == nil ? 0 : 32
-        let height: CGFloat = 392 + insertRow + (taskRows == 0 ? 0 : 22 + CGFloat(taskRows) * 44)
+        let insertRow: CGFloat = onOpenInsert == nil ? 0 : 38
+        let dropPocketRow: CGFloat = onOpenDropPocket == nil ? 0 : 38
+        let lassoRow: CGFloat = onSpatialLasso == nil ? 0 : 38
+        let taskBlock: CGFloat = taskRows == 0 ? 0 : (28 + CGFloat(taskRows) * 50)
+        // Base rows: quickEntry + settings + workspace + divider + privacy + 3 toggles + divider + quit + padding
+        let height: CGFloat = 382 + insertRow + dropPocketRow + lassoRow + taskBlock
         popover.contentSize = NSSize(width: 280, height: height)
     }
 
     private func configureContextMenu() {
+        let chatHk = ShortcutFormatter.displaySymbols(for: brainClient.chatInputHotkey)
+        let dropHk = ShortcutFormatter.displaySymbols(for: brainClient.dropPocketHotkey)
+        let lassoHk = ShortcutFormatter.displaySymbols(for: brainClient.spatialLassoHotkey)
+        let settingsHk = ShortcutFormatter.displaySymbols(for: brainClient.settingsHotkey)
         let items: [(String, Selector)] = [
-            ("打开对话 (⌥Space)", #selector(menuQuickEntry)),
+            ("打开对话 (\(chatHk))", #selector(menuQuickEntry)),
             ("光标处插入…", #selector(menuInsert)),
-            ("投喂口袋 (⌥D)", #selector(menuDropPocket)),
-            ("屏幕圈选问答 (⌥⇧Space)", #selector(menuSpatialLasso)),
+            ("投喂口袋 (\(dropHk))", #selector(menuDropPocket)),
+            ("屏幕圈选问答 (\(lassoHk))", #selector(menuSpatialLasso)),
             ("打开工作区", #selector(menuWorkspace)),
-            ("设置与 API Key", #selector(menuSettings)),
+            ("设置与 API Key (\(settingsHk))", #selector(menuSettings)),
             ("打开日志目录", #selector(menuOpenLogs)),
             ("紧急停止", #selector(menuEmergencyStop)),
             ("退出启明星", #selector(menuQuit))
@@ -220,6 +237,7 @@ struct MenuBarPopoverView: View {
     let onOpenQuickEntry: () -> Void
     var onOpenInsert: (() -> Void)? = nil
     var onOpenDropPocket: (() -> Void)? = nil
+    var onSpatialLasso: (() -> Void)? = nil
     let onOpenSettings: () -> Void
     let onOpenWorkspace: () -> Void
     let onQuit: () -> Void
@@ -232,7 +250,7 @@ struct MenuBarPopoverView: View {
                 MenuActionRow(
                     icon: "bubble.left.and.bubble.right",
                     title: "呼出对话",
-                    keycap: "⌥Space",
+                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.chatInputHotkey),
                     action: onOpenQuickEntry
                 )
                 if let onOpenInsert {
@@ -247,14 +265,22 @@ struct MenuBarPopoverView: View {
                     MenuActionRow(
                         icon: "tray.and.arrow.down",
                         title: "投喂口袋",
-                        keycap: "⌥D",
+                        keycap: ShortcutFormatter.displaySymbols(for: brainClient.dropPocketHotkey),
                         action: onOpenDropPocket
+                    )
+                }
+                if let onSpatialLasso {
+                    MenuActionRow(
+                        icon: "viewfinder",
+                        title: "屏幕圈选问答",
+                        keycap: ShortcutFormatter.displaySymbols(for: brainClient.spatialLassoHotkey),
+                        action: onSpatialLasso
                     )
                 }
                 MenuActionRow(
                     icon: "gearshape",
                     title: "设置与 API Key",
-                    keycap: "⌘,",
+                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.settingsHotkey),
                     action: onOpenSettings
                 )
                 MenuActionRow(

@@ -26,12 +26,16 @@ struct MediaViewerContent: View {
             stage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider().opacity(0.35)
-            filmstrip
+            if model.items.count > 1 {
+                Divider().opacity(0.35)
+                filmstrip
+            }
 
             if mode == .detached {
-                Divider().opacity(0.35)
-                detachedMetadata
+                if let item = model.selectedItem, !item.isMarkdownTable {
+                    Divider().opacity(0.35)
+                    detachedMetadata
+                }
             } else {
                 compactMetadata
             }
@@ -117,7 +121,7 @@ struct MediaViewerContent: View {
                     MediaViewerAudioStage(item: item, stopOnQuickEntryHide: mode == .attached)
                         .id(item.mediaId)
                 default:
-                    MediaViewerFileStage(item: item)
+                    MediaViewerFileStage(item: item, mode: mode)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -455,6 +459,7 @@ private struct MediaViewerAudioStage: View {
 
 private struct MediaViewerFileStage: View {
     let item: MediaItem
+    let mode: MediaViewerMode
 
     private var path: String? {
         guard let path = item.fileURL?.path,
@@ -469,7 +474,7 @@ private struct MediaViewerFileStage: View {
 
     var body: some View {
         if ext == "md-table" {
-            TableMediaStage(item: item)
+            TableMediaStage(item: item, mode: mode)
         } else if path == nil {
             missingFile
         } else if ext == "pdf" {
@@ -670,55 +675,83 @@ private struct SpreadsheetFileStage: View {
 
 private struct TableMediaStage: View {
     let item: MediaItem
+    let mode: MediaViewerMode
     @StateObject private var scrollProxy = TableScrollProxy()
+    @State private var copied = false
+
+    private var showsHorizontalControls: Bool {
+        item.previewColumns.count > 4
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "tablecells")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                Text(item.title.isEmpty ? "表格" : item.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1)
-                if !item.summaryBadge.isEmpty {
+                if mode == .attached {
+                    Image(systemName: "tablecells")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title.isEmpty ? "表格" : item.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                        if !item.summaryBadge.isEmpty {
+                            Text(item.summaryBadge)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                } else if !item.summaryBadge.isEmpty {
                     Text(item.summaryBadge)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 }
+
                 Spacer(minLength: 0)
-                Button {
-                    scrollProxy.scroll(by: -300)
-                } label: {
-                    Image(systemName: "chevron.left")
+
+                if showsHorizontalControls {
+                    Button {
+                        scrollProxy.scroll(by: -300)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.qmxIcon)
+                    .help("向左滚动")
+                    .accessibilityLabel("向左滚动")
+                    Button {
+                        scrollProxy.scroll(by: 300)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.qmxIcon)
+                    .help("向右滚动")
+                    .accessibilityLabel("向右滚动")
                 }
-                .buttonStyle(.qmxIcon)
-                .help("向左滚动")
-                .accessibilityLabel("向左滚动")
-                Button {
-                    scrollProxy.scroll(by: 300)
-                } label: {
-                    Image(systemName: "chevron.right")
+
+                if mode == .attached {
+                    Button("大窗口") {
+                        MediaViewerWindowController.shared.show(large: true)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .help("在可调整大小的独立窗口中查看完整表格")
                 }
-                .buttonStyle(.qmxIcon)
-                .help("向右滚动")
-                .accessibilityLabel("向右滚动")
-                Button("大窗口") {
-                    MediaViewerWindowController.shared.show(large: true)
-                }
-                .buttonStyle(.qmxSecondary)
-                .help("在可调整大小的独立窗口中查看完整表格")
-                Button("复制表格") {
-                    _ = qmxCopyTableToPasteboard(
+
+                Button(copied ? "已复制 ✓" : "复制表格") {
+                    if qmxCopyTableToPasteboard(
                         columns: item.previewColumns,
                         rows: item.previewRows
-                    )
+                    ) {
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            copied = false
+                        }
+                    }
                 }
                 .buttonStyle(.qmxSecondary)
             }
             .padding(.horizontal, 14)
-            .frame(height: 42)
+            .frame(height: mode == .attached ? 46 : 40)
 
             Divider().opacity(0.4)
 

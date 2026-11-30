@@ -7,10 +7,12 @@ struct QMXOutputCardView: View {
     var isBusy: Bool = false
     var onOpenTable: ((QMXMarkdownTable) -> Void)? = nil
     var onCopy: ((String) -> Void)? = nil
+    var onCollapsedChange: ((Bool) -> Void)? = nil
     var onAction: (CardActionItem) -> Void = { _ in }
 
     @State private var isCollapsed = false
     @State private var pendingActionId: String?
+    @State private var isHeaderHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,11 +21,12 @@ struct QMXOutputCardView: View {
             if !isCollapsed, !card.contentMarkdown.isEmpty {
                 MarkdownMessageView(
                     text: QMXCardMarkers.strip(card.contentMarkdown),
+                    inlineMaxColumns: 4,
                     onOpenTable: onOpenTable
                 )
             }
 
-            if !card.actions.isEmpty {
+            if !isCollapsed, !card.actions.isEmpty {
                 actionRow
             }
         }
@@ -44,27 +47,34 @@ struct QMXOutputCardView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text(card.title.isEmpty ? "提示" : card.title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(QMXTheme.textPrimary)
-                .lineLimit(2)
+        Button {
+            toggleCollapsed()
+        } label: {
+            HStack(spacing: 8) {
+                Text(card.title.isEmpty ? "提示" : card.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(2)
 
-            Text(badgeLabel)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(QMXTheme.surfaceMuted, in: Capsule())
+                Text(badgeLabel)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(QMXTheme.surfaceMuted, in: Capsule())
 
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
 
-            if isCollapsed {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHeaderHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary)
+                    .frame(width: 22, height: 22)
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { isHeaderHovered = $0 }
+        .help(isCollapsed ? "展开卡片" : "收起卡片")
     }
 
     private var actionRow: some View {
@@ -108,9 +118,19 @@ struct QMXOutputCardView: View {
         return isBusy || pendingActionId != nil
     }
 
+    private func toggleCollapsed() {
+        let next = !isCollapsed
+        withAnimation(.easeOut(duration: 0.16)) {
+            isCollapsed = next
+        }
+        onCollapsedChange?(next)
+    }
+
     private func handle(_ action: CardActionItem) {
         if action.id == "dismiss" {
-            withAnimation(.easeOut(duration: 0.16)) { isCollapsed.toggle() }
+            if !isCollapsed {
+                toggleCollapsed()
+            }
             return
         }
         if action.id == "copy", let onCopy {

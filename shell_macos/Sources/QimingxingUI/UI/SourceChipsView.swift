@@ -39,8 +39,22 @@ struct SourceChipsView: View {
                     }
                 }
                 .padding(.vertical, 1)
+                .padding(.trailing, sources.count > 2 ? 16 : 0)
             }
             .frame(height: 26)
+            .mask(
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.black)
+                    if sources.count > 2 {
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 24)
+                    }
+                }
+            )
         }
     }
 

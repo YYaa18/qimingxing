@@ -62,29 +62,42 @@ struct CustomProviderSheet: View {
                         .textFieldStyle(.roundedBorder)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("模型 ID")
-                        .font(.system(size: 11))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    TextField(
-                        "每行一个，或逗号分隔",
-                        text: $modelsText,
-                        axis: .vertical
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(3...5)
+                fieldRow("模型 ID", alignTop: true) {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $modelsText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .frame(minHeight: 68, maxHeight: 88)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(QMXTheme.field)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
+                            )
+                        if modelsText.isEmpty {
+                            Text("每行一个，或逗号分隔")
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
 
-                Text("添加并点击设置页的「保存」后，可点「刷新模型」自动发现；上下文窗口和最大输出也能在「模型能力」里调整（默认 32K / 4K）。")
+                Text("添加后将自动保存，可在厂商卡片中点击「刷新模型」自动发现；上下文窗口与最大输出也能在「模型能力」里调整（默认 32K / 4K）。")
                     .font(.system(size: 10.5))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
 
             HStack(spacing: 8) {
-                Text("Key 仅保存在本机 0600 数据库")
+                Text("Key 仅保存在本机私密存储")
                     .font(.system(size: 10.5))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer()
@@ -96,19 +109,22 @@ struct CustomProviderSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 480, height: 440)
+        .frame(width: 480)
+        .frame(minHeight: 460, maxHeight: .infinity, alignment: .top)
         .background(QMXTheme.window)
     }
 
     private func fieldRow<Content: View>(
         _ label: String,
+        alignTop: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: alignTop ? .top : .firstTextBaseline, spacing: 10) {
             Text(label)
                 .font(.system(size: 11))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .frame(width: 72, alignment: .leading)
+                .padding(.top, alignTop ? 7 : 0)
             content()
         }
     }

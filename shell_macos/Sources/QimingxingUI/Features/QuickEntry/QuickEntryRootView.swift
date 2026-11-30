@@ -14,14 +14,13 @@ struct QuickEntryRootView: View {
     var onSplitMedia: () -> Void = {}
     var onGhostWriteReplace: (String) -> Void = { _ in }
     var onGhostWriteInsert: (String) -> Void = { _ in }
-    var onDesiredHeightChange: (CGFloat) -> Void = { _ in }
+    var onDesiredHeightChange: (CGFloat, Bool) -> Void = { _, _ in }
 
     @AppStorage("qmx.answerFontSize") private var answerFontSize: Double = 16
     @AppStorage("qmx.answerMaxLines") private var answerMaxLines: Int = 30
     @State private var appeared = QMXTheme.isHeadlessDump
     @State private var answerContentHeight: CGFloat = 0
     @State private var cardsContentHeight: CGFloat = 0
-    @State private var auxiliaryCollapsed = false
     @State private var turnPeakHeight: CGFloat = 0
     @State private var answerRevealFinished = QMXTheme.isHeadlessDump
     @State private var caughtUpAnswerCount = -1
@@ -127,15 +126,13 @@ struct QuickEntryRootView: View {
             if reduceMotion || QMXTheme.isHeadlessDump {
                 answerRevealFinished = true
             }
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onReceive(brainClient.$messages) { messages in
             cachedLatestTurn = Self.makeLatestTurn(from: messages)
             if hasAnswer && foldedStatusSummary == nil, let started = turnStartedAt {
                 let elapsed = max(0.1, Date().timeIntervalSince(started))
-                let sec = String(format: "%.1fs", elapsed)
-                let cleanedTool = lastToolLabel.trimmingCharacters(in: CharacterSet(charactersIn: "….")).trimmingCharacters(in: .whitespaces)
-                let summary = cleanedTool.isEmpty ? "已思考 · \(sec)" : "已完成：\(cleanedTool) · \(sec)"
+                let summary = Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
                 if reduceMotion || QMXTheme.isHeadlessDump {
                     foldedStatusSummary = summary
                 } else {
@@ -152,7 +149,13 @@ struct QuickEntryRootView: View {
             }
         }
         .onChange(of: chatHeight) { height in
-            onDesiredHeightChange(height)
+            onDesiredHeightChange(height, false)
+        }
+        .onChange(of: cardsContentHeight) { _ in
+            if !brainClient.isGenerating {
+                turnPeakHeight = naturalAnswerChatHeight
+                onDesiredHeightChange(chatHeight, true)
+            }
         }
         .onChange(of: brainClient.isGenerating) { generating in
             if generating {
@@ -165,17 +168,20 @@ struct QuickEntryRootView: View {
                     turnPeakHeight = 0
                     foldedStatusSummary = nil
                 }
-                onDesiredHeightChange(chatHeight)
+                onDesiredHeightChange(chatHeight, false)
             } else {
                 // The answer is done: keep the caret in the composer so the
                 // next question can be typed immediately.
                 inputState.focusRequestToken = UUID()
             }
             if !inputState.isExpanded {
-                onDesiredHeightChange(QuickEntryLayout.idleHeight)
+                onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
             } else if reduceMotion || QMXTheme.isHeadlessDump {
                 answerRevealFinished = true
-                onDesiredHeightChange(chatHeight)
+                if !generating {
+                    turnPeakHeight = naturalAnswerChatHeight
+                }
+                onDesiredHeightChange(chatHeight, !generating)
             } else {
                 completeRevealIfReady()
             }
@@ -186,16 +192,15 @@ struct QuickEntryRootView: View {
                 turnStartedAt = nil
                 lastToolLabel = ""
                 foldedStatusSummary = nil
-                onDesiredHeightChange(QuickEntryLayout.idleHeight)
+                onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
             }
         }
         .onChange(of: inputState.layoutToken) { _ in
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: latestTurn?.id) { _ in
             answerContentHeight = 0
             cardsContentHeight = 0
-            auxiliaryCollapsed = false
             turnPeakHeight = 0
             answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
             caughtUpAnswerCount = -1
@@ -205,7 +210,7 @@ struct QuickEntryRootView: View {
             lastToolLabel = ""
             foldedStatusSummary = nil
             scrollController.resetForNewTurn()
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: answerFontSize) { _ in
             answerContentHeight = 0
@@ -213,16 +218,16 @@ struct QuickEntryRootView: View {
             turnPeakHeight = 0
         }
         .onChange(of: inputState.text) { _ in
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: inputState.stagedAttachments.count) { _ in
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: inputState.uploadingNames.count) { _ in
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: brainClient.errorBannerText) { _ in
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: latestTurn?.media.map(\.mediaId)) { _ in
             guard !MediaViewerWindowController.shared.isVisible else { return }
@@ -326,7 +331,7 @@ struct QuickEntryRootView: View {
                             .lineLimit(1)
                         Button {
                             inputState.stagedAttachments.removeAll { $0.id == attachment.id }
-                            onDesiredHeightChange(chatHeight)
+                            onDesiredHeightChange(chatHeight, true)
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8.5, weight: .semibold))
@@ -384,7 +389,7 @@ struct QuickEntryRootView: View {
                         .lineLimit(1)
                     Button {
                         inputState.capturedSelection = nil
-                        onDesiredHeightChange(chatHeight)
+                        onDesiredHeightChange(chatHeight, true)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .semibold))
@@ -413,7 +418,7 @@ struct QuickEntryRootView: View {
                         inputState.activeSourceText = nil
                         inputState.activeSourceAt = nil
                         inputState.sourceContext = nil
-                        onDesiredHeightChange(chatHeight)
+                        onDesiredHeightChange(chatHeight, true)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .semibold))
@@ -530,44 +535,44 @@ struct QuickEntryRootView: View {
                     .transition(reduceMotion ? .identity : .opacity)
                 }
 
-                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
                 answerView(turn)
 
-                if !auxiliaryCollapsed, !turn.cards.isEmpty {
+                if !turn.cards.isEmpty {
                     cardsView(turn)
                 }
 
-                if !auxiliaryCollapsed, !turn.sources.isEmpty {
+                if !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !auxiliaryCollapsed, !stripMedia.isEmpty {
+                if !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
-                workspaceLink
+
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
             } else if let turn = latestTurn,
                       !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
                 // Card-only answers have no spoken text; the card is the answer.
-                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
-                if !auxiliaryCollapsed, !turn.cards.isEmpty {
+                if !turn.cards.isEmpty {
                     cardsView(turn)
                 }
-                if !auxiliaryCollapsed, !turn.sources.isEmpty {
+                if !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !auxiliaryCollapsed, !stripMedia.isEmpty {
+                if !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
-                workspaceLink
+
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
             } else if !brainClient.errorBannerText.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -628,13 +633,20 @@ struct QuickEntryRootView: View {
     }
 
     @ViewBuilder
-    private func cardsView(_ turn: LiveTurn) -> some View {        VStack(alignment: .leading, spacing: 8) {
+    private func cardsView(_ turn: LiveTurn) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(turn.cards) { card in
                 QMXOutputCardView(
                     card: card,
                     isBusy: brainClient.isGenerating,
                     onOpenTable: { table in openCardTable(table, turn: turn) },
-                    onCopy: { copyText($0) }
+                    onCopy: { copyText($0) },
+                    onCollapsedChange: { _ in
+                        DispatchQueue.main.async {
+                            turnPeakHeight = naturalAnswerChatHeight
+                            onDesiredHeightChange(chatHeight, true)
+                        }
+                    }
                 ) { action in
                     switch CardActionRouter.route(action.id) {
                     case .remote:
@@ -674,6 +686,7 @@ struct QuickEntryRootView: View {
             turnID: turn.id,
             width: QuickEntryLayout.answerWidth,
             maxHeight: maxH,
+            contentHeight: answerContentHeight,
             isServerStreaming: turn.isStreaming || brainClient.isGenerating,
             isScrollable: scrollable,
             scrollController: scrollController,
@@ -724,14 +737,33 @@ struct QuickEntryRootView: View {
 
     private func resultActionBar(_ turn: LiveTurn, isEnabled: Bool) -> some View {
         HStack(spacing: 8) {
-            resultAction("复制", systemImage: "doc.on.doc", isEnabled: isEnabled) {
+            resultAction(
+                copiedAnswer ? "已复制" : "复制",
+                systemImage: copiedAnswer ? "checkmark" : "doc.on.doc",
+                tint: copiedAnswer ? QMXTheme.success : QMXTheme.textSecondary,
+                isEnabled: isEnabled
+            ) {
                 copyResult(turn)
             }
             resultAction("保存", systemImage: "square.and.arrow.down", isEnabled: isEnabled) {
                 saveResult(turn)
             }
-            resultAction("工作区", systemImage: "arrow.up.right.square") {
-                NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+
+            if !turn.answer.isEmpty, isEnabled {
+                HStack(spacing: 2) {
+                    feedbackButton(
+                        symbol: "hand.thumbsup",
+                        active: answerRating == "up",
+                        help: "有帮助",
+                        action: { rateAnswer("up", turn: turn) }
+                    )
+                    feedbackButton(
+                        symbol: "hand.thumbsdown",
+                        active: answerRating == "down",
+                        help: "没帮助",
+                        action: { rateAnswer("down", turn: turn) }
+                    )
+                }
             }
 
             if inputState.ghostWriteTurnId == turn.id,
@@ -764,25 +796,29 @@ struct QuickEntryRootView: View {
                 .qmxTooltip(isInsert ? "插入到原应用光标处 (⌘↩)" : "覆盖写回原应用选区 (⌘↩)")
             }
 
-            if hasAuxiliary(turn) {
-                resultAction(
-                    auxiliaryCollapsed ? "展开" : "收起",
-                    systemImage: auxiliaryCollapsed ? "chevron.down" : "chevron.up"
-                ) {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        auxiliaryCollapsed.toggle()
-                    }
-                }
-            }
-
             Spacer(minLength: 0)
+
+            Button {
+                NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("在工作区查看")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("在工作区查看完整对话与产物")
         }
-        .frame(height: 24, alignment: .leading)
+        .frame(height: 26, alignment: .leading)
     }
 
     private func resultAction(
         _ title: String,
         systemImage: String,
+        tint: Color = QMXTheme.textSecondary,
         isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
@@ -793,7 +829,7 @@ struct QuickEntryRootView: View {
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(QMXTheme.textSecondary)
+            .foregroundStyle(tint)
             .padding(.horizontal, 9)
             .frame(height: 24)
             .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
@@ -801,10 +837,6 @@ struct QuickEntryRootView: View {
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
-    }
-
-    private func hasAuxiliary(_ turn: LiveTurn) -> Bool {
-        !turn.cards.isEmpty || !turn.sources.isEmpty || !turn.media.isEmpty
     }
 
     private func primaryPayload(_ turn: LiveTurn) -> String {
@@ -854,20 +886,6 @@ struct QuickEntryRootView: View {
         try? body.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private var workspaceLink: some View {
-        Button {
-            NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
-        } label: {
-            HStack(spacing: 4) {
-                Text("完整记录已放入工作区")
-                Image(systemName: "arrow.right")
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(QMXTheme.textSecondary)
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: Footer
 
     private var footer: some View {
@@ -910,8 +928,6 @@ struct QuickEntryRootView: View {
                 .fixedSize()
             }
 
-            EmotionBadge(emotion: brainClient.emotion)
-
             if let mode = inputState.activeTurnMode {
                 Button {
                     resetActiveTurnContext()
@@ -925,35 +941,6 @@ struct QuickEntryRootView: View {
                 }
                 .buttonStyle(.plain)
                 .help("继续基于上一轮选中文本；点此开启新上下文")
-            }
-
-            if let turn = latestTurn, !turn.answer.isEmpty, !turn.isStreaming {
-                HStack(spacing: 2) {
-                    Button {
-                        copyAnswer(turn.answer)
-                    } label: {
-                        Image(systemName: copiedAnswer ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(copiedAnswer ? QMXTheme.success : QMXTheme.textSecondary)
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.qmxIcon)
-                    .qmxTooltip(copiedAnswer ? "已复制" : "复制回答")
-
-                    feedbackButton(
-                        symbol: "hand.thumbsup",
-                        active: answerRating == "up",
-                        help: "有帮助",
-                        action: { rateAnswer("up", turn: turn) }
-                    )
-                    feedbackButton(
-                        symbol: "hand.thumbsdown",
-                        active: answerRating == "down",
-                        help: "没帮助",
-                        action: { rateAnswer("down", turn: turn) }
-                    )
-                }
-                .transition(reduceMotion ? .identity : .opacity)
             }
 
             Spacer()
@@ -973,9 +960,14 @@ struct QuickEntryRootView: View {
             } label: {
                 Image(systemName: brainClient.ttsEnabled ? "speaker.wave.2.fill" : "speaker.slash")
                     .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(brainClient.ttsEnabled ? QMXTheme.textPrimary : QMXTheme.textSecondary)
             }
-            .buttonStyle(QMXButtonStyle(variant: .icon, isActive: brainClient.ttsEnabled))
-            .help(brainClient.ttsEnabled ? "关闭朗读回答" : "朗读回答")
+            .buttonStyle(.qmxIcon)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(brainClient.ttsEnabled ? QMXTheme.surfaceMuted.opacity(0.85) : .clear)
+            )
+            .help(brainClient.ttsEnabled ? "已开启朗读回答（点击关闭）" : "朗读回答")
             .accessibilityLabel(brainClient.ttsEnabled ? "关闭朗读回答" : "朗读回答")
 
             Button {
@@ -1001,6 +993,11 @@ struct QuickEntryRootView: View {
                     NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
                 }
             }
+
+            Rectangle()
+                .fill(QMXTheme.hairline)
+                .frame(width: 0.5, height: 14)
+                .padding(.horizontal, 1)
 
             Button(action: startNewConversation) {
                 Image(systemName: "square.and.pencil")
@@ -1059,17 +1056,18 @@ struct QuickEntryRootView: View {
     /// The screen height is a hard upper bound so a tall setting can never
     /// push the window off the display.
     private var sourceBarHeight: CGFloat {
-        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.sources.isEmpty else { return 0 }
+        guard let turn = latestTurn, !turn.sources.isEmpty else { return 0 }
         return 36
     }
 
     private var mediaBarHeight: CGFloat {
-        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.media.isEmpty else { return 0 }
-        return 94
+        guard let turn = latestTurn, !turn.media.isEmpty else { return 0 }
+        let stripMedia = qmxMediaWithoutInlineTables(turn.media, answer: turn.answer, cards: turn.cards)
+        return stripMedia.isEmpty ? 0 : 94
     }
 
     private var cardsBarHeight: CGFloat {
-        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
+        guard let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
         if cardsContentHeight > 0 { return cardsContentHeight }
         // Headless dumps render synchronously and may not receive the
         // GeometryReader preference before the second pass.
@@ -1117,9 +1115,8 @@ struct QuickEntryRootView: View {
         guard let turn = latestTurn,
               !turn.answer.isEmpty || !turn.cards.isEmpty
         else { return 0 }
-        // 24pt bar + 10pt VStack spacing. Reserved during streaming so the
-        // panel does not jump when the actions become enabled.
-        return 34
+        // 26pt tail action bar + 10pt VStack spacing.
+        return 36
     }
 
     private var maxLinesContentHeight: CGFloat {
@@ -1132,7 +1129,7 @@ struct QuickEntryRootView: View {
         let screenCap = max(
             160,
             visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight - 40 - prompt - promptSpacing
-                - foldedStatusHeight - 26 - 10
+                - foldedStatusHeight
                 - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap - cardsBarHeight - cardsGap
                 - resultActionBarHeight - attachmentBarHeight - errorBannerHeight
         )
@@ -1155,19 +1152,20 @@ struct QuickEntryRootView: View {
         let mediaGap: CGFloat = mediaBarHeight > 0 ? 10 : 0
         let cardsGap: CGFloat = cardsBarHeight > 0 ? 10 : 0
         let capped = min(measured, maxLinesContentHeight)
-        let stage = 40 + promptBlock + promptSpacing + foldedStatusHeight + capped
+        let answerBlock: CGFloat = capped > 0 ? (capped + 10) : 0
+        let stage = 40 + promptBlock + promptSpacing + foldedStatusHeight + answerBlock
             + sourceBarHeight + sourceGap + mediaBarHeight + mediaGap + cardsBarHeight + cardsGap
             + resultActionBarHeight
-            + ghostCapsuleHeight + attachmentBarHeight + errorBannerHeight + 26 + 10
+            + ghostCapsuleHeight + attachmentBarHeight + errorBannerHeight
         return max(
             thinkingBase,
             QuickEntryLayout.panelChrome + inputExtraHeight + stage
         )
     }
 
-    /// Pure chat-column height. Monotonically non-decreasing within a turn
-    /// (including after generation completes) so footer controls never jump
-    /// under the user's cursor. Resets only on collapse / New Chat.
+    /// Pure chat-column height. Monotonically grows during streaming and shrinks
+    /// smoothly once generation finishes (e.g. content stripped into a card) or
+    /// when a card is collapsed.
     private var chatHeight: CGFloat {
         if !inputState.isExpanded {
             return QuickEntryLayout.idleHeight + ghostCapsuleHeight + attachmentBarHeight + errorBannerHeight + inputExtraHeight
@@ -1190,7 +1188,32 @@ struct QuickEntryRootView: View {
         let count = latestTurn?.answer.count ?? -1
         guard count >= 0, caughtUpAnswerCount == count else { return }
         answerRevealFinished = true
-        onDesiredHeightChange(chatHeight)
+        turnPeakHeight = naturalAnswerChatHeight
+        onDesiredHeightChange(chatHeight, true)
+    }
+
+    static func completedStatusSummary(toolLabel: String, elapsedSec: Double) -> String {
+        let sec = String(format: "%.1fs", max(0.1, elapsedSec))
+        let trimmed = toolLabel
+            .trimmingCharacters(in: CharacterSet(charactersIn: "…. "))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "已思考 · \(sec)"
+        }
+        let withoutPrefix = trimmed.hasPrefix("正在")
+            ? String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            : trimmed
+        let completedPhrase: String
+        if withoutPrefix.contains("思考与调度") || withoutPrefix == "思考" {
+            completedPhrase = "已完成思考"
+        } else if withoutPrefix.contains("联网检索") || withoutPrefix.contains("搜索") {
+            completedPhrase = "已\(withoutPrefix)"
+        } else if withoutPrefix.hasPrefix("已") {
+            completedPhrase = withoutPrefix
+        } else {
+            completedPhrase = "已完成\(withoutPrefix)"
+        }
+        return "\(completedPhrase) · \(sec)"
     }
 
     /// Cached derived state: recomputed once per messages publish (and only for
@@ -1312,7 +1335,7 @@ struct QuickEntryRootView: View {
         brainClient.clearHistory()
         scrollController.resetForNewTurn()
         inputState.focusRequestToken = UUID()
-        onDesiredHeightChange(QuickEntryLayout.idleHeight)
+        onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
     }
 
     private func submitMessage() {
@@ -1407,7 +1430,7 @@ struct QuickEntryRootView: View {
             for url in urls {
                 inputState.uploadingNames.append(url.lastPathComponent)
             }
-            onDesiredHeightChange(chatHeight)
+            onDesiredHeightChange(chatHeight, false)
             Task {
                 for url in urls {
                     let attachment = await brainClient.uploadArtifact(fileURL: url)
@@ -1415,7 +1438,7 @@ struct QuickEntryRootView: View {
                     if let attachment {
                         inputState.stagedAttachments.append(attachment)
                     }
-                    onDesiredHeightChange(chatHeight)
+                    onDesiredHeightChange(chatHeight, true)
                 }
             }
         }
@@ -1428,13 +1451,13 @@ struct QuickEntryRootView: View {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("qmx_paste_\(UUID().uuidString.prefix(8)).png")
         inputState.uploadingNames.append(name)
-        onDesiredHeightChange(chatHeight)
+        onDesiredHeightChange(chatHeight, false)
         try? data.write(to: tmp)
         if let attachment = await brainClient.uploadArtifact(fileURL: tmp) {
             inputState.stagedAttachments.append(attachment)
         }
         inputState.uploadingNames.removeAll { $0 == name }
         try? FileManager.default.removeItem(at: tmp)
-        onDesiredHeightChange(chatHeight)
+        onDesiredHeightChange(chatHeight, true)
     }
 }

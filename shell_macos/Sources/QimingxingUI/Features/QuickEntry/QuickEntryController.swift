@@ -488,15 +488,30 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
               source.bundleIdentifier != Bundle.main.bundleIdentifier,
               let context = GhostWriteEngine.captureInsertionSource(from: source)
         else {
-            TaskToastController.shared.show(
-                title: "无法插入",
-                message: "请先把光标放在可编辑文本中（需要辅助功能权限）",
-                style: .info,
-                actionTitle: nil,
-                route: .quickEntry,
-                mirrorToSystem: false,
-                dismissAfter: 4
-            )
+            if !AXIsProcessTrusted() {
+                TaskToastController.shared.show(
+                    title: "需要辅助功能权限",
+                    message: "授权后即可从任意输入框一键唤起并回插",
+                    style: .error,
+                    actionTitle: "去拖放授权",
+                    route: .quickEntry,
+                    mirrorToSystem: false,
+                    dismissAfter: 5,
+                    onOpen: {
+                        PermissionGuideController.shared.show(for: .accessibility, openSettings: true)
+                    }
+                )
+            } else {
+                TaskToastController.shared.show(
+                    title: "未检测到文本光标",
+                    message: "请先在目标应用的输入框中点击定位光标后再试",
+                    style: .warning,
+                    actionTitle: nil,
+                    route: .quickEntry,
+                    mirrorToSystem: false,
+                    dismissAfter: 4
+                )
+            }
             return
         }
         previousApp = source
@@ -705,8 +720,8 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             onGhostWriteInsert: { [weak self] answer in
                 self?.performGhostWriteInsert(answer: answer)
             },
-            onDesiredHeightChange: { [weak self] height in
-                self?.resize(toContentHeight: height)
+            onDesiredHeightChange: { [weak self] height, allowShrink in
+                self?.resize(toContentHeight: height, allowShrink: allowShrink)
             }
         )
         let hosting = NSHostingController(rootView: rootView)
@@ -820,7 +835,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         }
     }
 
-    func resize(toContentHeight height: CGFloat, forceReset: Bool = false) {
+    func resize(toContentHeight height: CGFloat, forceReset: Bool = false, allowShrink: Bool = false) {
         if forceReset {
             heightEngine.reset()
         }
@@ -829,7 +844,8 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             measured: height,
             maxAllowed: maxAllowed,
             currentHeight: panel?.frame.height ?? currentAnimatedHeight,
-            isExpanded: inputState.isExpanded
+            isExpanded: inputState.isExpanded,
+            allowShrink: allowShrink
         )
 
         let chatHeight = evaluation.target

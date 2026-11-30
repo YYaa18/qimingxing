@@ -117,6 +117,15 @@ final class HoldToApproveDriver: ObservableObject {
         }
     }
 
+    func triggerImmediate() {
+        displayLink.stop()
+        cooldownTimer?.invalidate()
+        cooldownTimer = nil
+        isHolding = false
+        progress = 1.0
+        triggerApprove()
+    }
+
     private func triggerApprove() {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         let action = onApprove
@@ -126,6 +135,29 @@ final class HoldToApproveDriver: ObservableObject {
 
     deinit {
         cooldownTimer?.invalidate()
+    }
+}
+
+enum ApprovalDetailOrder {
+    static let order: [String] = [
+        "operation", "tool", "path", "target_path", "destination", "url",
+        "command", "cmd", "selector", "text", "reason", "risk",
+    ]
+
+    static func sortedKeys(_ keys: [String]) -> [String] {
+        let filtered = keys.filter { $0 != "preview_image_path" }
+        return filtered.sorted { lhs, rhs in
+            let li = order.firstIndex(of: lhs) ?? Int.max
+            let ri = order.firstIndex(of: rhs) ?? Int.max
+            if li != ri { return li < ri }
+            return lhs < rhs
+        }
+    }
+
+    static func requiresHold(riskLevel: String, toolName: String) -> Bool {
+        let risk = riskLevel.lowercased()
+        let tool = toolName.lowercased()
+        return risk == "high" || risk == "danger" || tool == "browser_act"
     }
 }
 
@@ -291,20 +323,30 @@ final class ApprovalSheetController {
             }
 
             // Never intercept Return in clarification text fields, except swallowing
-            // accidental bare Return for high-risk approval modals.
+            // accidental bare Return for approval modals.
             if !item.isClarification && (event.keyCode == 36 || event.keyCode == 76) {
                 let hasCommand = event.modifierFlags.contains(.command)
+                let needsHold = ApprovalDetailOrder.requiresHold(
+                    riskLevel: item.riskLevel,
+                    toolName: item.toolName
+                )
                 if event.type == .keyDown {
                     if hasCommand {
                         if !event.isARepeat {
-                            self.holdDriver.beginHold()
+                            if needsHold {
+                                self.holdDriver.beginHold()
+                            } else {
+                                self.holdDriver.triggerImmediate()
+                            }
                         }
                     }
                     // Swallow both bare Return and Cmd+Return so bare Enter
                     // can never accidentally approve a pending action.
                     return nil
                 } else if event.type == .keyUp {
-                    self.holdDriver.endHold()
+                    if needsHold {
+                        self.holdDriver.endHold()
+                    }
                     return nil
                 }
             }
@@ -488,7 +530,7 @@ struct ApprovalModalView: View {
                                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                         )
                 }
-                ForEach(item.details.keys.sorted().filter { $0 != "preview_image_path" }, id: \.self) { key in
+                ForEach(ApprovalDetailOrder.sortedKeys(Array(item.details.keys)), id: \.self) { key in
                     HStack(alignment: .top, spacing: 10) {
                         Text(humanKey(key))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -527,14 +569,24 @@ struct ApprovalModalView: View {
     }
 
     private var actionButtons: some View {
-        HStack(spacing: 10) {
+        let needsHold = ApprovalDetailOrder.requiresHold(
+            riskLevel: item.riskLevel,
+            toolName: item.toolName
+        )
+        return HStack(spacing: 10) {
             ApprovalButton(title: "拒绝 (Esc)", isPrimary: false, haptic: .generic) {
                 onRespond(false, false, "")
             }
 
             Spacer()
 
-            HoldToApproveButton(driver: activeHoldDriver)
+            if needsHold {
+                HoldToApproveButton(driver: activeHoldDriver)
+            } else {
+                ApprovalButton(title: "允许 ⌘↩", isPrimary: true, haptic: .levelChange) {
+                    activeHoldDriver.triggerImmediate()
+                }
+            }
         }
     }
 
@@ -649,11 +701,11 @@ private struct HoldToApproveButton: View {
 
     var body: some View {
         let fillFraction = reduceMotion ? (driver.cooldownReady ? 1.0 : 0.35) : driver.progress
-        let label = reduceMotion ? "允许 ⌘↩" : "长按允许 ⌘↩"
+        let label = reduceMotion ? "允许高危操作" : "长按允许"
 
         ZStack {
             Capsule(style: .continuous)
-                .fill(QMXTheme.surfaceRaised)
+                .fill(QMXTheme.primaryFill.opacity(0.84))
 
             GeometryReader { geo in
                 Capsule(style: .continuous)
@@ -664,12 +716,12 @@ private struct HoldToApproveButton: View {
 
             HStack(spacing: 6) {
                 Text(label)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
             }
-            .foregroundStyle(fillFraction > 0.52 ? QMXTheme.primaryText : QMXTheme.textPrimary)
+            .foregroundStyle(QMXTheme.primaryText)
             .padding(.horizontal, 18)
         }
-        .frame(minWidth: 146)
+        .frame(minWidth: 136)
         .frame(height: 36)
         .fixedSize(horizontal: true, vertical: true)
         .overlay(
@@ -698,7 +750,7 @@ private struct HoldToApproveButton: View {
                 }
         )
         .opacity(reduceMotion && !driver.cooldownReady ? 0.65 : 1.0)
-        .help("长按 0.45 秒或按住 ⌘↩ 以确认高危操作")
+        .help("长按 0.45 秒以确认高危操作")
     }
 }
 

@@ -7,10 +7,10 @@ import SwiftUI
 
 struct BrowserSettingsPane: View {
     @ObservedObject var brainClient: BrainClient
+    @ObservedObject var store: SettingsViewStore
     @State private var chromeInstalled = false
     @State private var playwrightInstalled = false
     @State private var profileSizeBytes = 0
-    @State private var cdpEndpoint = "http://127.0.0.1:9222"
     @State private var cdpReady = false
     @State private var cdpMessage = ""
     @State private var busy = false
@@ -20,11 +20,13 @@ struct BrowserSettingsPane: View {
     var body: some View {
         Section("运行时检测") {
             LabeledContent("Google Chrome") {
-                Text(chromeInstalled ? "已安装" : "未找到")
+                Text(chromeInstalled ? "已安装" : "未找到（需安装 Chrome 以启用隔离/接管模式）")
+                    .font(.system(size: 12))
                     .foregroundStyle(chromeInstalled ? QMXTheme.success : QMXTheme.warning)
             }
             LabeledContent("Playwright") {
-                Text(playwrightInstalled ? "已就绪" : "未安装")
+                Text(playwrightInstalled ? "已就绪" : "未安装（可在终端执行 pip install playwright && playwright install）")
+                    .font(.system(size: 12))
                     .foregroundStyle(playwrightInstalled ? QMXTheme.success : QMXTheme.warning)
             }
             LabeledContent("隔离缓存") {
@@ -32,32 +34,58 @@ struct BrowserSettingsPane: View {
                     .monospacedDigit()
                     .foregroundStyle(QMXTheme.textSecondary)
             }
-            Button("重新检测") {
-                Task { await reload() }
+            HStack(spacing: 10) {
+                Button {
+                    Task { await reload() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text("重新检测")
+                    }
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(busy)
             }
-            .disabled(busy)
         }
 
         Section("复用主浏览器（live）") {
-            TextField("CDP 地址", text: $cdpEndpoint)
-                .textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
-                Button("保存地址") {
-                    Task { await saveEndpoint() }
-                }
-                .disabled(busy)
-                Button(cdpReady ? "已连接" : "测试连接") {
+                Text("CDP 地址")
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .frame(width: 68, alignment: .leading)
+                TextField("http://127.0.0.1:9222", text: $store.cdpEndpoint)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .multilineTextAlignment(.leading)
+            }
+            .labelsHidden()
+
+            HStack(spacing: 10) {
+                Button {
                     Task { await testCDP() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(cdpReady ? "已连接 · 重测" : "测试连接")
+                    }
                 }
+                .buttonStyle(.qmxSecondary)
                 .disabled(busy)
+
                 if !cdpMessage.isEmpty {
                     Text(cdpMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(cdpReady ? QMXTheme.success : QMXTheme.warning)
                         .lineLimit(2)
                 }
+                Spacer(minLength: 0)
             }
-            Text("live 模式只连接本机 127.0.0.1 调试端口。Chrome 136+ 必须使用独立的 --user-data-dir 启动协作窗口；不要对个人默认 Chrome 目录开启调试端口。")
+            Text("修改 CDP 地址后请点击右下角「保存」。live 模式仅连接本机 127.0.0.1 调试端口；Chrome 136+ 必须使用独立的 --user-data-dir 启动协作窗口。")
                 .font(.system(size: 11))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -74,6 +102,7 @@ struct BrowserSettingsPane: View {
             Button("清理隔离浏览器缓存…", role: .destructive) {
                 confirmClear = true
             }
+            .buttonStyle(.qmxDestructive)
             .disabled(busy)
             if !message.isEmpty {
                 Text(message)
@@ -110,27 +139,15 @@ struct BrowserSettingsPane: View {
         playwrightInstalled = (status["playwright_installed"] as? Bool) ?? false
         profileSizeBytes = (status["profile_size_bytes"] as? Int) ?? 0
         if let endpoint = status["cdp_endpoint"] as? String, !endpoint.isEmpty {
-            cdpEndpoint = endpoint
+            store.cdpEndpoint = endpoint
         }
         cdpReady = (status["cdp_ok"] as? Bool) ?? false
-    }
-
-    private func saveEndpoint() async {
-        busy = true
-        defer { busy = false }
-        let (ok, messageText) = await brainClient.saveSettings([
-            "browser": ["cdp_endpoint": cdpEndpoint]
-        ])
-        message = ok ? "CDP 地址已保存" : messageText
-        if ok {
-            await reload()
-        }
     }
 
     private func testCDP() async {
         busy = true
         defer { busy = false }
-        guard let result = await brainClient.testBrowserCDP(endpoint: cdpEndpoint) else {
+        guard let result = await brainClient.testBrowserCDP(endpoint: store.cdpEndpoint) else {
             cdpReady = false
             cdpMessage = "测试请求失败"
             return

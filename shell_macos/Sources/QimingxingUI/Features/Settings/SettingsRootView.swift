@@ -45,6 +45,7 @@ struct SettingsRootView: View {
             CustomProviderSheet { provider in
                 store.providers.append(provider)
                 showingCustomProvider = false
+                Task { await saveAll() }
             }
         }
         .alert("移除自定义厂商？", isPresented: removalAlertBinding) {
@@ -104,7 +105,7 @@ struct SettingsRootView: View {
                     case .routing: routingPane
                     case .voicePrivacy: voicePrivacyPane
                     case .shortcuts: shortcutsPane
-                    case .browser: BrowserSettingsPane(brainClient: brainClient)
+                    case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                     case .mcp: mcpPane
                     }
                 }
@@ -204,34 +205,44 @@ struct SettingsRootView: View {
         .padding(.bottom, 10)
     }
 
+    private var showsSaveFooterButton: Bool {
+        store.selectedSection != .general && store.selectedSection != .mcp
+    }
+
     private var footer: some View {
         HStack(spacing: 10) {
             Image(systemName: "lock")
                 .font(.system(size: 11))
                 .foregroundStyle(QMXTheme.textTertiary)
-            Text(store.statusMessage.isEmpty ? "本地 0600 安全存储（密钥已脱敏）" : store.statusMessage)
-                .font(.system(size: 11))
-                .foregroundStyle(
-                    store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
-                        ? QMXTheme.danger
-                        : QMXTheme.textSecondary
-                )
-                .lineLimit(2)
+            Text(
+                store.statusMessage.isEmpty
+                    ? (showsSaveFooterButton ? "仅本机私密存储（密钥已脱敏）" : "当前页更改即时生效，无需手动保存")
+                    : store.statusMessage
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(
+                store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
+                    ? QMXTheme.danger
+                    : QMXTheme.textSecondary
+            )
+            .lineLimit(2)
             Spacer()
             Button("关闭", action: onClose)
-                .buttonStyle(.qmxSecondary)
-            Button {
-                Task { await saveAll() }
-            } label: {
-                HStack(spacing: 6) {
-                    if store.isSaving {
-                        ProgressView().scaleEffect(0.55)
+                .buttonStyle(showsSaveFooterButton ? .qmxSecondary : .qmxProminent)
+            if showsSaveFooterButton {
+                Button {
+                    Task { await saveAll() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.isSaving {
+                            ProgressView().scaleEffect(0.55)
+                        }
+                        Text(store.isSaving ? "保存中" : "保存")
                     }
-                    Text(store.isSaving ? "保存中" : "保存")
                 }
+                .buttonStyle(.qmxProminent)
+                .disabled(store.isSaving)
             }
-            .buttonStyle(.qmxProminent)
-            .disabled(store.isSaving)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -280,7 +291,7 @@ struct SettingsRootView: View {
                 .pickerStyle(.segmented)
                 .frame(minHeight: 40)
 
-                Text("工作区已开好了，你现在把窗口放在前台。")
+                Text("启明星支持 Markdown 排版、行内代码与表格速览。")
                     .font(.system(size: answerFontSize))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
@@ -302,8 +313,7 @@ struct SettingsRootView: View {
                             get: { Double(answerMaxLines) },
                             set: { answerMaxLines = Int($0.rounded()) }
                         ),
-                        in: 5...80,
-                        step: 1
+                        in: 5...80
                     )
                 }
                 .padding(.vertical, 4)
@@ -497,14 +507,51 @@ struct SettingsRootView: View {
     }
 
     private var routingPane: some View {
-        Group {
+        let deepseekReady = store.providers.first(where: { $0.name == "deepseek" })?.hasKey == true
+            || store.chatSlot.provider == "deepseek"
+        let geminiReady = store.providers.first(where: { $0.name == "gemini" })?.hasKey == true
+            || store.chatSlot.provider == "gemini"
+        return Group {
             if store.providers.allSatisfy({ !$0.hasKey }) || store.chatSlot.model.isEmpty {
                 Section("开始使用") {
-                    Text("先填写 DeepSeek 或 Google Gemini 的 API Key，点击「刷新模型」，再在下方选择对话模型。模型上下文会自动从厂商 API 获取，也可手动修改。")
+                    Text("先在下方服务商卡片填写 API Key，点击「刷新模型」获取列表，再在「能力路由」中选择对话模型。")
                         .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
+                }
+            }
+
+            Section {
+                ForEach($store.providers) { $prov in
+                    providerCard($prov)
+                        .padding(.vertical, 4)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        showingCustomProvider = true
+                    } label: {
+                        Label("添加自定义厂商", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.qmxSecondary)
+
+                    Spacer()
+                }
+                .frame(minHeight: 40)
+            } header: {
+                HStack(spacing: 8) {
+                    Text("服务商与 API Key")
+                    Spacer()
+                    Button {
+                        showingCustomProvider = true
+                    } label: {
+                        Label("自定义", systemImage: "plus")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(QMXTheme.accent)
                 }
             }
 
@@ -535,37 +582,6 @@ struct SettingsRootView: View {
                     .help("开启时只读/排队任务从检查点续跑；写操作中断后仍会转为等待审批，绝不静默重放。关闭时所有中断任务保持挂起。")
             }
 
-            Section("DeepSeek 能力") {
-                Picker("深度思考", selection: $store.deepseekThinking) {
-                    Text("自动").tag("auto")
-                    Text("开启").tag("enabled")
-                    Text("关闭").tag("disabled")
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 300)
-                .frame(minHeight: 40)
-
-                Picker("思考强度", selection: $store.deepseekEffort) {
-                    Text("默认").tag("")
-                    Text("低").tag("low")
-                    Text("高").tag("high")
-                    Text("最高").tag("max")
-                }
-                .pickerStyle(.menu)
-                .frame(maxWidth: 180)
-                .frame(minHeight: 40)
-                .disabled(store.deepseekThinking == "disabled")
-                .help("DeepSeek 思考模式下生效；关闭思考后此设置不可用。")
-
-                Toggle("原生联网搜索", isOn: $store.deepseekNativeWeb)
-                    .frame(minHeight: 40)
-                    .help("DeepSeek Flash 使用服务端 deepseek_web_search / deepseek_read_url，回答可带来源引用；需在工具设置中开启联网搜索。")
-
-                Toggle("内容安全校验", isOn: $store.deepseekSafety)
-                    .frame(minHeight: 40)
-                    .help("按 DeepSeek high 级别审核输入输出；会额外消耗少量安全 token，并可能拒答风险内容。")
-            }
-
             Section("图片搜索") {
                 Toggle("启用 Tavily 图片搜索", isOn: $store.imageSearchEnabled)
                     .frame(minHeight: 40)
@@ -593,61 +609,94 @@ struct SettingsRootView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Gemini 能力") {
-                Picker("思考强度", selection: $store.geminiThinkingLevel) {
-                    Text("自动").tag("auto")
-                    Text("低").tag("low")
-                    Text("中").tag("medium")
-                    Text("高").tag("high")
-                    Text("最高").tag("xhigh")
-                }
-                .pickerStyle(.menu)
-                .frame(maxWidth: 180)
-                .frame(minHeight: 40)
-                .help("Gemini 4 无法完全关闭思考；低/中/高控制推理深度，最高仅 Neon / Hydrogen 支持。")
-
-                Toggle("Google 搜索", isOn: $store.geminiGoogleSearch)
-                    .frame(minHeight: 40)
-                    .help("使用 Gemini 原生 googleSearch grounding，回答附带来源；按检索次数计费（每月 5000 次免费，之后 $14/1000 次）。")
-
-                Toggle("网页上下文", isOn: $store.geminiURLContext)
-                    .frame(minHeight: 40)
-                    .help("使用 Gemini urlContext 读取消息中的链接；与 Google 搜索一起开启时会合并为服务端工具。")
+            if deepseekReady {
+                deepseekCapabilitiesSection
             }
-
-            Section {
-                ForEach($store.providers) { $prov in
-                    providerCard($prov)
-                        .padding(.vertical, 4)
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        showingCustomProvider = true
-                    } label: {
-                        Label("添加自定义厂商", systemImage: "plus")
-                            .font(.system(size: 12, weight: .medium))
+            if geminiReady {
+                geminiCapabilitiesSection
+            }
+            if !deepseekReady || !geminiReady {
+                Section("未配置厂商高级选项") {
+                    DisclosureGroup("展开配置 DeepSeek / Gemini 专属能力") {
+                        if !deepseekReady {
+                            deepseekControls
+                        }
+                        if !geminiReady {
+                            geminiControls
+                        }
                     }
-                    .buttonStyle(.qmxSecondary)
-
-                    Spacer()
-                }
-                .frame(minHeight: 40)
-            } header: {
-                HStack(spacing: 8) {
-                    Text("服务商")
-                    Spacer()
-                    Button {
-                        showingCustomProvider = true
-                    } label: {
-                        Label("自定义", systemImage: "plus")
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(QMXTheme.accent)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textSecondary)
                 }
             }
         }
+    }
+
+    private var deepseekCapabilitiesSection: some View {
+        Section("DeepSeek 能力") {
+            deepseekControls
+        }
+    }
+
+    @ViewBuilder
+    private var deepseekControls: some View {
+        Picker("深度思考", selection: $store.deepseekThinking) {
+            Text("自动").tag("auto")
+            Text("开启").tag("enabled")
+            Text("关闭").tag("disabled")
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 300)
+        .frame(minHeight: 40)
+
+        Picker("思考强度", selection: $store.deepseekEffort) {
+            Text("默认").tag("")
+            Text("低").tag("low")
+            Text("高").tag("high")
+            Text("最高").tag("max")
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: 180)
+        .frame(minHeight: 40)
+        .disabled(store.deepseekThinking == "disabled")
+        .help("DeepSeek 思考模式下生效；关闭思考后此设置不可用。")
+
+        Toggle("原生联网搜索", isOn: $store.deepseekNativeWeb)
+            .frame(minHeight: 40)
+            .help("DeepSeek Flash 使用服务端 deepseek_web_search / deepseek_read_url，回答可带来源引用；需在工具设置中开启联网搜索。")
+
+        Toggle("内容安全校验", isOn: $store.deepseekSafety)
+            .frame(minHeight: 40)
+            .help("按 DeepSeek high 级别审核输入输出；会额外消耗少量安全 token，并可能拒答风险内容。")
+    }
+
+    private var geminiCapabilitiesSection: some View {
+        Section("Gemini 能力") {
+            geminiControls
+        }
+    }
+
+    @ViewBuilder
+    private var geminiControls: some View {
+        Picker("思考强度", selection: $store.geminiThinkingLevel) {
+            Text("自动").tag("auto")
+            Text("低").tag("low")
+            Text("中").tag("medium")
+            Text("高").tag("high")
+            Text("最高").tag("xhigh")
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: 180)
+        .frame(minHeight: 40)
+        .help("Gemini 4 无法完全关闭思考；低/中/高控制推理深度，最高仅 Neon / Hydrogen 支持。")
+
+        Toggle("Google 搜索", isOn: $store.geminiGoogleSearch)
+            .frame(minHeight: 40)
+            .help("使用 Gemini 原生 googleSearch grounding，回答附带来源；按检索次数计费（每月 5000 次免费，之后 $14/1000 次）。")
+
+        Toggle("网页上下文", isOn: $store.geminiURLContext)
+            .frame(minHeight: 40)
+            .help("使用 Gemini urlContext 读取消息中的链接；与 Google 搜索一起开启时会合并为服务端工具。")
     }
 
     private func providerCard(_ prov: Binding<ProviderViewModel>) -> some View {
@@ -902,10 +951,15 @@ struct SettingsRootView: View {
             }
 
             if showVoice {
-                TextField("", text: slot.voice)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 80)
+                HStack(spacing: 4) {
+                    Text("音色")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    TextField("音色", text: slot.voice)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 74)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -1006,30 +1060,41 @@ struct SettingsRootView: View {
     }
 
     private var shortcutsPane: some View {
-        Section("快捷键") {
-            shortcutRow("呼出对话", value: $store.chatInputHotkey)
-            shortcutRow("打开设置", value: $store.settingsHotkey)
-            shortcutRow("紧急停止", value: $store.cancelHotkey)
-            shortcutRow("按住说话（PTT）", value: $store.pttHotkey)
-            shortcutRow("贴边 / 取消贴边", value: $store.toggleDockHotkey)
+        Section {
+            shortcutRow("呼出对话", value: $store.chatInputHotkey, defaultValue: "option+space")
+            shortcutRow("按住说话（PTT）", value: $store.pttHotkey, defaultValue: "right_option", allowSingleModifier: true)
+            shortcutRow("打开设置", value: $store.settingsHotkey, defaultValue: "option+k")
+            shortcutRow("紧急停止", value: $store.cancelHotkey, defaultValue: "option+esc")
+            shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "option+d")
+            shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "option+shift+space")
+        } header: {
+            Text("点击按钮即可录制新快捷键；Esc 取消录制")
+                .font(.system(size: 11))
+                .foregroundStyle(QMXTheme.textTertiary)
         }
     }
 
-    private func shortcutRow(_ title: String, value: Binding<String>) -> some View {
+    private func shortcutRow(
+        _ title: String,
+        value: Binding<String>,
+        defaultValue: String,
+        allowSingleModifier: Bool = false
+    ) -> some View {
         HStack {
             Text(title)
                 .font(.system(size: 13))
             Spacer()
-            TextField("", text: value)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 180)
-                .font(.system(size: 12, design: .monospaced))
+            ShortcutRecorderField(
+                value: value,
+                defaultValue: defaultValue,
+                allowSingleModifier: allowSingleModifier
+            )
         }
         .frame(minHeight: 40)
     }
 
     private var mcpPane: some View {
-        Section("MCP Server") {
+        Section {
             HStack {
                 Text("已挂载 \(store.mcpServers.count) 个服务")
                     .font(.system(size: 13))
@@ -1042,9 +1107,20 @@ struct SettingsRootView: View {
             .frame(minHeight: 40)
 
             if store.mcpServers.isEmpty {
-                Text("当前未配置 MCP Server")
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("当前未配置第三方 MCP Server")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("可在 config.yaml 的 mcp.servers 中配置 stdio / SSE / HTTP 服务，保存配置并点击右上角「刷新」即可挂载。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("打开配置文件") {
+                        NSWorkspace.shared.activateFileViewerSelecting([supervisor.configFile])
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                .padding(.vertical, 6)
             } else {
                 ForEach(store.mcpServers) { srv in
                     HStack(spacing: 8) {
@@ -1135,8 +1211,10 @@ struct SettingsRootView: View {
                 "ptt_hotkey": store.pttHotkey,
                 "chat_input_hotkey": store.chatInputHotkey,
                 "cancel_hotkey": store.cancelHotkey,
-                "settings_hotkey": store.settingsHotkey,
-                "toggle_dock_hotkey": store.toggleDockHotkey
+                "settings_hotkey": store.settingsHotkey
+            ],
+            "browser": [
+                "cdp_endpoint": store.cdpEndpoint
             ],
             "providers": provPatch,
             "model_routing": [
@@ -1158,6 +1236,14 @@ struct SettingsRootView: View {
         store.statusMessage = msg
         if ok {
             removedProviderIDs.removeAll()
+            UserDefaults.standard.set(store.dropPocketHotkey, forKey: ShortcutFormatter.dropPocketDefaultsKey)
+            UserDefaults.standard.set(store.spatialLassoHotkey, forKey: ShortcutFormatter.spatialLassoDefaultsKey)
+            brainClient.dropPocketHotkey = store.dropPocketHotkey
+            brainClient.spatialLassoHotkey = store.spatialLassoHotkey
+            brainClient.chatInputHotkey = store.chatInputHotkey
+            brainClient.settingsHotkey = store.settingsHotkey
+            brainClient.cancelHotkey = store.cancelHotkey
+            brainClient.onShortcutsSynced?(store.chatInputHotkey, store.settingsHotkey, store.cancelHotkey)
             brainClient.setUIStatePatch(["earcons": store.earconsEnabled])
             await store.reload(brainClient: brainClient)
             store.clearDraftKeys()

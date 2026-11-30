@@ -28,6 +28,11 @@ final class BrainClient: ObservableObject {
     @Published var taskWatchdogAlerts: [String: String] = [:]
     @Published var pendingApprovals: [PendingApprovalItem] = []
     @Published var artifactCapsules: [ArtifactCapsuleItem] = []
+    @Published var chatInputHotkey: String = "option+space"
+    @Published var settingsHotkey: String = "option+k"
+    @Published var cancelHotkey: String = "option+esc"
+    @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"
+    @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? "option+shift+space"
     private var terminalTaskStatuses: [String: String] = [:]
 
     var onShortcutsSynced: ((String, String, String) -> Void)?
@@ -356,20 +361,24 @@ final class BrainClient: ObservableObject {
                 }
             }
             if let sc = payload["shortcuts"] as? [String: Any] {
-                onShortcutsSynced?(
-                    (sc["chat_input_hotkey"] as? String) ?? "option+space",
-                    (sc["settings_hotkey"] as? String) ?? "option+k",
-                    (sc["cancel_hotkey"] as? String) ?? "option+esc"
-                )
+                let chatHk = (sc["chat_input_hotkey"] as? String) ?? "option+space"
+                let settingsHk = (sc["settings_hotkey"] as? String) ?? "option+k"
+                let cancelHk = (sc["cancel_hotkey"] as? String) ?? "option+esc"
+                chatInputHotkey = chatHk
+                settingsHotkey = settingsHk
+                cancelHotkey = cancelHk
+                onShortcutsSynced?(chatHk, settingsHk, cancelHk)
             }
             Task { await refreshTasks() }
 
         case "system.shortcuts_sync":
-            onShortcutsSynced?(
-                (payload["chat_input_hotkey"] as? String) ?? "option+space",
-                (payload["settings_hotkey"] as? String) ?? "option+k",
-                (payload["cancel_hotkey"] as? String) ?? "option+esc"
-            )
+            let chatHk = (payload["chat_input_hotkey"] as? String) ?? "option+space"
+            let settingsHk = (payload["settings_hotkey"] as? String) ?? "option+k"
+            let cancelHk = (payload["cancel_hotkey"] as? String) ?? "option+esc"
+            chatInputHotkey = chatHk
+            settingsHotkey = settingsHk
+            cancelHotkey = cancelHk
+            onShortcutsSynced?(chatHk, settingsHk, cancelHk)
 
         case "system.privacy_state":
             privacyMode = (payload["mode"] as? String) ?? privacyMode

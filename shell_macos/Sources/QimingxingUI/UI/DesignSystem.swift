@@ -217,6 +217,7 @@ struct StatusDot: View {
 struct AmbientRimLight: View {
     let isActive: Bool
     let cornerRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
@@ -225,7 +226,7 @@ struct AmbientRimLight: View {
             gradient: Gradient(stops: [
                 .init(color: .clear, location: 0.00),
                 .init(color: QMXTheme.accent.opacity(0.72), location: 0.30),
-                .init(color: Color.primary.opacity(0.95), location: 0.50),
+                .init(color: (colorScheme == .dark ? Color.white : QMXTheme.accent).opacity(0.95), location: 0.50),
                 .init(color: QMXTheme.accent.opacity(0.40), location: 0.70),
                 .init(color: .clear, location: 1.00),
             ]),
@@ -710,23 +711,40 @@ struct InlineMarkdownText: View {
 
 struct MarkdownMessageView: View {
     let text: String
+    var inlineMaxColumns: Int = 4
+    var inlineMaxRows: Int = 6
+    var fontSize: CGFloat = 14
     /// When provided, table notices become tappable and open the full viewer.
     var onOpenTable: ((QMXMarkdownTable) -> Void)? = nil
 
     var body: some View {
         let blocks = Self.parseBlocks(QMXCardMarkers.strip(text))
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let lang, let code):
                     CodeBlockCard(language: lang, code: code)
                 case .prose(let proseText):
-                    ProseMarkdownText(proseText)
+                    ProseMarkdownText(proseText, fontSize: fontSize)
                 case .table(let table):
-                    QMXTableNotice(
-                        table: table,
-                        onOpen: onOpenTable.map { handler in { handler(table) } }
-                    )
+                    if table.columns.count <= inlineMaxColumns {
+                        InlineMarkdownTableView(
+                            title: table.title,
+                            headers: table.columns,
+                            rows: Array(table.rows.prefix(inlineMaxRows)),
+                            totalRowCount: table.totalRows,
+                            isStreaming: false,
+                            isTruncated: table.totalRows > inlineMaxRows,
+                            fontSize: fontSize,
+                            selectable: true,
+                            onOpen: onOpenTable.map { handler in { handler(table) } }
+                        )
+                    } else {
+                        QMXTableNotice(
+                            table: table,
+                            onOpen: onOpenTable.map { handler in { handler(table) } }
+                        )
+                    }
                 }
             }
         }
@@ -807,13 +825,118 @@ struct MarkdownMessageView: View {
 
 private struct ProseMarkdownText: View {
     let text: String
+    var fontSize: CGFloat = 14
 
-    init(_ text: String) {
+    init(_ text: String, fontSize: CGFloat = 14) {
         self.text = text
+        self.fontSize = fontSize
+    }
+
+    private enum LineKind {
+        case heading(level: Int, text: String)
+        case listItem(prefix: String, text: String)
+        case blockquote(String)
+        case paragraph(String)
+    }
+
+    private var items: [LineKind] {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var result: [LineKind] = []
+        var para: [String] = []
+
+        func flushPara() {
+            let joined = para.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty {
+                result.append(.paragraph(joined))
+            }
+            para.removeAll()
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                flushPara()
+                continue
+            }
+            if trimmed.hasPrefix("#") {
+                var level = 0
+                for ch in trimmed {
+                    guard ch == "#" else { break }
+                    level += 1
+                }
+                let rest = String(trimmed.dropFirst(level)).trimmingCharacters(in: .whitespaces)
+                if level >= 1, level <= 6, !rest.isEmpty {
+                    flushPara()
+                    result.append(.heading(level: level, text: rest))
+                    continue
+                }
+            }
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") {
+                flushPara()
+                let body = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                result.append(.listItem(prefix: "•", text: body))
+                continue
+            }
+            if let dotIdx = trimmed.firstIndex(of: "."),
+               dotIdx > trimmed.startIndex,
+               trimmed[trimmed.startIndex..<dotIdx].allSatisfy(\.isNumber) {
+                let afterDot = trimmed.index(after: dotIdx)
+                if afterDot < trimmed.endIndex, trimmed[afterDot] == " " {
+                    flushPara()
+                    let numPrefix = String(trimmed[trimmed.startIndex...dotIdx])
+                    let body = String(trimmed[trimmed.index(after: afterDot)...]).trimmingCharacters(in: .whitespaces)
+                    result.append(.listItem(prefix: numPrefix, text: body))
+                    continue
+                }
+            }
+            if trimmed.hasPrefix("> ") {
+                flushPara()
+                let quote = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                result.append(.blockquote(quote))
+                continue
+            }
+            para.append(line)
+        }
+        flushPara()
+        return result
     }
 
     var body: some View {
-        InlineMarkdownText(text: text, fontSize: 14, lineSpacing: 5)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .heading(let level, let title):
+                    let size: CGFloat = level <= 1 ? fontSize + 2.5 : (level == 2 ? fontSize + 1 : fontSize)
+                    InlineMarkdownText(text: title, fontSize: size, lineSpacing: 4, weight: .semibold)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                case .listItem(let prefix, let bodyText):
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(prefix)
+                            .font(.system(size: fontSize, weight: .regular))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                        InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                case .blockquote(let quote):
+                    HStack(alignment: .top, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(QMXTheme.hairline.opacity(1.8))
+                            .frame(width: 2.5)
+                        InlineMarkdownText(text: quote, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                case .paragraph(let bodyText):
+                    InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

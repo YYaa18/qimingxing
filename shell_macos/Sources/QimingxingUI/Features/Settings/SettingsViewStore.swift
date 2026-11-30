@@ -42,7 +42,9 @@ final class SettingsViewStore: ObservableObject {
     @Published var chatInputHotkey: String = "option+space"
     @Published var cancelHotkey: String = "option+esc"
     @Published var settingsHotkey: String = "option+k"
-    @Published var toggleDockHotkey: String = "option+h"
+    @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"
+    @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? "option+shift+space"
+    @Published var cdpEndpoint: String = "http://127.0.0.1:9222"
 
     @Published var mcpServers: [MCPServerViewModel] = []
 
@@ -104,7 +106,6 @@ final class SettingsViewStore: ObservableObject {
                 chatInputHotkey = (sc["chat_input_hotkey"] as? String) ?? chatInputHotkey
                 cancelHotkey = (sc["cancel_hotkey"] as? String) ?? cancelHotkey
                 settingsHotkey = (sc["settings_hotkey"] as? String) ?? settingsHotkey
-                toggleDockHotkey = (sc["toggle_dock_hotkey"] as? String) ?? toggleDockHotkey
             }
             if let provMap = settings["providers"] as? [String: [String: Any]] {
                 let builtinOrder = ["deepseek": 0, "gemini": 1, "openai": 2]
@@ -178,6 +179,11 @@ final class SettingsViewStore: ObservableObject {
             }
             asrSlot = normalizedSlot(asrSlot, kind: .asr, providers: providers)
             ttsSlot = normalizedSlot(ttsSlot, kind: .tts, providers: providers)
+        }
+        if let browserStatus = await brainClient.fetchBrowserStatus(),
+           let endpoint = browserStatus["cdp_endpoint"] as? String,
+           !endpoint.isEmpty {
+            cdpEndpoint = endpoint
         }
         mcpServers = await brainClient.fetchMCPServers()
     }

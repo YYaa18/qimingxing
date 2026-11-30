@@ -194,7 +194,7 @@ enum UIPreviewDumper {
                 workspaceStore: workspaceStore,
                 inputState: inputState2,
                 onClose: {},
-                onDesiredHeightChange: { measuredChatHeight = $0 }
+                onDesiredHeightChange: { height, _ in measuredChatHeight = height }
             )
         }
         // First pass measures the natural content height; second pass renders
@@ -311,11 +311,14 @@ enum UIPreviewDumper {
             supervisor: supervisor,
             desktopActions: desktop,
             onOpenQuickEntry: {},
+            onOpenInsert: {},
+            onOpenDropPocket: {},
+            onSpatialLasso: {},
             onOpenSettings: {},
             onOpenWorkspace: {},
             onQuit: {}
         )
-        render(popover, size: CGSize(width: 280, height: 438), to: outputDir.appendingPathComponent("menubar_popover.png"))
+        render(popover, size: CGSize(width: 280, height: 496), to: outputDir.appendingPathComponent("menubar_popover.png"))
 
         // 4. Settings Window (General & Routing)
         let store = SettingsViewStore()
@@ -415,8 +418,28 @@ enum UIPreviewDumper {
         render(settingsRouting, size: CGSize(width: 860, height: 580), to: outputDir.appendingPathComponent("settings_routing.png"))
         render(settingsRouting, size: CGSize(width: 860, height: 1400), to: outputDir.appendingPathComponent("settings_routing_full.png"))
         render(settingsRouting, size: CGSize(width: 760, height: 760), to: outputDir.appendingPathComponent("settings_routing_narrow.png"))
+
+        store.selectedSection = .shortcuts
+        render(
+            SettingsRootView(store: store, brainClient: client, supervisor: supervisor, desktopActions: desktop, onClose: {}),
+            size: CGSize(width: 860, height: 640),
+            to: outputDir.appendingPathComponent("settings_shortcuts.png")
+        )
+        store.selectedSection = .browser
+        render(
+            SettingsRootView(store: store, brainClient: client, supervisor: supervisor, desktopActions: desktop, onClose: {}),
+            size: CGSize(width: 860, height: 640),
+            to: outputDir.appendingPathComponent("settings_browser.png")
+        )
+        store.selectedSection = .mcp
+        render(
+            SettingsRootView(store: store, brainClient: client, supervisor: supervisor, desktopActions: desktop, onClose: {}),
+            size: CGSize(width: 860, height: 580),
+            to: outputDir.appendingPathComponent("settings_mcp.png")
+        )
+
         let customSheet = CustomProviderSheet { _ in }
-        render(customSheet, size: CGSize(width: 480, height: 520), to: outputDir.appendingPathComponent("custom_provider_sheet.png"))
+        render(customSheet, size: CGSize(width: 480, height: 460), to: outputDir.appendingPathComponent("custom_provider_sheet.png"))
 
         // 5. Approval Modal
         let aprItem = PendingApprovalItem(
@@ -437,6 +460,30 @@ enum UIPreviewDumper {
             queueTotal: 2
         ) { _, _, _ in }
         render(aprView, size: CGSize(width: 440, height: 372), to: outputDir.appendingPathComponent("approval_modal.png"))
+
+        let aprHighItem = PendingApprovalItem(
+            approvalId: "apr-demo-high",
+            turnId: "t-demo-high",
+            toolName: "shell_exec",
+            riskLevel: "high",
+            summary: "执行危险终端命令清理临时目录",
+            details: [
+                "operation": "exec",
+                "command": "rm -rf /tmp/qmx-cache && ls -la",
+                "path": "/tmp/qmx-cache",
+                "reason": "清理旧缓存释放磁盘空间",
+            ],
+            options: [],
+            isClarification: false,
+            allowRemember: false,
+            timeoutSec: 60
+        )
+        let aprHighView = ApprovalModalView(
+            item: aprHighItem,
+            queueIndex: 0,
+            queueTotal: 1
+        ) { _, _, _ in }
+        render(aprHighView, size: CGSize(width: 440, height: 372), to: outputDir.appendingPathComponent("approval_modal_high.png"))
 
         // 5a. Drop Shelf (Scheme C: 3 states)
         let pocketController = DropPocketController(brainClient: client)
@@ -517,7 +564,7 @@ enum UIPreviewDumper {
         walkieController.configureForPreview(transcript: "帮我检查一下 18790 端口现在是否正常", level: 0.72)
         render(
             WalkieTalkieCapsuleView(controller: walkieController, onCancel: {}, onDone: {}),
-            size: CGSize(width: 360, height: 58),
+            size: CGSize(width: 360, height: 62),
             to: outputDir.appendingPathComponent("walkie_talkie_capsule.png")
         )
 
@@ -748,7 +795,9 @@ enum UIPreviewDumper {
         let appearance = NSApp.appearance ?? NSAppearance(named: .darkAqua)!
 
         let hosting = NSHostingView(
-            rootView: view.frame(width: size.width, height: size.height, alignment: .top)
+            rootView: view
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .environment(\.colorScheme, appearance.name == .aqua ? .light : .dark)
         )
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.wantsLayer = true

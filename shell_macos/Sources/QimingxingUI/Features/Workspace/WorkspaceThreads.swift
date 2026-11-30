@@ -20,15 +20,42 @@ struct WorkspaceThread: Identifiable {
         turns.last(where: { !$0.prompt.isEmpty })?.prompt ?? "对话"
     }
 
-    var preview: String {
-        guard let body = turns.last(where: { !$0.body.isEmpty })?.body else {
-            return turns.last?.status == "waiting" ? "等待回复…" : ""
+    var displayTitle: String {
+        let trivialSignOffs: Set<String> = [
+            "好的", "好", "谢谢", "感谢", "收到", "明白", "嗯", "哦", "ok", "okay",
+            "晚安", "睡了", "睡了，明天再说", "明天见", "拜拜", "再见"
+        ]
+        let nonEmpty = turns
+            .map { $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if let meaningful = nonEmpty.last(where: { prompt in
+            let lower = prompt.lowercased()
+            return prompt.count > 10 && !trivialSignOffs.contains(lower)
+        }) {
+            return meaningful
         }
-        let flat = body
+        return nonEmpty.last ?? "对话"
+    }
+
+    static func isStaleWaiting(_ item: WorkspaceItem, now: Date = Date()) -> Bool {
+        item.status == "waiting" && now.timeIntervalSince(item.updatedAt) > 600
+    }
+
+    var preview: String {
+        guard let lastWithBody = turns.last(where: { !$0.body.isEmpty }) else {
+            if let last = turns.last, last.status == "waiting" {
+                return Self.isStaleWaiting(last) ? "未完成" : "等待回复…"
+            }
+            return ""
+        }
+        var flat = lastWithBody.body
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first(where: { !$0.isEmpty }) ?? ""
-        return flat
+            .first(where: { !$0.isEmpty && !$0.hasPrefix("```") }) ?? ""
+        for token in ["**", "`", "## ", "# ", "- "] {
+            flat = flat.replacingOccurrences(of: token, with: "")
+        }
+        return flat.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var isStreaming: Bool {

@@ -82,6 +82,13 @@ enum ShelfQuickSlot: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var displayTitle: String {
+        switch self {
+        case .summary: return "快速总结"
+        case .keyPoints: return "提炼要点"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .summary: return "doc.text.magnifyingglass"
@@ -92,7 +99,7 @@ enum ShelfQuickSlot: String, CaseIterable, Identifiable {
     var promptPrefix: String {
         switch self {
         case .summary:
-            return "请对以下素材做一份简洁清晰的速览摘要，提炼核心结论与关键信息："
+            return "请对以下素材做一份简洁清晰的快速总结，提炼核心结论与关键信息："
         case .keyPoints:
             return "请从以下素材中结构化提取关键要点、数据或待办事项："
         }
@@ -712,7 +719,6 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        p.appearance = NSAppearance(named: .darkAqua)
         p.delegate = self
 
         let hostView = EdgeDropHostView(frame: NSRect(origin: .zero, size: initialSize))
@@ -1068,26 +1074,34 @@ struct EdgeShelfRootView: View {
         return false
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDark: Bool { colorScheme == .dark }
+
     private var cyanGlowColor: Color {
-        Color(red: 0.36, green: 0.88, blue: 1.0)
+        isDark ? Color(red: 0.36, green: 0.88, blue: 1.0) : QMXTheme.accent
     }
 
     var body: some View {
         ZStack {
             if !QMXTheme.isHeadlessDump {
                 VisualEffectBlur(
-                    material: .hudWindow,
+                    material: .popover,
                     blendingMode: .behindWindow,
                     state: .active,
                     cornerRadius: 0
                 )
             }
-            // Dark smoky obsidian frosted glass regardless of system theme
             LinearGradient(
-                colors: [
-                    Color(red: 0.095, green: 0.110, blue: 0.138).opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.80),
-                    Color(red: 0.058, green: 0.068, blue: 0.088).opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.84),
-                ],
+                colors: isDark
+                    ? [
+                        Color(red: 0.095, green: 0.110, blue: 0.138).opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.80),
+                        Color(red: 0.058, green: 0.068, blue: 0.088).opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.84),
+                    ]
+                    : [
+                        Color.white.opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.82),
+                        Color(white: 0.95).opacity(QMXTheme.isHeadlessDump ? 0.98 : 0.88),
+                    ],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -1112,7 +1126,6 @@ struct EdgeShelfRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(shelfShape)
         .overlay(borderOverlay)
-        .environment(\.colorScheme, .dark)
         .onHover { isHovering = $0 }
         .contextMenu {
             Button("重置到屏幕边缘") {
@@ -1126,7 +1139,7 @@ struct EdgeShelfRootView: View {
         let strokeGradient = LinearGradient(
             colors: isDragActive
                 ? [cyanGlowColor.opacity(0.95), cyanGlowColor.opacity(0.75)]
-                : [Color.white.opacity(0.28), Color.white.opacity(0.10)],
+                : [QMXTheme.hairline.opacity(1.8), QMXTheme.hairline],
             startPoint: .top,
             endPoint: .bottom
         )
@@ -1137,7 +1150,7 @@ struct EdgeShelfRootView: View {
     private var idleEarContent: some View {
         if controller.dockEdge == .top {
             ZStack {
-                MorningStarMark(size: 16, color: .white)
+                MorningStarMark(size: 16, color: QMXTheme.textPrimary)
 
                 // Docked top-edge cyan horizontal light streak
                 VStack {
@@ -1150,7 +1163,7 @@ struct EdgeShelfRootView: View {
                             )
                         )
                         .frame(width: 102, height: 2.5)
-                        .shadow(color: cyanGlowColor.opacity(0.85), radius: 5)
+                        .shadow(color: cyanGlowColor.opacity(0.75), radius: 5)
                     Spacer()
                 }
                 .padding(.top, 1)
@@ -1161,9 +1174,9 @@ struct EdgeShelfRootView: View {
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.68))
+                                .foregroundStyle(QMXTheme.textSecondary)
                                 .frame(width: 18, height: 18)
-                                .background(Color.white.opacity(0.12), in: Circle())
+                                .background(QMXTheme.surfaceMuted, in: Circle())
                         }
                         .buttonStyle(.plain)
                         .padding(.trailing, 12)
@@ -1174,7 +1187,7 @@ struct EdgeShelfRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ZStack {
-                MorningStarMark(size: 18, color: .white)
+                MorningStarMark(size: 18, color: QMXTheme.textPrimary)
 
                 HStack {
                     if controller.dockEdge == .right { Spacer() }
@@ -1187,7 +1200,7 @@ struct EdgeShelfRootView: View {
                             )
                         )
                         .frame(width: 2.5, height: 102)
-                        .shadow(color: cyanGlowColor.opacity(0.85), radius: 5)
+                        .shadow(color: cyanGlowColor.opacity(0.75), radius: 5)
                     if controller.dockEdge == .left { Spacer() }
                 }
                 .padding(controller.dockEdge == .right ? .trailing : .leading, 1)
@@ -1197,9 +1210,9 @@ struct EdgeShelfRootView: View {
                         Button(action: onClose) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.68))
+                                .foregroundStyle(QMXTheme.textSecondary)
                                 .frame(width: 18, height: 18)
-                                .background(Color.white.opacity(0.12), in: Circle())
+                                .background(QMXTheme.surfaceMuted, in: Circle())
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 12)
@@ -1213,10 +1226,10 @@ struct EdgeShelfRootView: View {
     }
 
     private func dragExpandedContent(hoveredSlot: ShelfQuickSlot?) -> some View {
-        let dropZoneFill = Color.white.opacity(hoveredSlot == nil ? 0.065 : 0.03)
-        let dropZoneStroke = Color.white.opacity(hoveredSlot == nil ? 0.16 : 0.08)
-        let iconColor = Color.white.opacity(hoveredSlot == nil ? 0.50 : 0.35)
-        let titleColor = Color.white.opacity(hoveredSlot == nil ? 0.88 : 0.56)
+        let dropZoneFill = hoveredSlot == nil ? QMXTheme.surfaceRaised.opacity(0.75) : QMXTheme.surfaceRaised.opacity(0.42)
+        let dropZoneStroke = hoveredSlot == nil ? QMXTheme.hairline.opacity(1.6) : QMXTheme.hairline
+        let iconColor = hoveredSlot == nil ? QMXTheme.textSecondary : QMXTheme.textTertiary
+        let titleColor = hoveredSlot == nil ? QMXTheme.textPrimary : QMXTheme.textSecondary
 
         return VStack(spacing: 9) {
             VStack(spacing: 7) {
@@ -1226,19 +1239,7 @@ struct EdgeShelfRootView: View {
                 Text("拖入文件、图片或文本")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(titleColor)
-                Text("⌥D")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.56))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
-                    )
+                KeyCapBadge(ShortcutFormatter.displaySymbols(for: UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
@@ -1260,19 +1261,20 @@ struct EdgeShelfRootView: View {
     }
 
     private func quickSlotCard(_ slot: ShelfQuickSlot, active: Bool) -> some View {
-        let fgColor: Color = active ? .white : Color.white.opacity(0.84)
+        let fgColor: Color = active ? .white : (isDark ? Color(white: 0.92) : Color(white: 0.16))
         let bgColor: Color = active
-            ? Color(red: 0.25, green: 0.65, blue: 0.95).opacity(0.42)
-            : Color.white.opacity(0.07)
-        let strokeColor: Color = active ? cyanGlowColor.opacity(0.85) : Color.white.opacity(0.15)
+            ? QMXTheme.accent.opacity(isDark ? 0.45 : 0.85)
+            : QMXTheme.surfaceRaised.opacity(0.8)
+        let strokeColor: Color = active ? cyanGlowColor.opacity(0.85) : QMXTheme.hairline
 
         return VStack(spacing: 3) {
-            Image(systemName: slot.symbol)
+            Text(Image(systemName: slot.symbol))
                 .font(.system(size: 13, weight: .medium))
-            Text(slot.rawValue)
+                .foregroundColor(fgColor)
+            Text(slot.displayTitle)
                 .font(.system(size: 11, weight: .medium))
+                .foregroundColor(fgColor)
         }
-        .foregroundStyle(fgColor)
         .frame(maxWidth: .infinity)
         .frame(height: 48)
         .background(
@@ -1300,7 +1302,7 @@ struct EdgeShelfRootView: View {
                         if controller.items.count > 3 {
                             Text("+\(controller.items.count - 3)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color.white.opacity(0.65))
+                                .foregroundStyle(QMXTheme.textSecondary)
                         }
                     }
                     .padding(.leading, 14)
@@ -1308,11 +1310,11 @@ struct EdgeShelfRootView: View {
                     Spacer(minLength: 6)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.12))
+                        .fill(QMXTheme.hairline)
                         .frame(width: 0.5, height: 44)
                         .padding(.trailing, 10)
 
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         stashedActionButtons(canAct: canAct)
                     }
                     .padding(.trailing, 14)
@@ -1336,7 +1338,7 @@ struct EdgeShelfRootView: View {
                         if controller.items.count > 3 {
                             Text("+\(controller.items.count - 3)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color.white.opacity(0.65))
+                                .foregroundStyle(QMXTheme.textSecondary)
                         }
                     }
                     .padding(.top, 14)
@@ -1344,12 +1346,12 @@ struct EdgeShelfRootView: View {
                     Spacer(minLength: 6)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.12))
+                        .fill(QMXTheme.hairline)
                         .frame(height: 0.5)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 10)
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         stashedActionButtons(canAct: canAct)
                     }
                     .padding(.bottom, 12)
@@ -1370,11 +1372,21 @@ struct EdgeShelfRootView: View {
         Button {
             controller.deliverToQuickEntry()
         } label: {
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.black)
-                .frame(width: 34, height: 34)
-                .background(Color.white.opacity(canAct ? 1.0 : 0.45), in: Circle())
+            let primaryFg = QMXTheme.primaryText.opacity(canAct ? 1.0 : 0.45)
+            VStack(spacing: 2) {
+                Image(systemName: "arrow.up.right")
+                    .renderingMode(.template)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(primaryFg)
+                Text("带入")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(primaryFg)
+            }
+            .frame(width: 40, height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(QMXTheme.primaryFill.opacity(canAct ? 1.0 : 0.45))
+            )
         }
         .buttonStyle(.plain)
         .disabled(!canAct)
@@ -1383,16 +1395,28 @@ struct EdgeShelfRootView: View {
         Button {
             controller.summarizeStashedItems()
         } label: {
-            Image(systemName: "text.bubble")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.white.opacity(canAct ? 0.90 : 0.40))
-                .frame(width: 34, height: 34)
-                .background(Color.white.opacity(0.10), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+            let secondaryFg: Color = isDark ? Color(white: canAct ? 0.92 : 0.45) : Color(white: canAct ? 0.16 : 0.55)
+            VStack(spacing: 2) {
+                Text(Image(systemName: "text.bubble"))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(secondaryFg)
+                Text("速览")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(secondaryFg)
+            }
+            .frame(width: 40, height: 38)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(QMXTheme.surfaceRaised.opacity(0.9))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
         }
         .buttonStyle(.plain)
         .disabled(!canAct)
-        .help("立即速览")
+        .help("快速总结")
     }
 
     private var stashedClearButton: some View {
@@ -1401,10 +1425,10 @@ struct EdgeShelfRootView: View {
         } label: {
             Image(systemName: "trash")
                 .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.70))
+                .foregroundStyle(QMXTheme.textSecondary)
                 .frame(width: 20, height: 20)
-                .background(Color.black.opacity(0.55), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.5))
+                .background(QMXTheme.surfaceRaised.opacity(0.9), in: Circle())
+                .overlay(Circle().strokeBorder(QMXTheme.hairline, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
         .help("清空全部暂存")
@@ -1454,7 +1478,8 @@ struct EdgeShelfRootView: View {
         let docW: CGFloat = compactHorizontal ? 44 : 60
         let docH: CGFloat = compactHorizontal ? 48 : 54
 
-        if let thumb = item.thumbnail {
+        let hasRealFile = item.sourceURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        if let thumb = item.thumbnail, (item.kind == "image" || hasRealFile) {
             if item.kind == "image" {
                 Image(nsImage: thumb)
                     .resizable()
@@ -1463,19 +1488,19 @@ struct EdgeShelfRootView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                     )
-                    .shadow(color: .black.opacity(0.38), radius: 4, y: 2)
+                    .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
             } else {
                 Image(nsImage: thumb)
                     .resizable()
                     .scaledToFit()
                     .frame(width: docW, height: docH)
-                    .shadow(color: .black.opacity(0.38), radius: 4, y: 2)
+                    .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
             }
         } else {
             textDocThumbnailCard(label: item.filename, compactHorizontal: compactHorizontal)
-                .shadow(color: .black.opacity(0.38), radius: 4, y: 2)
+                .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
         }
     }
 
@@ -1500,7 +1525,11 @@ struct EdgeShelfRootView: View {
             .frame(width: w, height: h, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color(white: 0.94))
+                    .fill(Color(white: 0.96))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5)
             )
 
             // Subtle folded corner accent
