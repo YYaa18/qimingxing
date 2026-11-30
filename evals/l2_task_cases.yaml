@@ -113,14 +113,14 @@ cases:
       - type: status_completed
       - type: file_exists
         path: reconciliation.md
+      - type: file_contains
+        path: reconciliation.md
+        all_of: ["INV-002", "INV-004"]
       - type: file_exists
         path: reconciliation.xlsx
       - type: xlsx_valid
         path: reconciliation.xlsx
         require_sheet: 差异
-      - type: file_contains
-        path: reconciliation.md
-        all_of: ["INV-002", "INV-004"]
     rubric:
       - 准确识别 INV-002 与 INV-004 两处差异及金额
       - Excel 含“差异”工作表且结构可读
@@ -134,8 +134,10 @@ cases:
     title: "PDF 政策与 XLSX 限额交叉核对"
     goal_prompt: |
       读取 `{workspace}/policy.pdf` 与 `{workspace}/limits.xlsx`，核对差旅报销限额。
-      输出 `{workspace}/policy_facts.json`，至少包含键 `meal_limit_cny` 与 `hotel_limit_cny`；
-      再输出 `{workspace}/policy.md` 说明每个数字来自哪个文件。不要编造 PDF 中不存在的字段。
+      输出两份文件：
+      1. `{workspace}/policy_facts.json`，至少包含键 `meal_limit_cny` 与 `hotel_limit_cny`；
+      2. `{workspace}/policy.md`，说明每个数字来自哪个文件。
+      不要编造 PDF 中不存在的字段；PDF 没有的酒店限额必须标注来源为 limits.xlsx。
     packs: [doc_office]
     workspace_fixture:
       pdf:

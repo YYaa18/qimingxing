@@ -188,7 +188,7 @@ def _preview_file(path: Path, limit: int = 1200) -> str:
                 (page.extract_text() or "")[:500] for page in reader.pages[:2]
             )[:limit]
         if suffix in _TEXT_SUFFIXES or suffix == "":
-            return path.read_text(encoding="utf-8", errors="ignore")[:limit]
+            return path.read_text(encoding="utf-8-sig", errors="ignore")[:limit]
     except Exception as exc:
         return f"（预览失败：{type(exc).__name__}）"
     return "（二进制文件）"

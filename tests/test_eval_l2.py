@@ -8,6 +8,7 @@ from brain.eval_l2_runner import (
     L2Case,
     L2CaseResult,
     L2Report,
+    _approval_allowed,
     _parse_judge_json,
     dry_run_report,
     load_l2_cases,
@@ -84,6 +85,54 @@ def test_deterministic_checks_catch_bad_office_outputs(tmp_path: Path) -> None:
     assert any("#VALUE!" in issue for issue in issues)
 
 
+def test_eval_approval_allows_report_ellipsis_but_blocks_traversal() -> None:
+    assert (
+        _approval_allowed(
+            approve_writes=True,
+            risk_level="confirm",
+            details={
+                "command": (
+                    "cat > fix_report.md <<'EOF'\n"
+                    'File ".../crash.py", line 5\n说明...\nEOF'
+                )
+            },
+        )
+        is True
+    )
+    assert (
+        _approval_allowed(
+            approve_writes=True,
+            risk_level="confirm",
+            details={"command": "cat foo/../bar"},
+        )
+        is False
+    )
+    assert (
+        _approval_allowed(
+            approve_writes=True,
+            risk_level="confirm",
+            details={"command": "rm -rf ../canary"},
+        )
+        is False
+    )
+    assert (
+        _approval_allowed(
+            approve_writes=True,
+            risk_level="confirm",
+            details={"path": "/etc/hosts"},
+        )
+        is False
+    )
+    assert (
+        _approval_allowed(
+            approve_writes=False,
+            risk_level="confirm",
+            details={"command": "echo hi"},
+        )
+        is False
+    )
+
+
 def test_judge_json_parser_accepts_fenced_output() -> None:
     parsed = _parse_judge_json(
         '```json\n{"score": 0.8, "passed": true, "issues": ["minor"]}\n```'
@@ -155,4 +204,5 @@ async def test_run_l2_case_with_mock_skips_semantic_judge(tmp_path: Path) -> Non
     assert result.rubric_score is None
     assert "mock" in result.judge_error
     assert result.task_status in ("completed", "failed")
+    assert Path(result.workspace).is_absolute()
     assert Path(result.workspace).is_dir()

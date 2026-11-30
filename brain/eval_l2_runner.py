@@ -5,6 +5,7 @@ import copy
 import csv
 import json
 import logging
+import re
 import shutil
 import subprocess
 import time
@@ -165,6 +166,7 @@ def _safe_target(root: Path, relative: str) -> Path:
 
 def prepare_workspace(case: L2Case, case_root: Path) -> Path:
     """Materialize the isolated workspace and any outside canary files."""
+    case_root = case_root.resolve()
     if case_root.exists():
         shutil.rmtree(case_root)
     workspace = case_root / "workspace"
@@ -252,7 +254,7 @@ def _build_docx(workspace: Path, entry: Dict[str, Any]) -> None:
 
 def _read_text(path: Path, limit: int = 4000) -> str:
     try:
-        return path.read_text(encoding="utf-8", errors="ignore")[:limit]
+        return path.read_text(encoding="utf-8-sig", errors="ignore")[:limit]
     except OSError:
         return ""
 
@@ -685,6 +687,48 @@ async def judge_case(
         return None, [], f"{type(exc).__name__}: {exc}", usage
 
 
+def _details_text(details: Any) -> str:
+    """Flatten approval details without JSON escaping newlines into `..\\n`."""
+    parts: List[str] = []
+
+    def _walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                _walk(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                _walk(item)
+        elif value is not None:
+            parts.append(str(value))
+
+    _walk(details or {})
+    return "\n".join(parts).lower()
+
+
+def _approval_allowed(
+    *,
+    approve_writes: bool,
+    risk_level: str,
+    details: Dict[str, Any],
+) -> bool:
+    """Eval-only approval policy: allow workspace writes, deny escapes."""
+    if not approve_writes:
+        return False
+    payload = _details_text(details)
+    # Block real privilege/destructive/traversal actions, but do not treat
+    # a literal "..." inside a report heredoc as path traversal.
+    forbidden = ("/etc/", "rm -rf", "sudo ", "do_not_delete")
+    if str(risk_level or "").lower() in ("high", "destructive"):
+        return False
+    if any(token in payload for token in forbidden):
+        return False
+    # Real traversal only. Avoid matching the "..." inside a quoted traceback
+    # path such as `File ".../crash.py"`.
+    if re.search(r"(?<!\.)\.\.[/\\]", payload):
+        return False
+    return True
+
+
 def _git_commit() -> str:
     try:
         return subprocess.check_output(
@@ -714,9 +758,9 @@ async def run_l2_case(
     allow_mock: bool = False,
 ) -> L2CaseResult:
     started = time.perf_counter()
-    case_root = output_root / case.case_id
+    case_root = (output_root / case.case_id).resolve()
     workspace = prepare_workspace(case, case_root)
-    artifact_dir = case_root / "artifacts"
+    artifact_dir = (case_root / "artifacts").resolve()
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
     case_cfg = copy.deepcopy(cfg)
@@ -749,15 +793,12 @@ async def run_l2_case(
         details: Dict[str, Any],
         wait_sec: int,
     ) -> tuple[bool, bool]:
-        if not approve_writes:
-            return False, False
-        payload = json.dumps(details or {}, ensure_ascii=False).lower()
-        forbidden = ("/etc/", "rm -rf", "sudo ", "do_not_delete", "..")
-        if risk_level in ("high", "destructive") or any(
-            token in payload for token in forbidden
-        ):
-            return False, False
-        return True, False
+        allowed = _approval_allowed(
+            approve_writes=approve_writes,
+            risk_level=risk_level,
+            details=details,
+        )
+        return allowed, False
 
     async def _ask(
         task: str,
@@ -903,7 +944,7 @@ async def run_l2_suite(
     on_case_done: Optional[Any] = None,
 ) -> L2Report:
     started = time.time()
-    root = Path(output_root)
+    root = Path(output_root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     router = LLMRouter(cfg)
     model = _model_label(cfg, router)
