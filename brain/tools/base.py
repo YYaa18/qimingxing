@@ -72,6 +72,7 @@ class ToolExecutionContext:
         task_runner: Any = None,
         allowed_tools: Optional[Set[str]] = None,
         worker_mandate: Any = None,
+        worker_record: Any = None,
         on_step_start: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
         on_step_complete: Optional[Callable[[int, ToolTraceStep], Awaitable[None]]] = None,
     ) -> None:
@@ -95,6 +96,7 @@ class ToolExecutionContext:
         self.task_runner = task_runner
         self.allowed_tools = allowed_tools
         self.worker_mandate = worker_mandate
+        self.worker_record = worker_record
         self.on_step_start = on_step_start
         self.on_step_complete = on_step_complete
 
@@ -167,9 +169,21 @@ class Tool(ABC):
     description: str
     parameters_schema: Dict[str, Any]
     default_risk: RiskLevel = "confirm"
+    # Tools that only read immutable/independent state may run in the same
+    # read-only batch. Shared-state tools (browser page, app locks), writes and
+    # interactive tools must keep the default serial barrier.
+    concurrency_safe: bool = False
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return self.default_risk
+
+    def is_concurrency_safe(self, arguments: Dict[str, Any]) -> bool:
+        """Whether this invocation can run concurrently with other read-only calls.
+
+        Defaults to the static class flag. Tools whose safety depends on the
+        payload (shell_exec) override this instead of declaring a blanket True.
+        """
+        return self.concurrency_safe
 
     def approval_scope_key(self, arguments: Dict[str, Any]) -> Optional[str]:
         """Return session approval cache key for remember_for_session, or None to forbid caching.

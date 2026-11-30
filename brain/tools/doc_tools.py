@@ -50,6 +50,7 @@ class DocInspectTool(Tool):
         "返回页数/工作表/标题大纲/列类型与前 N 行预览；大文件必须先读结构再按需展开。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {

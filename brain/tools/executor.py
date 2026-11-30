@@ -32,6 +32,10 @@ _MANDATE_COVERED_WRITE_TOOLS = frozenset(
     {"doc_generate", "doc_rename", "doc_match_rename", "pdf_ops", "sheet_transform"}
 )
 
+# Upper bound for one read-only batch. Keep it small: providers already cap
+# per-turn tool fan-out, and this only exists to hide network read latency.
+_READONLY_PARALLEL_LIMIT = 4
+
 
 @dataclass
 class ToolLoopResult:
@@ -61,6 +65,7 @@ class ToolExecutor:
         max_context_tokens: Optional[int] = None,
         tools_schema: Optional[List[Dict[str, Any]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
+        profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
         schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
@@ -98,8 +103,13 @@ class ToolExecutor:
             if ctx.on_step_start is not None:
                 await ctx.on_step_start(step_idx, working_messages)
 
+            step_profile = (
+                profile_name_resolver(step_idx)
+                if profile_name_resolver is not None
+                else profile_name
+            )
             completion_kwargs: Dict[str, Any] = {
-                "profile_name": profile_name,
+                "profile_name": step_profile,
                 "on_text_delta": _emit_delta,
             }
             if self._supports_search_status():
@@ -172,12 +182,19 @@ class ToolExecutor:
                 assistant_message["server_tool_calls"] = res.server_tool_calls
             working_messages.append(assistant_message)
 
-            for tc in res.tool_calls:
+            parallel_groups = self._parallel_group_indices(
+                res.tool_calls, registry, ctx
+            )
+            parallel_results: Dict[int, tuple[ToolResult, int]] = {}
+            for call_idx, tc in enumerate(res.tool_calls):
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError("Turn cancelled during tool dispatch")
-                if circuit_broken:
+                if circuit_broken and call_idx not in parallel_results:
                     # The assistant message declared this tool_call; providers
                     # reject the next request unless every id gets a tool reply.
+                    # Calls already executed inside a read-only batch must still
+                    # be written back, even if an earlier result tripped the
+                    # breaker.
                     working_messages.append(
                         {
                             "role": "tool",
@@ -283,6 +300,20 @@ class ToolExecutor:
                 ):
                     risk = "safe"
 
+                if call_idx in parallel_groups:
+                    # First member of a contiguous read-only run: fan out the
+                    # whole run now. Later members reuse the cached results.
+                    parallel_results.update(
+                        await self._run_parallel_group(
+                            group=parallel_groups[call_idx],
+                            calls=res.tool_calls,
+                            registry=registry,
+                            ctx=ctx,
+                            step_idx=step_idx,
+                            limit=limit,
+                        )
+                    )
+
                 scope_key = tool.approval_scope_key(args)
                 if risk == "confirm" and not (
                     scope_key is not None and ctx.is_session_approved(scope_key)
@@ -334,68 +365,74 @@ class ToolExecutor:
                         )
                         continue
 
-                await ctx.emit_status(
-                    "running",
-                    tc.name,
-                    tool.format_status_label(args),
-                    step_idx,
-                    limit,
-                )
-                t0 = time.perf_counter()
-                app_lock = None
-                app_lock_blocked = False
-                app_key = _ROUTER_APP_LOCKS.get(tc.name)
-                if (
-                    app_key
-                    and ctx.worker_mandate is None
-                    and ctx.memory_backend is not None
-                    and hasattr(ctx.memory_backend, "acquire_resource_lock")
-                ):
-                    owner = f"router:{ctx.turn_id}"
-                    acquired = False
-                    for attempt in range(5):
-                        acquired = await ctx.memory_backend.acquire_resource_lock(
-                            app_key, owner, mode="exclusive", lease_seconds=60.0
-                        )
+                batched = parallel_results.pop(call_idx, None)
+                if batched is not None:
+                    # The read-only group already executed (and emitted its
+                    # ordered "running" events) before this iteration.
+                    result, elapsed_ms = batched
+                else:
+                    await ctx.emit_status(
+                        "running",
+                        tc.name,
+                        tool.format_status_label(args),
+                        step_idx,
+                        limit,
+                    )
+                    t0 = time.perf_counter()
+                    app_lock = None
+                    app_lock_blocked = False
+                    app_key = _ROUTER_APP_LOCKS.get(tc.name)
+                    if (
+                        app_key
+                        and ctx.worker_mandate is None
+                        and ctx.memory_backend is not None
+                        and hasattr(ctx.memory_backend, "acquire_resource_lock")
+                    ):
+                        owner = f"router:{ctx.turn_id}"
+                        acquired = False
+                        for attempt in range(5):
+                            acquired = await ctx.memory_backend.acquire_resource_lock(
+                                app_key, owner, mode="exclusive", lease_seconds=60.0
+                            )
+                            if acquired:
+                                break
+                            if attempt < 4:
+                                await asyncio.sleep(0.4)
                         if acquired:
-                            break
-                        if attempt < 4:
-                            await asyncio.sleep(0.4)
-                    if acquired:
-                        app_lock = (ctx.memory_backend, app_key, owner)
-                    else:
-                        app_lock_blocked = True
-                        result = ToolResult(
-                            ok=False,
-                            output=(
-                                "SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，"
-                                "请稍后重试，或使用 task_inspect 查看后台任务进展。"
-                            ),
-                            summary="应用忙，稍后重试",
-                            status="error",
-                        )
-                if not app_lock_blocked:
-                    try:
-                        result = await tool.execute(args, ctx)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        logger.exception("Tool execution failed unexpectedly: tool=%s", tc.name)
-                        safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-                        result = ToolResult(
-                            ok=False,
-                            output=f"工具执行发生异常: {safe_err}",
-                            summary=f"异常: {type(exc).__name__}",
-                            status="error",
-                        )
-                    finally:
-                        if app_lock is not None:
-                            backend, key, owner = app_lock
-                            try:
-                                await backend.release_resource_lock(key, owner)
-                            except Exception:
-                                logger.debug("Failed releasing router app lock %s", key)
-                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                            app_lock = (ctx.memory_backend, app_key, owner)
+                        else:
+                            app_lock_blocked = True
+                            result = ToolResult(
+                                ok=False,
+                                output=(
+                                    "SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，"
+                                    "请稍后重试，或使用 task_inspect 查看后台任务进展。"
+                                ),
+                                summary="应用忙，稍后重试",
+                                status="error",
+                            )
+                    if not app_lock_blocked:
+                        try:
+                            result = await tool.execute(args, ctx)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            logger.exception("Tool execution failed unexpectedly: tool=%s", tc.name)
+                            safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                            result = ToolResult(
+                                ok=False,
+                                output=f"工具执行发生异常: {safe_err}",
+                                summary=f"异常: {type(exc).__name__}",
+                                status="error",
+                            )
+                        finally:
+                            if app_lock is not None:
+                                backend, key, owner = app_lock
+                                try:
+                                    await backend.release_resource_lock(key, owner)
+                                except Exception:
+                                    logger.debug("Failed releasing router app lock %s", key)
+                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
                 if result.ok:
                     consecutive_errors[tc.name] = 0
@@ -539,6 +576,176 @@ class ToolExecutor:
             called_tools=called_tools,
             sources=final_sources,
         )
+
+    def _is_parallel_eligible(
+        self,
+        tc: Any,
+        registry: ToolRegistry,
+        ctx: ToolExecutionContext,
+    ) -> bool:
+        """A call may join a read-only batch only if every guard already passes.
+
+        Approval, writes, mandate violations and app locks must stay serial.
+        The check is intentionally read-only: it never emits UI events.
+        """
+        tool = registry.get(tc.name)
+        if tool is None:
+            return False
+        args = tc.parsed_arguments()
+        if ctx.worker_mandate is not None:
+            from brain.worker import validate_tool_allowed
+
+            if validate_tool_allowed(
+                tool_name=tc.name,
+                arguments=args,
+                mandate=ctx.worker_mandate,
+                allowed_tools=ctx.allowed_tools,
+            ):
+                return False
+        if tool.classify_risk(args) != "safe":
+            return False
+        if tc.name in _ROUTER_APP_LOCKS:
+            return False
+        checker = getattr(tool, "is_concurrency_safe", None)
+        if not callable(checker):
+            return False
+        try:
+            return bool(checker(args))
+        except Exception:
+            return False
+
+    def _parallel_group_indices(
+        self,
+        calls: List[Any],
+        registry: ToolRegistry,
+        ctx: ToolExecutionContext,
+    ) -> Dict[int, tuple[int, ...]]:
+        """Map each batch start index to its full contiguous index range.
+
+        Groups must be contiguous: a CONFIRM/write call is a hard serial
+        barrier, so read calls on either side never overlap with it.
+        """
+        background = getattr(ctx.config, "background_tasks", None)
+        if background is not None and not getattr(
+            background, "parallel_readonly_tools", True
+        ):
+            return {}
+        groups: Dict[int, tuple[int, ...]] = {}
+        idx = 0
+        total = len(calls)
+        while idx < total:
+            if not self._is_parallel_eligible(calls[idx], registry, ctx):
+                idx += 1
+                continue
+            end = idx + 1
+            while end < total and self._is_parallel_eligible(
+                calls[end], registry, ctx
+            ):
+                end += 1
+            if end - idx >= 2:
+                groups[idx] = tuple(range(idx, end))
+            idx = end
+        return groups
+
+    async def _run_parallel_group(
+        self,
+        *,
+        group: tuple[int, ...],
+        calls: List[Any],
+        registry: ToolRegistry,
+        ctx: ToolExecutionContext,
+        step_idx: int,
+        limit: int,
+    ) -> Dict[int, tuple[ToolResult, int]]:
+        """Execute one read-only group concurrently, preserving per-call timing.
+
+        Status events are emitted in model order *before* the fan-out; the
+        caller writes messages/traces back in model order afterwards. This
+        keeps UI ordering, tool_call_id pairing and trace semantics identical
+        to the serial path.
+        """
+        if ctx.is_cancelled():
+            raise asyncio.CancelledError("Turn cancelled before parallel tool batch")
+        for idx in group:
+            tc = calls[idx]
+            tool = registry.get(tc.name)
+            if tool is None:
+                continue
+            await ctx.emit_status(
+                "running",
+                tc.name,
+                tool.format_status_label(tc.parsed_arguments()),
+                step_idx,
+                limit,
+            )
+
+        semaphore = asyncio.Semaphore(_READONLY_PARALLEL_LIMIT)
+
+        async def _execute_one(index: int) -> tuple[ToolResult, int]:
+            tc = calls[index]
+            tool = registry.get(tc.name)
+            args = tc.parsed_arguments()
+            if tool is None:
+                return (
+                    ToolResult(
+                        ok=False,
+                        output=f"Error: tool '{tc.name}' is not registered.",
+                        summary="未注册工具",
+                        status="error",
+                    ),
+                    0,
+                )
+            async with semaphore:
+                if ctx.is_cancelled():
+                    raise asyncio.CancelledError(
+                        "Turn cancelled during parallel tool batch"
+                    )
+                t0 = time.perf_counter()
+                try:
+                    result = await tool.execute(args, ctx)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.exception(
+                        "Parallel tool execution failed unexpectedly: tool=%s",
+                        tc.name,
+                    )
+                    safe_err = ctx.config.redact_secrets(
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    result = ToolResult(
+                        ok=False,
+                        output=f"工具执行发生异常: {safe_err}",
+                        summary=f"异常: {type(exc).__name__}",
+                        status="error",
+                    )
+                return result, int((time.perf_counter() - t0) * 1000)
+
+        gathered = await asyncio.gather(
+            *(_execute_one(index) for index in group),
+            return_exceptions=True,
+        )
+        results: Dict[int, tuple[ToolResult, int]] = {}
+        for index, item in zip(group, gathered):
+            if isinstance(item, BaseException):
+                if isinstance(item, asyncio.CancelledError):
+                    raise item
+                tc = calls[index]
+                safe_err = ctx.config.redact_secrets(
+                    f"{type(item).__name__}: {item}"
+                )
+                results[index] = (
+                    ToolResult(
+                        ok=False,
+                        output=f"工具执行发生异常: {safe_err}",
+                        summary=f"异常: {type(item).__name__}",
+                        status="error",
+                    ),
+                    0,
+                )
+            else:
+                results[index] = item
+        return results
 
     def _supports_server_events(self) -> bool:
         try:

@@ -115,6 +115,7 @@ class WebSearchTool(Tool):
         "当问题涉及最新动态或需要核实外部资料时优先使用。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {
@@ -203,6 +204,7 @@ class WebFetchTool(Tool):
     name = "web_fetch"
     description = "读取并提取指定网页 URL 的 Markdown 正文内容，适合深入阅读 web_search 返回的链接。"
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {

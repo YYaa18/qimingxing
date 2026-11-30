@@ -87,7 +87,9 @@ class WatchdogMixin:
                 sender="watchdog",
                 content=(
                     "【Watchdog 纠偏】" + (decision.reason or "当前路径没有进展。")
-                    + " 请立即换一种方法；若被环境或权限卡住，请直接说明阻塞点，不要重复同一调用。"
+                    + " 如果任务有执行计划，请先调用 plan_update 修订当前里程碑"
+                    "（标记 blocked 或调整状态）再换方法；若被环境或权限卡住，"
+                    "请直接说明阻塞点，不要重复同一调用。"
                 ),
             )
             await self.backend.update_background_task(

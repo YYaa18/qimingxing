@@ -383,6 +383,7 @@ class ImageSearchTool(Tool):
         "当用户询问地点、地标、动植物、人物、实物外观、设计参考，或明确要求“找图/搜图/看照片/配图”时优先调用，不要声称没有图片搜索能力。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {

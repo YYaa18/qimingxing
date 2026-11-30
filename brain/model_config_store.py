@@ -348,7 +348,16 @@ class ModelConfigStore:
                         (pid, model_id),
                     )
 
-        for slot in ("chat", "vision_ocr", "fast_utility", "asr", "tts", "worker"):
+        for slot in (
+            "chat",
+            "vision_ocr",
+            "fast_utility",
+            "asr",
+            "tts",
+            "worker",
+            "worker_planner",
+            "worker_critic",
+        ):
             route = getattr(cfg.model_routing, slot, None)
             if route is None or not route.provider or not route.model:
                 continue
@@ -531,7 +540,16 @@ class ModelConfigStore:
         ]
         cfg.has_explicit_routing = bool(enabled_routes)
         if not enabled_routes:
-            for slot_name in ("chat", "vision_ocr", "fast_utility", "asr", "tts", "worker"):
+            for slot_name in (
+                "chat",
+                "vision_ocr",
+                "fast_utility",
+                "asr",
+                "tts",
+                "worker",
+                "worker_planner",
+                "worker_critic",
+            ):
                 setattr(cfg.model_routing, slot_name, SlotRouteConfig(provider="", model=""))
         for row in enabled_routes:
             slot = str(row["slot"])

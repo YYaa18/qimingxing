@@ -103,6 +103,14 @@ class ModelRoutingConfig:
     worker: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="", model="")
     )
+    # Phase-aware Worker routing. Empty planner/critic routes cascade to the
+    # executor route, then to chat, so existing configs keep working.
+    worker_planner: SlotRouteConfig = field(
+        default_factory=lambda: SlotRouteConfig(provider="", model="")
+    )
+    worker_critic: SlotRouteConfig = field(
+        default_factory=lambda: SlotRouteConfig(provider="", model="")
+    )
     image_gen: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="", model="")
     )
@@ -404,6 +412,11 @@ class BackgroundTaskConfig:
     watchdog_interval_sec: int = 30
     watchdog_stall_sec: int = 90
     watchdog_max_nudges: int = 2
+    # Cognition-layer switches. All default on; set false for a plain
+    # execute-only Worker or to isolate a regression.
+    plan_enabled: bool = True
+    critic_enabled: bool = True
+    parallel_readonly_tools: bool = True
 
 
 @dataclass
@@ -569,8 +582,16 @@ class AppConfig:
         return profile
 
     def resolve_slot_profile(self, slot: str) -> ProfileConfig:
-        """Resolve a capability slot (`chat`, `vision_ocr`, `fast_utility`, `asr`, `tts`) to a ProfileConfig."""
+        """Resolve a capability slot to a ProfileConfig.
+
+        Planner/critic routes cascade to worker, then chat. An unconfigured
+        phase therefore never downgrades an existing Worker setup.
+        """
         slot_clean = (slot or "chat").strip().lower()
+        if slot_clean in ("worker_planner", "worker_critic"):
+            route = getattr(self.model_routing, slot_clean, None)
+            if route is None or not route.provider or not route.model:
+                return self.resolve_slot_profile("worker")
         if slot_clean == "worker":
             route = getattr(self.model_routing, "worker", None)
             if route is None or not route.provider or not route.model:

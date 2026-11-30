@@ -111,7 +111,10 @@ def build_worker_registry(
     full: ToolRegistry,
     allowed_packs: Iterable[str],
 ) -> ToolRegistry:
-    allowed: Set[str] = set()
+    # Clarification is a control-plane action, not a capability pack: a Worker
+    # that cannot ask must either guess or burn steps. Keep it available to
+    # every packed task.
+    allowed: Set[str] = {"ask_user"}
     for pack in allowed_packs or []:
         pack_name = str(pack or "").strip()
         if pack_name.startswith("mcp:"):
@@ -235,7 +238,7 @@ def validate_tool_allowed(
 
 
 _CLAIMED_PATH_RE = re.compile(
-    r"(?<![\w`:/])(?!//)(/[^\s`\"'<>|]+?\.(?:md|markdown|txt|json|csv|tsv|png|jpe?g|webp|gif|pdf|mp3|wav|m4a|mp4|mov|html?))",
+    r"(?<![\w`:/])(?!//)(/[^\s`\"'<>|]+?\.(?:md|markdown|txt|json|csv|tsv|xlsx|xlsm|docx|pptx|png|jpe?g|webp|gif|pdf|mp3|wav|m4a|mp4|mov|html?))",
     re.IGNORECASE,
 )
 
@@ -248,27 +251,14 @@ def verify_delivery(
 ) -> tuple[bool, List[str]]:
     """Deterministic pre-delivery check for files the Worker claims to have made.
 
-    It deliberately checks only hard facts (exists + non-empty) so it costs no
-    tokens and cannot be talked out of a failure by generated text.
+    Delegates to `worker_verifier` so both claimed paths and structured
+    artifacts get the same Layer-1 treatment (existence + suffix deep checks).
+    Mandate roots are enforced at write time, not at verify time.
     """
-    issues: List[str] = []
-    seen: Set[str] = set()
-    for raw in list(artifact_paths) + _CLAIMED_PATH_RE.findall(summary or ""):
-        path = str(raw or "").strip().rstrip(".,;:，。；：")
-        if not path or path in seen:
-            continue
-        seen.add(path)
-        # A generated report may legitimately live in the app artifact dir,
-        # so mandate roots are enforced at write time, not at verify time.
-        try:
-            p = Path(path).expanduser()
-            if not p.exists():
-                issues.append(f"声称生成的文件不存在：{path}")
-            elif p.is_file() and p.stat().st_size <= 0:
-                issues.append(f"声称生成的文件为空：{path}")
-        except OSError as exc:
-            issues.append(f"无法校验文件 {path}: {exc}")
-    return (not issues, issues)
+    from brain.worker_verifier import verify_file_paths
+
+    claimed = list(artifact_paths) + _CLAIMED_PATH_RE.findall(summary or "")
+    return verify_file_paths(claimed)
 
 
 def result_ref(task_id: str, kind: str = "report") -> str:

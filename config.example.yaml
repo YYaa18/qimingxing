@@ -277,6 +277,11 @@ background_tasks:
   max_concurrency: 2
   max_steps: 12
   timeout_sec: 300
+  # 认知分层：规划/验收默认开启；关掉可退回纯执行 Worker
+  plan_enabled: true
+  critic_enabled: true
+  # 同轮连续只读工具并发（最多 4 个），写工具仍是串行屏障
+  parallel_readonly_tools: true
 
 # 阶段七 (MVP 7.0) 服务商池与 5 槽位能力路由（可选；不配置时自动兼容下方 profiles/audio/ocr）
 # providers:
@@ -299,5 +304,10 @@ background_tasks:
 #   chat:         { provider: "deepseek", model: "deepseek-chat" }
 #   vision_ocr:   { provider: "siliconflow", model: "Qwen/Qwen2.5-VL-72B-Instruct" }
 #   fast_utility: { provider: "deepseek", model: "deepseek-chat" }
+#   worker:         { provider: "deepseek", model: "deepseek-chat" }
+#   # 可选：规划/返工用强推理模型；留空自动回退 worker -> chat
+#   worker_planner: { provider: "deepseek", model: "deepseek-reasoner" }
+#   # 可选：独立验收 Critic；留空自动回退 worker -> chat
+#   worker_critic:  { provider: "deepseek", model: "deepseek-chat" }
 #   asr:          { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }
 #   tts:          { provider: "deepseek", model: "deepseek-tts", voice: "stella" }

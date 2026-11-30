@@ -455,6 +455,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         watchdog_interval_sec=max(5, int(bg_raw.get("watchdog_interval_sec", 30))),
         watchdog_stall_sec=max(30, int(bg_raw.get("watchdog_stall_sec", 90))),
         watchdog_max_nudges=max(0, min(5, int(bg_raw.get("watchdog_max_nudges", 2)))),
+        plan_enabled=bool(bg_raw.get("plan_enabled", True)),
+        critic_enabled=bool(bg_raw.get("critic_enabled", True)),
+        parallel_readonly_tools=bool(bg_raw.get("parallel_readonly_tools", True)),
     )
 
     browser_raw = raw.get("browser") or {}
@@ -532,6 +535,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         vision_ocr=_parse_slot("vision_ocr", "deepseek", "deepseek-flash"),
         fast_utility=_parse_slot("fast_utility", "deepseek", "deepseek-chat"),
         worker=_parse_slot("worker", "", ""),
+        worker_planner=_parse_slot("worker_planner", "", ""),
+        worker_critic=_parse_slot("worker_critic", "", ""),
         image_gen=_parse_slot("image_gen", "", ""),
         asr=_parse_slot("asr", str(audio.asr.provider or "deepseek"), str(audio.asr.model or "deepseek-asr")),
         tts=_parse_slot("tts", str(audio.tts.provider or "deepseek"), str(audio.tts.model or "deepseek-tts"), str(audio.tts.voice or "stella")),
@@ -772,6 +777,9 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "watchdog_interval_sec": cfg.background_tasks.watchdog_interval_sec,
             "watchdog_stall_sec": cfg.background_tasks.watchdog_stall_sec,
             "watchdog_max_nudges": cfg.background_tasks.watchdog_max_nudges,
+            "plan_enabled": cfg.background_tasks.plan_enabled,
+            "critic_enabled": cfg.background_tasks.critic_enabled,
+            "parallel_readonly_tools": cfg.background_tasks.parallel_readonly_tools,
         },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
@@ -830,6 +838,16 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
                 "provider": cfg.model_routing.worker.provider,
                 "model": cfg.model_routing.worker.model,
                 "extra": cfg.model_routing.worker.extra,
+            },
+            "worker_planner": {
+                "provider": cfg.model_routing.worker_planner.provider,
+                "model": cfg.model_routing.worker_planner.model,
+                "extra": cfg.model_routing.worker_planner.extra,
+            },
+            "worker_critic": {
+                "provider": cfg.model_routing.worker_critic.provider,
+                "model": cfg.model_routing.worker_critic.model,
+                "extra": cfg.model_routing.worker_critic.extra,
             },
             "image_gen": {
                 "provider": cfg.model_routing.image_gen.provider,
@@ -1183,6 +1201,13 @@ def save_settings_to_yaml(
                 bg_sec["watchdog_stall_sec"] = max(30, int(bg_up["watchdog_stall_sec"]))
             if "watchdog_max_nudges" in bg_up and bg_up["watchdog_max_nudges"] is not None:
                 bg_sec["watchdog_max_nudges"] = max(0, min(5, int(bg_up["watchdog_max_nudges"])))
+            for flag in (
+                "plan_enabled",
+                "critic_enabled",
+                "parallel_readonly_tools",
+            ):
+                if flag in bg_up:
+                    bg_sec[flag] = bool(bg_up[flag])
 
     browser_up = updates.get("browser")
     if isinstance(browser_up, dict):
@@ -1347,13 +1372,23 @@ def save_settings_to_yaml(
         if not isinstance(mr_raw, dict):
             mr_raw = {}
             raw["model_routing"] = mr_raw
-        for slot_k in ("chat", "vision_ocr", "fast_utility", "asr", "tts", "worker", "image_gen"):
+        for slot_k in (
+            "chat",
+            "vision_ocr",
+            "fast_utility",
+            "asr",
+            "tts",
+            "worker",
+            "worker_planner",
+            "worker_critic",
+            "image_gen",
+        ):
             su = routing_up.get(slot_k)
             if not isinstance(su, dict):
                 continue
             p_id = str(su.get("provider") or "").strip()
             m_id = str(su.get("model") or "").strip()
-            if slot_k in ("worker", "image_gen") and not p_id and not m_id:
+            if slot_k in ("worker", "worker_planner", "worker_critic", "image_gen") and not p_id and not m_id:
                 # Empty optional slot means "auto/default"; remove the override
                 # instead of preserving stale values.
                 mr_raw.pop(slot_k, None)
