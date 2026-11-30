@@ -24,6 +24,7 @@ from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_deliver
 from brain.worker_bundle import (
     collect_result_files,
     copy_task_results,
+    describe_deliverable_disk_state,
     write_report_artifact,
 )
 from brain.worker_context import build_worker_context
@@ -860,6 +861,9 @@ class WorkerRunMixin:
                         rework_instruction += (
                             "\n定向返工提示：" + semantic.rework_hint[:300]
                         )
+                    rework_instruction += (
+                        "\n\n" + describe_deliverable_disk_state(trace_steps)
+                    )
                     rework_messages = build_rework_messages(
                         messages, summary_text, rework_instruction
                     )

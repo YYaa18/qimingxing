@@ -282,6 +282,88 @@ async def test_parallel_batch_still_writes_back_results_after_breaker() -> None:
     assert tool_ids == ["c1", "c2", "c3"]
 
 
+async def test_max_steps_guard_injects_disk_ground_truth(tmp_path: Path) -> None:
+    artifact = tmp_path / "summary.md"
+    artifact.write_text("已写入", encoding="utf-8")
+    tracker = _Tracker()
+    registry = ToolRegistry(
+        [_ReadTool("doc_generate", tracker, safe=False)]
+    )
+    router = _ScriptedRouter(
+        _config(),
+        [
+            LLMCompletionResult(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="write",
+                        name="doc_generate",
+                        arguments_json=f'{{"output_path": "{artifact}"}}',
+                    )
+                ],
+            ),
+            LLMCompletionResult(content="完成"),
+        ],
+    )
+    ctx = ToolExecutionContext(turn_id="t8", session_id="s1", config=_config())
+    await ToolExecutor(router).run(
+        messages=[{"role": "user", "content": "写文件"}],
+        registry=registry,
+        ctx=ctx,
+        max_steps=1,
+    )
+    wrap_system = "\n".join(
+        str(message.get("content") or "")
+        for message in router.recorded_messages[-1]
+        if message.get("role") == "system"
+    )
+    assert "Ground Truth" in wrap_system
+    assert "summary.md" in wrap_system
+    assert "严禁否认已落盘文件" in wrap_system
+
+
+async def test_plan_update_only_rounds_are_exempt_from_max_steps() -> None:
+    tracker = _Tracker()
+    registry = ToolRegistry(
+        [
+            _ReadTool("plan_update", tracker, safe=False),
+            _ReadTool("read_a", tracker),
+        ]
+    )
+    router = _ScriptedRouter(
+        _config(),
+        [
+            LLMCompletionResult(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id="meta", name="plan_update", arguments_json="{}"
+                    )
+                ],
+            ),
+            LLMCompletionResult(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(id="work", name="read_a", arguments_json="{}")
+                ],
+            ),
+            LLMCompletionResult(content="完成"),
+        ],
+    )
+    ctx = ToolExecutionContext(turn_id="t7", session_id="s1", config=_config())
+    result = await ToolExecutor(router).run(
+        messages=[{"role": "user", "content": "做"}],
+        registry=registry,
+        ctx=ctx,
+        max_steps=1,
+    )
+    assert [step.tool_name for step in result.trace_steps] == [
+        "plan_update",
+        "read_a",
+    ]
+    assert "read_a" in result.called_tools
+
+
 async def test_profile_resolver_can_switch_phase_per_step() -> None:
     tracker = _Tracker()
     registry = ToolRegistry([_ReadTool("read_a", tracker)])

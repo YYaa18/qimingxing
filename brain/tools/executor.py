@@ -13,6 +13,7 @@ from brain.llm_router import LLMError, LLMRouter, LLMUsage, parse_dsml_tool_call
 from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
+from brain.worker_bundle import describe_deliverable_disk_state
 
 logger = logging.getLogger("qimingxing.tools.executor")
 
@@ -35,6 +36,11 @@ _MANDATE_COVERED_WRITE_TOOLS = frozenset(
 # Upper bound for one read-only batch. Keep it small: providers already cap
 # per-turn tool fan-out, and this only exists to hide network read latency.
 _READONLY_PARALLEL_LIMIT = 4
+
+# Zero-side-effect bookkeeping rounds must not eat the execution budget. A
+# small independent cap prevents a model from looping on plan_update forever.
+_META_TOOL_NAMES = frozenset({"plan_update"})
+_META_ROUND_EXEMPTION_LIMIT = 6
 
 
 @dataclass
@@ -89,8 +95,10 @@ class ToolExecutor:
 
         stopped_reason = "completed"
         circuit_broken = False
+        step_idx = 1
+        meta_exemptions = 0
 
-        for step_idx in range(1, limit + 1):
+        while step_idx <= limit:
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
 
@@ -181,6 +189,15 @@ class ToolExecutor:
             if res.server_tool_calls:
                 assistant_message["server_tool_calls"] = res.server_tool_calls
             working_messages.append(assistant_message)
+
+            if res.tool_calls and all(
+                tc.name in _META_TOOL_NAMES for tc in res.tool_calls
+            ):
+                if meta_exemptions < _META_ROUND_EXEMPTION_LIMIT:
+                    # This round only maintained bookkeeping; do not charge it
+                    # against the real execution budget.
+                    limit += 1
+                    meta_exemptions += 1
 
             parallel_groups = self._parallel_group_indices(
                 res.tool_calls, registry, ctx
@@ -494,16 +511,23 @@ class ToolExecutor:
 
             if circuit_broken:
                 break
-            if step_idx == limit:
+            if step_idx >= limit:
                 stopped_reason = "max_steps"
+            step_idx += 1
 
         # Produce a final natural-language wrap-up without tools when cap/circuit breaker stops the loop
         if not ctx.is_cancelled():
+            effective_limit = max(1, limit - meta_exemptions)
             guard_note = (
                 "同一工具连续报错两次，已自动止损停止重试。请向用户如实说明当前结果与遇到的问题，不要继续调用工具。"
                 if stopped_reason == "circuit_breaker"
-                else f"已达到单轮工具最大步数上限（{limit} 步）。请基于目前已经拿到的信息向用户汇总当前进展与结果。"
+                else (
+                    f"已达到单轮有效执行步数上限（{effective_limit} 步；"
+                    "计划更新不计入）。请基于目前已经拿到的信息"
+                    "向用户汇总当前进展与结果。"
+                )
             )
+            guard_note += "\n\n" + describe_deliverable_disk_state(trace_steps)
             wrap_messages = working_messages + [{"role": "system", "content": guard_note}]
             if max_context_tokens is not None:
                 wrap_messages = self._fold_old_tool_outputs(

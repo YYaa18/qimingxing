@@ -39,6 +39,8 @@ from brain.worker_verifier import (
     verify_semantic,
 )
 from brain.worker import verify_delivery
+from brain.worker_bundle import describe_deliverable_disk_state
+from brain.tools.base import ToolTraceStep
 
 
 class _ScriptedRouter(LLMRouter):
@@ -324,6 +326,30 @@ def test_verifier_deep_checks_catch_structural_failures(tmp_path: Path) -> None:
     assert "JSON 语法错误" in joined
     assert "#REF!" in joined
     assert "工作表为空" in joined
+
+
+def test_disk_ground_truth_lists_real_artifacts(tmp_path: Path) -> None:
+    path = tmp_path / "summary.md"
+    path.write_text("汇总 12300", encoding="utf-8")
+    trace = [
+        ToolTraceStep(
+            step=1,
+            tool_name="doc_generate",
+            arguments={"output_path": str(path)},
+            risk_level="confirm",
+            status="ok",
+            summary="ok",
+            media_paths=[str(path)],
+        )
+    ]
+    facts = describe_deliverable_disk_state(trace)
+    assert "Ground Truth" in facts
+    assert "summary.md" in facts
+    assert "存在" in facts
+    assert "严禁否认已落盘文件" in facts
+
+    empty = describe_deliverable_disk_state([])
+    assert "未检测到任何已落盘的交付文件" in empty
 
 
 def test_artifact_preview_keeps_head_and_tail_of_long_reports(
