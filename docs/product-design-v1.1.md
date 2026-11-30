@@ -20,7 +20,7 @@
 4. 只读动作直接执行；可逆写入直接执行 + 预览/撤销；不可逆或外部动作审批。
 5. 数字人 / 语音是后置的可替换壳与模态，不得反向绑架当前架构。
 
-**v1.1 主题**：**选中即用**——选中文字 → Services 或快捷键 → QE → 替换（`insert` 后续版本）。
+**v1.1 主题**：**选中即用**——选中文字 → Services 或快捷键 → QE → 替换；v1.2 起补充「光标处插入」（`insert`）。
 
 ### 0.1 v0.2 修订（针对 review 的 4 个缺口 + 3 个暗坑）
 
@@ -145,7 +145,7 @@ turn result = 文本 + 内容卡 + 媒体 + 产物 + 任务
 
 | 层 | 作用对象 | 动作 | 执行方 |
 |---|---|---|---|
-| 顶部结果条 | 整轮 `primary_payload` | `replace` / `copy` / `save` / `open`（`insert` 在 v1.2） | 客户端 |
+| 顶部结果条 | 整轮 `primary_payload` | `replace` / `insert` / `copy` / `save` / `open` | 客户端 |
 | 卡片内动作 | 该卡片自身 | `copy`（卡片正文）/ `dismiss` / `more_hint` | 客户端（`more_hint` 除外） |
 
 - 卡片默认不出现 `replace` / `insert`，除非它被显式标记为整轮 `primary_payload`。
@@ -345,7 +345,7 @@ struct UndoReplacementSnapshot {
 | Godot 主仓移除 | **已完成** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
 | CI + Swift XCTest | **已完成** | `.github/workflows/ci.yml`；314 Python / 100 Swift |
 | 卡片本地动作（copy/dismiss；replace/insert/save/open 只在顶部条） | **部分（P1-A）** | `CardActionRouter`：本地 whitelist + `more_hint` 远端；未知忽略 |
-| 顶部主动作条 / `primary_payload` | **部分（P1-A/P1-D）** | 复制 / 保存 / 工作区 / 原位替换；`insert` 尚未实现 |
+| 顶部主动作条 / `primary_payload` | **已完成（P1-A/P1-D + v1.2 insert）** | 复制 / 保存 / 工作区 / 原位替换 / 光标处插入 |
 | 改写纯净输出 | **已完成（P1-B）** | rewrite 提示词契约 + `qmxCleanRewritePayload` 外层围栏剥离 + fixture |
 | `turn_mode` / `source_text` 协议字段 | **已完成（P1-A）** | `protocol/models.py:202-214`；`protocol.schema.json` 已重导 |
 | 追问继承 `TurnSourceContext` / `turn_mode` | **已完成（P1-B）** | `activeTurnMode` / `activeSourceText` 5 分钟继承；「承接改写 · 重置」chip |
@@ -355,7 +355,7 @@ struct UndoReplacementSnapshot {
 | code/table 卡片版式 | **部分** | Markdown 可渲染，但无独立卡片类型/徽标 |
 | 表面审计 | **已完成（P1-C）** | `PinnedNotePanel` / `WindowRole.pinnedNote` 已删除；Lasso 便签进 `WorkspaceKind.note`；Wing 标注「最近」；Drop 仍为输入队列 |
 | 任务角标 | **已完成（P1-C）** | 菜单栏角标合并 Drop 暂存与活跃任务；Popover 任务详情保留 |
-| 原生闭环（Services / 选中捕获） | **已完成（P1-D，真机菜单待 P2）** | 3 个 `NSServices` plist + `QMXServiceProvider` + 快捷键 `captureTurnSource`；`insert` 未做 |
+| 原生闭环（Services / 选中捕获） | **已完成（P1-D，真机菜单待 P2）** | 3 个 `NSServices` plist + `QMXServiceProvider` + 快捷键 `captureTurnSource`；光标插入入口见 v1.2 |
 | 审批 scope 到 `tool + args` | **已完成（P0）** | 默认 `tool + canonical args`（`tools/base.py:174-190`）；shell 前缀；MCP/后台任务不缓存；`tests/test_approval_scope.py` |
 | 文档同步 | **已完成（P0）** | `restructuring-plan-v2` 已加「Phase 0–5 已合入」横幅；README 身份改为原生 macOS AI；`SECURITY.md` 已新增；版本号随发布更新 |
 
@@ -386,6 +386,7 @@ struct UndoReplacementSnapshot {
    - `Info.plist` 注册 3 个 `NSServices`（改写 / 解释 / 总结）+ 快捷键选区捕获；
    - 落地防自阻焦点校验与 Safari 只读正文 vs 可编辑输入框双口径。
    - `2026-11-28`：Services plist/provider、`captureTurnSource`、`GhostWriteFocusPolicy`、10 秒重选区撤销已落地；真机 Services 菜单待 P2；`insert` 未做。
+   - `2026-11-30`：v1.2 `insert` 已实现——`TurnMode.insert` + `INSERT_CONTRACT`、菜单栏「光标处插入」入口、光标上下文捕获、`insertAtCursor` / `undoInsertion`、结果条「插入」。Safari 仍只读，不做写回。
 6. **P2：真机验收、跨模型对照实测与发布**
    - 执行 `/Applications` 安装 + `/System/Library/CoreServices/pbs -flush`，完成三 App 闭环真机验收；
    - 执行 `cli eval --parity` 真机跨模型对照验收（DeepSeek + Gemini 各跑一遍 `PAR-01`–`PAR-08`），结果记入 `docs/restructure-metrics.md`；
@@ -393,10 +394,10 @@ struct UndoReplacementSnapshot {
 
 ### 4.2 结果舞台
 
-- 增加顶部结果条：`replace` / `copy` / `save` / `open`（`insert` 在 v1.2），只作用于 `primary_payload`。
+- 增加顶部结果条：`replace` / `insert` / `copy` / `save` / `open`，只作用于 `primary_payload`。
 - 协议：`InputTextPayload` / `InputActionPayload` 增加可选 `turn_mode`、`source_text`；重导 `protocol.schema.json`，旧客户端不传时行为不变。
 - 卡片内动作只作用于卡片自身；`replace` / `insert` 默认不出现在卡片上。
-- 动作可用性由 `TurnSourceContext` 决定：有可编辑选区才显示 `replace`，有文件才显示 `open` / `save`；`insert` 后续版本。
+- 动作可用性由 `TurnSourceContext` 决定：有可编辑选区才显示 `replace`；有可编辑光标且为 insert turn 才显示 `insert`；有文件才显示 `open` / `save`。
 - 动作路由按 §2.5 白名单：本地动作不经过 WebSocket；`more_hint` 才发 `sendCardAction`。
 - 动作条在结果完成后出现，位于顶部 / 结论旁；卡片与媒体可折叠。
 
@@ -413,10 +414,10 @@ struct UndoReplacementSnapshot {
 
 - `NSServices`：在选中文字上提供「用启明星改写 / 解释 / 总结」；handler 只捕获 `TurnSourceContext`，立即拉起 QE。
 - 快捷键：若当前有选中文字，自动带入 QE；没有则普通提问。
-- 结果落到 QE，顶部主动作为 `replace`（`isEditable`），带 10 秒撤销；`insert` 在 v1.2。
+- 结果落到 QE，顶部主动作为 `replace`（`isEditable`），带 10 秒撤销；`insert` 走菜单栏「光标处插入」入口，结果条显示「插入」并复用同一焦点策略。
 - 写回前校验前台 App / pid / AX 元素 / 选区文本；允许 QE 自身或目标 pid，只在切到第三个 App 时降级为复制 + notice。
-- 追问继承：同一 `TurnSourceContext` 有效期内，续轮继承 `turn_mode` 与选区；`replace` 保持可用；点重置 / 切换源 / 超时才失效。
-- 撤销：写回前保存 `originalText` / `insertedText` / `startLocation`；撤销先重选区再写回原文；不支持设置选区的 App 回退剪贴板。
+- 追问继承：同一 `TurnSourceContext` 有效期内，续轮继承 `turn_mode` 与选区；`replace` / `insert` 保持可用；点重置 / 切换源 / 超时才失效。
+- 撤销：replace 保存 `originalText` / `insertedText` / `startLocation`，先重选区再写回原文；insert 保存插入起点与长度，重选区核对后删除；不支持设置选区的 App 回退剪贴板。
 - 验收：备忘录、Safari（只读正文 + 输入框两种）、TextEdit；不改全 App。
 
 ### 4.5 不在本轮
@@ -504,7 +505,6 @@ struct UndoReplacementSnapshot {
 - Services / Shortcuts / App Intents 全量目录（v1.1 只做 3 个动作）。
 - 数字人 / Godot 壳回流主仓（已迁出）。
 - Windows 壳、App-Aware Sidecar、卡片协议大改。
-- `insert` 动作（无选区插入）：v1.1 只做有选区替换；insert 放 v1.2。
 - 向 Drop Pocket 写入结果。
 
 ---
@@ -555,3 +555,4 @@ struct UndoReplacementSnapshot {
 | 2026-11-28 | P1-C：删除 `PinnedNotePanel` / `WindowRole.pinnedNote`；新增 `WorkspaceKind.note` + `addNote`；Wing 标注「最近」；菜单栏任务角标；承载结果表面 4→3；312 pytest / 98 Swift |
 | 2026-11-28 | P1-D：3 个 `NSServices` + `QMXServiceProvider`；`captureTurnSource` + `GhostWriteFocusPolicy`；第三 App / 只读选区降级复制；100 Swift / 312 pytest |
 | 2026-11-28 | P2 包体 trim + `cli eval --parity`：419→395 MB；DeepSeek hard 4/4、全量 6/8；314 pytest / 100 Swift；验收报告 `docs/v1.1-acceptance-report.md` |
+| 2026-11-30 | v1.2 insert：`TurnMode.insert` + `INSERT_CONTRACT` + schema；菜单栏「光标处插入」入口；光标上下文捕获；`insertAtCursor` / `undoInsertion`；结果条「插入」；Safari 明确只读不做写回；317 pytest / 101 Swift |

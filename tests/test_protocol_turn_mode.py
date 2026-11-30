@@ -25,6 +25,17 @@ def test_input_text_accepts_rewrite_mode_and_source() -> None:
     assert payload.source_text == "原话"
 
 
+def test_input_text_accepts_insert_mode_and_cursor_context() -> None:
+    payload = InputTextPayload(
+        text="在这里写一句开场白",
+        turn_mode="insert",
+        source_text="光标前后的上下文",
+    )
+
+    assert payload.turn_mode == "insert"
+    assert payload.source_text == "光标前后的上下文"
+
+
 def test_input_action_accepts_turn_mode() -> None:
     payload = InputActionPayload(
         action="more_hint",

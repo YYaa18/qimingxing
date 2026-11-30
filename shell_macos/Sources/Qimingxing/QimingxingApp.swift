@@ -53,6 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if args.contains("--verify-insert") {
+            InsertVerifier.runAll()
+            NSApp.terminate(nil)
+            return
+        }
         if let idx = args.firstIndex(of: "--dump-ui"), idx + 1 < args.count {
             let dirURL = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
             let appearance: NSAppearance.Name = args.contains("--light") ? .aqua : .darkAqua
@@ -146,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             supervisor: supervisor,
             desktopActions: desktopActions,
             onOpenQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
+            onOpenInsert: { [weak self] in self?.quickEntryController.beginInsertEntry() },
             onOpenSettings: { [weak self] in self?.settingsController.show() },
             onOpenWorkspace: { [weak self] in
                 self?.workspaceController.show(

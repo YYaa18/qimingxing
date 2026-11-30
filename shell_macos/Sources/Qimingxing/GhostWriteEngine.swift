@@ -145,6 +145,26 @@ enum GhostWriteEngine {
         )
     }
 
+    /// Capture a cursor-entry context for insert turns. Requires an editable
+    /// focused element (same AXSelectedText rule as replace); the surrounding
+    /// text is passed to Brain as context, not as a selection to rewrite.
+    static func captureInsertionSource(from frontApp: NSRunningApplication?) -> TurnSourceContext? {
+        guard let frontApp, frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        let pid = frontApp.processIdentifier
+        guard AXIsProcessTrusted(), isSelectedTextSettable(pid: pid) else { return nil }
+        let range = readSelectedRangeViaAX(pid: pid)
+        return TurnSourceContext(
+            appName: frontApp.localizedName ?? "前台应用",
+            bundleId: frontApp.bundleIdentifier ?? "",
+            pid: pid,
+            selectedText: readCursorContextViaAX(pid: pid, range: range),
+            isEditable: true,
+            selectionRange: range
+        )
+    }
+
     static func replaceSelection(
         with text: String,
         originalText: String,
@@ -225,6 +245,98 @@ enum GhostWriteEngine {
                 }
             )
         }
+    }
+
+    /// Insert `text` at the target app's current insertion point. If the app
+    /// still has a selection, collapse it first so insertion never destroys
+    /// text; that is the whole point of `insert` vs `replace`.
+    static func insertAtCursor(
+        with text: String,
+        targetApp: NSRunningApplication?,
+        onComplete: @escaping @MainActor (UndoInsertionSnapshot?) -> Void
+    ) {
+        let clean = qmxCleanAssistantText(text)
+        guard !clean.isEmpty, let targetApp, !targetApp.isTerminated else {
+            onComplete(nil)
+            return
+        }
+        targetApp.activate(options: [])
+        let pid = targetApp.processIdentifier
+        let bundleId = targetApp.bundleIdentifier ?? ""
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+
+            let originalRange = readSelectedRangeViaAX(pid: pid)
+            let startLocation = originalRange?.location
+            if let originalRange, originalRange.length > 0 {
+                _ = setSelectedRangeViaAX(
+                    NSRange(location: originalRange.location, length: 0),
+                    pid: pid
+                )
+            }
+
+            if AXIsProcessTrusted(), writeSelectedTextViaAX(clean, pid: pid) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                onComplete(
+                    UndoInsertionSnapshot(
+                        targetPid: pid,
+                        bundleId: bundleId,
+                        insertedText: clean,
+                        startLocationUTF16: startLocation
+                    )
+                )
+                return
+            }
+
+            let pb = NSPasteboard.general
+            let backup = PasteboardSnapshot.capture(from: pb)
+            pb.clearContents()
+            pb.setString(clean, forType: .string)
+            postCommandKey(virtualKey: CGKeyCode(kVK_ANSI_V))
+            try? await Task.sleep(nanoseconds: 65_000_000)
+            PasteboardSnapshot.restore(backup, to: pb)
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            onComplete(
+                UndoInsertionSnapshot(
+                    targetPid: pid,
+                    bundleId: bundleId,
+                    insertedText: clean,
+                    startLocationUTF16: startLocation
+                )
+            )
+        }
+    }
+
+    /// Remove the inserted range within the 10-second window. The range is
+    /// re-selected and verified first, so we never delete user edits.
+    @discardableResult
+    static func undoInsertion(_ snapshot: UndoInsertionSnapshot) -> Bool {
+        guard Date().timeIntervalSince(snapshot.writtenAt) <= 10,
+              let start = snapshot.startLocationUTF16
+        else { return false }
+        if let app = NSRunningApplication(processIdentifier: snapshot.targetPid), !app.isTerminated {
+            app.activate(options: [])
+        }
+        guard AXIsProcessTrusted(),
+              setSelectedRangeViaAX(
+                NSRange(location: start, length: snapshot.insertedText.utf16.count),
+                pid: snapshot.targetPid
+              )
+        else { return false }
+
+        let current = readSelectedTextViaAX(pid: snapshot.targetPid) ?? ""
+        guard normalizeSelectionText(current) == normalizeSelectionText(snapshot.insertedText) else {
+            _ = setSelectedRangeViaAX(NSRange(location: start, length: 0), pid: snapshot.targetPid)
+            return false
+        }
+        if deleteSelectedTextViaAX(pid: snapshot.targetPid) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            return true
+        }
+        postDeleteKey()
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        return true
     }
 
     /// Restore the original selection within the 10-second window. Never
@@ -367,6 +479,37 @@ enum GhostWriteEngine {
         return str
     }
 
+    /// A bounded window of the focused element's value around the insertion
+    /// point. Used only as Brain context for insert turns; empty when the
+    /// element does not expose AXValue (e.g. some web editors).
+    private static func readCursorContextViaAX(pid: pid_t, range: NSRange?) -> String {
+        guard let element = focusedAXElement(pid: pid) else { return "" }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element,
+            kAXValueAttribute as CFString,
+            &valueRef
+        ) == .success,
+            let full = valueRef as? String,
+            !full.isEmpty
+        else { return "" }
+        let text = full as NSString
+        let cursor = min(max(0, range?.location ?? text.length), text.length)
+        let lower = max(0, cursor - 600)
+        let upper = min(text.length, cursor + 600)
+        guard upper > lower else { return "" }
+        return text.substring(with: NSRange(location: lower, length: upper - lower))
+    }
+
+    private static func deleteSelectedTextViaAX(pid: pid_t) -> Bool {
+        guard let element = focusedAXElement(pid: pid) else { return false }
+        return AXUIElementSetAttributeValue(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            "" as CFTypeRef
+        ) == .success
+    }
+
     private static func writeSelectedTextViaAX(_ text: String, pid: pid_t) -> Bool {
         guard let element = focusedAXElement(pid: pid) else { return false }
         var isSettable = DarwinBoolean(false)
@@ -408,6 +551,15 @@ enum GhostWriteEngine {
         else { return }
         down.flags = .maskCommand
         up.flags = .maskCommand
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    private static func postDeleteKey() {
+        guard let source = CGEventSource(stateID: .combinedSessionState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: false)
+        else { return }
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }

@@ -202,7 +202,7 @@ class SystemHotkeyTriggeredPayload(ProtocolModel):
 class InputTextPayload(ProtocolModel):
     text: str
     attachments: List[str] = Field(default_factory=list)
-    turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize"]] = None
+    turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
 
 
@@ -210,7 +210,7 @@ class InputActionPayload(ProtocolModel):
     action: str
     card_id: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
-    turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize"]] = None
+    turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
 
 
