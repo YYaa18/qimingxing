@@ -64,6 +64,9 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     private let windowCoordinator: WindowCoordinator?
     private let focusArbitrator: FocusArbitrator?
     private var windowLease: WindowLease?
+    /// Last non-Qimingxing app that became frontmost. Services are delivered
+    /// after macOS activates this app, so the handler cannot read it live.
+    private var lastExternalApp: NSRunningApplication?
     private let inputState = QuickEntryInputState()
     private var cancellables = Set<AnyCancellable>()
     private var preWingOriginX: CGFloat?
@@ -96,10 +99,23 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         super.init()
         wireExpansion()
         installFocusRecovery()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleAppActivation(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
         inputState.$isWorkspaceWingOpen
             .removeDuplicates()
             .sink { [weak self] open in self?.layoutWing(open: open) }
             .store(in: &cancellables)
+    }
+
+    @objc private func handleAppActivation(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier
+        else { return }
+        lastExternalApp = app
     }
 
     /// Auxiliary windows (settings, workspace, media viewer) can take key
@@ -344,7 +360,16 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             previousApp = front
         }
         if !wasVisible && inputState.capturedSelection == nil && !brainClient.isGenerating {
-            inputState.capturedSelection = GhostWriteEngine.captureSelection(from: previousApp)
+            if let context = GhostWriteEngine.captureTurnSource(from: previousApp) {
+                inputState.sourceContext = context
+                inputState.capturedSelection = CapturedSelectionContext.make(
+                    text: context.selectedText,
+                    appName: context.appName,
+                    bundleId: context.bundleId
+                )
+            } else {
+                inputState.capturedSelection = nil
+            }
         }
         ensurePanel()
         guard let panel else { return }
@@ -446,20 +471,122 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         brainClient.sendText(trimmed, attachments: [], includeScreen: false)
     }
 
+    /// Entry point for the three NSServices actions. Captures the source app
+    /// and immediately starts the rewrite/explain/summarize turn.
+    func beginServiceTurn(text: String, mode: TurnMode, sourceApp: NSRunningApplication?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let resolvedSource: NSRunningApplication? = {
+            if let sourceApp, sourceApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+                return sourceApp
+            }
+            return lastExternalApp ?? previousApp
+        }()
+        let context = GhostWriteEngine.captureTurnSource(from: resolvedSource)
+            ?? TurnSourceContext(
+                appName: resolvedSource?.localizedName ?? "当前应用",
+                bundleId: resolvedSource?.bundleIdentifier ?? "",
+                pid: resolvedSource?.processIdentifier ?? 0,
+                selectedText: trimmed,
+                isEditable: false
+            )
+        previousApp = resolvedSource ?? previousApp
+        inputState.sourceContext = context
+        inputState.capturedSelection = CapturedSelectionContext.make(
+            text: context.selectedText,
+            appName: context.appName,
+            bundleId: context.bundleId
+        )
+        inputState.activeTurnMode = mode
+        inputState.activeSourceText = context.selectedText
+        inputState.activeSourceAt = Date()
+        inputState.forceExpanded = true
+        inputState.text = ""
+        show()
+        guard let selection = inputState.capturedSelection else { return }
+
+        let instruction: String
+        switch mode {
+        case .rewrite: instruction = "请改写这段文字"
+        case .explain: instruction = "请解释这段文字"
+        case .summarize: instruction = "请总结这段文字"
+        case .default: instruction = trimmed
+        }
+        let prompt = GhostWriteEngine.formatPromptWithSelection(
+            userPrompt: instruction,
+            selection: selection
+        )
+        brainClient.sendText(prompt, turnMode: mode, sourceText: context.selectedText)
+        if mode == .rewrite {
+            inputState.ghostWriteTurnId = brainClient.currentTurnId
+        }
+    }
+
     func performGhostWriteReplace(answer: String) {
         let targetApp = previousApp
+        if let source = inputState.sourceContext {
+            let front = NSWorkspace.shared.frontmostApplication
+            let allowed = GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: front?.bundleIdentifier,
+                frontmostPid: front?.processIdentifier,
+                selfBundleId: Bundle.main.bundleIdentifier,
+                sourcePid: source.pid,
+                isEditable: source.isEditable
+            )
+            guard allowed else {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(answer, forType: .string)
+                TaskToastController.shared.show(
+                    title: "已复制结果",
+                    message: source.isEditable
+                        ? "你已经切换到其他应用，未自动写回"
+                        : "目标区域不可编辑，结果已复制",
+                    style: .info,
+                    actionTitle: "查看结果",
+                    route: .quickEntry,
+                    mirrorToSystem: false
+                ) {
+                    self.show()
+                }
+                return
+            }
+        }
+        let originalText = inputState.activeSourceText ?? inputState.capturedSelection?.text ?? ""
         inputState.ghostWriteTurnId = nil
         hideAndRestoreFocus()
-        GhostWriteEngine.replaceSelection(with: answer, targetApp: targetApp) { [weak self] replaced in
-            if replaced {
+        GhostWriteEngine.replaceSelection(
+            with: answer,
+            originalText: originalText,
+            targetApp: targetApp
+        ) { [weak self] snapshot in
+            guard let self, let snapshot else { return }
+            self.inputState.activeTurnMode = nil
+            self.inputState.activeSourceText = nil
+            self.inputState.activeSourceAt = nil
+            self.inputState.sourceContext = nil
+            TaskToastController.shared.show(
+                title: "已原位替换",
+                message: "10 秒内可撤销",
+                style: .success,
+                actionTitle: "撤销替换",
+                route: .quickEntry,
+                mirrorToSystem: false,
+                dismissAfter: 10
+            ) {
+                let undone = GhostWriteEngine.undoReplacement(snapshot)
                 TaskToastController.shared.show(
-                    title: "已原位替换",
-                    message: "内容已写回目标应用选区",
-                    style: .success,
-                    actionTitle: "查看结果",
-                    route: .quickEntry
+                    title: undone ? "已撤销替换" : "原文已复制",
+                    message: undone
+                        ? "已恢复目标应用原文"
+                        : "当前应用不支持自动撤销，原文已复制到剪贴板",
+                    style: undone ? .success : .info,
+                    actionTitle: undone ? nil : "查看结果",
+                    route: .quickEntry,
+                    mirrorToSystem: false,
+                    dismissAfter: 3
                 ) {
-                    self?.show()
+                    self.show()
                 }
             }
         }
@@ -738,7 +865,11 @@ final class QuickEntryInputState: ObservableObject {
     @Published var stagedAttachments: [StagedAttachment] = []
     @Published var uploadingNames: [String] = []
     @Published var capturedSelection: CapturedSelectionContext? = nil
+    @Published var sourceContext: TurnSourceContext? = nil
     @Published var ghostWriteTurnId: String? = nil
+    @Published var activeTurnMode: TurnMode? = nil
+    @Published var activeSourceText: String? = nil
+    @Published var activeSourceAt: Date? = nil
     @Published var focusRequestToken: UUID = UUID()
     @Published var isExpanded: Bool = false
     @Published var forceExpanded: Bool = false
@@ -764,6 +895,7 @@ struct QuickEntryRootView: View {
     @State private var appeared = QMXTheme.isHeadlessDump
     @State private var answerContentHeight: CGFloat = 0
     @State private var cardsContentHeight: CGFloat = 0
+    @State private var auxiliaryCollapsed = false
     @State private var turnPeakHeight: CGFloat = 0
     @State private var answerRevealFinished = QMXTheme.isHeadlessDump
     @State private var caughtUpAnswerCount = -1
@@ -937,6 +1069,7 @@ struct QuickEntryRootView: View {
         .onChange(of: latestTurn?.id) { _ in
             answerContentHeight = 0
             cardsContentHeight = 0
+            auxiliaryCollapsed = false
             turnPeakHeight = 0
             answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
             caughtUpAnswerCount = -1
@@ -1238,20 +1371,21 @@ struct QuickEntryRootView: View {
                     .transition(reduceMotion ? .identity : .opacity)
                 }
 
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
                 answerView(turn)
 
-                if !turn.cards.isEmpty {
+                if !auxiliaryCollapsed, !turn.cards.isEmpty {
                     cardsView(turn)
                 }
 
-                if !turn.sources.isEmpty {
+                if !auxiliaryCollapsed, !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !stripMedia.isEmpty {
+                if !auxiliaryCollapsed, !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
@@ -1259,17 +1393,18 @@ struct QuickEntryRootView: View {
             } else if let turn = latestTurn,
                       !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
                 // Card-only answers have no spoken text; the card is the answer.
-                if !turn.cards.isEmpty {
+                resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
+                if !auxiliaryCollapsed, !turn.cards.isEmpty {
                     cardsView(turn)
                 }
-                if !turn.sources.isEmpty {
+                if !auxiliaryCollapsed, !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
                     turn.media, answer: turn.answer, cards: turn.cards
                 )
-                if !stripMedia.isEmpty {
+                if !auxiliaryCollapsed, !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
                         .transition(reduceMotion ? .identity : .opacity)
                 }
@@ -1339,13 +1474,23 @@ struct QuickEntryRootView: View {
                 QMXOutputCardView(
                     card: card,
                     isBusy: brainClient.isGenerating,
-                    onOpenTable: { table in openCardTable(table, turn: turn) }
+                    onOpenTable: { table in openCardTable(table, turn: turn) },
+                    onCopy: { copyText($0) }
                 ) { action in
-                    brainClient.sendCardAction(
-                        cardId: card.cardId,
-                        action: action.id,
-                        turnId: turn.id
-                    )
+                    switch CardActionRouter.route(action.id) {
+                    case .remote:
+                        brainClient.sendCardAction(
+                            cardId: card.cardId,
+                            action: action.id,
+                            turnId: turn.id
+                        )
+                    case .local:
+                        if action.id == "copy" {
+                            copyText(card.contentMarkdown)
+                        }
+                    case .ignore:
+                        break
+                    }
                 }
             }
         }
@@ -1418,6 +1563,132 @@ struct QuickEntryRootView: View {
         )
     }
 
+    private func resultActionBar(_ turn: LiveTurn, isEnabled: Bool) -> some View {
+        HStack(spacing: 8) {
+            resultAction("复制", systemImage: "doc.on.doc", isEnabled: isEnabled) {
+                copyResult(turn)
+            }
+            resultAction("保存", systemImage: "square.and.arrow.down", isEnabled: isEnabled) {
+                saveResult(turn)
+            }
+            resultAction("工作区", systemImage: "arrow.up.right.square") {
+                NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+            }
+
+            if inputState.ghostWriteTurnId == turn.id,
+               !turn.answer.isEmpty,
+               inputState.sourceContext?.isEditable != false {
+                Button {
+                    onGhostWriteReplace(turn.answer)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("原位替换")
+                        Text("⌘↩")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .opacity(0.75)
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.primaryText)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(QMXTheme.primaryFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!isEnabled)
+                .opacity(isEnabled ? 1 : 0.5)
+                .qmxTooltip("覆盖写回原应用选区 (⌘↩)")
+            }
+
+            if hasAuxiliary(turn) {
+                resultAction(
+                    auxiliaryCollapsed ? "展开" : "收起",
+                    systemImage: auxiliaryCollapsed ? "chevron.down" : "chevron.up"
+                ) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        auxiliaryCollapsed.toggle()
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: 24, alignment: .leading)
+    }
+
+    private func resultAction(
+        _ title: String,
+        systemImage: String,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(QMXTheme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private func hasAuxiliary(_ turn: LiveTurn) -> Bool {
+        !turn.cards.isEmpty || !turn.sources.isEmpty || !turn.media.isEmpty
+    }
+
+    private func primaryPayload(_ turn: LiveTurn) -> String {
+        let raw: String
+        if !turn.answer.isEmpty {
+            raw = turn.answer
+        } else {
+            raw = turn.cards.map(\.contentMarkdown).joined(separator: "\n\n")
+        }
+        return inputState.activeTurnMode == .rewrite ? qmxCleanRewritePayload(raw) : raw
+    }
+
+    private func copyResult(_ turn: LiveTurn) {
+        copyText(QMXCardMarkers.strip(primaryPayload(turn)))
+    }
+
+    private func copyText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        copiedAnswer = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            copiedAnswer = false
+        }
+    }
+
+    private func resetActiveTurnContext() {
+        inputState.activeTurnMode = nil
+        inputState.activeSourceText = nil
+        inputState.activeSourceAt = nil
+        inputState.sourceContext = nil
+    }
+
+    private func saveResult(_ turn: LiveTurn) {
+        let body = QMXCardMarkers.strip(primaryPayload(turn))
+        guard !body.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "启明星回答.md"
+        if let markdown = UTType(filenameExtension: "md") {
+            panel.allowedContentTypes = [markdown]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? body.write(to: url, atomically: true, encoding: .utf8)
+    }
+
     private var workspaceLink: some View {
         Button {
             NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
@@ -1476,6 +1747,21 @@ struct QuickEntryRootView: View {
 
             EmotionBadge(emotion: brainClient.emotion)
 
+            if let mode = inputState.activeTurnMode {
+                Button {
+                    resetActiveTurnContext()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("承接\(mode.label)")
+                        Text("· 重置")
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("继续基于上一轮选中文本；点此开启新上下文")
+            }
+
             if let turn = latestTurn, !turn.answer.isEmpty, !turn.isStreaming {
                 HStack(spacing: 2) {
                     Button {
@@ -1501,28 +1787,6 @@ struct QuickEntryRootView: View {
                         help: "没帮助",
                         action: { rateAnswer("down", turn: turn) }
                     )
-
-                    if inputState.ghostWriteTurnId == turn.id {
-                        Button {
-                            onGhostWriteReplace(turn.answer)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("原位替换")
-                                Text("⌘↩")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                    .opacity(0.75)
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(QMXTheme.primaryText)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .background(QMXTheme.primaryFill, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .padding(.leading, 6)
-                        .qmxTooltip("覆盖写回原应用选区 (⌘↩)")
-                    }
                 }
                 .transition(reduceMotion ? .identity : .opacity)
             }
@@ -1630,15 +1894,17 @@ struct QuickEntryRootView: View {
     /// The screen height is a hard upper bound so a tall setting can never
     /// push the window off the display.
     private var sourceBarHeight: CGFloat {
-        (latestTurn?.sources.isEmpty == false) ? 36 : 0
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.sources.isEmpty else { return 0 }
+        return 36
     }
 
     private var mediaBarHeight: CGFloat {
-        (latestTurn?.media.isEmpty == false) ? 94 : 0
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.media.isEmpty else { return 0 }
+        return 94
     }
 
     private var cardsBarHeight: CGFloat {
-        guard let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
+        guard !auxiliaryCollapsed, let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
         if cardsContentHeight > 0 { return cardsContentHeight }
         // Headless dumps render synchronously and may not receive the
         // GeometryReader preference before the second pass.
@@ -1682,6 +1948,15 @@ struct QuickEntryRootView: View {
         (foldedStatusSummary != nil && hasAnswer) ? 28 : 0
     }
 
+    private var resultActionBarHeight: CGFloat {
+        guard let turn = latestTurn,
+              !turn.answer.isEmpty || !turn.cards.isEmpty
+        else { return 0 }
+        // 24pt bar + 10pt VStack spacing. Reserved during streaming so the
+        // panel does not jump when the actions become enabled.
+        return 34
+    }
+
     private var maxLinesContentHeight: CGFloat {
         let visibleHeight = NSScreen.main?.visibleFrame.height ?? 960
         let prompt = promptBlockHeight
@@ -1694,7 +1969,7 @@ struct QuickEntryRootView: View {
             visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight - 40 - prompt - promptSpacing
                 - foldedStatusHeight - 26 - 10
                 - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap - cardsBarHeight - cardsGap
-                - attachmentBarHeight - errorBannerHeight
+                - resultActionBarHeight - attachmentBarHeight - errorBannerHeight
         )
         return min(CGFloat(answerMaxLines) * answerLineHeight, screenCap)
     }
@@ -1706,7 +1981,7 @@ struct QuickEntryRootView: View {
             inputExtraHeight: inputExtraHeight
         )
         let measured = answerContentHeight
-        guard measured > 0 || cardsBarHeight > 0 else {
+        guard measured > 0 || cardsBarHeight > 0 || resultActionBarHeight > 0 else {
             return thinkingBase
         }
         let promptBlock = promptBlockHeight
@@ -1717,6 +1992,7 @@ struct QuickEntryRootView: View {
         let capped = min(measured, maxLinesContentHeight)
         let stage = 40 + promptBlock + promptSpacing + foldedStatusHeight + capped
             + sourceBarHeight + sourceGap + mediaBarHeight + mediaGap + cardsBarHeight + cardsGap
+            + resultActionBarHeight
             + ghostCapsuleHeight + attachmentBarHeight + errorBannerHeight + 26 + 10
         return max(
             thinkingBase,
@@ -1864,6 +2140,10 @@ struct QuickEntryRootView: View {
         inputState.uploadingNames = []
         inputState.capturedSelection = nil
         inputState.ghostWriteTurnId = nil
+        inputState.activeTurnMode = nil
+        inputState.activeSourceText = nil
+        inputState.activeSourceAt = nil
+        inputState.sourceContext = nil
         brainClient.clearHistory()
         scrollController.resetForNewTurn()
         inputState.focusRequestToken = UUID()
@@ -1893,6 +2173,31 @@ struct QuickEntryRootView: View {
             brainClient.errorBannerText = "附件还在上传，请稍候再发送。"
             return
         }
+        let now = Date()
+        let inheritedValid = inputState.activeSourceAt.map { now.timeIntervalSince($0) < 300 } ?? false
+        let inheritedMode = inheritedValid ? inputState.activeTurnMode : nil
+        let inheritedSource = inheritedValid ? inputState.activeSourceText : nil
+        let effectiveMode: TurnMode?
+        let effectiveSource: String?
+        if let selectionContext {
+            effectiveMode = .rewrite
+            effectiveSource = selectionContext.text
+            inputState.activeTurnMode = .rewrite
+            inputState.activeSourceText = selectionContext.text
+            inputState.activeSourceAt = now
+        } else if let inheritedMode {
+            effectiveMode = inheritedMode
+            effectiveSource = inheritedSource
+        } else {
+            effectiveMode = nil
+            effectiveSource = nil
+            if !inheritedValid {
+                inputState.activeTurnMode = nil
+                inputState.activeSourceText = nil
+                inputState.activeSourceAt = nil
+                inputState.sourceContext = nil
+            }
+        }
         let outgoingPrompt: String
         if let selectionContext {
             outgoingPrompt = GhostWriteEngine.formatPromptWithSelection(userPrompt: text, selection: selectionContext)
@@ -1903,8 +2208,14 @@ struct QuickEntryRootView: View {
         inputState.text = ""
         inputState.stagedAttachments = []
         inputState.capturedSelection = nil
-        brainClient.sendText(outgoingPrompt, attachments: attachments, includeScreen: withScreen)
-        if selectionContext != nil {
+        brainClient.sendText(
+            outgoingPrompt,
+            attachments: attachments,
+            includeScreen: withScreen,
+            turnMode: effectiveMode,
+            sourceText: effectiveSource
+        )
+        if selectionContext != nil || effectiveMode == .rewrite {
             inputState.ghostWriteTurnId = brainClient.currentTurnId
         } else {
             inputState.ghostWriteTurnId = nil

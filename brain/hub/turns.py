@@ -35,7 +35,7 @@ from brain.doc_office import inspect_document, inspect_text_summary
 from brain.intent_resolver import build_capability_catalog, build_intent_hint
 from brain.llm_router import LLMError, LLMRouter, LLMUsage
 from brain.memory.models import MemoryFact, MemorySkill, WorkHistoryRecord, new_work_id
-from brain.prompts import BASE_SYSTEM_PROMPT
+from brain.prompts import build_turn_system_prompt
 from brain.rich_content import (
     clean_answer_and_sources,
     collect_media,
@@ -169,6 +169,8 @@ class TurnStreamMixin:
         *,
         force_screen: bool,
         attachments: Optional[List[str]] = None,
+        turn_mode: str = "default",
+        source_text: str = "",
     ) -> None:
         await self._cancel_active_turn(conn, notify=True)
         conn.active_turn_id = turn_id
@@ -179,6 +181,8 @@ class TurnStreamMixin:
                 user_text,
                 force_screen=force_screen,
                 attachments=attachments,
+                turn_mode=turn_mode,
+                source_text=source_text,
             )
         )
 
@@ -293,8 +297,11 @@ class TurnStreamMixin:
         *,
         force_screen: bool = False,
         attachments: Optional[List[str]] = None,
+        turn_mode: str = "default",
+        source_text: str = "",
     ) -> None:
         started = time.perf_counter()
+        effective_system_prompt = build_turn_system_prompt(turn_mode, source_text)
         parser = StreamParser()
         seq = 0
         collected_spoken: List[str] = []
@@ -671,7 +678,7 @@ class TurnStreamMixin:
             resolved_budget = resolve_context_budget(
                 profile=profile,
                 config=self.config,
-                system_prompt=BASE_SYSTEM_PROMPT,
+                system_prompt=effective_system_prompt,
                 tools_schema=tools_schema,
                 has_facts=bool(core_facts),
                 has_summary=bool(rolling_summary.strip()),
@@ -688,6 +695,7 @@ class TurnStreamMixin:
                 recalled_skills=recalled_skills,
                 extra_l3_sections=extra_l3_sections,
                 retrieval_ms=retrieval_ms,
+                system_base_prompt=effective_system_prompt,
                 resolved_budget=resolved_budget,
                 tools_tokens=estimate_tools_tokens(tools_schema),
             )

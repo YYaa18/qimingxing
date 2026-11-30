@@ -8,7 +8,10 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 import httpx
 
 from brain.config import ProfileConfig
-from brain.gemini_native import grounding_sources as gemini_grounding_sources
+from brain.gemini_native import (
+    gemini_search_enabled,
+    grounding_sources as gemini_grounding_sources,
+)
 from brain.providers import normalize_cached_input_tokens, resolve_provider_adapter
 
 from brain.llm.models import (
@@ -113,6 +116,7 @@ class ProviderStreamMixin:
         profile: ProfileConfig,
         *,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
         try:
@@ -139,6 +143,27 @@ class ProviderStreamMixin:
         finish_message = ""
         call_index = 0
         seen_call_ids: set[str] = set()
+        search_wait_task: Optional[asyncio.Task[None]] = None
+        search_wait_sent = False
+        first_text_seen = False
+        search_done = False
+
+        if on_search_status is not None and gemini_search_enabled(profile, self._config):
+            status_cb = on_search_status
+
+            async def _emit_search_wait() -> None:
+                nonlocal search_wait_sent
+                try:
+                    await asyncio.sleep(1.5)
+                except asyncio.CancelledError:
+                    return
+                if search_done or first_text_seen:
+                    return
+                search_wait_sent = True
+                await status_cb("running")
+
+            search_wait_task = asyncio.create_task(_emit_search_wait())
+
         async with self._client_ctx(timeout) as client:
             async with client.stream("POST", url, headers=headers, json=body, timeout=timeout) as resp:
                 if resp.status_code >= 400:
@@ -185,6 +210,13 @@ class ProviderStreamMixin:
                             continue
                         text = part.get("text")
                         if text:
+                            if not first_text_seen:
+                                first_text_seen = True
+                                if search_wait_task is not None:
+                                    search_wait_task.cancel()
+                                    search_wait_task = None
+                                if search_wait_sent and on_search_status is not None:
+                                    await on_search_status("completed")
                             content_parts.append(str(text))
                             if on_text_delta is not None:
                                 await on_text_delta(str(text))
@@ -205,6 +237,13 @@ class ProviderStreamMixin:
                                     thought_signature=str(part.get("thoughtSignature") or ""),
                                 )
                             )
+        search_done = True
+        if search_wait_task is not None:
+            search_wait_task.cancel()
+            search_wait_task = None
+        if search_wait_sent and not first_text_seen and on_search_status is not None:
+            await on_search_status("completed")
+
         full_content = "".join(content_parts)
         if not full_content.strip():
             note = self._gemini_empty_note(finish_reason, block_reason)

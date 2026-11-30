@@ -56,6 +56,8 @@ class TaskDispatchTool(Tool):
         "就必须用它；默认 browser_mode=isolated，只有确实需要用户已登录的主浏览器时才用 live 并提供 allowed_domains。"
         "用户只说“试一下浏览器”却没给网址时，默认打开 https://example.com 演示标题/截图，不要反问；"
         "浏览器自动化不依赖看屏或屏幕录制权限，不要因为隐私窗口拒绝。"
+        "禁止用于：简单事实查询、单次联网搜索即可回答的问题、选中文本改写/解释/总结、"
+        "单步日历/提醒/备忘录/文档读取——这些必须在当前对话同步完成。"
     )
     default_risk: RiskLevel = "safe"
     parameters_schema = {

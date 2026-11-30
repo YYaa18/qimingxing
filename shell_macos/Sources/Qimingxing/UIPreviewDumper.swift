@@ -526,18 +526,6 @@ enum UIPreviewDumper {
             to: outputDir.appendingPathComponent("lasso_popover.png")
         )
 
-        let pinnedDemo = PinnedNoteItem(
-            id: UUID(),
-            thumbnail: sampleImage,
-            question: "端口排查要点",
-            answer: "1. 使用 lsof -i :18790 确认监听进程\n2. 若旧实例残留，先 pkill 后重新启动"
-        )
-        render(
-            PinnedNoteView(note: pinnedDemo, onClose: {}),
-            size: CGSize(width: 320, height: 260),
-            to: outputDir.appendingPathComponent("pinned_note.png")
-        )
-
         // 5b-2. Liquid Glass Toast Banner previews over wallpaper-like gradient
         let toastSuccessBackdrop = ZStack {
             LinearGradient(

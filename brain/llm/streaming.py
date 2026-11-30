@@ -123,6 +123,7 @@ class OpenAIStreamMixin:
         profile_name: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
+        on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> LLMCompletionResult:
         """Execute a single chat completion round with native OpenAI tool calling support."""
         profile = self.get_profile(profile_name)
@@ -150,6 +151,7 @@ class OpenAIStreamMixin:
                     tools,
                     profile,
                     on_text_delta=on_text_delta,
+                    on_search_status=on_search_status,
                 )
                 self.last_usage = res.usage
                 return res

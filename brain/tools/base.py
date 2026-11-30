@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
@@ -170,8 +172,22 @@ class Tool(ABC):
         return self.default_risk
 
     def approval_scope_key(self, arguments: Dict[str, Any]) -> Optional[str]:
-        """Return session approval cache key for remember_for_session, or None to forbid caching."""
-        return self.name
+        """Return session approval cache key for remember_for_session, or None to forbid caching.
+
+        Default scope is the tool plus a canonical digest of its arguments, so
+        remembering one write never silently authorizes a different payload.
+        Tools with a narrower scope (shell command prefix) or no cache scope
+        (background tasks, MCP writes) override this.
+        """
+        canonical = json.dumps(
+            arguments or {},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        return f"{self.name}:{digest}"
 
     def format_status_label(self, arguments: Dict[str, Any]) -> str:
         return f"正在执行 {self.name}…"

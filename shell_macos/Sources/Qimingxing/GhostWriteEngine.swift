@@ -113,14 +113,47 @@ enum GhostWriteEngine {
         return nil
     }
 
+    /// Capture the richer write-back context used by P1-D focus validation.
+    static func captureTurnSource(from frontApp: NSRunningApplication?) -> TurnSourceContext? {
+        guard let frontApp, frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        let appName = frontApp.localizedName ?? "前台应用"
+        let bundleId = frontApp.bundleIdentifier ?? ""
+        let pid = frontApp.processIdentifier
+        guard AXIsProcessTrusted() else { return nil }
+
+        let raw: String?
+        if let axText = readSelectedTextViaAX(pid: pid) {
+            raw = axText
+        } else if let clipText = readSelectedTextViaSilentCopy() {
+            raw = clipText
+        } else {
+            raw = nil
+        }
+        guard let selected = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !selected.isEmpty
+        else { return nil }
+        let capped = selected.count > 16_000 ? String(selected.prefix(16_000)) : selected
+        return TurnSourceContext(
+            appName: appName,
+            bundleId: bundleId,
+            pid: pid,
+            selectedText: capped,
+            isEditable: isSelectedTextSettable(pid: pid),
+            selectionRange: readSelectedRangeViaAX(pid: pid)
+        )
+    }
+
     static func replaceSelection(
         with text: String,
+        originalText: String,
         targetApp: NSRunningApplication?,
-        onComplete: @escaping @MainActor (Bool) -> Void
+        onComplete: @escaping @MainActor (UndoReplacementSnapshot?) -> Void
     ) {
         let clean = qmxCleanAssistantText(text)
         guard !clean.isEmpty else {
-            onComplete(false)
+            onComplete(nil)
             return
         }
 
@@ -129,20 +162,34 @@ enum GhostWriteEngine {
         }
 
         let targetPid = targetApp?.processIdentifier
+        let bundleId = targetApp?.bundleIdentifier ?? ""
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 120_000_000)
+
+            // Read the range before writing: AX collapses the selection after
+            // the replacement, so the undo window needs the original start.
+            let startLocation = targetPid.flatMap {
+                readSelectedRangeViaAX(pid: $0)?.location
+            }
 
             // Primary path: AX direct attribute replacement
             if AXIsProcessTrusted(), let pid = targetPid, writeSelectedTextViaAX(clean, pid: pid) {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                onComplete(true)
+                onComplete(
+                    UndoReplacementSnapshot(
+                        targetPid: pid,
+                        bundleId: bundleId,
+                        originalText: originalText,
+                        insertedText: clean,
+                        startLocationUTF16: startLocation
+                    )
+                )
                 return
             }
 
             // Fallback path: lossless pasteboard snapshot + Cmd+V + 60ms restore
             guard AXIsProcessTrusted() else {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(clean, forType: .string)
+                copyToPasteboard(clean)
                 let prefsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
                 TaskToastController.shared.show(
                     title: "已复制到剪贴板",
@@ -153,7 +200,7 @@ enum GhostWriteEngine {
                 ) {
                     PermissionGuideController.shared.show(for: .accessibility, openSettings: true)
                 }
-                onComplete(false)
+                onComplete(nil)
                 return
             }
 
@@ -166,8 +213,51 @@ enum GhostWriteEngine {
             try? await Task.sleep(nanoseconds: 65_000_000)
             PasteboardSnapshot.restore(backup, to: pb)
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-            onComplete(true)
+            onComplete(
+                targetPid.map {
+                    UndoReplacementSnapshot(
+                        targetPid: $0,
+                        bundleId: bundleId,
+                        originalText: originalText,
+                        insertedText: clean,
+                        startLocationUTF16: startLocation
+                    )
+                }
+            )
         }
+    }
+
+    /// Restore the original selection within the 10-second window. Never
+    /// assumes the target app put the AX write into its own undo stack.
+    @discardableResult
+    static func undoReplacement(_ snapshot: UndoReplacementSnapshot) -> Bool {
+        guard Date().timeIntervalSince(snapshot.writtenAt) <= 10 else {
+            copyToPasteboard(snapshot.originalText)
+            return false
+        }
+        if let app = NSRunningApplication(processIdentifier: snapshot.targetPid), !app.isTerminated {
+            app.activate(options: [])
+        }
+        guard AXIsProcessTrusted(),
+              let start = snapshot.startLocationUTF16,
+              setSelectedRangeViaAX(
+                NSRange(location: start, length: snapshot.insertedText.utf16.count),
+                pid: snapshot.targetPid
+              )
+        else {
+            copyToPasteboard(snapshot.originalText)
+            return false
+        }
+
+        let current = readSelectedTextViaAX(pid: snapshot.targetPid) ?? ""
+        guard normalizeSelectionText(current) == normalizeSelectionText(snapshot.insertedText),
+              writeSelectedTextViaAX(snapshot.originalText, pid: snapshot.targetPid)
+        else {
+            copyToPasteboard(snapshot.originalText)
+            return false
+        }
+        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        return true
     }
 
     static func formatPromptWithSelection(
@@ -188,6 +278,58 @@ enum GhostWriteEngine {
     }
 
     // MARK: - Private AX & CGEvent Helpers
+
+    private static func isSelectedTextSettable(pid: pid_t) -> Bool {
+        guard let element = focusedAXElement(pid: pid) else { return false }
+        var settable = DarwinBoolean(false)
+        let status = AXUIElementIsAttributeSettable(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &settable
+        )
+        return status == .success && settable.boolValue
+    }
+
+    private static func readSelectedRangeViaAX(pid: pid_t) -> NSRange? {
+        guard let element = focusedAXElement(pid: pid) else { return nil }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            &valueRef
+        ) == .success,
+            let valueRef,
+            CFGetTypeID(valueRef) == AXValueGetTypeID()
+        else { return nil }
+        let value = valueRef as! AXValue
+        var range = CFRange()
+        guard AXValueGetValue(value, .cfRange, &range) else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    private static func setSelectedRangeViaAX(_ range: NSRange, pid: pid_t) -> Bool {
+        guard let element = focusedAXElement(pid: pid) else { return false }
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cfRange) else { return false }
+        return AXUIElementSetAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            value
+        ) == .success
+    }
+
+    private static func normalizeSelectionText(_ text: String) -> String {
+        text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    private static func copyToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
 
     private static func focusedAXElement(pid: pid_t) -> AXUIElement? {
         let appElement = AXUIElementCreateApplication(pid)

@@ -293,6 +293,7 @@ final class TaskToastController {
 
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
+    private var dismissAfterSeconds: TimeInterval = 6.5
 
     func show(
         title: String,
@@ -302,6 +303,7 @@ final class TaskToastController {
         actionTitle: String? = "查看结果",
         route: NotificationRoute = .quickEntry,
         mirrorToSystem: Bool = true,
+        dismissAfter: TimeInterval = 6.5,
         onOpen: @escaping () -> Void = {}
     ) {
         let resolvedStyle = style ?? (isError ? .error : .success)
@@ -380,7 +382,8 @@ final class TaskToastController {
         }
 
         self.panel = panel
-        scheduleAutoDismiss(seconds: 6.5)
+        dismissAfterSeconds = dismissAfter
+        scheduleAutoDismiss(seconds: dismissAfter)
     }
 
     func close() {
@@ -398,7 +401,7 @@ final class TaskToastController {
             dismissTask?.cancel()
             dismissTask = nil
         } else {
-            scheduleAutoDismiss(seconds: 2.5)
+            scheduleAutoDismiss(seconds: dismissAfterSeconds)
         }
     }
 

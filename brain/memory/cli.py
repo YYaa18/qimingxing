@@ -10,6 +10,7 @@ from typing import Optional
 
 from brain.config import load_config
 from brain.eval_runner import format_eval_report, run_golden_evals
+from brain.parity_runner import format_parity_report, run_parity
 from brain.memory import MemoryCategory, create_memory_backend, normalize_category_key
 from brain.memory.backend import MemoryBackend
 from brain.memory.embeddings import create_embedding_provider, pack_embedding
@@ -175,6 +176,37 @@ async def cmd_reindex(backend: MemoryBackend, config_path: Optional[Path]) -> in
 
 async def run_cli(args: argparse.Namespace) -> int:
     if args.command == "eval":
+        if args.parity:
+            parity = await run_parity(
+                profile_name=args.profile,
+                case_ids=args.case,
+            )
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "profile": parity.profile,
+                            "passed": parity.passed,
+                            "total": len(parity.results),
+                            "hard_gate_failures": [
+                                r.case_id for r in parity.hard_failures
+                            ],
+                            "results": [
+                                {
+                                    "id": r.case_id,
+                                    "passed": r.passed,
+                                    "detail": r.detail,
+                                }
+                                for r in parity.results
+                            ],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+            else:
+                print(format_parity_report(parity))
+            return 0 if not parity.hard_failures else 1
         cases_path = Path(args.cases) if args.cases else None
         report = await run_golden_evals(cases_path)
         if args.json:
@@ -516,6 +548,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_eval = sub.add_parser("eval", help="Run personal golden regression evaluation suite")
     p_eval.add_argument("--cases", default=None, help="Path to golden_cases.yaml")
+    p_eval.add_argument("--parity", action="store_true", help="Run cross-model PAR-01..PAR-08 parity matrix")
+    p_eval.add_argument("--profile", default=None, help="Profile name for --parity (default: config default)")
+    p_eval.add_argument("--case", action="append", default=None, help="Limit --parity to a case id (repeatable)")
     p_eval.add_argument("--json", action="store_true", help="Output JSON report")
     return parser
 

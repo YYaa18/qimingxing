@@ -63,7 +63,7 @@ struct WorkspaceWingView: View {
             Text("工作区")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(QMXTheme.textPrimary)
-            Text("今天 · \(thread?.turnCount ?? 0) 轮")
+            Text("最近 · \(thread?.turnCount ?? 0) 轮")
                 .font(.system(size: 11))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .monospacedDigit()
@@ -164,7 +164,7 @@ struct WorkspaceWingView: View {
                 }
             }
         } else {
-            empty("今天还没有对话。")
+            empty("最近还没有结果。")
         }
     }
 

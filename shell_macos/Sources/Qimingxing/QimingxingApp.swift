@@ -90,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowCoordinator: windowCoordinator,
             focusArbitrator: focusArbitrator
         )
+        QMXServiceProvider.shared.quickEntryController = quickEntryController
+        NSApp.servicesProvider = QMXServiceProvider.shared
+        NSUpdateDynamicServices()
         dropPocketController = DropPocketController(brainClient: brainClient)
         dropPocketController.onDeliverToQuickEntry = { [weak self] attachments, snippets in
             self?.quickEntryController.openWithStagedItems(attachments: attachments, textSnippets: snippets)
@@ -101,7 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         walkieTalkieController.onCancelled = { [weak self] in
             self?.hotkeyManager.cancelQuickEntryHold()
         }
-        spatialLassoController = SpatialLassoController(brainClient: brainClient)
+        spatialLassoController = SpatialLassoController(
+            brainClient: brainClient,
+            workspaceStore: workspaceStore
+        )
         settingsController = SettingsWindowController(
             brainClient: brainClient,
             supervisor: supervisor,

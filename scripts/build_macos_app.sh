@@ -230,6 +230,54 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 	<string>启明星在您主动请求“看屏”时采集当前屏幕画面以辅助问答分析。</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>启明星需要与 macOS 备忘录、日历、提醒事项、邮件、浏览器及访达联动。</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星改写</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>rewriteSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星解释</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>explainSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>用启明星总结</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>summarizeSelection</string>
+			<key>NSPortName</key>
+			<string>Qimingxing</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 EOF
@@ -283,6 +331,14 @@ rsync -a \
   --exclude '_distutils_hack' \
   --exclude 'distutils-precedence.pth' \
   "${SITE_SRC}/" "${PY_DEST}/lib/python3.12/site-packages/"
+
+# Drop build-only packages copied with the host Python or venv. The packaged
+# Brain/Senses never import pip or pygments; keeping them only inflates the app.
+rm -rf \
+  "${PY_DEST}/lib/python3.12/site-packages/pip" \
+  "${PY_DEST}/lib/python3.12/site-packages/pip-"* \
+  "${PY_DEST}/lib/python3.12/site-packages/pygments" \
+  "${PY_DEST}/lib/python3.12/site-packages/pygments-"*
 
 # 6. Precompile bytecode, strip quarantine/resource forks and sign
 echo "🧹 清理旧字节码缓存..."

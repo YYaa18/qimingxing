@@ -702,6 +702,36 @@
           "additionalProperties": true,
           "title": "Data",
           "type": "object"
+        },
+        "turn_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "default",
+                "rewrite",
+                "explain",
+                "summarize"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Mode"
+        },
+        "source_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Text"
         }
       },
       "required": [
@@ -733,6 +763,36 @@
           },
           "title": "Attachments",
           "type": "array"
+        },
+        "turn_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "default",
+                "rewrite",
+                "explain",
+                "summarize"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Mode"
+        },
+        "source_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Text"
         }
       },
       "required": [

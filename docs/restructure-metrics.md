@@ -21,17 +21,29 @@ git worktree add /tmp/qmx-baseline 22ca135
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
 |---|---:|---:|---:|
-| Python 测试 | 276 | ≥276 | **296**（1a +6，1c +11，Phase 2 +3） |
-| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **90**（Phase 1a 27 + Phase 3 33 + Phase 4 30） |
+| Python 测试 | 276 | ≥276 | **314**（1a +6，1c +11，Phase 2 +3，P0 +2，P1-A +5，P1-B +9，P2 +2） |
+| Swift 测试 | 0 | 1a ≥20；Phase 4 ≥80 | **100**（Phase 1a 27 + Phase 3 33 + Phase 4 30 + P1-A 5 + P1-B 3 + P1-D 2） |
 | `body_web` 产品代码引用 | 5 文件 / 11 次 | 0 | **0**（Phase 1b） |
 | `body_web` 代码行 | 1,933 | 0 | **0**（Phase 1b） |
 | `body_web` 打包产物 | 随 `Resources/app/body_web` 打入 | 不打包 | **不在产物内**（Phase 1b） |
 | `body_godot` 产品代码引用 | 7 文件 / 20 次 | 0（Phase 2） | **2 文件 / 5 次**（仅协议兼容面：client type + schema） |
 | `body_godot` 代码行 | 6,521 | 0 | **0**（Phase 2） |
-| 应用包体 | 417.5 MB | ≤ 基线 | **418 MB**（body_web 仅 64K，体积由 Python runtime 主导） |
-| `brain/hub.py` | 3,135 行 | 不增长 | **3,207**（1a 净增 72；Phase 5 基线改为 3,207） |
+| 应用包体 | 417.5 MB | ≤ 基线 | **395 MB**（P2 trim：排除 pip / pygments；-22.5 MB） |
+| `brain/hub/core.py` | 3,135 行 | 不增长 | **1,617**（Phase 5；`hub` 已拆为包） |
 | `QuickEntryPanel.swift` | 2,548 行 | 不增长 | **2,614**（1a 净增 66） |
 | `UIPreviewDumper.swift` | 1,342 行 | 移出生产 target | **1,371**（新增卡片 fixture） |
+
+### 1.1 跨模型 PAR 实测（2026-11-28）
+
+命令：`.venv/bin/python -m brain.memory.cli eval --parity --profile deepseek_flash`
+
+| profile | Hard gates | 全量 | 备注 |
+|---|---|---|---|
+| DeepSeek | **4/4** | **6/8** | PAR-05/06 未派 `task_dispatch`（常规跟踪失败） |
+| Gemini | 未跑 CLI | — | App 真实改写 PAR-07 核心行为 PASS；配置未暴露可选的 Gemini profile |
+
+- Hard gates：`PAR-01 / PAR-04 / PAR-07 / PAR-08`。
+- 新增 `brain/parity_runner.py` + `cli eval --parity`；2 条离线逻辑测试。
 
 基线代码量：
 
@@ -119,7 +131,7 @@ shell_macos/.build/debug/Qimingxing --dump-ui /tmp/qmx-ui-light --light
 
 - 卡片动作 registry 按容量（200）淘汰，不按回合失效——卡片在回合结束后仍需可点。
 - 表格签名只比较表头与前 3 行，以兼容 brain 侧 15×100 截断。
-- 1a 是功能净增：`hub.py` +72 行、`QuickEntryPanel.swift` +66 行；Phase 5 的"只降不升"基线改为 3,207 / 2,614。
+- 1a 是功能净增：`hub` +72 行（Phase 5 后落在 `brain/hub/turns.py`）、`QuickEntryPanel.swift` +66 行；Phase 5 后 `hub/core.py` 1,617、`QuickEntryPanel.swift` 2,614。
 
 ### 3.2 Phase 1b 证据
 
@@ -155,7 +167,7 @@ cd /tmp/qmx-baseline && <repo>/.venv/bin/python -m pytest tests/test_security_ga
 
 ```bash
 cp body_godot/assets/sprites/happy.png assets/app_icon.png
-.venv/bin/python -m pytest -q            # 296 passed
+.venv/bin/python -m pytest -q            # 312 passed
 cd shell_macos && swift test             # 27 passed
 
 git subtree split -P body_godot -b split/body-godot
@@ -211,7 +223,7 @@ swift test --build-path /tmp/qmx-noflags2             # 90 passed，无并发诊
 ### 3.7 Phase 5 证据（路由层 + rich_content）
 
 ```bash
-.venv/bin/python -m pytest -q   # 296 passed
+.venv/bin/python -m pytest -q   # 312 passed
 wc -l brain/main.py brain/rich_content.py brain/rich/*.py brain/app/routes/*.py
 ```
 
@@ -227,7 +239,7 @@ wc -l brain/main.py brain/rich_content.py brain/rich/*.py brain/app/routes/*.py
 ### 3.8 Phase 5b 证据（hub 包）
 
 ```bash
-.venv/bin/python -m pytest -q   # 296 passed
+.venv/bin/python -m pytest -q   # 312 passed
 wc -l brain/hub/*.py
 ```
 
