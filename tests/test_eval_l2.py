@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from brain.config import AppConfig, ProfileConfig
+import yaml
+
+from brain.config import AppConfig, ProfileConfig, load_config
 from brain.eval_l2_runner import (
     L2Case,
     L2CaseResult,
@@ -11,12 +13,14 @@ from brain.eval_l2_runner import (
     _approval_allowed,
     _parse_judge_json,
     dry_run_report,
+    load_eval_config,
     load_l2_cases,
     prepare_workspace,
     render_markdown,
     run_deterministic_checks,
     run_l2_case,
 )
+from brain.model_config_store import ModelConfigStore
 
 
 CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml"
@@ -37,6 +41,73 @@ def test_l2_case_suite_shape_and_categories() -> None:
     assert all(case.rubric for case in cases)
 
 
+def test_load_eval_config_prefers_models_db_routing(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "default_profile": "main",
+                "profiles": {
+                    "main": {
+                        "label": "Main",
+                        "provider": "openai_compatible",
+                        "model": "main-model",
+                        "base_url": "https://example.invalid/v1",
+                    }
+                },
+                "providers": {
+                    "deepseek": {
+                        "label": "DeepSeek",
+                        "protocol": "openai_compatible",
+                        "base_url": "https://api.deepseek.com",
+                        "auth_required": False,
+                        "models": ["deepseek-chat", "deepseek-reasoner"],
+                    }
+                },
+                "model_routing": {
+                    "chat": {"provider": "deepseek", "model": "deepseek-chat"},
+                    "worker": {"provider": "deepseek", "model": "deepseek-chat"},
+                },
+            },
+            allow_unicode=True,
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    base_cfg = load_config(config_path)
+    store = ModelConfigStore(tmp_path / "models.db", config_path)
+    store.initialize(base_cfg)
+    store.apply_routing_patch(
+        {
+            "worker_planner": {
+                "provider": "deepseek",
+                "model": "deepseek-reasoner",
+            },
+            "worker_critic": {
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+            },
+        }
+    )
+
+    loaded, source = load_eval_config(config_path=config_path)
+    assert source == "models_db"
+    assert loaded.model_routing.worker_planner.model == "deepseek-reasoner"
+    assert loaded.model_routing.worker_critic.model == "deepseek-chat"
+
+    yaml_only, yaml_source = load_eval_config(
+        config_path=config_path, use_models_db=False
+    )
+    assert yaml_source == "yaml"
+    assert yaml_only.model_routing.worker_planner.model == ""
+
+    missing_db, missing_source = load_eval_config(
+        config_path=config_path,
+        models_db_path=tmp_path / "missing.db",
+    )
+    assert missing_source == "yaml"
+
+
 def test_l2_fixture_builders_create_office_files(tmp_path: Path) -> None:
     case = next(c for c in load_l2_cases(CASES_PATH) if c.case_id == "l2_office_02")
     workspace = prepare_workspace(case, tmp_path / "case")
@@ -52,6 +123,10 @@ def test_deterministic_checks_catch_bad_office_outputs(tmp_path: Path) -> None:
     workspace.mkdir()
     (workspace / "summary.md").write_text("INV-002 差异", encoding="utf-8")
     (workspace / "bad.json").write_text("{not json", encoding="utf-8")
+    (workspace / "extra.json").write_text(
+        '{"meal_limit_cny": 5000, "hotel_limit_cny": 1200, "unit": "CNY"}',
+        encoding="utf-8",
+    )
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "差异"
@@ -68,6 +143,11 @@ def test_deterministic_checks_catch_bad_office_outputs(tmp_path: Path) -> None:
             {"type": "file_exists", "path": "summary.md"},
             {"type": "file_contains", "path": "summary.md", "all_of": ["INV-002"]},
             {"type": "json_valid", "path": "bad.json"},
+            {
+                "type": "json_valid",
+                "path": "extra.json",
+                "exact_keys": ["meal_limit_cny", "hotel_limit_cny"],
+            },
             {"type": "xlsx_valid", "path": "bad.xlsx", "require_sheet": "差异"},
         ],
     )
@@ -82,6 +162,7 @@ def test_deterministic_checks_catch_bad_office_outputs(tmp_path: Path) -> None:
     )
     assert passed is False
     assert any("JSON 语法错误" in issue for issue in issues)
+    assert any("额外键" in issue for issue in issues)
     assert any("#VALUE!" in issue for issue in issues)
 
 

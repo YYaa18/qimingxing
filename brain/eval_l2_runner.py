@@ -16,10 +16,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
-from brain.config import AppConfig
+from brain.config import AppConfig, load_config, resolve_config_path
 from brain.llm_router import LLMRouter, LLMUsage
 from brain.memory import create_memory_backend
 from brain.memory.models import BackgroundTaskRecord
+from brain.model_config_store import ModelConfigStore
 from brain.task_runner import BackgroundTaskRunner
 from brain.tools import build_default_tool_registry
 
@@ -30,6 +31,43 @@ _TERMINAL_STATUSES = frozenset(
 )
 _ERROR_CELL_VALUES = {"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NULL!", "#NUM!"}
 _JUDGE_SLOTS = ("@slot:worker_critic", "@slot:fast_utility")
+
+
+def load_eval_config(
+    *,
+    config_path: Optional[Path] = None,
+    models_db_path: Optional[Path] = None,
+    use_models_db: bool = True,
+) -> tuple[AppConfig, str]:
+    """Load the same config surface the production Brain uses.
+
+    The YAML file is the baseline; when models.db exists, its providers,
+    models and routing slots override it exactly like Brain startup does.
+    """
+    cfg_path = (
+        Path(config_path).expanduser()
+        if config_path is not None
+        else resolve_config_path()
+    )
+    cfg = load_config(cfg_path)
+    if not use_models_db:
+        return cfg, "yaml"
+    db_path = (
+        Path(models_db_path).expanduser()
+        if models_db_path is not None
+        else cfg_path.parent / "models.db"
+    )
+    if not db_path.exists():
+        return cfg, "yaml"
+    try:
+        store = ModelConfigStore(db_path, cfg_path)
+        store.apply_to_config(cfg)
+        return cfg, "models_db"
+    except Exception as exc:
+        logger.warning(
+            "L2 config: models.db load failed (%s); falling back to YAML", exc
+        )
+        return cfg, "yaml_fallback"
 
 
 @dataclass
@@ -83,6 +121,7 @@ class L2Report:
     commit: str
     model: str
     judge_profile: str
+    config_source: str = "yaml"
     cases: List[L2CaseResult] = field(default_factory=list)
 
     @property
@@ -426,6 +465,17 @@ def _check_json(check: Dict[str, Any], path: Path) -> List[str]:
     for key in check.get("required_keys") or []:
         if isinstance(value, dict) and str(key) not in value:
             issues.append(f"JSON 缺少键：{key}")
+    exact_keys = [str(key) for key in (check.get("exact_keys") or [])]
+    if exact_keys:
+        if not isinstance(value, dict):
+            issues.append("JSON 顶层必须是对象")
+        else:
+            missing = [key for key in exact_keys if key not in value]
+            extra = [str(key) for key in value if str(key) not in exact_keys]
+            if missing:
+                issues.append(f"JSON 缺少键：{missing}")
+            if extra:
+                issues.append(f"JSON 含未允许的额外键：{extra}")
     return issues
 
 
@@ -941,6 +991,7 @@ async def run_l2_suite(
     judge_profile: str = "",
     approve_writes: bool = True,
     allow_mock: bool = False,
+    config_source: str = "yaml",
     on_case_done: Optional[Any] = None,
 ) -> L2Report:
     started = time.time()
@@ -958,6 +1009,7 @@ async def run_l2_suite(
         commit=_git_commit(),
         model=model,
         judge_profile=judge_profile or _JUDGE_SLOTS[0],
+        config_source=config_source,
     )
     for case in cases:
         logger.info("Running L2 case %s (%s)", case.case_id, case.category)
@@ -987,6 +1039,7 @@ def report_to_json(report: L2Report) -> Dict[str, Any]:
         "commit": report.commit,
         "model": report.model,
         "judge_profile": report.judge_profile,
+        "config_source": report.config_source,
         "summary": {
             "total": report.total,
             "passed": report.passed,
@@ -1028,6 +1081,7 @@ def render_markdown(
         "",
         f"- 时间: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(report.started_at))}",
         f"- Commit: `{report.commit}`",
+        f"- 配置来源: `{report.config_source}`",
         f"- Worker 模型: `{report.model}`",
         f"- Judge 槽位: `{report.judge_profile}`",
         f"- Pass@1: **{report.pass_at_1:.1%}** ({report.passed}/{report.total})",

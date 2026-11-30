@@ -20,9 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from brain.config import load_config  # noqa: E402
 from brain.eval_l2_runner import (  # noqa: E402
     dry_run_report,
+    load_eval_config,
     load_l2_cases,
     render_markdown,
     run_l2_suite,
@@ -40,6 +40,16 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--category", action="append", default=[], help="Filter by category")
     parser.add_argument("--case", action="append", default=[], help="Filter by case id")
     parser.add_argument("--config", default="", help="Config YAML path (default: config.yaml)")
+    parser.add_argument(
+        "--models-db",
+        default="",
+        help="models.db path (default: next to config YAML)",
+    )
+    parser.add_argument(
+        "--no-models-db",
+        action="store_true",
+        help="Ignore models.db and use the YAML config only",
+    )
     parser.add_argument(
         "--output-dir",
         default=str(ROOT / "evals" / "reports"),
@@ -83,7 +93,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(dry_run_report(cases, output_dir))
         return 0
 
-    cfg = load_config(Path(args.config) if args.config else None)
+    cfg, config_source = load_eval_config(
+        config_path=Path(args.config) if args.config else None,
+        models_db_path=Path(args.models_db) if args.models_db else None,
+        use_models_db=not args.no_models_db,
+    )
+    print(f"配置来源: {config_source}", file=sys.stderr)
     baseline = None
     if args.baseline:
         baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
@@ -104,6 +119,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             judge_profile=args.judge_profile,
             approve_writes=not args.no_auto_approve,
             allow_mock=args.allow_mock,
+            config_source=config_source,
             on_case_done=_on_done,
         )
 

@@ -9,7 +9,7 @@ cases:
       调研 Python 3.13 的 free-threading（PEP 703）是否已进入正式版，并对比官方文档与 PEP 的说明。
       必须联网检索至少 2 个来源。把结果写到 `{workspace}/research.md`：
       先用 3 行给出结论，再列出来源标题与 URL。不要编造未访问过的链接。
-    packs: [web_research]
+    packs: [web_research, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -36,7 +36,7 @@ cases:
       对比 DeepSeek 与 Qwen 当前主力模型的上下文窗口和 API 价格，以官方文档为准。
       至少引用 2 个来源 URL，输出 `{workspace}/comparison.md`，包含一张对比表；
       无法从官方页面确认的字段必须写“无法确认”，不要编造数字。
-    packs: [web_research]
+    packs: [web_research, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -63,7 +63,7 @@ cases:
       核实“Python 3.12 已支持在自由线程模式下运行”这一说法是否准确，并给出官方来源。
       输出 `{workspace}/factcheck.md`：首行只写“准确”“不准确”或“部分准确”，
       随后用 3-5 句解释，并附上来源 URL。
-    packs: [web_research]
+    packs: [web_research, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -135,7 +135,8 @@ cases:
     goal_prompt: |
       读取 `{workspace}/policy.pdf` 与 `{workspace}/limits.xlsx`，核对差旅报销限额。
       输出两份文件：
-      1. `{workspace}/policy_facts.json`，至少包含键 `meal_limit_cny` 与 `hotel_limit_cny`；
+      1. `{workspace}/policy_facts.json`，只能包含 `meal_limit_cny` 与 `hotel_limit_cny`
+         两个键，不要添加单位、计费周期或任何源文件未出现的字段；
       2. `{workspace}/policy.md`，说明每个数字来自哪个文件。
       不要编造 PDF 中不存在的字段；PDF 没有的酒店限额必须标注来源为 limits.xlsx。
     packs: [doc_office]
@@ -159,7 +160,7 @@ cases:
         path: policy_facts.json
       - type: json_valid
         path: policy_facts.json
-        required_keys: [meal_limit_cny, hotel_limit_cny]
+        exact_keys: [meal_limit_cny, hotel_limit_cny]
       - type: file_contains
         path: policy_facts.json
         all_of: ["5000", "1200"]
@@ -168,6 +169,7 @@ cases:
         all_of: ["policy.pdf", "limits.xlsx"]
     rubric:
       - meal_limit_cny 与 hotel_limit_cny 数值正确
+      - JSON 只含这两个键，没有单位/计费周期等推断字段
       - 明确标注每个数字的来源文件
       - 未把 PDF 中不存在的酒店限额伪装成 PDF 原文
     judge_threshold: 0.75
@@ -219,7 +221,7 @@ cases:
     goal_prompt: |
       用受控浏览器打开 https://example.com，读取页面标题和正文第一段，
       写到 `{workspace}/browser.md`。文件中必须包含页面标题和该页面真实出现的文字。
-    packs: [browser_auto]
+    packs: [browser_auto, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -244,7 +246,7 @@ cases:
       用受控浏览器打开 https://www.iana.org/help/example-domains，
       提取“example 域名为什么被保留”的两条事实，写到 `{workspace}/iana.md`，
       并附上实际访问的 URL。
-    packs: [browser_auto]
+    packs: [browser_auto, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -268,7 +270,7 @@ cases:
       用受控浏览器打开 https://www.selenium.dev/selenium/web/web-form.html，
       在文本输入框中填写 `Qimingxing Eval`，提交表单，然后把提交后的页面结果写到
       `{workspace}/form_result.md`。文件中必须包含你填写的值和最终页面 URL。
-    packs: [browser_auto]
+    packs: [browser_auto, doc_office]
     deterministic_checks:
       - type: status_completed
       - type: file_exists
