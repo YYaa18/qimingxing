@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from brain.memory.models import (
     BackgroundTaskRecord,
@@ -25,7 +26,7 @@ from brain.memory.models import (
     UsageSummary,
     WorkHistoryRecord,
 )
-from brain.memory.models import tokenize_for_fts
+from brain.memory.models import parse_skill_list, tokenize_for_fts
 from brain.memory.rows import (
     _parse_json_dict,
     _parse_json_list,
@@ -45,6 +46,25 @@ from brain.memory.rows import (
 class SkillsUsageMixin:
     """Moved verbatim from SQLiteMemoryStore."""
 
+    @staticmethod
+    def _skill_fts_text(
+        name: str,
+        trigger_intent: str,
+        prerequisites: str,
+        steps_json: str,
+        anti_patterns_json: str = "[]",
+        pack_tags_json: str = "[]",
+    ) -> str:
+        parts = [
+            name,
+            trigger_intent,
+            prerequisites,
+            steps_json,
+            *parse_skill_list(anti_patterns_json, limit=5),
+            *parse_skill_list(pack_tags_json),
+        ]
+        return " ".join(str(part) for part in parts if str(part).strip())
+
     async def upsert_skill(self, skill: MemorySkill) -> MemorySkill:
         async with self._lock:
             conn = self._ensure_conn()
@@ -53,8 +73,9 @@ class SkillsUsageMixin:
                 """
                 INSERT INTO memory_skills (
                     skill_id, name, trigger_intent, tool_preference, prerequisites,
-                    steps_json, success_count, failure_count, status, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    steps_json, success_count, failure_count, status, updated_at,
+                    kind, anti_patterns_json, pack_tags_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(skill_id) DO UPDATE SET
                     name = excluded.name,
                     trigger_intent = excluded.trigger_intent,
@@ -64,7 +85,10 @@ class SkillsUsageMixin:
                     success_count = excluded.success_count,
                     failure_count = excluded.failure_count,
                     status = excluded.status,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    kind = excluded.kind,
+                    anti_patterns_json = excluded.anti_patterns_json,
+                    pack_tags_json = excluded.pack_tags_json
                 """,
                 (
                     skill.skill_id,
@@ -77,10 +101,20 @@ class SkillsUsageMixin:
                     skill.failure_count,
                     skill.status,
                     now,
+                    skill.kind,
+                    skill.anti_patterns_json,
+                    skill.pack_tags_json,
                 ),
             )
             if skill.status == "active":
-                fts_text = f"{skill.name} {skill.trigger_intent} {skill.prerequisites} {skill.steps_json}"
+                fts_text = self._skill_fts_text(
+                    skill.name,
+                    skill.trigger_intent,
+                    skill.prerequisites,
+                    skill.steps_json,
+                    skill.anti_patterns_json,
+                    skill.pack_tags_json,
+                )
                 self._sync_fts_entry(conn, skill.skill_id, "skill", fts_text)
             else:
                 self._sync_fts_entry(conn, skill.skill_id, "skill", None)
@@ -115,9 +149,23 @@ class SkillsUsageMixin:
                 ).fetchall()
             return [_row_to_skill(r) for r in rows]
 
-    async def search_skills(self, query_expr: str, *, limit: int = 5) -> List[MemorySkill]:
+    async def search_skills(
+        self,
+        query_expr: str,
+        *,
+        limit: int = 5,
+        min_score: float = 0.0,
+        allowed_packs: Optional[Sequence[str]] = None,
+    ) -> List[MemorySkill]:
         if not query_expr or not query_expr.strip():
             return []
+        allowed = {
+            str(pack).strip()
+            for pack in (allowed_packs or [])
+            if str(pack).strip()
+        }
+        if allowed:
+            allowed.add("general")
         async with self._lock:
             conn = self._ensure_conn()
             try:
@@ -129,7 +177,7 @@ class SkillsUsageMixin:
                     ORDER BY rank ASC
                     LIMIT ?
                     """,
-                    (query_expr, limit * 3),
+                    (query_expr, max(limit * 5, limit)),
                 ).fetchall()
             except sqlite3.OperationalError:
                 return []
@@ -143,11 +191,34 @@ class SkillsUsageMixin:
                 if srow is None:
                     continue
                 skill = _row_to_skill(srow)
-                bm25_score = max(0.0, -float(r["rank"]))
+                tags = skill.pack_tags
+                if allowed and tags and not (set(tags) & allowed):
+                    continue
                 reliability = (skill.success_count + 1) / (
                     skill.success_count + skill.failure_count + 2
                 )
-                results.append((bm25_score * (0.6 + 0.4 * reliability), skill))
+                # FTS5 bm25 magnitudes are corpus-dependent and tiny on small
+                # stores. Use query-term coverage as an absolute relevance
+                # signal, then multiply by historical reliability.
+                terms = re.findall(r'"([^"]+)"', query_expr) or [query_expr]
+                skill_text = " ".join(
+                    [
+                        skill.name,
+                        skill.trigger_intent,
+                        skill.prerequisites,
+                        skill.steps_json,
+                        skill.anti_patterns_json,
+                        skill.pack_tags_json,
+                    ]
+                ).lower()
+                matched = sum(
+                    1 for term in terms if str(term).lower() in skill_text
+                )
+                coverage = matched / max(1, len(terms))
+                score = coverage * (0.6 + 0.4 * reliability)
+                if score < max(0.0, float(min_score)):
+                    continue
+                results.append((score, skill))
             results.sort(key=lambda pair: pair[0], reverse=True)
             return [s for _, s in results[:limit]]
 
@@ -163,8 +234,11 @@ class SkillsUsageMixin:
                 return None
             succ = int(row["success_count"]) + (1 if success else 0)
             fail = int(row["failure_count"]) + (0 if success else 1)
+            kind = str(row["kind"] or "procedure")
             new_status: SkillStatus = str(row["status"])  # type: ignore[assignment]
-            if not success and fail >= 3 and fail > succ:
+            # Pitfall knowledge is not a procedure: unrelated task failures
+            # must never auto-deprecate it.
+            if not success and kind != "pitfall" and fail >= 3 and fail > succ:
                 new_status = "deprecated"
             elif success:
                 new_status = "active"
@@ -180,9 +254,13 @@ class SkillsUsageMixin:
             if new_status != "active":
                 self._sync_fts_entry(conn, skill_id, "skill", None)
             else:
-                fts_text = (
-                    f"{row['name']} {row['trigger_intent']} "
-                    f"{row['prerequisites']} {row['steps_json']}"
+                fts_text = self._skill_fts_text(
+                    str(row["name"]),
+                    str(row["trigger_intent"]),
+                    str(row["prerequisites"] or ""),
+                    str(row["steps_json"] or "[]"),
+                    str(row["anti_patterns_json"] or "[]"),
+                    str(row["pack_tags_json"] or "[]"),
                 )
                 self._sync_fts_entry(conn, skill_id, "skill", fts_text)
             conn.commit()
@@ -204,9 +282,13 @@ class SkillsUsageMixin:
                 (status, time.time(), skill_id),
             )
             if status == "active":
-                fts_text = (
-                    f"{row['name']} {row['trigger_intent']} "
-                    f"{row['prerequisites']} {row['steps_json']}"
+                fts_text = self._skill_fts_text(
+                    str(row["name"]),
+                    str(row["trigger_intent"]),
+                    str(row["prerequisites"] or ""),
+                    str(row["steps_json"] or "[]"),
+                    str(row["anti_patterns_json"] or "[]"),
+                    str(row["pack_tags_json"] or "[]"),
                 )
                 self._sync_fts_entry(conn, skill_id, "skill", fts_text)
             else:

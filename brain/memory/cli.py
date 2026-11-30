@@ -320,8 +320,10 @@ async def run_cli(args: argparse.Namespace) -> int:
                     print("No skills stored.")
                 for s in rows:
                     print(
-                        f"{s.skill_id} | {s.status} | {s.tool_preference} | "
-                        f"ok={s.success_count} fail={s.failure_count} | {s.name} — {s.trigger_intent}"
+                        f"{s.skill_id} | {s.status} | {s.kind} | "
+                        f"{s.tool_preference} | "
+                        f"ok={s.success_count} fail={s.failure_count} | "
+                        f"{s.name} — {s.trigger_intent}"
                     )
                 return 0
             if subcmd == "inspect":
@@ -341,6 +343,9 @@ async def run_cli(args: argparse.Namespace) -> int:
                             "tool_preference": sk.tool_preference,
                             "prerequisites": sk.prerequisites,
                             "steps": json.loads(sk.steps_json),
+                            "kind": sk.kind,
+                            "anti_patterns": sk.anti_patterns,
+                            "pack_tags": sk.pack_tags,
                             "success_count": sk.success_count,
                             "failure_count": sk.failure_count,
                             "status": sk.status,

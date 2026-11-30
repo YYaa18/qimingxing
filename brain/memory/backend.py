@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from brain.memory.models import (
     BackgroundTaskRecord,
@@ -277,8 +277,15 @@ class MemoryBackend(ABC):
         """List stored skills ordered by success rate / updated_at."""
 
     @abstractmethod
-    async def search_skills(self, query_expr: str, *, limit: int = 5) -> List[MemorySkill]:
-        """Search active procedural skills via FTS5."""
+    async def search_skills(
+        self,
+        query_expr: str,
+        *,
+        limit: int = 5,
+        min_score: float = 0.0,
+        allowed_packs: Optional[Sequence[str]] = None,
+    ) -> List[MemorySkill]:
+        """Search active skills via FTS5 with score/pack gates."""
 
     @abstractmethod
     async def record_skill_outcome(

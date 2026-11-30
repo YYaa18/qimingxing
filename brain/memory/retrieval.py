@@ -65,6 +65,7 @@ class MemoryRetriever:
         *,
         top_k: int = 5,
         exclude_fact_ids: Optional[Set[str]] = None,
+        min_score: float = 0.0,
     ) -> Tuple[List[RetrievedMemory], float]:
         started = time.perf_counter()
         if not query or not query.strip():
@@ -163,6 +164,8 @@ class MemoryRetriever:
             results = list(candidate_meta.values())
 
         results.sort(key=lambda r: r.score, reverse=True)
+        if min_score > 0:
+            results = [item for item in results if item.score >= min_score]
         if not recall_chitchat:
             # Cap raw hot message hits on normal queries so they cannot crowd out curated facts/episodes
             selected: List[RetrievedMemory] = []

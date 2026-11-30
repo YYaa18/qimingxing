@@ -22,10 +22,6 @@ from brain.memory.rows import (
     _row_to_background_task,
     _row_to_category,
     _row_to_episode,
-    _row_to_skill,
-    _row_to_work_history,
-    _row_to_scheduled_task,
-    _row_to_background_task,
 )
 from brain.memory.messages import MessagesMixin
 from brain.memory.facts import FactsMixin
@@ -144,6 +140,18 @@ class SQLiteMemoryStore(
             for col, decl in bg_additions.items():
                 if col not in bg_cols:
                     conn.execute(f"ALTER TABLE background_tasks ADD COLUMN {col} {decl}")
+            skill_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(memory_skills)").fetchall()
+            }
+            skill_additions = {
+                "kind": "TEXT NOT NULL DEFAULT 'procedure'",
+                "anti_patterns_json": "TEXT NOT NULL DEFAULT '[]'",
+                "pack_tags_json": "TEXT NOT NULL DEFAULT '[]'",
+            }
+            for col, decl in skill_additions.items():
+                if col not in skill_cols:
+                    conn.execute(f"ALTER TABLE memory_skills ADD COLUMN {col} {decl}")
             for cat in DEFAULT_MEMORY_CATEGORIES:
                 conn.execute(
                     """

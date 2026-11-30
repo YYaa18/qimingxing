@@ -104,6 +104,8 @@ memory:
   backend: "sqlite"  # 预留 "postgres" 容器级扩展槽位
   sqlite_path: "data/qimingxing_memory.db"
   hot_message_limit: 10000
+  # 记忆召回绝对分数门槛（0 = 保留旧行为）
+  recall_min_score: 0.0
   archive_batch_size: 2000
   extraction:
     enabled: true
@@ -205,6 +207,10 @@ tools:
     auto_learn: true
     max_recalled_skills: 2
     learn_profile: "fast_deepseek"
+    # 绝对相关度门槛：低于该分数的技能不注入，宁缺毋滥
+    min_score: 0.05
+    # 按 Worker Pack 亲和标签过滤，避免表格任务召回浏览器技能
+    pack_filter_enabled: true
   usage_alert:
     enabled: true
     daily_warn_cny: 5.0

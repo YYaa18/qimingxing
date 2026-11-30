@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from brain.context_builder import estimate_tokens
 from brain.memory.backend import MemoryBackend
@@ -144,10 +144,13 @@ async def _load_recalled_memories(
     *,
     max_tokens: int,
     count: TokenCounter,
+    min_score: float = 0.0,
 ) -> tuple[str, int]:
     if retriever is None:
         return "", 0
-    memories, _elapsed_ms = await retriever.search(goal_prompt[:800], top_k=3)
+    memories, _elapsed_ms = await retriever.search(
+        goal_prompt[:800], top_k=3, min_score=min_score
+    )
     labels = {"fact": "长期事实", "episode": "工作情景", "message": "近期对话"}
     lines: List[str] = []
     seen: set[str] = set()
@@ -199,27 +202,51 @@ async def _load_skills(
     *,
     max_tokens: int,
     count: TokenCounter,
+    allowed_packs: Optional[Sequence[str]] = None,
 ) -> tuple[str, int, List[str]]:
     if skill_manager is None:
         return "", 0, []
-    skills: List[MemorySkill] = await skill_manager.recall_skills(goal_prompt[:800], limit=2)
-    lines: List[str] = []
-    ids: List[str] = []
-    for skill in skills:
-        ids.append(skill.skill_id)
-        steps = _compact_skill_steps(skill.steps_json)
-        detail = (
-            f"- {skill.name}（触发：{skill.trigger_intent or '未标注'}；"
-            f"成功 {skill.success_count}/失败 {skill.failure_count}）"
-        )
-        if steps:
-            detail += f"\n  参考步骤：{steps}"
-        lines.append(detail)
-    if not lines:
-        return "", 0, []
-    block = _fit_to_tokens(
-        "【可复用技能】\n" + "\n".join(lines), max_tokens, count
+    skills: List[MemorySkill] = await skill_manager.recall_skills(
+        goal_prompt[:800],
+        limit=4,
+        allowed_packs=allowed_packs,
     )
+    procedures = [skill for skill in skills if skill.kind != "pitfall"][:2]
+    pitfalls = [skill for skill in skills if skill.kind == "pitfall"][:2]
+    ids = [skill.skill_id for skill in [*procedures, *pitfalls]]
+
+    sections: List[str] = []
+    if procedures:
+        lines: List[str] = ["【可复用技能】"]
+        for skill in procedures:
+            steps = _compact_skill_steps(skill.steps_json)
+            detail = (
+                f"- {skill.name}（触发：{skill.trigger_intent or '未标注'}；"
+                f"成功 {skill.success_count}/失败 {skill.failure_count}）"
+            )
+            if steps:
+                detail += f"\n  参考步骤：{steps}"
+            anti = skill.anti_patterns
+            if anti:
+                detail += "\n  避坑：" + "；".join(anti[:2])
+            lines.append(detail)
+        sections.append("\n".join(lines))
+    if pitfalls:
+        lines = ["【历史踩坑提醒】"]
+        for skill in pitfalls:
+            lines.append(
+                f"- {skill.name}（触发：{skill.trigger_intent or '未标注'}）"
+            )
+            anti = skill.anti_patterns
+            if anti:
+                lines.append("  不要重复：" + "；".join(anti[:3]))
+            steps = _compact_skill_steps(skill.steps_json)
+            if steps:
+                lines.append("  替代路径：" + steps)
+        sections.append("\n".join(lines))
+    if not sections:
+        return "", 0, []
+    block = _fit_to_tokens("\n\n".join(sections), max_tokens, count)
     return block, count(block), ids
 
 
@@ -266,6 +293,8 @@ async def build_worker_context(
     context_builder: Any = None,
     current_turn_id: str = "",
     max_tokens: int = WORKER_CONTEXT_TOTAL_TOKENS,
+    allowed_packs: Optional[Sequence[str]] = None,
+    recall_min_score: float = 0.0,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -287,14 +316,22 @@ async def build_worker_context(
         ),
         _safe_load(
             _load_recalled_memories(
-                memory_retriever, query, max_tokens=_RECALL_TOKENS, count=count
+                memory_retriever,
+                query,
+                max_tokens=_RECALL_TOKENS,
+                count=count,
+                min_score=recall_min_score,
             ),
             label="recalled_memories",
             fallback=("", 0),
         ),
         _safe_load(
             _load_skills(
-                skill_manager, query, max_tokens=_SKILLS_TOKENS, count=count
+                skill_manager,
+                query,
+                max_tokens=_SKILLS_TOKENS,
+                count=count,
+                allowed_packs=allowed_packs,
             ),
             label="skills",
             fallback=("", 0, []),

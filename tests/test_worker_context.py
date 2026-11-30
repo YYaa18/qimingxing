@@ -25,7 +25,13 @@ class _StubRetriever:
         self.memories = memories
         self.queries: List[str] = []
 
-    async def search(self, query: str, *, top_k: int = 5):
+    async def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 5,
+        min_score: float = 0.0,
+    ):
         self.queries.append(query)
         return self.memories[:top_k], 1.0
 
@@ -35,8 +41,15 @@ class _StubSkillManager:
         self.skills = skills
         self.feedback: List[tuple[str, bool]] = []
         self.learn_calls: List[Dict[str, Any]] = []
+        self.pitfall_calls: List[Dict[str, Any]] = []
 
-    async def recall_skills(self, query: str, *, limit: Optional[int] = None):
+    async def recall_skills(
+        self,
+        query: str,
+        *,
+        limit: Optional[int] = None,
+        allowed_packs: Optional[List[str]] = None,
+    ):
         return self.skills[: (limit or 2)]
 
     async def record_feedback(self, skill_id: str, *, success: bool) -> None:
@@ -48,12 +61,33 @@ class _StubSkillManager:
         user_text: str,
         trace_steps: list,
         final_summary: str,
+        pack_tags=None,
     ) -> None:
         self.learn_calls.append(
             {
                 "user_text": user_text,
                 "trace_steps": list(trace_steps),
                 "final_summary": final_summary,
+                "pack_tags": list(pack_tags or []),
+            }
+        )
+
+    def schedule_learn_pitfall(
+        self,
+        *,
+        user_text: str,
+        trace_steps: list,
+        final_summary: str,
+        signal: str,
+        pack_tags=None,
+    ) -> None:
+        self.pitfall_calls.append(
+            {
+                "user_text": user_text,
+                "trace_steps": list(trace_steps),
+                "final_summary": final_summary,
+                "signal": signal,
+                "pack_tags": list(pack_tags or []),
             }
         )
 

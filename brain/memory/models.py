@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -13,6 +14,7 @@ SessionStatus = Literal["active", "archived"]
 MutationOp = Literal["ADD", "UPDATE", "DELETE", "NONE"]
 CategoryTier = Literal["core", "episodic", "chitchat"]
 SkillStatus = Literal["active", "deprecated"]
+SkillKind = Literal["procedure", "pitfall"]
 FeedbackRating = Literal["up", "down"]
 TaskType = Literal["reminder", "llm_summary"]
 ScheduleKind = Literal["once", "daily", "interval"]
@@ -319,6 +321,20 @@ class RetrievedMemory:
     updated_at: float
 
 
+def parse_skill_list(raw: str, *, limit: int = 20) -> List[str]:
+    """Parse a JSON string list safely; legacy/empty values become []."""
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(value, list):
+        return []
+    out = [str(item).strip() for item in value if str(item).strip()]
+    return out[: max(0, limit)]
+
+
 @dataclass
 class MemorySkill:
     skill_id: str
@@ -331,6 +347,17 @@ class MemorySkill:
     failure_count: int = 0
     status: SkillStatus = "active"
     updated_at: float = field(default_factory=time.time)
+    kind: SkillKind = "procedure"
+    anti_patterns_json: str = "[]"
+    pack_tags_json: str = "[]"
+
+    @property
+    def anti_patterns(self) -> List[str]:
+        return parse_skill_list(self.anti_patterns_json, limit=5)
+
+    @property
+    def pack_tags(self) -> List[str]:
+        return parse_skill_list(self.pack_tags_json)
 
 
 @dataclass
