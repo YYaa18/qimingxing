@@ -400,6 +400,19 @@ wc -l brain/hub/*.py
 
 按顶层类型做 move-only 拆分；101 XCTest、32 张截图、5 verifier 均通过。
 
+### 3.24 Phase 6e 证据（MediaViewer 拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Features/Media/MediaViewer.swift` | 0（原 1,253，已删除） |
+| `MediaViewerModels.swift` | 115 |
+| `MediaViewerWindow.swift` | 125 |
+| `MediaViewerContent.swift` | 906 |
+| `AuxiliaryWingView.swift` | 119 |
+
+按顶层类型做 move-only 拆分；`safeURL` / `openMediaCacheDirectory` 从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
+
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
