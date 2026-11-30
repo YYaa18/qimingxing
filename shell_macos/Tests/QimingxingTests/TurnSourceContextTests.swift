@@ -7,7 +7,25 @@ final class TurnSourceContextTests: XCTestCase {
         XCTAssertEqual(TurnMode(rawValue: "rewrite"), .rewrite)
         XCTAssertEqual(TurnMode(rawValue: "explain"), .explain)
         XCTAssertEqual(TurnMode(rawValue: "summarize"), .summarize)
+        XCTAssertEqual(TurnMode(rawValue: "insert"), .insert)
+        XCTAssertEqual(TurnMode.insert.label, "插入")
         XCTAssertNil(TurnMode(rawValue: "chat"))
+    }
+
+    func testUndoInsertionSnapshotKeepsRangeWithoutOriginalText() {
+        let writtenAt = Date(timeIntervalSince1970: 1_700_000_200)
+        let snapshot = UndoInsertionSnapshot(
+            targetPid: 42,
+            bundleId: "com.apple.TextEdit",
+            insertedText: "插入的正文",
+            startLocationUTF16: 11,
+            writtenAt: writtenAt
+        )
+
+        XCTAssertEqual(snapshot.insertedText, "插入的正文")
+        XCTAssertEqual(snapshot.startLocationUTF16, 11)
+        XCTAssertEqual(snapshot.writtenAt, writtenAt)
+        XCTAssertEqual(snapshot.targetPid, 42)
     }
 
     func testTurnSourceContextCarriesSelectionAndEditability() {

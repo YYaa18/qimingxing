@@ -1,12 +1,14 @@
 import Foundation
 
 /// The intent of a selected-text turn. `default` is an ordinary question;
-/// the other modes are produced by Services / hotkey entries.
+/// `insert` is a cursor-entry turn whose result is inserted at the target
+/// app's insertion point; the rest are produced by Services / hotkey entries.
 enum TurnMode: String, Codable, CaseIterable, Sendable {
     case `default`
     case rewrite
     case explain
     case summarize
+    case insert
 
     var label: String {
         switch self {
@@ -14,6 +16,7 @@ enum TurnMode: String, Codable, CaseIterable, Sendable {
         case .rewrite: return "改写"
         case .explain: return "解释"
         case .summarize: return "总结"
+        case .insert: return "插入"
         }
     }
 }
@@ -72,6 +75,31 @@ struct UndoReplacementSnapshot: Equatable, Sendable {
         self.targetPid = targetPid
         self.bundleId = bundleId
         self.originalText = originalText
+        self.insertedText = insertedText
+        self.startLocationUTF16 = startLocationUTF16
+        self.writtenAt = writtenAt
+    }
+}
+
+/// Snapshot kept for the 10-second local undo of an insertion. There is no
+/// original text to restore; undo removes the exact range we inserted after
+/// re-selecting and verifying it.
+struct UndoInsertionSnapshot: Equatable, Sendable {
+    let targetPid: pid_t
+    let bundleId: String
+    let insertedText: String
+    let startLocationUTF16: Int?
+    let writtenAt: Date
+
+    init(
+        targetPid: pid_t,
+        bundleId: String,
+        insertedText: String,
+        startLocationUTF16: Int? = nil,
+        writtenAt: Date = Date()
+    ) {
+        self.targetPid = targetPid
+        self.bundleId = bundleId
         self.insertedText = insertedText
         self.startLocationUTF16 = startLocationUTF16
         self.writtenAt = writtenAt

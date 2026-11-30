@@ -3,6 +3,7 @@ from __future__ import annotations
 from brain.prompts import (
     BASE_SYSTEM_PROMPT,
     EXPLAIN_CONTRACT,
+    INSERT_CONTRACT,
     REWRITE_CONTRACT,
     SUMMARIZE_CONTRACT,
     build_turn_system_prompt,
@@ -37,6 +38,23 @@ def test_explain_and_summarize_are_not_rewrite() -> None:
     assert SUMMARIZE_CONTRACT in summarize
     assert REWRITE_CONTRACT not in explain
     assert REWRITE_CONTRACT not in summarize
+
+
+def test_insert_contract_is_clean_output_with_cursor_context() -> None:
+    prompt = build_turn_system_prompt("insert", "光标前后的上下文")
+
+    assert INSERT_CONTRACT in prompt
+    assert "只输出要插入到目标应用光标处的文本本体" in prompt
+    assert "【光标处上下文】" in prompt
+    assert "【待处理选中文本】" not in prompt
+    assert "不要复述或改写它" in prompt
+
+
+def test_insert_without_context_still_uses_contract() -> None:
+    prompt = build_turn_system_prompt("insert", "")
+
+    assert INSERT_CONTRACT in prompt
+    assert "【光标处上下文】" not in prompt
 
 
 def test_source_text_is_capped() -> None:

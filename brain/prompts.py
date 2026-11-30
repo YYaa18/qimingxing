@@ -50,6 +50,13 @@ EXPLAIN_CONTRACT = """【本轮模式：解释选中文本】
 SUMMARIZE_CONTRACT = """【本轮模式：总结选中文本】
 只输出摘要，不寒暄、不解释过程；保留关键事实与数字，必要时用短列表。"""
 
+INSERT_CONTRACT = """【本轮模式：光标处插入】
+只输出要插入到目标应用光标处的文本本体：
+- 不要开场白、结束语、解释、标题或“以下是……”这类前后缀；
+- 给出的上下文只作参考，不要复述或改写它，除非用户明确要求；
+- 不要用 Markdown 代码围栏包裹整段结果（内容本身需要代码块/表格时保留内部格式）；
+- 保留用户要求的语言、事实与结构。"""
+
 
 def build_turn_system_prompt(turn_mode: str = "default", source_text: str = "") -> str:
     mode = (turn_mode or "default").strip().lower()
@@ -57,13 +64,15 @@ def build_turn_system_prompt(turn_mode: str = "default", source_text: str = "") 
         "rewrite": REWRITE_CONTRACT,
         "explain": EXPLAIN_CONTRACT,
         "summarize": SUMMARIZE_CONTRACT,
+        "insert": INSERT_CONTRACT,
     }.get(mode)
     if contract is None:
         return BASE_SYSTEM_PROMPT
     prompt = f"{BASE_SYSTEM_PROMPT}\n\n{contract}"
     selected = (source_text or "").strip()
     if selected:
-        prompt += f"\n\n【待处理选中文本】\n{selected[:16_000]}"
+        label = "【光标处上下文】" if mode == "insert" else "【待处理选中文本】"
+        prompt += f"\n\n{label}\n{selected[:16_000]}"
     return prompt
 
 

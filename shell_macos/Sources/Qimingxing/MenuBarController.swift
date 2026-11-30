@@ -12,6 +12,7 @@ final class MenuBarController: NSObject {
     private let supervisor: ProcessSupervisor
     private let desktopActions: DesktopActions
     private let onOpenQuickEntry: () -> Void
+    private let onOpenInsert: (() -> Void)?
     private let onOpenSettings: () -> Void
     private let onOpenWorkspace: () -> Void
     private let onOpenDropPocket: (() -> Void)?
@@ -24,6 +25,7 @@ final class MenuBarController: NSObject {
         supervisor: ProcessSupervisor,
         desktopActions: DesktopActions,
         onOpenQuickEntry: @escaping () -> Void,
+        onOpenInsert: (() -> Void)? = nil,
         onOpenSettings: @escaping () -> Void,
         onOpenWorkspace: @escaping () -> Void,
         onOpenDropPocket: (() -> Void)? = nil,
@@ -33,6 +35,7 @@ final class MenuBarController: NSObject {
         self.supervisor = supervisor
         self.desktopActions = desktopActions
         self.onOpenQuickEntry = onOpenQuickEntry
+        self.onOpenInsert = onOpenInsert
         self.onOpenSettings = onOpenSettings
         self.onOpenWorkspace = onOpenWorkspace
         self.onOpenDropPocket = onOpenDropPocket
@@ -121,6 +124,10 @@ final class MenuBarController: NSObject {
                 self?.popover.performClose(nil)
                 self?.onOpenQuickEntry()
             },
+            onOpenInsert: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.onOpenInsert?()
+            },
             onOpenDropPocket: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.onOpenDropPocket?()
@@ -142,13 +149,15 @@ final class MenuBarController: NSObject {
 
     private func updatePopoverSize() {
         let taskRows = min(2, brainClient.backgroundTasks.filter(\.isActive).count)
-        let height: CGFloat = 392 + (taskRows == 0 ? 0 : 22 + CGFloat(taskRows) * 44)
+        let insertRow: CGFloat = onOpenInsert == nil ? 0 : 32
+        let height: CGFloat = 392 + insertRow + (taskRows == 0 ? 0 : 22 + CGFloat(taskRows) * 44)
         popover.contentSize = NSSize(width: 280, height: height)
     }
 
     private func configureContextMenu() {
         let items: [(String, Selector)] = [
             ("打开对话 (⌥Space)", #selector(menuQuickEntry)),
+            ("光标处插入…", #selector(menuInsert)),
             ("投喂口袋 (⌥D)", #selector(menuDropPocket)),
             ("屏幕圈选问答 (⌥⇧Space)", #selector(menuSpatialLasso)),
             ("打开工作区", #selector(menuWorkspace)),
@@ -194,6 +203,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func menuQuickEntry() { onOpenQuickEntry() }
+    @objc private func menuInsert() { onOpenInsert?() }
     @objc private func menuDropPocket() { onOpenDropPocket?() }
     @objc private func menuSpatialLasso() { onSpatialLasso?() }
     @objc private func menuSettings() { onOpenSettings() }
@@ -208,6 +218,7 @@ struct MenuBarPopoverView: View {
     let supervisor: ProcessSupervisor
     let desktopActions: DesktopActions
     let onOpenQuickEntry: () -> Void
+    var onOpenInsert: (() -> Void)? = nil
     var onOpenDropPocket: (() -> Void)? = nil
     let onOpenSettings: () -> Void
     let onOpenWorkspace: () -> Void
@@ -224,6 +235,14 @@ struct MenuBarPopoverView: View {
                     keycap: "⌥Space",
                     action: onOpenQuickEntry
                 )
+                if let onOpenInsert {
+                    MenuActionRow(
+                        icon: "text.insert",
+                        title: "光标处插入",
+                        keycap: "",
+                        action: onOpenInsert
+                    )
+                }
                 if let onOpenDropPocket {
                     MenuActionRow(
                         icon: "tray.and.arrow.down",

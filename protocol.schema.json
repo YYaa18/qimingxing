@@ -710,7 +710,8 @@
                 "default",
                 "rewrite",
                 "explain",
-                "summarize"
+                "summarize",
+                "insert"
               ],
               "type": "string"
             },
@@ -771,7 +772,8 @@
                 "default",
                 "rewrite",
                 "explain",
-                "summarize"
+                "summarize",
+                "insert"
               ],
               "type": "string"
             },

@@ -296,7 +296,8 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
 
     private var idleContentHeight: CGFloat {
         let errorH: CGFloat = brainClient.errorBannerText.isEmpty ? 0 : 40
-        let ghostH: CGFloat = inputState.capturedSelection == nil ? 0 : 34
+        let showsInsert = inputState.activeTurnMode == .insert && inputState.sourceContext != nil
+        let ghostH: CGFloat = (inputState.capturedSelection == nil && !showsInsert) ? 0 : 34
         return QuickEntryLayout.idleHeight
             + ghostH
             + QuickEntryLayout.attachmentBarHeight(
@@ -359,7 +360,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousApp = front
         }
-        if !wasVisible && inputState.capturedSelection == nil && !brainClient.isGenerating {
+        if !wasVisible && inputState.capturedSelection == nil && inputState.activeTurnMode == nil && !brainClient.isGenerating {
             if let context = GhostWriteEngine.captureTurnSource(from: previousApp) {
                 inputState.sourceContext = context
                 inputState.capturedSelection = CapturedSelectionContext.make(
@@ -510,6 +511,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         case .rewrite: instruction = "请改写这段文字"
         case .explain: instruction = "请解释这段文字"
         case .summarize: instruction = "请总结这段文字"
+        case .insert: instruction = "请在这里插入文本"
         case .default: instruction = trimmed
         }
         let prompt = GhostWriteEngine.formatPromptWithSelection(
@@ -520,6 +522,41 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         if mode == .rewrite {
             inputState.ghostWriteTurnId = brainClient.currentTurnId
         }
+    }
+
+    /// Menu-bar entry for "insert at cursor": capture an editable insertion
+    /// point, arm insert mode, and let the user type the instruction. Unlike
+    /// Services we never auto-send, because there is no selected text to act on.
+    func beginInsertEntry() {
+        let candidate: NSRunningApplication? = {
+            if let prev = previousApp, !prev.isTerminated { return prev }
+            if let last = lastExternalApp, !last.isTerminated { return last }
+            return NSWorkspace.shared.frontmostApplication
+        }()
+        guard let source = candidate,
+              source.bundleIdentifier != Bundle.main.bundleIdentifier,
+              let context = GhostWriteEngine.captureInsertionSource(from: source)
+        else {
+            TaskToastController.shared.show(
+                title: "无法插入",
+                message: "请先把光标放在可编辑文本中（需要辅助功能权限）",
+                style: .info,
+                actionTitle: nil,
+                route: .quickEntry,
+                mirrorToSystem: false,
+                dismissAfter: 4
+            )
+            return
+        }
+        previousApp = source
+        inputState.sourceContext = context
+        inputState.capturedSelection = nil
+        inputState.activeTurnMode = .insert
+        inputState.activeSourceText = context.selectedText
+        inputState.activeSourceAt = Date()
+        inputState.forceExpanded = true
+        inputState.text = ""
+        show()
     }
 
     func performGhostWriteReplace(answer: String) {
@@ -592,6 +629,72 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         }
     }
 
+    func performGhostWriteInsert(answer: String) {
+        let targetApp = previousApp
+        if let source = inputState.sourceContext {
+            let front = NSWorkspace.shared.frontmostApplication
+            let allowed = GhostWriteFocusPolicy.canWrite(
+                frontmostBundleId: front?.bundleIdentifier,
+                frontmostPid: front?.processIdentifier,
+                selfBundleId: Bundle.main.bundleIdentifier,
+                sourcePid: source.pid,
+                isEditable: source.isEditable
+            )
+            guard allowed else {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(answer, forType: .string)
+                TaskToastController.shared.show(
+                    title: "已复制结果",
+                    message: source.isEditable
+                        ? "你已经切换到其他应用，未自动插入"
+                        : "目标区域不可编辑，结果已复制",
+                    style: .info,
+                    actionTitle: "查看结果",
+                    route: .quickEntry,
+                    mirrorToSystem: false
+                ) {
+                    self.show()
+                }
+                return
+            }
+        }
+        inputState.ghostWriteTurnId = nil
+        hideAndRestoreFocus()
+        GhostWriteEngine.insertAtCursor(
+            with: answer,
+            targetApp: targetApp
+        ) { [weak self] snapshot in
+            guard let self, let snapshot else { return }
+            self.inputState.activeTurnMode = nil
+            self.inputState.activeSourceText = nil
+            self.inputState.activeSourceAt = nil
+            self.inputState.sourceContext = nil
+            TaskToastController.shared.show(
+                title: "已插入",
+                message: "10 秒内可撤销",
+                style: .success,
+                actionTitle: "撤销插入",
+                route: .quickEntry,
+                mirrorToSystem: false,
+                dismissAfter: 10
+            ) {
+                let undone = GhostWriteEngine.undoInsertion(snapshot)
+                TaskToastController.shared.show(
+                    title: undone ? "已撤销插入" : "插入内容已保留",
+                    message: undone
+                        ? "已删除本次插入的文本"
+                        : "超过撤销窗口或目标应用不支持自动撤销",
+                    style: undone ? .success : .info,
+                    actionTitle: nil,
+                    route: .quickEntry,
+                    mirrorToSystem: false,
+                    dismissAfter: 3
+                )
+            }
+        }
+    }
+
     func hideAndRestoreFocus() {
         stopHeightDriver()
         inputState.isWorkspaceWingOpen = false
@@ -647,6 +750,9 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             onSplitMedia: { [weak self] in self?.detachMediaViewer() },
             onGhostWriteReplace: { [weak self] answer in
                 self?.performGhostWriteReplace(answer: answer)
+            },
+            onGhostWriteInsert: { [weak self] answer in
+                self?.performGhostWriteInsert(answer: answer)
             },
             onDesiredHeightChange: { [weak self] height in
                 self?.resize(toContentHeight: height)
@@ -888,6 +994,7 @@ struct QuickEntryRootView: View {
     var onSplitWing: () -> Void = {}
     var onSplitMedia: () -> Void = {}
     var onGhostWriteReplace: (String) -> Void = { _ in }
+    var onGhostWriteInsert: (String) -> Void = { _ in }
     var onDesiredHeightChange: (CGFloat) -> Void = { _ in }
 
     @AppStorage("qmx.answerFontSize") private var answerFontSize: Double = 16
@@ -1237,8 +1344,12 @@ struct QuickEntryRootView: View {
         .frame(height: attachmentBarHeight)
     }
 
+    private var showsInsertChip: Bool {
+        inputState.activeTurnMode == .insert && inputState.sourceContext != nil
+    }
+
     private var ghostCapsuleHeight: CGFloat {
-        inputState.capturedSelection == nil ? 0 : 34
+        (inputState.capturedSelection == nil && !showsInsertChip) ? 0 : 34
     }
 
     private var ghostSelectionBar: some View {
@@ -1264,6 +1375,35 @@ struct QuickEntryRootView: View {
                     }
                     .buttonStyle(.plain)
                     .help("取消引用选区")
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(QMXTheme.accent.opacity(0.12)))
+                .overlay(Capsule().strokeBorder(QMXTheme.accent.opacity(0.32), lineWidth: 0.5))
+            } else if showsInsertChip {
+                HStack(spacing: 6) {
+                    Image(systemName: "text.insert")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.accent)
+                    Text("插入 · \(inputState.sourceContext?.appName ?? "当前应用") 光标处")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                    Button {
+                        inputState.activeTurnMode = nil
+                        inputState.activeSourceText = nil
+                        inputState.activeSourceAt = nil
+                        inputState.sourceContext = nil
+                        onDesiredHeightChange(chatHeight)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消插入模式")
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 26)
@@ -1578,11 +1718,16 @@ struct QuickEntryRootView: View {
             if inputState.ghostWriteTurnId == turn.id,
                !turn.answer.isEmpty,
                inputState.sourceContext?.isEditable != false {
+                let isInsert = inputState.activeTurnMode == .insert
                 Button {
-                    onGhostWriteReplace(turn.answer)
+                    if isInsert {
+                        onGhostWriteInsert(turn.answer)
+                    } else {
+                        onGhostWriteReplace(turn.answer)
+                    }
                 } label: {
                     HStack(spacing: 5) {
-                        Text("原位替换")
+                        Text(isInsert ? "插入" : "原位替换")
                         Text("⌘↩")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .opacity(0.75)
@@ -1597,7 +1742,7 @@ struct QuickEntryRootView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!isEnabled)
                 .opacity(isEnabled ? 1 : 0.5)
-                .qmxTooltip("覆盖写回原应用选区 (⌘↩)")
+                .qmxTooltip(isInsert ? "插入到原应用光标处 (⌘↩)" : "覆盖写回原应用选区 (⌘↩)")
             }
 
             if hasAuxiliary(turn) {
@@ -1650,7 +1795,8 @@ struct QuickEntryRootView: View {
         } else {
             raw = turn.cards.map(\.contentMarkdown).joined(separator: "\n\n")
         }
-        return inputState.activeTurnMode == .rewrite ? qmxCleanRewritePayload(raw) : raw
+        let mode = inputState.activeTurnMode
+        return (mode == .rewrite || mode == .insert) ? qmxCleanRewritePayload(raw) : raw
     }
 
     private func copyResult(_ turn: LiveTurn) {
@@ -2215,7 +2361,7 @@ struct QuickEntryRootView: View {
             turnMode: effectiveMode,
             sourceText: effectiveSource
         )
-        if selectionContext != nil || effectiveMode == .rewrite {
+        if selectionContext != nil || effectiveMode == .rewrite || effectiveMode == .insert {
             inputState.ghostWriteTurnId = brainClient.currentTurnId
         } else {
             inputState.ghostWriteTurnId = nil

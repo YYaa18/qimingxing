@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     private static let singleInstanceNotice = Notification.Name("com.qimingxing.desktop.activateExisting")
+    private static let insertAtCursorNotice = Notification.Name("com.qimingxing.desktop.insertAtCursor")
 
     static func main() {
         let app = NSApplication.shared
@@ -50,6 +51,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if args.contains("--verify-phase3") {
             Phase3Verifier.runAll()
+            NSApp.terminate(nil)
+            return
+        }
+        if args.contains("--verify-insert") {
+            InsertVerifier.runAll()
             NSApp.terminate(nil)
             return
         }
@@ -146,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             supervisor: supervisor,
             desktopActions: desktopActions,
             onOpenQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
+            onOpenInsert: { [weak self] in self?.quickEntryController.beginInsertEntry() },
             onOpenSettings: { [weak self] in self?.settingsController.show() },
             onOpenWorkspace: { [weak self] in
                 self?.workspaceController.show(
@@ -245,6 +252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.quickEntryController.show()
+            }
+        }
+        // Automation hook: open the cursor-insert entry without navigating the
+        // status-item menu (used by acceptance scripts; no product UI depends on it).
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.insertAtCursorNotice,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.quickEntryController.beginInsertEntry()
             }
         }
         return false
