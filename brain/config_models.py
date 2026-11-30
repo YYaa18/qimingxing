@@ -309,6 +309,17 @@ class UsageAlertConfig:
 
 
 @dataclass
+class PythonSandboxConfig:
+    enabled: bool = True
+    timeout_sec: int = 30
+    max_timeout_sec: int = 60
+    max_memory_mb: int = 1024
+    max_output_bytes: int = 50 * 1024 * 1024
+    max_stdout_chars: int = 6000
+    use_seatbelt: bool = True
+
+
+@dataclass
 class ToolsConfig:
     enabled: bool = True
     max_tool_steps: int = 8
@@ -317,6 +328,7 @@ class ToolsConfig:
     image_search: ImageSearchToolConfig = field(default_factory=ImageSearchToolConfig)
     image_gen: ImageGenToolConfig = field(default_factory=ImageGenToolConfig)
     shell: ShellToolConfig = field(default_factory=ShellToolConfig)
+    python_sandbox: PythonSandboxConfig = field(default_factory=PythonSandboxConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)
 

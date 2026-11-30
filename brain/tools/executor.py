@@ -30,7 +30,14 @@ _ROUTER_APP_LOCKS = {
 # explicit-user mandate with writable roots). Re-prompting for every generated
 # file would make background work impossible to leave unattended.
 _MANDATE_COVERED_WRITE_TOOLS = frozenset(
-    {"doc_generate", "doc_rename", "doc_match_rename", "pdf_ops", "sheet_transform"}
+    {
+        "doc_generate",
+        "doc_rename",
+        "doc_match_rename",
+        "pdf_ops",
+        "sheet_transform",
+        "python_sandbox",
+    }
 )
 
 # Upper bound for one read-only batch. Keep it small: providers already cap

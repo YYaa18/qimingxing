@@ -23,6 +23,7 @@ from brain.config_models import (
     WebSearchToolConfig,
     ImageSearchToolConfig,
     ImageGenToolConfig,
+    PythonSandboxConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,
@@ -318,6 +319,56 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             cache_dir=str(ig_raw.get("cache_dir", "data/media/generated")),
             timeout_seconds=float(ig_raw.get("timeout_seconds", 45.0)),
             max_bytes=max(1_000_000, int(ig_raw.get("max_bytes", 10 * 1024 * 1024))),
+        ),
+        python_sandbox=PythonSandboxConfig(
+            enabled=bool(
+                (tools_raw.get("python_sandbox") or {}).get("enabled", True)
+            ),
+            timeout_sec=max(
+                1,
+                int(
+                    (tools_raw.get("python_sandbox") or {}).get(
+                        "timeout_sec", 30
+                    )
+                ),
+            ),
+            max_timeout_sec=max(
+                1,
+                int(
+                    (tools_raw.get("python_sandbox") or {}).get(
+                        "max_timeout_sec", 60
+                    )
+                ),
+            ),
+            max_memory_mb=max(
+                64,
+                int(
+                    (tools_raw.get("python_sandbox") or {}).get(
+                        "max_memory_mb", 1024
+                    )
+                ),
+            ),
+            max_output_bytes=max(
+                1024,
+                int(
+                    (tools_raw.get("python_sandbox") or {}).get(
+                        "max_output_bytes", 50 * 1024 * 1024
+                    )
+                ),
+            ),
+            max_stdout_chars=max(
+                500,
+                int(
+                    (tools_raw.get("python_sandbox") or {}).get(
+                        "max_stdout_chars", 6000
+                    )
+                ),
+            ),
+            use_seatbelt=bool(
+                (tools_raw.get("python_sandbox") or {}).get(
+                    "use_seatbelt", True
+                )
+            ),
         ),
         shell=ShellToolConfig(
             enabled=bool(shell_raw.get("enabled", True)),

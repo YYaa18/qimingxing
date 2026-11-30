@@ -23,6 +23,7 @@ from brain.config_models import (
     WebSearchToolConfig,
     ImageSearchToolConfig,
     ImageGenToolConfig,
+    PythonSandboxConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,
