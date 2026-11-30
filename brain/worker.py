@@ -36,7 +36,13 @@ ROUTER_TOOL_NAMES: Set[str] = {
 
 WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     "web_research": {"web_search", "web_fetch", "web_image_search"},
-    "dev_ops": {"shell_exec", "work_history_inspect", "inbox_scan", "finder_get_selection"},
+    "dev_ops": {
+        "shell_exec",
+        "python_sandbox",
+        "work_history_inspect",
+        "inbox_scan",
+        "finder_get_selection",
+    },
     "macos_office": {
         "macos_notes_search",
         "macos_notes_create",
@@ -56,6 +62,7 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "doc_generate",
         "doc_rename",
         "doc_match_rename",
+        "python_sandbox",
     },
     "browser_auto": {
         "browser_open",
@@ -66,9 +73,18 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     },
 }
 
-_WRITE_PATH_KEYS = ("path", "output_path", "dest", "destination", "artifact_path", "target_path")
+_WRITE_PATH_KEYS = (
+    "path",
+    "output_path",
+    "dest",
+    "destination",
+    "artifact_path",
+    "target_path",
+    "output_dir",
+)
 _WRITE_TOOLS = {
     "shell_exec",
+    "python_sandbox",
     "macos_notes_create",
     "macos_calendar_create",
     "macos_reminders_create",

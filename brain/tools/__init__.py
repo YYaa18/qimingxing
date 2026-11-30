@@ -65,6 +65,7 @@ from brain.tools.orchestration_tools import (
     TaskFollowupTool,
     TaskInspectTool,
 )
+from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
 from brain.tools.shell_tool import ShellTool
 from brain.tools.ui_control import OpenQimingxingUITool
@@ -100,6 +101,9 @@ def build_default_tool_registry(
 
     if config.tools.shell.enabled:
         registry.register(ShellTool(config.tools.shell))
+
+    if config.tools.python_sandbox.enabled:
+        registry.register(PythonSandboxTool(config.tools.python_sandbox))
 
     registry.register(ClipboardTool())
     registry.register(FinderGetSelectionTool(
@@ -192,6 +196,7 @@ __all__ = [
     "SearchProvider",
     "SheetTransformTool",
     "ShellTool",
+    "PythonSandboxTool",
     "Tool",
     "ToolExecutionContext",
     "ToolExecutor",
