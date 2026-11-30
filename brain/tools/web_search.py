@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -41,6 +43,145 @@ class SearchProvider(ABC):
     @abstractmethod
     async def fetch(self, url: str) -> FetchPageResult:
         """Fetch clean Markdown/text content for `url`."""
+
+
+class _HTMLTextExtractor(HTMLParser):
+    _SKIP = {
+        "script",
+        "style",
+        "noscript",
+        "svg",
+        "template",
+        "canvas",
+        "iframe",
+        "nav",
+        "footer",
+        "header",
+        "aside",
+        "form",
+    }
+    _BLOCK = {
+        "p",
+        "div",
+        "br",
+        "li",
+        "ul",
+        "ol",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "tr",
+        "section",
+        "article",
+        "blockquote",
+        "pre",
+    }
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: List[str] = []
+        self.title_parts: List[str] = []
+        self._skip_depth = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = True
+        if tag in self._SKIP:
+            self._skip_depth += 1
+        elif tag in self._BLOCK:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: Any) -> None:
+        if tag.lower() in self._BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = False
+        if tag in self._SKIP and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif tag in self._BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+        elif self._skip_depth == 0:
+            self.parts.append(data)
+
+
+def _html_to_text(raw: str) -> tuple[str, str]:
+    parser = _HTMLTextExtractor()
+    try:
+        parser.feed(raw)
+        parser.close()
+    except Exception:
+        pass
+    title = " ".join("".join(parser.title_parts).split())
+    lines = [
+        re.sub(r"[ \t\r\f\v]+", " ", line).strip()
+        for line in "".join(parser.parts).splitlines()
+    ]
+    text = "\n".join(line for line in lines if line)
+    return title, text
+
+
+async def direct_fetch(
+    url: str,
+    *,
+    timeout_seconds: float = 20.0,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> FetchPageResult:
+    """Fetch a public page without the DeepSeek /tools/fetch endpoint.
+
+    Some API-compatible hosts do not implement the proprietary fetch route;
+    a direct GET keeps web_fetch useful instead of failing every URL with 404.
+    """
+    from brain.browser_security import validate_browser_url
+
+    validate_browser_url(url)
+    timeout = httpx.Timeout(max(5.0, float(timeout_seconds)), connect=8.0)
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
+    }
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=timeout,
+        transport=transport,
+    ) as client:
+        response = await client.get(url, headers=headers)
+        response.raise_for_status()
+        final_url = str(response.url)
+        if final_url != url:
+            validate_browser_url(final_url)
+        content_type = str(response.headers.get("content-type") or "").lower()
+        body = response.text
+    if len(body) > 2_000_000:
+        body = body[:2_000_000]
+    if "html" in content_type:
+        title, text = _html_to_text(body)
+        return FetchPageResult(
+            url=final_url,
+            title=title or final_url,
+            content=text or body,
+        )
+    if content_type and not any(
+        token in content_type
+        for token in ("text/", "json", "xml", "javascript")
+    ):
+        raise ValueError(f"不支持的内容类型: {content_type}")
+    return FetchPageResult(url=final_url, title=final_url, content=body)
 
 
 class DeepSeekSearchProvider(PooledHTTPClientMixin, SearchProvider):
@@ -254,13 +395,33 @@ class WebFetchTool(Tool):
             page = await self.provider.fetch(url)
         except Exception as exc:
             safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-            logger.warning("web_fetch failed: %s", safe_err)
-            return ToolResult(
-                ok=False,
-                output=f"读取网页失败: {safe_err}",
-                summary="读取网页失败",
-                status="error",
+            logger.warning(
+                "web_fetch provider failed (%s); trying direct HTTP", safe_err
             )
+            try:
+                page = await direct_fetch(
+                    url, timeout_seconds=self.config.timeout_seconds
+                )
+            except Exception as direct_exc:
+                direct_err = ctx.config.redact_secrets(
+                    f"{type(direct_exc).__name__}: {direct_exc}"
+                )
+                return ToolResult(
+                    ok=False,
+                    output=(
+                        f"读取网页失败: {safe_err}; "
+                        f"直连回退也失败: {direct_err}"
+                    ),
+                    summary="读取网页失败",
+                    status="error",
+                )
+        if not (page.content or "").strip():
+            try:
+                page = await direct_fetch(
+                    url, timeout_seconds=self.config.timeout_seconds
+                )
+            except Exception:
+                logger.debug("web_fetch direct fallback after empty body failed")
 
         body = ctx.config.redact_secrets(page.content or "")
         trimmed = truncate_head_tail(body, self.config.max_fetch_chars)
