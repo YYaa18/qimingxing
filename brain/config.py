@@ -57,6 +57,7 @@ from protocol.models import PrivacyMode, ProfileInfo
 
 from brain.config_io import (
     _expand_env_vars,
+    apply_provider_key_fallbacks,
     resolve_config_path,
     load_config,
     mask_secret,

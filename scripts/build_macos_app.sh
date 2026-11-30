@@ -366,20 +366,43 @@ xattr -cr "${APP_BUNDLE}" || true
 CODESIGN_IDENTITY="${QMX_CODESIGN_IDENTITY:-Qimingxing Local Code Signing}"
 if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"${CODESIGN_IDENTITY}\""; then
   echo "   Signing identity: ${CODESIGN_IDENTITY}"
-  # --deep does not reliably sign arbitrary Mach-O files inside the embedded
-  # Python runtime. Sign every nested Mach-O explicitly so TCC sees one stable
-  # code-signing identity for the app and its Python helpers.
-  while IFS= read -r -d '' candidate; do
-    if file "${candidate}" | grep -q "Mach-O"; then
-      codesign --force --timestamp=none --sign "${CODESIGN_IDENTITY}" "${candidate}" >/dev/null
-    fi
-  done < <(find "${APP_BUNDLE}/Contents" -type f -print0)
 else
   echo "   ⚠️ 未找到签名身份 \"${CODESIGN_IDENTITY}\"，回退 ad-hoc（TCC 可能在重建后重置）"
   CODESIGN_IDENTITY="-"
 fi
+# --deep does not reliably sign arbitrary Mach-O files inside the embedded
+# Python runtime, so sign every nested Mach-O explicitly — in BOTH the named
+# identity and the ad-hoc fallback branch. An unsigned helper is reported to
+# TCC as <ID of InvalidCode>, and a bundle whose signature does not validate
+# gets killed the moment it touches a protected resource (microphone, speech).
+SIGN_FAILURES=0
+while IFS= read -r -d '' candidate; do
+  if file "${candidate}" | grep -q "Mach-O"; then
+    if ! codesign --force --timestamp=none --sign "${CODESIGN_IDENTITY}" "${candidate}" >/dev/null 2>&1; then
+      echo "   ⚠️ 签名失败: ${candidate}" >&2
+      SIGN_FAILURES=$((SIGN_FAILURES + 1))
+    fi
+  fi
+done < <(find "${APP_BUNDLE}/Contents" -type f -print0)
+if (( SIGN_FAILURES > 0 )); then
+  echo "❌ ${SIGN_FAILURES} 个嵌套 Mach-O 签名失败，TCC 会把它当作无效代码。" >&2
+  exit 1
+fi
 codesign --force --deep --timestamp=none --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
 codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+# --deep verification skips bare Mach-O helpers under Resources, which is
+# exactly what TCC inspects when the embedded Python touches the microphone.
+# Verify the interpreter explicitly so a silent signing regression fails here.
+for helper in \
+  "${APP_BUNDLE}/Contents/Resources/python/bin/python3.12" \
+  "${APP_BUNDLE}/Contents/Resources/python/lib/libpython3.12.dylib"; do
+  if [[ -f "${helper}" ]]; then
+    codesign --verify --strict "${helper}" || {
+      echo "❌ 嵌套二进制签名校验失败: ${helper}" >&2
+      exit 1
+    }
+  fi
+done
 
 echo "✅ 构建完成: ${APP_BUNDLE} ($(du -sh "${APP_BUNDLE}" | awk '{print $1}'))"
 

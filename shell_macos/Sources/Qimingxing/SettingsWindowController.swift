@@ -1,6 +1,8 @@
 import AppKit
 import ApplicationServices
+import AVFoundation
 import ServiceManagement
+import Speech
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
@@ -941,9 +943,30 @@ struct SettingsRootView: View {
                 permissionStatusRow(
                     title: "麦克风与语音识别",
                     granted: microphoneGranted && speechGranted,
-                    actionTitle: "打开设置"
+                    actionTitle: (microphoneGranted && speechGranted) ? "已就绪" : "请求授权"
                 ) {
-                    PermissionGuideHelper.openSystemSettings(for: microphoneGranted ? .speechRecognition : .microphone)
+                    // macOS only lists an app under 隐私与安全性 → 麦克风 after it
+                    // has actually asked. Merely opening the settings pane
+                    // leaves an un-requested app invisible there.
+                    Task { @MainActor in
+                        var micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                        if !micOK, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                            micOK = await AVCaptureDevice.requestAccess(for: .audio)
+                        }
+                        var speechOK = SFSpeechRecognizer.authorizationStatus() == .authorized
+                        if !speechOK, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                            let status = await withCheckedContinuation { continuation in
+                                SFSpeechRecognizer.requestAuthorization { authStatus in
+                                    continuation.resume(returning: authStatus)
+                                }
+                            }
+                            speechOK = (status == .authorized)
+                        }
+                        refreshSystemPermissionStatuses()
+                        if !(micOK && speechOK) {
+                            PermissionGuideHelper.openSystemSettings(for: micOK ? .speechRecognition : .microphone)
+                        }
+                    }
                 }
 
                 HStack {

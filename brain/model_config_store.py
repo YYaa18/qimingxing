@@ -9,7 +9,13 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from brain.config import AppConfig, ProfileConfig, ProviderConfig, SlotRouteConfig
+from brain.config import (
+    AppConfig,
+    ProfileConfig,
+    ProviderConfig,
+    SlotRouteConfig,
+    apply_provider_key_fallbacks,
+)
 from brain.model_catalog import ModelCapabilities, resolve_model_capabilities
 
 
@@ -612,6 +618,10 @@ class ModelConfigStore:
                 )
         if not cfg.profiles:
             cfg.default_profile = ""
+        # Sections parsed from YAML before this merge may still hold an empty
+        # key (e.g. an unexpanded ${DEEPSEEK_API_KEY} placeholder); fill them
+        # from the provider that was just applied.
+        apply_provider_key_fallbacks(cfg)
         return cfg
 
     # ------------------------------------------------------------------ writes
