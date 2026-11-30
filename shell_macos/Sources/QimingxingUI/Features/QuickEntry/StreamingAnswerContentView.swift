@@ -178,7 +178,7 @@ struct StreamingAnswerContentView: View {
             }
 
         case .codeBlock(let language, let code, let isClosed):
-            StreamingCodeBlockCard(
+            QMXRichCodeFenceView(
                 language: language,
                 code: code,
                 codeFontSize: codeFontSize,
@@ -246,7 +246,7 @@ struct StreamingAnswerContentView: View {
     }
 }
 
-private struct StreamingCodeBlockCard: View {
+struct StreamingCodeBlockCard: View {
     let language: String
     let code: String
     let codeFontSize: CGFloat

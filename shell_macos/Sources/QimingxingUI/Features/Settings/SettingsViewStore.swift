@@ -22,6 +22,8 @@ final class SettingsViewStore: ObservableObject {
     @Published var fastSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-chat")
     @Published var workerSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var workerFollowsChat = true
+    @Published var imageGenSlot = SlotRouteViewModel(provider: "", model: "")
+    @Published var imageGenAuto = true
     @Published var autoResumeTasks = true
     @Published var asrSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-asr")
     @Published var ttsSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-tts", voice: "stella")
@@ -35,6 +37,7 @@ final class SettingsViewStore: ObservableObject {
     @Published var geminiGoogleSearch: Bool = false
     @Published var geminiURLContext: Bool = false
     @Published var imageSearchEnabled: Bool = true
+    @Published var imageSearchProvider: String = "auto"
     @Published var imageSearchKey: String = ""
     @Published var imageSearchHasKey: Bool = false
     @Published var imageSearchMasked: String = ""
@@ -95,6 +98,7 @@ final class SettingsViewStore: ObservableObject {
             }
             if let img = settings["image_search"] as? [String: Any] {
                 imageSearchEnabled = (img["enabled"] as? Bool) ?? true
+                imageSearchProvider = (img["provider"] as? String) ?? "auto"
                 imageSearchHasKey = (img["has_key"] as? Bool) ?? false
                 imageSearchMasked = (img["key_masked"] as? String) ?? ""
             }
@@ -164,6 +168,15 @@ final class SettingsViewStore: ObservableObject {
                     workerSlot = SlotRouteViewModel(provider: "", model: "")
                     workerFollowsChat = true
                 }
+                if let ig = mr["image_gen"],
+                   let ip = ig["provider"] as? String, !ip.isEmpty,
+                   let im = ig["model"] as? String, !im.isEmpty {
+                    imageGenSlot = SlotRouteViewModel(provider: ip, model: im)
+                    imageGenAuto = false
+                } else {
+                    imageGenSlot = SlotRouteViewModel(provider: "", model: "")
+                    imageGenAuto = true
+                }
                 if let a = mr["asr"] {
                     asrSlot = SlotRouteViewModel(provider: (a["provider"] as? String) ?? "deepseek", model: (a["model"] as? String) ?? "")
                 }
@@ -176,6 +189,9 @@ final class SettingsViewStore: ObservableObject {
             fastSlot = normalizedSlot(fastSlot, kind: .fast, providers: providers)
             if !workerFollowsChat {
                 workerSlot = normalizedSlot(workerSlot, kind: .fast, providers: providers)
+            }
+            if !imageGenAuto {
+                imageGenSlot = normalizedSlot(imageGenSlot, kind: .chat, providers: providers)
             }
             asrSlot = normalizedSlot(asrSlot, kind: .asr, providers: providers)
             ttsSlot = normalizedSlot(ttsSlot, kind: .tts, providers: providers)

@@ -35,10 +35,12 @@ from brain.doc_office import inspect_document, inspect_text_summary
 from brain.intent_resolver import build_capability_catalog, build_intent_hint
 from brain.llm_router import LLMError, LLMRouter, LLMUsage
 from brain.memory.models import MemoryFact, MemorySkill, WorkHistoryRecord, new_work_id
+from brain.media_cache import MediaCache
 from brain.prompts import build_turn_system_prompt
 from brain.rich_content import (
     clean_answer_and_sources,
     collect_media,
+    extract_inline_image_media,
     extract_source_snippets,
     extract_table_media,
     label_sources_with_llm,
@@ -983,6 +985,23 @@ class TurnStreamMixin:
             assistant_reply, source_payloads = clean_answer_and_sources(
                 raw_assistant_reply, raw_sources
             )
+            if "![" in assistant_reply and "https://" in assistant_reply:
+                inline_cache = MediaCache(
+                    self.config.tools.image_search.cache_dir,
+                    max_bytes=self.config.tools.image_search.max_bytes,
+                    timeout_seconds=4.0,
+                )
+                try:
+                    assistant_reply, inline_img_items = await extract_inline_image_media(
+                        assistant_reply,
+                        cache=inline_cache,
+                        max_images=4,
+                        total_timeout=5.0,
+                    )
+                    if inline_img_items:
+                        tool_media_items.extend(inline_img_items)
+                finally:
+                    await inline_cache.aclose()
             if source_payloads and needs_source_labeling(source_payloads):
                 fast_profile = self.config.resolve_slot_profile("fast_utility")
                 use_tagger = not (
@@ -1010,10 +1029,10 @@ class TurnStreamMixin:
                         by_path[path] = item
                 media_payloads = list(by_path.values())
             if table_media_payloads:
-                table_ids = {item["media_id"] for item in table_media_payloads}
-                media_payloads = table_media_payloads + [
-                    item for item in media_payloads
-                    if item.get("media_id") not in table_ids
+                existing_ids = {str(item.get("media_id") or "") for item in media_payloads}
+                media_payloads = media_payloads + [
+                    item for item in table_media_payloads
+                    if str(item.get("media_id") or "") not in existing_ids
                 ]
             media_payloads = media_payloads[:20]
             turn_sources = [SourceItem(**item) for item in source_payloads]

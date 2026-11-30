@@ -103,6 +103,9 @@ class ModelRoutingConfig:
     worker: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="", model="")
     )
+    image_gen: SlotRouteConfig = field(
+        default_factory=lambda: SlotRouteConfig(provider="", model="")
+    )
     asr: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="deepseek", model="deepseek-asr")
     )
@@ -247,7 +250,7 @@ class WebSearchToolConfig:
 @dataclass
 class ImageSearchToolConfig:
     enabled: bool = True
-    provider: str = "tavily"
+    provider: str = "auto"
     base_url: str = "https://api.tavily.com"
     api_key: str = ""
     timeout_seconds: float = 20.0
@@ -255,6 +258,14 @@ class ImageSearchToolConfig:
     max_bytes: int = 10 * 1024 * 1024
     safe_search: bool = True
     cache_dir: str = "data/media/image_search"
+
+
+@dataclass
+class ImageGenToolConfig:
+    enabled: bool = True
+    cache_dir: str = "data/media/generated"
+    timeout_seconds: float = 45.0
+    max_bytes: int = 10 * 1024 * 1024
 
 
 @dataclass
@@ -291,6 +302,7 @@ class ToolsConfig:
     approval_timeout_sec: int = 60
     web_search: WebSearchToolConfig = field(default_factory=WebSearchToolConfig)
     image_search: ImageSearchToolConfig = field(default_factory=ImageSearchToolConfig)
+    image_gen: ImageGenToolConfig = field(default_factory=ImageGenToolConfig)
     shell: ShellToolConfig = field(default_factory=ShellToolConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)

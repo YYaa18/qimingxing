@@ -22,6 +22,7 @@ from brain.config_models import (
     ContextBudgetConfig,
     WebSearchToolConfig,
     ImageSearchToolConfig,
+    ImageGenToolConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,
@@ -279,6 +280,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     is_key = _expand_env_vars(str(is_raw.get("api_key", "") or "")) or os.environ.get(
         "TAVILY_API_KEY", ""
     )
+    ig_raw = tools_raw.get("image_gen") or {}
     shell_raw = tools_raw.get("shell") or {}
     skills_raw = tools_raw.get("skills") or {}
     usage_raw = tools_raw.get("usage_alert") or {}
@@ -301,7 +303,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         ),
         image_search=ImageSearchToolConfig(
             enabled=bool(is_raw.get("enabled", True)),
-            provider=str(is_raw.get("provider", "tavily")),
+            provider=str(is_raw.get("provider", "auto") or "auto").strip().lower(),
             base_url=str(is_raw.get("base_url", "https://api.tavily.com") or "").rstrip("/"),
             api_key=is_key,
             timeout_seconds=float(is_raw.get("timeout_seconds", 20.0)),
@@ -309,6 +311,12 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             max_bytes=max(1_000_000, int(is_raw.get("max_bytes", 10 * 1024 * 1024))),
             safe_search=bool(is_raw.get("safe_search", True)),
             cache_dir=str(is_raw.get("cache_dir", "data/media/image_search")),
+        ),
+        image_gen=ImageGenToolConfig(
+            enabled=bool(ig_raw.get("enabled", True)),
+            cache_dir=str(ig_raw.get("cache_dir", "data/media/generated")),
+            timeout_seconds=float(ig_raw.get("timeout_seconds", 45.0)),
+            max_bytes=max(1_000_000, int(ig_raw.get("max_bytes", 10 * 1024 * 1024))),
         ),
         shell=ShellToolConfig(
             enabled=bool(shell_raw.get("enabled", True)),
@@ -524,6 +532,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         vision_ocr=_parse_slot("vision_ocr", "deepseek", "deepseek-flash"),
         fast_utility=_parse_slot("fast_utility", "deepseek", "deepseek-chat"),
         worker=_parse_slot("worker", "", ""),
+        image_gen=_parse_slot("image_gen", "", ""),
         asr=_parse_slot("asr", str(audio.asr.provider or "deepseek"), str(audio.asr.model or "deepseek-asr")),
         tts=_parse_slot("tts", str(audio.tts.provider or "deepseek"), str(audio.tts.model or "deepseek-tts"), str(audio.tts.voice or "stella")),
     )
@@ -821,6 +830,11 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
                 "provider": cfg.model_routing.worker.provider,
                 "model": cfg.model_routing.worker.model,
                 "extra": cfg.model_routing.worker.extra,
+            },
+            "image_gen": {
+                "provider": cfg.model_routing.image_gen.provider,
+                "model": cfg.model_routing.image_gen.model,
+                "extra": cfg.model_routing.image_gen.extra,
             },
             "asr": {
                 "provider": cfg.model_routing.asr.provider,
@@ -1254,8 +1268,8 @@ def save_settings_to_yaml(
             if "enabled" in img_up:
                 img_sec["enabled"] = bool(img_up["enabled"])
             if "provider" in img_up:
-                provider = str(img_up["provider"] or "tavily").strip().lower()
-                if provider in ("tavily",):
+                provider = str(img_up["provider"] or "auto").strip().lower()
+                if provider in ("auto", "tavily", "wikimedia", "openverse"):
                     img_sec["provider"] = provider
             if "max_results" in img_up and img_up["max_results"] is not None:
                 img_sec["max_results"] = max(1, min(8, int(img_up["max_results"])))
@@ -1333,14 +1347,14 @@ def save_settings_to_yaml(
         if not isinstance(mr_raw, dict):
             mr_raw = {}
             raw["model_routing"] = mr_raw
-        for slot_k in ("chat", "vision_ocr", "fast_utility", "asr", "tts", "worker"):
+        for slot_k in ("chat", "vision_ocr", "fast_utility", "asr", "tts", "worker", "image_gen"):
             su = routing_up.get(slot_k)
             if not isinstance(su, dict):
                 continue
             p_id = str(su.get("provider") or "").strip()
             m_id = str(su.get("model") or "").strip()
-            if slot_k == "worker" and not p_id and not m_id:
-                # Empty worker means "follow the chat slot"; remove the override
+            if slot_k in ("worker", "image_gen") and not p_id and not m_id:
+                # Empty optional slot means "auto/default"; remove the override
                 # instead of preserving stale values.
                 mr_raw.pop(slot_k, None)
                 continue

@@ -16,6 +16,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "clipboard_read",
     "doc_inspect",
     "finder_get_selection",
+    "generate_image",
     "list_tasks",
     "macos_calendar_create",
     "macos_calendar_list",
@@ -47,7 +48,7 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "macos_mail_draft",
         "macos_browser_tabs",
     },
-    "media_studio": {"finder_get_selection", "web_image_search"},
+    "media_studio": {"finder_get_selection", "web_image_search", "generate_image"},
     "doc_office": {
         "doc_inspect",
         "sheet_transform",

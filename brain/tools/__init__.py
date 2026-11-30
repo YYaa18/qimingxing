@@ -39,7 +39,12 @@ from brain.tools.desktop_io import (
 )
 from brain.tools.executor import ToolExecutor, ToolLoopResult
 from brain.tools.history_tool import WorkHistoryInspectTool
-from brain.tools.image_search import ImageSearchTool, TavilyImageSearchProvider
+from brain.tools.image_gen import ImageGenerationTool
+from brain.tools.image_search import (
+    CompositeImageSearchProvider,
+    ImageSearchTool,
+    TavilyImageSearchProvider,
+)
 from brain.tools.macos_apps import (
     MacOSBrowserTabsTool,
     MacOSCalendarCreateTool,
@@ -89,6 +94,9 @@ def build_default_tool_registry(
 
     if config.tools.image_search.enabled:
         registry.register(ImageSearchTool(config.tools.image_search))
+
+    if config.tools.image_gen.enabled:
+        registry.register(ImageGenerationTool(config.tools.image_gen))
 
     if config.tools.shell.enabled:
         registry.register(ShellTool(config.tools.shell))
@@ -191,6 +199,8 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "ToolTraceStep",
+    "CompositeImageSearchProvider",
+    "ImageGenerationTool",
     "TavilyImageSearchProvider",
     "WebFetchTool",
     "WebSearchTool",

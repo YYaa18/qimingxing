@@ -68,7 +68,7 @@ def _table_header_cells(lines: List[str], index: int) -> Optional[List[str]]:
         return None
     header = _split_table_row(header_line)
     separator = _split_table_row(separator_line)
-    if not header or len(header) != len(separator):
+    if len(header) < 2 or len(header) != len(separator):
         return None
     return header
 

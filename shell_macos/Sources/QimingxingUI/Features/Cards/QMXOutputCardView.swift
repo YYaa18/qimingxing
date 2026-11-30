@@ -19,11 +19,7 @@ struct QMXOutputCardView: View {
             header
 
             if !isCollapsed, !card.contentMarkdown.isEmpty {
-                MarkdownMessageView(
-                    text: QMXCardMarkers.strip(card.contentMarkdown),
-                    inlineMaxColumns: 4,
-                    onOpenTable: onOpenTable
-                )
+                cardBodyContent
             }
 
             if !isCollapsed, !card.actions.isEmpty {
@@ -105,9 +101,47 @@ struct QMXOutputCardView: View {
         }
     }
 
+    @ViewBuilder
+    private var cardBodyContent: some View {
+        let stripped = QMXCardMarkers.strip(card.contentMarkdown)
+        switch card.cardType.lowercased() {
+        case "metrics":
+            if let metrics = QMXStructuredCardParser.parseMetrics(stripped) {
+                QMXMetricsCardBodyView(data: metrics)
+            } else {
+                fallbackMarkdown(stripped)
+            }
+        case "timeline":
+            if let timeline = QMXStructuredCardParser.parseTimeline(stripped) {
+                QMXTimelineCardBodyView(data: timeline)
+            } else {
+                fallbackMarkdown(stripped)
+            }
+        case "comparison":
+            if let comparison = QMXStructuredCardParser.parseComparison(stripped) {
+                QMXComparisonCardBodyView(data: comparison)
+            } else {
+                fallbackMarkdown(stripped)
+            }
+        default:
+            fallbackMarkdown(stripped)
+        }
+    }
+
+    private func fallbackMarkdown(_ markdown: String) -> some View {
+        MarkdownMessageView(
+            text: markdown,
+            inlineMaxColumns: 4,
+            onOpenTable: onOpenTable
+        )
+    }
+
     private var badgeLabel: String {
-        switch card.cardType {
+        switch card.cardType.lowercased() {
         case "spoiler_steps": return "防剧透"
+        case "metrics": return "指标"
+        case "timeline": return "时间线"
+        case "comparison": return "对比"
         case "markdown": return "卡片"
         default: return card.cardType.isEmpty ? "卡片" : card.cardType
         }

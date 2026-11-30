@@ -300,7 +300,7 @@ def test_private_ipv4_mapped_ipv6_and_proxy_fake_ip() -> None:
 
 
 def test_image_search_without_key_returns_actionable_error() -> None:
-    tool = ImageSearchTool(ImageSearchToolConfig(api_key="", cache_dir="/tmp/qmx_no_key_cache"))
+    tool = ImageSearchTool(ImageSearchToolConfig(provider="tavily", api_key="", cache_dir="/tmp/qmx_no_key_cache"))
     ctx = ToolExecutionContext(turn_id="t", session_id="s", config=AppConfig())
     result = asyncio.run(tool.execute({"query": "草原"}, ctx))
     assert result.ok is False

@@ -69,9 +69,9 @@ def test_token_budget_hard_cap_with_15k_ocr_and_20_turns() -> None:
         l2_recent_tokens=600,
         l3_recall_tokens=200,
         l3_desktop_ocr_tokens=400,
-        # L0 now carries the execution-rhythm contract; keep the cap above
-        # its measured size instead of pinning the pre-contract number.
-        total_max_tokens=2400,
+        # L0 carries the execution-rhythm and visual-format contracts; keep
+        # the cap above its measured size instead of pinning an older number.
+        total_max_tokens=2600,
     )
     builder = ContextBuilder(budget)
     ctx_store = ContextStore()

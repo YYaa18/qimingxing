@@ -723,7 +723,13 @@ struct MarkdownMessageView: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let lang, let code):
-                    CodeBlockCard(language: lang, code: code)
+                    QMXRichCodeFenceView(
+                        language: lang,
+                        code: code,
+                        codeFontSize: max(11.5, fontSize - 2),
+                        isClosed: true,
+                        selectable: true
+                    )
                 case .prose(let proseText):
                     ProseMarkdownText(proseText, fontSize: fontSize)
                 case .table(let table):
@@ -937,56 +943,5 @@ private struct ProseMarkdownText: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct CodeBlockCard: View {
-    let language: String
-    let code: String
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.isEmpty ? "code" : language)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                Spacer()
-                Button {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(code, forType: .string)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textTertiary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color.primary.opacity(0.04))
-
-            Divider().opacity(0.5)
-
-            Text(code)
-                .font(.system(size: 12, design: .monospaced))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                .fill(Color.primary.opacity(0.035))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-        )
     }
 }

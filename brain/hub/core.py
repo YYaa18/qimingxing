@@ -1106,6 +1106,22 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                     await close()
                 except Exception:
                     logger.debug("Failed closing disabled image search tool", exc_info=True)
+        image_gen_tool = self.tool_registry.get("generate_image")
+        if fresh_cfg.tools.image_gen.enabled:
+            if image_gen_tool is not None and hasattr(image_gen_tool, "update_config"):
+                image_gen_tool.update_config(fresh_cfg.tools.image_gen)  # type: ignore[attr-defined]
+            elif image_gen_tool is None:
+                from brain.tools.image_gen import ImageGenerationTool
+
+                self.tool_registry.register(ImageGenerationTool(fresh_cfg.tools.image_gen))
+        elif image_gen_tool is not None:
+            self.tool_registry.unregister("generate_image")
+            close = getattr(image_gen_tool, "aclose", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    logger.debug("Failed closing disabled image gen tool", exc_info=True)
         # web_search/web_fetch cache their API key at construction time; without
         # this a key entered in settings only took effect after an app restart.
         for tool_name in ("web_search", "web_fetch"):

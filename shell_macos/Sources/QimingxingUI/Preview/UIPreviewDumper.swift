@@ -636,6 +636,95 @@ enum UIPreviewDumper {
         let tableView = MediaViewerContent(model: MediaViewerModel.shared, mode: .detached)
         render(tableView, size: CGSize(width: 860, height: 620), to: outputDir.appendingPathComponent("media_viewer_table.png"))
 
+        // 5d. Phase 3 Rich Visuals: Native Charts, Mermaid Diagrams, Structured Cards
+        let chartSample = """
+        {
+          "type": "bar",
+          "title": "各运行时冷启动对比",
+          "unit": "ms",
+          "series": [
+            {"name": "冷启动", "data": [{"label": "Python", "value": 180}, {"label": "Swift", "value": 24}, {"label": "Go", "value": 18}, {"label": "Rust", "value": 9}]},
+            {"name": "热启动", "data": [{"label": "Python", "value": 45}, {"label": "Swift", "value": 8}, {"label": "Go", "value": 6}, {"label": "Rust", "value": 3}]}
+          ]
+        }
+        """
+        if let spec = QMXChartSpec.parse(chartSample) {
+            render(
+                QMXChartView(spec: spec, rawJSON: chartSample).padding(16),
+                size: CGSize(width: 620, height: 300),
+                to: outputDir.appendingPathComponent("rich_chart_view.png")
+            )
+        }
+
+        let flowSample = """
+        flowchart LR
+          A([用户输入]) --> B[Quick Entry]
+          B -->|WS| C{Brain 路由}
+          C -.->|搜图/生图| D[MediaCache]
+          C ==>|Chart/Mermaid| E((原生视图))
+        """
+        if let flowDiagram = QMXMermaidParser.parse(flowSample) {
+            render(
+                QMXDiagramView(diagram: flowDiagram, rawSource: flowSample).padding(16),
+                size: CGSize(width: 780, height: 240),
+                to: outputDir.appendingPathComponent("rich_mermaid_flowchart.png")
+            )
+        }
+
+        let seqSample = """
+        sequenceDiagram
+          participant UI as 启明星壳
+          participant Brain as Brain 服务
+          participant Source as 公开图库
+          UI->>Brain: 给我看呼伦贝尔草原照片
+          Brain->>Source: Wikimedia / Openverse 检索
+          Source-->>Brain: 返回 CC 图片 URL
+          Brain-->>UI: MediaStripView 原生展示
+        """
+        if let seqDiagram = QMXMermaidParser.parse(seqSample) {
+            render(
+                QMXDiagramView(diagram: seqDiagram, rawSource: seqSample).padding(16),
+                size: CGSize(width: 640, height: 320),
+                to: outputDir.appendingPathComponent("rich_mermaid_sequence.png")
+            )
+        }
+
+        let structuredStack = VStack(spacing: 12) {
+            QMXOutputCardView(
+                card: OutputCardItem(
+                    cardId: "c-metrics",
+                    cardType: "metrics",
+                    title: "运行效率总览",
+                    contentMarkdown: "冷启动时间 | 1.0s | 提升 66%\n空闲内存 | 345 MB | 稳定\n安装体积 | 388 MB | -29 MB",
+                    actions: []
+                )
+            )
+            QMXOutputCardView(
+                card: OutputCardItem(
+                    cardId: "c-timeline",
+                    cardType: "timeline",
+                    title: "任务执行进度",
+                    contentMarkdown: "- [done] 上下文切片与路由：已完成（12ms）\n- [active] 拉取公开图库配图：正在写入 MediaCache\n- [pending] 原生媒体条展示：等待完成",
+                    actions: []
+                )
+            )
+            QMXOutputCardView(
+                card: OutputCardItem(
+                    cardId: "c-comp",
+                    cardType: "comparison",
+                    title: "架构选型对比",
+                    contentMarkdown: #"{"left":{"title":"原生 Swift 渲染","subtitle":"推荐","points":["零 WebView 内存占用","完全离线可导出截图","暗/浅色主题自然融合"]},"right":{"title":"内嵌 WebView","subtitle":"兜底","points":["语法覆盖极广","启动慢、主题切换易闪烁","多进程包体与内存膨胀"]}}"#,
+                    actions: []
+                )
+            )
+        }
+        .padding(16)
+        render(
+            structuredStack,
+            size: CGSize(width: 640, height: 540),
+            to: outputDir.appendingPathComponent("rich_cards_structured.png")
+        )
+
         // 6. Workspace
         let workspaceView = WorkspaceRootView(store: workspaceStore, brainClient: client)
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))

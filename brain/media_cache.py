@@ -224,6 +224,31 @@ class MediaCache(PooledHTTPClientMixin):
                 raise MediaDownloadError("图片重定向次数过多")
         if content_type and not content_type.startswith("image/"):
             raise MediaDownloadError(f"返回内容不是图片: {content_type}")
+        return await self.save_bytes(
+            data,
+            title=title,
+            source_url=source_url,
+            source_title=source_title,
+            license=license,
+            attribution=attribution,
+            provider=provider,
+        )
+
+    async def save_bytes(
+        self,
+        data: bytes,
+        *,
+        title: str = "",
+        source_url: str = "",
+        source_title: str = "",
+        license: str = "",
+        attribution: str = "",
+        provider: str = "",
+    ) -> DownloadedMedia:
+        if not data:
+            raise MediaDownloadError("图片数据为空")
+        if len(data) > self.max_bytes:
+            raise MediaDownloadError("图片超过大小限制")
         ext, mime, width, height = await asyncio.to_thread(_validate_image, data)
         digest = hashlib.sha1(data).hexdigest()
         media_id = f"media_{digest[:12]}"

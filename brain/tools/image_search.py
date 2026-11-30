@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
 
@@ -14,6 +15,13 @@ from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from protocol.models import RiskLevel
 
 logger = logging.getLogger("qimingxing.tools.image_search")
+_USER_AGENT = "Qimingxing/1.3 (https://github.com/YYaa18/qimingxing; desktop assistant)"
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_meta_text(value: Any, limit: int = 200) -> str:
+    text = html.unescape(_HTML_TAG_RE.sub("", str(value or "")))
+    return " ".join(text.split())[:limit]
 
 
 @dataclass
@@ -142,15 +150,237 @@ class TavilyImageSearchProvider(PooledHTTPClientMixin):
         return hits[: max(1, max_results)]
 
 
+class WikimediaCommonsImageProvider(PooledHTTPClientMixin):
+    """Keyless public-domain & Creative Commons image search via Wikimedia Commons."""
+
+    ENDPOINT = "https://commons.wikimedia.org/w/api.php"
+    _ALLOWED_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+    def __init__(
+        self,
+        config: ImageSearchToolConfig,
+        *,
+        transport: Optional[httpx.AsyncBaseTransport] = None,
+    ) -> None:
+        self.config = config
+        self._transport = transport
+
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        safe_search: bool,  # noqa: ARG002 - Wikimedia Commons search is curated
+    ) -> List[ImageHit]:
+        timeout = httpx.Timeout(min(12.0, self.config.timeout_seconds), connect=6.0)
+        client = self._pooled_client(timeout)
+        params = {
+            "action": "query",
+            "format": "json",
+            "generator": "search",
+            "gsrnamespace": "6",
+            "gsrsearch": query,
+            "gsrlimit": str(max(4, min(20, max_results * 2))),
+            "prop": "imageinfo",
+            "iiprop": "url|extmetadata|mime",
+            "iiurlwidth": "1200",
+        }
+        resp = await client.get(
+            self.ENDPOINT,
+            params=params,
+            headers={"User-Agent": _USER_AGENT},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        pages = ((data.get("query") or {}).get("pages") or {})
+        if not isinstance(pages, dict):
+            return []
+
+        hits: List[ImageHit] = []
+        seen: set[str] = set()
+        for page in sorted(pages.values(), key=lambda p: int(p.get("index") or 999) if isinstance(p, dict) else 999):
+            if not isinstance(page, dict):
+                continue
+            infos = page.get("imageinfo") or []
+            if not infos or not isinstance(infos[0], dict):
+                continue
+            info = infos[0]
+            mime = str(info.get("mime") or "").lower()
+            if mime and mime not in self._ALLOWED_MIMES:
+                continue
+            thumb_url = str(info.get("thumburl") or "").strip()
+            orig_url = str(info.get("url") or "").strip()
+            image_url = thumb_url or orig_url
+            if not image_url.startswith("https://") or image_url in seen:
+                continue
+            seen.add(image_url)
+            meta = info.get("extmetadata") or {}
+            raw_title = str(page.get("title") or "").removeprefix("File:")
+            title = _clean_meta_text((meta.get("ObjectName") or {}).get("value") or raw_title, limit=120)
+            license_name = _clean_meta_text((meta.get("LicenseShortName") or {}).get("value"), limit=60)
+            artist = _clean_meta_text((meta.get("Artist") or {}).get("value"), limit=120)
+            source_url = str(info.get("descriptionurl") or "").strip()
+            hits.append(
+                ImageHit(
+                    image_url=image_url,
+                    title=title or raw_title,
+                    source_url=source_url,
+                    source_title="Wikimedia Commons",
+                    license=license_name,
+                    attribution=artist,
+                    provider="wikimedia",
+                    thumbnail_url=thumb_url,
+                )
+            )
+            if len(hits) >= max_results:
+                break
+        return hits
+
+
+class OpenverseImageProvider(PooledHTTPClientMixin):
+    """Keyless Creative Commons / public-domain image search via Openverse API."""
+
+    ENDPOINT = "https://api.openverse.org/v1/images/"
+
+    def __init__(
+        self,
+        config: ImageSearchToolConfig,
+        *,
+        transport: Optional[httpx.AsyncBaseTransport] = None,
+    ) -> None:
+        self.config = config
+        self._transport = transport
+
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        safe_search: bool,
+    ) -> List[ImageHit]:
+        timeout = httpx.Timeout(min(12.0, self.config.timeout_seconds), connect=6.0)
+        client = self._pooled_client(timeout)
+        params = {
+            "q": query,
+            "page_size": str(max(2, min(20, max_results * 2))),
+            "mature": "false" if safe_search else "true",
+        }
+        resp = await client.get(
+            self.ENDPOINT,
+            params=params,
+            headers={"User-Agent": _USER_AGENT},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        hits: List[ImageHit] = []
+        seen: set[str] = set()
+        for item in data.get("results") or []:
+            if not isinstance(item, dict):
+                continue
+            image_url = str(item.get("url") or "").strip()
+            thumb = str(item.get("thumbnail") or "").strip()
+            if not image_url.startswith("https://"):
+                image_url = thumb if thumb.startswith("https://") else ""
+            if not image_url or image_url in seen:
+                continue
+            seen.add(image_url)
+            hits.append(
+                ImageHit(
+                    image_url=image_url,
+                    title=_clean_meta_text(item.get("title"), limit=120),
+                    source_url=str(item.get("foreign_landing_url") or item.get("detail_url") or "").strip(),
+                    source_title=str(item.get("source") or "Openverse"),
+                    license=str(item.get("license") or "").upper(),
+                    attribution=_clean_meta_text(item.get("creator"), limit=120),
+                    provider="openverse",
+                    thumbnail_url=thumb,
+                )
+            )
+            if len(hits) >= max_results:
+                break
+        return hits
+
+
+class CompositeImageSearchProvider:
+    """Route image search across Tavily (when configured) and keyless CC sources."""
+
+    def __init__(
+        self,
+        config: ImageSearchToolConfig,
+        *,
+        tavily: Optional[TavilyImageSearchProvider] = None,
+        wikimedia: Optional[WikimediaCommonsImageProvider] = None,
+        openverse: Optional[OpenverseImageProvider] = None,
+    ) -> None:
+        self.config = config
+        self._tavily = tavily or TavilyImageSearchProvider(config)
+        self._wikimedia = wikimedia or WikimediaCommonsImageProvider(config)
+        self._openverse = openverse or OpenverseImageProvider(config)
+
+    async def aclose(self) -> None:
+        for child in (self._tavily, self._wikimedia, self._openverse):
+            close = getattr(child, "aclose", None)
+            if close is not None:
+                await close()
+
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        safe_search: bool,
+    ) -> List[ImageHit]:
+        mode = (self.config.provider or "auto").strip().lower()
+        if mode == "tavily":
+            return await self._tavily.search(query, max_results=max_results, safe_search=safe_search)
+        if mode == "wikimedia":
+            return await self._wikimedia.search(query, max_results=max_results, safe_search=safe_search)
+        if mode == "openverse":
+            return await self._openverse.search(query, max_results=max_results, safe_search=safe_search)
+
+        hits: List[ImageHit] = []
+        seen: set[str] = set()
+        last_err: Optional[Exception] = None
+
+        def merge(batch: List[ImageHit]) -> None:
+            for h in batch:
+                if h.image_url and h.image_url not in seen:
+                    seen.add(h.image_url)
+                    hits.append(h)
+
+        if self.config.api_key:
+            try:
+                merge(await self._tavily.search(query, max_results=max_results, safe_search=safe_search))
+            except Exception as exc:
+                last_err = exc
+                logger.info("Tavily image search failed, falling back to keyless sources: %s", type(exc).__name__)
+
+        if len(hits) < max_results:
+            remaining = max_results - len(hits)
+            for provider in (self._wikimedia, self._openverse):
+                if len(hits) >= max_results:
+                    break
+                try:
+                    merge(await provider.search(query, max_results=remaining, safe_search=safe_search))
+                except Exception as exc:
+                    last_err = exc
+                    logger.info("Keyless image provider %s failed: %s", type(provider).__name__, type(exc).__name__)
+
+        if not hits and last_err is not None:
+            raise last_err
+        return hits[: max(1, max_results)]
+
+
 class ImageSearchTool(Tool):
     # `image_search` is reserved by DeepSeek when server-side web tools are
     # enabled. The local function tool must use a non-reserved name so it can
     # coexist with deepseek_web_search/deepseek_read_url.
     name = "web_image_search"
     description = (
-        "联网搜索图片并下载到本地媒体条。适合找照片、配图、参考图、地点/人物图片；"
-        "返回来源页面和许可信息，图片会直接显示在回答下方。"
-        "当用户要求“找图/搜图/配一张图”时优先使用，不要声称没有图片搜索能力。"
+        "联网搜索真实照片与配图并下载到本地媒体条（已配置 Tavily 时优先 Tavily，未配置 Key 时自动走 Wikimedia / Openverse 公开图库）。"
+        "当用户询问地点、地标、动植物、人物、实物外观、设计参考，或明确要求“找图/搜图/看照片/配图”时优先调用，不要声称没有图片搜索能力。"
     )
     default_risk: RiskLevel = "safe"
     parameters_schema = {
@@ -159,7 +389,7 @@ class ImageSearchTool(Tool):
             "query": {"type": "string", "description": "图片搜索关键词，尽量具体"},
             "en_query": {
                 "type": "string",
-                "description": "可选：简短英文关键词。中文搜图时建议同时提供，例如 query=呼伦贝尔草原, en_query=Hulunbuir grassland",
+                "description": "可选：英文关键词。使用中文搜图（尤其是免 Key 公开图库）时强烈建议同时提供准确英文词，例如 query=呼伦贝尔草原, en_query=Hulunbuir grassland",
             },
             "count": {
                 "type": "integer",
@@ -175,11 +405,11 @@ class ImageSearchTool(Tool):
         self,
         config: ImageSearchToolConfig,
         *,
-        provider: Optional[TavilyImageSearchProvider] = None,
+        provider: Optional[Any] = None,
         cache: Optional[MediaCache] = None,
     ) -> None:
         self.config = config
-        self.provider = provider or TavilyImageSearchProvider(config)
+        self.provider = provider or CompositeImageSearchProvider(config)
         self.cache = cache or MediaCache(
             config.cache_dir,
             max_bytes=config.max_bytes,
@@ -190,7 +420,7 @@ class ImageSearchTool(Tool):
     def update_config(self, config: ImageSearchToolConfig) -> None:
         old_provider, old_cache = self.provider, self.cache
         self.config = config
-        self.provider = TavilyImageSearchProvider(config)
+        self.provider = CompositeImageSearchProvider(config)
         self.cache = MediaCache(
             config.cache_dir,
             max_bytes=config.max_bytes,

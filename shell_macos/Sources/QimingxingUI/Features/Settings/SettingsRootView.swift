@@ -572,6 +572,19 @@ struct SettingsRootView: View {
                 if !store.workerFollowsChat {
                     slotRow("后台执行（Worker）", slot: $store.workerSlot, kind: .fast, showVoice: false)
                 }
+                HStack {
+                    Toggle("图像生成自动探测可用模型", isOn: $store.imageGenAuto)
+                        .onChange(of: store.imageGenAuto) { isAuto in
+                            if !isAuto && store.imageGenSlot.provider.isEmpty {
+                                store.imageGenSlot = store.chatSlot
+                            }
+                        }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 40)
+                if !store.imageGenAuto {
+                    slotRow("图像生成", slot: $store.imageGenSlot, kind: .chat, showVoice: false)
+                }
                 slotRow("语音识别", slot: $store.asrSlot, kind: .asr, showVoice: false)
                 slotRow("语音合成", slot: $store.ttsSlot, kind: .tts, showVoice: true)
             }
@@ -583,9 +596,26 @@ struct SettingsRootView: View {
             }
 
             Section("图片搜索") {
-                Toggle("启用 Tavily 图片搜索", isOn: $store.imageSearchEnabled)
+                Toggle("启用联网图片搜索", isOn: $store.imageSearchEnabled)
                     .frame(minHeight: 40)
-                    .help("使用 Tavily /search 的 include_images 搜索图片，下载后放入回答下方媒体条；图片会保留来源页面。")
+                    .help("未配置 Tavily Key 时自动走 Wikimedia Commons 与 Openverse 免 Key 公开图库，下载后展示在回答下方媒体条。")
+
+                HStack(spacing: 8) {
+                    Text("图库来源")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .frame(width: 72, alignment: .leading)
+                    Picker("", selection: $store.imageSearchProvider) {
+                        Text("自动（优先 Tavily，免 Key 回退公开图库）").tag("auto")
+                        Text("Tavily（需 Key）").tag("tavily")
+                        Text("Wikimedia Commons（免 Key）").tag("wikimedia")
+                        Text("Openverse（免 Key）").tag("openverse")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 34)
 
                 HStack(spacing: 8) {
                     Text("Tavily Key")
@@ -595,7 +625,7 @@ struct SettingsRootView: View {
                     SecureField(
                         "",
                         text: $store.imageSearchKey,
-                        prompt: Text(store.imageSearchHasKey ? "已配置 \(store.imageSearchMasked)" : "粘贴 Tavily Key，例如 tvly-…")
+                        prompt: Text(store.imageSearchHasKey ? "已配置 \(store.imageSearchMasked)" : "可选：粘贴 Tavily Key（留空自动用免 Key 图库）")
                     )
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -603,7 +633,7 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .frame(minHeight: 34)
 
-                Text("只需要 Tavily API Key；留空会保留已有 Key。图片搜索与 DeepSeek/Gemini 的文本联网是独立开关。")
+                Text("留空 Tavily Key 也可直接搜图；开启“自动”时有 Key 优先走 Tavily，否则自动回退 Wikimedia / Openverse。")
                     .font(.system(size: 11))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1204,7 +1234,7 @@ struct SettingsRootView: View {
             ],
             "image_search": [
                 "enabled": store.imageSearchEnabled,
-                "provider": "tavily",
+                "provider": store.imageSearchProvider,
                 "api_key": store.imageSearchKey
             ],
             "shortcuts": [
@@ -1224,6 +1254,9 @@ struct SettingsRootView: View {
                 "worker": store.workerFollowsChat
                     ? ["provider": "", "model": ""]
                     : ["provider": store.workerSlot.provider, "model": store.workerSlot.model],
+                "image_gen": store.imageGenAuto
+                    ? ["provider": "", "model": ""]
+                    : ["provider": store.imageGenSlot.provider, "model": store.imageGenSlot.model],
                 "asr": ["provider": store.asrSlot.provider, "model": store.asrSlot.model],
                 "tts": ["provider": store.ttsSlot.provider, "model": store.ttsSlot.model, "voice": store.ttsSlot.voice]
             ],

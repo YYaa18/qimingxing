@@ -22,6 +22,7 @@ from brain.config_models import (
     ContextBudgetConfig,
     WebSearchToolConfig,
     ImageSearchToolConfig,
+    ImageGenToolConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,
