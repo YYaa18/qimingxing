@@ -87,7 +87,7 @@ jobs:
           enable-cache: true
       - name: Install into .venv (packaging expects uv's standalone Python)
         run: |
-          uv venv --python 3.12 .venv
+          uv venv --python 3.12.16 .venv
           uv pip install --python .venv/bin/python setuptools wheel
           uv pip install --python .venv/bin/python -e ".[dev]" --no-build-isolation
       - name: Build app bundle

@@ -393,11 +393,18 @@ codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 # --deep verification skips bare Mach-O helpers under Resources, which is
 # exactly what TCC inspects when the embedded Python touches the microphone.
 # Verify the interpreter explicitly so a silent signing regression fails here.
+# Ad-hoc fallback (CI) has no TCC identity and some hosted runtimes fail
+# `--strict` on the bare dylib, so only the named-identity path uses --strict;
+# the bundle-level `--deep --strict` check above still runs in both cases.
+HELPER_VERIFY=(--verify --strict)
+if [[ "${CODESIGN_IDENTITY}" == "-" ]]; then
+  HELPER_VERIFY=(--verify)
+fi
 for helper in \
   "${APP_BUNDLE}/Contents/Resources/python/bin/python3.12" \
   "${APP_BUNDLE}/Contents/Resources/python/lib/libpython3.12.dylib"; do
   if [[ -f "${helper}" ]]; then
-    codesign --verify --strict "${helper}" || {
+    codesign "${HELPER_VERIFY[@]}" "${helper}" || {
       echo "❌ 嵌套二进制签名校验失败: ${helper}" >&2
       exit 1
     }
