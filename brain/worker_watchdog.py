@@ -154,6 +154,35 @@ class WatchdogMixin:
         except Exception:
             logger.debug("Failed emitting watchdog alert for %s", task_id)
 
+    async def _record_watchdog_decision_usage(
+        self,
+        signals: Dict[str, Any],
+        usage: Any,
+    ) -> None:
+        if usage is None:
+            return
+        if (
+            int(getattr(usage, "prompt_tokens", 0) or 0)
+            + int(getattr(usage, "completion_tokens", 0) or 0)
+            <= 0
+            and float(getattr(usage, "estimated_cost_cny", 0.0) or 0.0) <= 0.0
+        ):
+            return
+        record_fn = getattr(self, "_record_bg_usage", None)
+        backend = getattr(self, "backend", None)
+        if record_fn is None or backend is None:
+            return
+        task_id = str(signals.get("task_id") or "").strip()
+        session_id = str(signals.get("session_id") or "").strip()
+        try:
+            if not session_id and task_id and hasattr(backend, "get_background_task"):
+                rec = await backend.get_background_task(task_id)
+                if rec is not None:
+                    session_id = str(rec.source_session_id or "")
+            await record_fn(session_id, task_id, [usage], slot="decision")
+        except Exception:
+            logger.debug("Failed recording watchdog decision usage", exc_info=True)
+
     async def _semantic_watchdog_verdict(self, signals: Dict[str, Any]) -> str:
         """Ask the fast utility slot only after a rule hit.
 
@@ -173,7 +202,7 @@ class WatchdogMixin:
             and getattr(decision_router, "available", False)
         ):
             try:
-                answers, _usage, _backend = await decision_router.decide(
+                answers, usage, _backend = await decision_router.decide(
                     state=signals,
                     questions={
                         "action": {
@@ -195,6 +224,7 @@ class WatchdogMixin:
                     },
                     timeout_sec=self.config.decision.timeout_sec,
                 )
+                await self._record_watchdog_decision_usage(signals, usage)
                 action_answer = answers.get("action")
                 action = (
                     str(action_answer.choice or "").strip().lower()
