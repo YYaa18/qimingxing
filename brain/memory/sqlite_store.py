@@ -28,6 +28,7 @@ from brain.memory.facts import FactsMixin
 from brain.memory.skills_usage import SkillsUsageMixin
 from brain.memory.tasks_store import TasksStoreMixin
 from brain.memory.snapshot import SnapshotMixin
+from brain.memory.wiki_index import WikiIndexMixin
 from brain.memory.backend import SNAPSHOT_SCHEMA_VERSION, MemoryBackend
 from brain.memory.models import (
     DEFAULT_MEMORY_CATEGORIES,
@@ -64,6 +65,7 @@ class SQLiteMemoryStore(
     SkillsUsageMixin,
     TasksStoreMixin,
     SnapshotMixin,
+    WikiIndexMixin,
     MemoryBackend
 ):
     """Default zero-ops single-file SQLite WAL + FTS5 3-layer memory store."""

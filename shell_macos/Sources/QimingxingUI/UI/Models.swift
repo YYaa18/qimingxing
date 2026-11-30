@@ -32,6 +32,8 @@ struct BackgroundTaskItem: Identifiable, Equatable, Sendable {
     var resultRefs: [String] = []
     var bundlePath: String = ""
     var resultMedia: [MediaItem] = []
+    var wikiTopicPath: String = ""
+    var wikiTopicTitle: String = ""
 
     var id: String { taskId }
 

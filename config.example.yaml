@@ -326,3 +326,23 @@ background_tasks:
 #   worker_critic:  { provider: "deepseek", model: "deepseek-chat" }
 #   asr:          { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }
 #   tts:          { provider: "deepseek", model: "deepseek-tts", voice: "stella" }
+
+# System One 判别层（可选；未配置时自动回退 @slot:fast_utility）
+# model_routing:
+#   decision: { provider: "gemini", model: "gemini-decision-1" }
+decision:
+  enabled: true
+  timeout_sec: 8.0
+  watchdog_min_confidence: 0.70
+  recall_min_noul: 0.65
+  critic_fastpass_noul: 0.85
+  critic_fastpass_score: 4.0
+
+# 编译型本地 Markdown LLM Wiki
+wiki:
+  enabled: true
+  root_dir: "~/Library/Application Support/Qimingxing/wiki"
+  auto_compile_enabled: true
+  read_min_noul: 0.70
+  write_min_noul: 0.75
+  journal_min_noul: 0.70

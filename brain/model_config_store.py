@@ -357,6 +357,7 @@ class ModelConfigStore:
             "worker",
             "worker_planner",
             "worker_critic",
+            "decision",
         ):
             route = getattr(cfg.model_routing, slot, None)
             if route is None or not route.provider or not route.model:
@@ -549,6 +550,7 @@ class ModelConfigStore:
                 "worker",
                 "worker_planner",
                 "worker_critic",
+                "decision",
             ):
                 setattr(cfg.model_routing, slot_name, SlotRouteConfig(provider="", model=""))
         for row in enabled_routes:

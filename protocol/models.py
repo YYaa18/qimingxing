@@ -466,6 +466,8 @@ class TaskStatusPayload(ProtocolModel):
     bundle_path: str = ""
     result_files: List[str] = Field(default_factory=list)
     result_media: List[MediaItem] = Field(default_factory=list)
+    wiki_topic_path: str = ""
+    wiki_topic_title: str = ""
     error_message: str = ""
 
 
@@ -480,6 +482,8 @@ class TaskStateChangedPayload(ProtocolModel):
     bundle_path: str = ""
     result_files: List[str] = Field(default_factory=list)
     result_media: List[MediaItem] = Field(default_factory=list)
+    wiki_topic_path: str = ""
+    wiki_topic_title: str = ""
 
 
 class TaskFollowupAckedPayload(ProtocolModel):

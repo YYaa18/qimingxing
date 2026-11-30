@@ -422,7 +422,9 @@ final class BrainClient: ObservableObject {
                     resultRefs: existing?.resultRefs ?? [],
                     bundlePath: (payload["bundle_path"] as? String) ?? existing?.bundlePath ?? "",
                     resultMedia: Self.mediaItems(from: payload["result_media"])
-                        ?? existing?.resultMedia ?? []
+                        ?? existing?.resultMedia ?? [],
+                    wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
+                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? ""
                 )
                 upsertBackgroundTask(item)
                 synthesizeTaskResultIfNeeded(taskId: taskId)
@@ -446,7 +448,9 @@ final class BrainClient: ObservableObject {
                     resultRefs: (payload["result_refs"] as? [String]) ?? existing?.resultRefs ?? [],
                     bundlePath: (payload["bundle_path"] as? String) ?? existing?.bundlePath ?? "",
                     resultMedia: Self.mediaItems(from: payload["result_media"])
-                        ?? existing?.resultMedia ?? []
+                        ?? existing?.resultMedia ?? [],
+                    wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
+                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? ""
                 )
                 upsertBackgroundTask(item)
                 let previous = terminalTaskStatuses[taskId]
@@ -885,7 +889,9 @@ final class BrainClient: ObservableObject {
                         artifactPath: (t["artifact_path"] as? String) ?? "",
                         errorMessage: (t["error_message"] as? String) ?? "",
                         bundlePath: (t["bundle_path"] as? String) ?? "",
-                        resultMedia: Self.mediaItems(from: t["result_media"]) ?? []
+                        resultMedia: Self.mediaItems(from: t["result_media"]) ?? [],
+                        wikiTopicPath: (t["wiki_topic_path"] as? String) ?? "",
+                        wikiTopicTitle: (t["wiki_topic_title"] as? String) ?? ""
                     )
                 }
             }
@@ -994,6 +1000,112 @@ final class BrainClient: ObservableObject {
         case "json": return "application/json"
         default: return "application/octet-stream"
         }
+    }
+
+    // MARK: - Wiki REST APIs
+
+    private static func wikiSummary(_ item: [String: Any]) -> WikiPageSummary? {
+        guard let path = item["path"] as? String, !path.isEmpty else { return nil }
+        let updated = (item["updated_at"] as? Double)
+            ?? Double((item["updated_at"] as? Int) ?? 0)
+        return WikiPageSummary(
+            path: path,
+            title: (item["title"] as? String) ?? path,
+            kind: (item["kind"] as? String) ?? "topic",
+            summary: (item["summary"] as? String) ?? "",
+            tags: (item["tags"] as? [String]) ?? [],
+            updatedAt: Date(timeIntervalSince1970: updated),
+            isPrivate: (item["private"] as? Bool) ?? false,
+            linkCount: (item["link_count"] as? Int) ?? 0
+        )
+    }
+
+    private static func wikiNeighbors(_ raw: Any?) -> [WikiNeighborItem] {
+        guard let list = raw as? [[String: Any]] else { return [] }
+        return list.compactMap { item in
+            guard let path = item["path"] as? String, !path.isEmpty else { return nil }
+            return WikiNeighborItem(
+                path: path,
+                relation: (item["relation"] as? String) ?? "mentions",
+                weight: (item["weight"] as? Double) ?? 1.0
+            )
+        }
+    }
+
+    func fetchWikiIndex(kind: String) async -> [WikiPageSummary] {
+        var components = URLComponents(string: "\(httpBase)/api/wiki/index")
+        components?.queryItems = [
+            URLQueryItem(name: "kind", value: kind),
+            URLQueryItem(name: "limit", value: "200")
+        ]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items.compactMap(Self.wikiSummary)
+        } catch {
+            return []
+        }
+    }
+
+    func searchWiki(query: String) async -> [WikiPageSummary] {
+        var components = URLComponents(string: "\(httpBase)/api/wiki/search")
+        components?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "limit", value: "50")
+        ]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items.compactMap(Self.wikiSummary)
+        } catch {
+            return []
+        }
+    }
+
+    func fetchWikiPage(path: String) async -> WikiPageDetail? {
+        var components = URLComponents(string: "\(httpBase)/api/wiki/page")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return nil }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let pagePath = obj["path"] as? String else { return nil }
+            let neighbors = obj["neighbors"] as? [String: Any] ?? [:]
+            return WikiPageDetail(
+                path: pagePath,
+                title: (obj["title"] as? String) ?? pagePath,
+                kind: (obj["kind"] as? String) ?? "topic",
+                markdown: (obj["markdown"] as? String) ?? "",
+                isPrivate: (obj["private"] as? Bool) ?? false,
+                fileURL: (obj["file_url"] as? String) ?? "",
+                topics: Self.wikiNeighbors(neighbors["topics"]),
+                sources: Self.wikiNeighbors(neighbors["sources"]),
+                pitfalls: Self.wikiNeighbors(neighbors["pitfalls"])
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func setWikiPrivate(path: String, isPrivate: Bool) async -> Bool {
+        guard let url = URL(string: "\(httpBase)/api/wiki/privacy") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(
+            withJSONObject: ["path": path, "private": isPrivate]
+        )
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            if let obj = JSONHelper.dict(from: data) {
+                return (obj["private"] as? Bool) ?? isPrivate
+            }
+        } catch {}
+        return false
     }
 
     func fetchSettings() async -> [String: Any]? {

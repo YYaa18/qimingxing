@@ -239,4 +239,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
     search_tokens,
     tokenize='unicode61'
 );
+
+CREATE TABLE IF NOT EXISTS wiki_links (
+    src_path TEXT NOT NULL,
+    dst_path TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    weight REAL NOT NULL DEFAULT 1.0,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (src_path, dst_path, relation)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wiki_links_dst ON wiki_links(dst_path);
 """

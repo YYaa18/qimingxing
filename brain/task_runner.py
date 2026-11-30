@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.config import AppConfig
+from brain.decision_router import DecisionRouter
 from brain.llm_router import LLMRouter, LLMUsage, parse_dsml_tool_calls
 from brain.memory.backend import MemoryBackend
 from brain.rich_content import collect_media
@@ -116,6 +117,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         memory_retriever: Optional[Any] = None,
         skill_manager: Optional[Any] = None,
         context_builder: Optional[Any] = None,
+        decision_router: Optional[DecisionRouter] = None,
+        wiki_store: Optional[Any] = None,
     ) -> None:
         self.backend = backend
         self.llm_router = llm_router
@@ -126,6 +129,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.memory_retriever = memory_retriever
         self.skill_manager = skill_manager
         self.context_builder = context_builder
+        self.decision_router = decision_router or DecisionRouter(config, llm_router)
+        self.wiki_store = wiki_store
         self.artifact_dir = Path(
             artifact_dir
             if artifact_dir is not None
@@ -367,6 +372,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             if rec.status in _TERMINAL_TASK_STATUSES
             else []
         )
+        checkpoint = rec.checkpoint if isinstance(rec.checkpoint, dict) else {}
+        wiki_topic_path = str(checkpoint.get("wiki_topic_path") or "")
+        wiki_topic_title = str(checkpoint.get("wiki_topic_title") or "")
         if self.on_task_status is not None:
             payload = TaskStatusPayload(
                 task_id=rec.task_id,
@@ -380,6 +388,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 bundle_path=rec.bundle_path,
                 result_files=list(rec.result_files),
                 result_media=result_media,
+                wiki_topic_path=wiki_topic_path,
+                wiki_topic_title=wiki_topic_title,
                 error_message=rec.error_message,
             )
             try:
@@ -410,6 +420,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                         bundle_path=rec.bundle_path,
                         result_files=list(rec.result_files),
                         result_media=result_media,
+                        wiki_topic_path=wiki_topic_path,
+                        wiki_topic_title=wiki_topic_title,
                     )
                 )
             except Exception:

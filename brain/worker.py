@@ -32,16 +32,28 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "task_inspect",
     "web_image_search",
     "web_search",
+    "wiki_read",
+    "wiki_search",
 }
 
 WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
-    "web_research": {"web_search", "web_fetch", "web_image_search"},
+    "web_research": {
+        "web_search",
+        "web_fetch",
+        "web_image_search",
+        "wiki_search",
+        "wiki_read",
+        "wiki_neighbors",
+    },
     "dev_ops": {
         "shell_exec",
         "python_sandbox",
         "work_history_inspect",
         "inbox_scan",
         "finder_get_selection",
+        "wiki_search",
+        "wiki_read",
+        "wiki_neighbors",
     },
     "macos_office": {
         "macos_notes_search",
@@ -63,6 +75,16 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "doc_rename",
         "doc_match_rename",
         "python_sandbox",
+        "wiki_search",
+        "wiki_read",
+        "wiki_neighbors",
+    },
+    "knowledge_wiki": {
+        "wiki_search",
+        "wiki_read",
+        "wiki_neighbors",
+        "journal_append",
+        "wiki_compile",
     },
     "browser_auto": {
         "browser_open",

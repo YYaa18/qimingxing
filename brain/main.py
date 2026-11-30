@@ -24,6 +24,7 @@ from brain.app.routes.memory import build_memory_router
 from brain.app.routes.models import build_models_router
 from brain.app.routes.settings import build_settings_router
 from brain.app.routes.tasks import build_tasks_router
+from brain.app.routes.wiki import build_wiki_router
 from brain.app.routes._deps import RouteDeps
 from brain.audio import ASRProvider, TTSProvider
 from brain.config import (
@@ -49,6 +50,7 @@ from brain.task_runner import BackgroundTaskRunner
 from brain.tools.desktop_io import CommandRunner
 from brain.tools.mcp_client import MCPClientManager
 from brain.tools.mcp_oauth import MCPOAuthCoordinator
+from brain.wiki.store import WikiStore
 from protocol.models import PROTOCOL_VERSION
 
 logging.basicConfig(
@@ -126,6 +128,11 @@ def create_app(
     router = llm_router or LLMRouter(cfg)
     artifacts = artifact_store or ArtifactStore()
     backend = memory_backend or create_memory_backend(cfg.memory)
+    wiki_store = (
+        WikiStore(cfg.wiki, backend, redact=cfg.redact_secrets)
+        if cfg.wiki.enabled
+        else None
+    )
     if memory_backend is None:
         # Production SQLite backend runs on its own loop thread so synchronous
         # queries never block streaming/TTS/approvals. Injected test backends
@@ -207,6 +214,7 @@ def create_app(
         memory_retriever=retriever,
         skill_manager=skill_manager,
         context_builder=context_builder,
+        wiki_store=wiki_store,
     )
     hub.task_runner = task_runner
 
@@ -403,6 +411,7 @@ def create_app(
         config_injected=_config_injected,
         desktop_command_runner=desktop_command_runner,
         probe_transport=probe_transport,
+        wiki_store=wiki_store,
     )
     app.include_router(build_memory_router(deps=deps))
 
@@ -423,6 +432,8 @@ def create_app(
     app.include_router(build_browser_router(deps=deps))
 
     app.include_router(build_tasks_router(deps=deps))
+
+    app.include_router(build_wiki_router(deps=deps))
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

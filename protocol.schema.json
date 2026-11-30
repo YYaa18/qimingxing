@@ -1778,6 +1778,16 @@
           },
           "title": "Result Media",
           "type": "array"
+        },
+        "wiki_topic_path": {
+          "default": "",
+          "title": "Wiki Topic Path",
+          "type": "string"
+        },
+        "wiki_topic_title": {
+          "default": "",
+          "title": "Wiki Topic Title",
+          "type": "string"
         }
       },
       "required": [
@@ -1845,6 +1855,16 @@
           },
           "title": "Result Media",
           "type": "array"
+        },
+        "wiki_topic_path": {
+          "default": "",
+          "title": "Wiki Topic Path",
+          "type": "string"
+        },
+        "wiki_topic_title": {
+          "default": "",
+          "title": "Wiki Topic Title",
+          "type": "string"
         },
         "error_message": {
           "default": "",

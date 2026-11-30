@@ -24,6 +24,8 @@ from brain.config_models import (
     ImageSearchToolConfig,
     ImageGenToolConfig,
     PythonSandboxConfig,
+    DecisionConfig,
+    WikiConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,
@@ -591,6 +593,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         worker=_parse_slot("worker", "", ""),
         worker_planner=_parse_slot("worker_planner", "", ""),
         worker_critic=_parse_slot("worker_critic", "", ""),
+        decision=_parse_slot("decision", "", ""),
         image_gen=_parse_slot("image_gen", "", ""),
         asr=_parse_slot("asr", str(audio.asr.provider or "deepseek"), str(audio.asr.model or "deepseek-asr")),
         tts=_parse_slot("tts", str(audio.tts.provider or "deepseek"), str(audio.tts.model or "deepseek-tts"), str(audio.tts.voice or "stella")),
@@ -638,6 +641,40 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             if raw.get("default_profile") in (None, "", "routed_chat"):
                 default_profile = "routed_chat"
 
+    decision_raw = raw.get("decision") or {}
+    if not isinstance(decision_raw, dict):
+        decision_raw = {}
+    decision = DecisionConfig(
+        enabled=bool(decision_raw.get("enabled", True)),
+        timeout_sec=max(0.5, float(decision_raw.get("timeout_sec", 8.0))),
+        watchdog_min_confidence=float(
+            decision_raw.get("watchdog_min_confidence", 0.70)
+        ),
+        recall_min_noul=float(decision_raw.get("recall_min_noul", 0.65)),
+        critic_fastpass_noul=float(
+            decision_raw.get("critic_fastpass_noul", 0.85)
+        ),
+        critic_fastpass_score=float(
+            decision_raw.get("critic_fastpass_score", 4.0)
+        ),
+    )
+    wiki_raw = raw.get("wiki") or {}
+    if not isinstance(wiki_raw, dict):
+        wiki_raw = {}
+    wiki = WikiConfig(
+        enabled=bool(wiki_raw.get("enabled", True)),
+        root_dir=str(
+            wiki_raw.get("root_dir")
+            or "~/Library/Application Support/Qimingxing/wiki"
+        ),
+        auto_compile_enabled=bool(
+            wiki_raw.get("auto_compile_enabled", True)
+        ),
+        read_min_noul=float(wiki_raw.get("read_min_noul", 0.70)),
+        write_min_noul=float(wiki_raw.get("write_min_noul", 0.75)),
+        journal_min_noul=float(wiki_raw.get("journal_min_noul", 0.70)),
+    )
+
     return AppConfig(
         server=server,
         default_profile=default_profile,
@@ -650,6 +687,8 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         memory=memory,
         context_budget=context_budget,
         tools=tools,
+        decision=decision,
+        wiki=wiki,
         scheduler=scheduler,
         mcp_servers=mcp_servers,
         audio=audio,
@@ -835,6 +874,22 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "critic_enabled": cfg.background_tasks.critic_enabled,
             "parallel_readonly_tools": cfg.background_tasks.parallel_readonly_tools,
         },
+        "decision": {
+            "enabled": cfg.decision.enabled,
+            "timeout_sec": cfg.decision.timeout_sec,
+            "watchdog_min_confidence": cfg.decision.watchdog_min_confidence,
+            "recall_min_noul": cfg.decision.recall_min_noul,
+            "critic_fastpass_noul": cfg.decision.critic_fastpass_noul,
+            "critic_fastpass_score": cfg.decision.critic_fastpass_score,
+        },
+        "wiki": {
+            "enabled": cfg.wiki.enabled,
+            "root_dir": cfg.wiki.root_dir,
+            "auto_compile_enabled": cfg.wiki.auto_compile_enabled,
+            "read_min_noul": cfg.wiki.read_min_noul,
+            "write_min_noul": cfg.wiki.write_min_noul,
+            "journal_min_noul": cfg.wiki.journal_min_noul,
+        },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
             "chat_input_hotkey": cfg.shortcuts.chat_input_hotkey,
@@ -902,6 +957,11 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
                 "provider": cfg.model_routing.worker_critic.provider,
                 "model": cfg.model_routing.worker_critic.model,
                 "extra": cfg.model_routing.worker_critic.extra,
+            },
+            "decision": {
+                "provider": cfg.model_routing.decision.provider,
+                "model": cfg.model_routing.decision.model,
+                "extra": cfg.model_routing.decision.extra,
             },
             "image_gen": {
                 "provider": cfg.model_routing.image_gen.provider,
@@ -1435,6 +1495,7 @@ def save_settings_to_yaml(
             "worker",
             "worker_planner",
             "worker_critic",
+            "decision",
             "image_gen",
         ):
             su = routing_up.get(slot_k)
@@ -1442,7 +1503,13 @@ def save_settings_to_yaml(
                 continue
             p_id = str(su.get("provider") or "").strip()
             m_id = str(su.get("model") or "").strip()
-            if slot_k in ("worker", "worker_planner", "worker_critic", "image_gen") and not p_id and not m_id:
+            if slot_k in (
+                "worker",
+                "worker_planner",
+                "worker_critic",
+                "decision",
+                "image_gen",
+            ) and not p_id and not m_id:
                 # Empty optional slot means "auto/default"; remove the override
                 # instead of preserving stale values.
                 mr_raw.pop(slot_k, None)

@@ -10,8 +10,30 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
     case conversations = "对话"
     case tasks = "任务"
     case artifacts = "产物"
+    case journal = "日记"
+    case topics = "主题库"
+    case sources = "来源库"
 
     var id: Self { self }
+
+    var isKnowledge: Bool {
+        self == .journal || self == .topics || self == .sources
+    }
+
+    var wikiKind: String {
+        switch self {
+        case .journal: return "journal"
+        case .sources: return "source"
+        default: return "topic"
+        }
+    }
+
+    static let dynamicFilters: [WorkspaceFilter] = [
+        .today, .all, .conversations, .tasks, .artifacts
+    ]
+    static let knowledgeFilters: [WorkspaceFilter] = [
+        .journal, .topics, .sources
+    ]
 
     var icon: String {
         switch self {
@@ -20,6 +42,9 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         case .conversations: return "bubble.left.and.bubble.right"
         case .tasks: return "clock"
         case .artifacts: return "doc.richtext"
+        case .journal: return "calendar"
+        case .topics: return "books.vertical"
+        case .sources: return "link"
         }
     }
 }
@@ -37,22 +62,39 @@ struct WorkspaceRootView: View {
         HStack(spacing: 0) {
             filterSidebar
             Divider().opacity(0.5)
-            timeline
+            timelineColumn
             Divider().opacity(0.5)
             detail
         }
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
         .onAppear {
+            Task { await store.loadWikiCounts() }
             if selectedID == nil {
                 selectedID = filteredEntries.first?.id
             }
         }
         .onChange(of: filter) { _ in
-            selectedID = filteredEntries.first?.id
+            if filter.isKnowledge {
+                selectedID = nil
+                Task { await store.loadWiki(kind: filter.wikiKind) }
+            } else {
+                selectedID = filteredEntries.first?.id
+            }
         }
         .onChange(of: search) { _ in
-            selectedID = filteredEntries.first?.id
+            if filter.isKnowledge {
+                let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task {
+                    if query.isEmpty {
+                        await store.loadWiki(kind: filter.wikiKind)
+                    } else {
+                        await store.searchWiki(query: query)
+                    }
+                }
+            } else {
+                selectedID = filteredEntries.first?.id
+            }
         }
     }
 
@@ -73,7 +115,21 @@ struct WorkspaceRootView: View {
                 .padding(.top, 38)
                 .padding(.bottom, 16)
 
-                ForEach(WorkspaceFilter.allCases) { item in
+                Text("动态")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 4)
+                ForEach(WorkspaceFilter.dynamicFilters) { item in
+                    filterRow(item)
+                }
+                Text("知识")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
+                ForEach(WorkspaceFilter.knowledgeFilters) { item in
                     filterRow(item)
                 }
                 Spacer(minLength: 0)
@@ -82,9 +138,16 @@ struct WorkspaceRootView: View {
         .frame(width: 190)
     }
 
+    private func countFor(_ item: WorkspaceFilter) -> Int {
+        if item.isKnowledge {
+            return store.wikiCounts[item.wikiKind] ?? 0
+        }
+        return entries(for: item).count
+    }
+
     private func filterRow(_ item: WorkspaceFilter) -> some View {
         let selected = filter == item
-        let count = entries(for: item).count
+        let count = countFor(item)
         return Button {
             filter = item
         } label: {
@@ -115,6 +178,95 @@ struct WorkspaceRootView: View {
     }
 
     // MARK: Timeline
+
+    @ViewBuilder
+    private var timelineColumn: some View {
+        if filter.isKnowledge {
+            wikiTimeline
+        } else {
+            timeline
+        }
+    }
+
+    private var wikiTimeline: some View {
+        VStack(spacing: 0) {
+            TextField("搜索知识库", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .padding(12)
+
+            if store.wikiLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.top, 18)
+            } else if store.wikiPages.isEmpty {
+                Text(store.wikiError.isEmpty ? "暂无知识页" : store.wikiError)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(store.wikiPages) { page in
+                            wikiRow(page)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 12)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .frame(width: 300)
+        .background(QMXTheme.surface.opacity(0.25))
+    }
+
+    private func wikiRow(_ page: WikiPageSummary) -> some View {
+        let selected = selectedID == page.path
+        return Button {
+            selectedID = page.path
+            Task { await store.openWikiPage(page.path) }
+        } label: {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: filter.icon)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                    .frame(width: 18)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(page.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(page.summary.isEmpty ? page.path : page.summary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(2)
+                    if !page.tags.isEmpty {
+                        Text(page.tags.prefix(2).joined(separator: " · "))
+                            .font(.system(size: 10))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if page.isPrivate {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
     private var timeline: some View {
         VStack(spacing: 0) {
@@ -224,7 +376,22 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let entry = filteredEntries.first(where: { $0.id == selectedID }) ?? filteredEntries.first {
+        if filter.isKnowledge {
+            if let page = store.wikiPage {
+                wikiDetail(page)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("知识库")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("任务完成后会自动沉淀主题页、来源胶囊与日记。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        } else if let entry = filteredEntries.first(where: { $0.id == selectedID }) ?? filteredEntries.first {
             switch entry {
             case .thread(let thread):
                 threadDetail(thread)
@@ -410,6 +577,100 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private func wikiDetail(_ page: WikiPageDetail) -> some View {
+        let fileURL = URL(string: page.fileURL)
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                if !store.wikiHistory.isEmpty {
+                    Button {
+                        Task { await store.wikiBack() }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                Text(page.title)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+                if let fileURL {
+                    Button("在 Finder 显示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    Button("外部编辑器打开") {
+                        NSWorkspace.shared.open(fileURL)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                Button(page.isPrivate ? "恢复召回" : "设为私密") {
+                    Task { await store.setWikiPrivate(!page.isPrivate) }
+                }
+                .buttonStyle(.qmxSecondary)
+                Button("让启明星更新这页") {
+                    NotificationCenter.default.post(
+                        name: .qmxOpenQuickEntry,
+                        object: "请基于 Wiki 页面 \(page.path) 更新并补充最新结论。"
+                    )
+                }
+                .buttonStyle(.qmxSecondary)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+
+            Divider().opacity(0.45)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "books.vertical")
+                        Text(page.path)
+                            .font(.system(size: 10.5, design: .monospaced))
+                        Spacer()
+                    }
+                    .foregroundStyle(QMXTheme.textTertiary)
+
+                    MarkdownMessageView(
+                        text: page.markdown,
+                        inlineMaxColumns: 4,
+                        onOpenTable: { _ in }
+                    )
+
+                    if !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty {
+                        Divider().opacity(0.3)
+                        wikiNeighborSection("关联主题", items: page.topics)
+                        wikiNeighborSection("引用来源", items: page.sources)
+                        wikiNeighborSection("关联避坑", items: page.pitfalls)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    @ViewBuilder
+    private func wikiNeighborSection(_ title: String, items: [WikiNeighborItem]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                HStack(spacing: 6) {
+                    ForEach(items.prefix(4)) { item in
+                        Button(item.path) {
+                            selectedID = item.path
+                            Task { await store.openWikiPage(item.path) }
+                        }
+                        .buttonStyle(.qmxSecondary)
+                    }
+                }
+            }
+        }
+    }
+
     private func itemDetail(_ item: WorkspaceItem) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -481,6 +742,20 @@ struct WorkspaceRootView: View {
             }
 
         case .task:
+            if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
+                Button {
+                    filter = .topics
+                    selectedID = wikiPath
+                    Task { await store.openWikiPage(wikiPath) }
+                } label: {
+                    Label(
+                        "已沉淀至主题：\(item.wikiTopicTitle ?? wikiPath) →",
+                        systemImage: "books.vertical"
+                    )
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.qmxSecondary)
+            }
             HStack(spacing: 10) {
                 Text(statusLabel(item.status))
                     .font(.system(size: 12, weight: .medium))
@@ -578,6 +853,8 @@ struct WorkspaceRootView: View {
                 .filter { $0.kind == .artifact }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map(WorkspaceEntry.item)
+        case .journal, .topics, .sources:
+            return []
         }
     }
 

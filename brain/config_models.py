@@ -111,6 +111,11 @@ class ModelRoutingConfig:
     worker_critic: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="", model="")
     )
+    # Optional System One discriminative backend. Empty means "use the
+    # @slot:fast_utility JSON fallback", never the normal chat slot.
+    decision: SlotRouteConfig = field(
+        default_factory=lambda: SlotRouteConfig(provider="", model="")
+    )
     image_gen: SlotRouteConfig = field(
         default_factory=lambda: SlotRouteConfig(provider="", model="")
     )
@@ -334,6 +339,26 @@ class ToolsConfig:
 
 
 @dataclass
+class DecisionConfig:
+    enabled: bool = True
+    timeout_sec: float = 8.0
+    watchdog_min_confidence: float = 0.70
+    recall_min_noul: float = 0.65
+    critic_fastpass_noul: float = 0.85
+    critic_fastpass_score: float = 4.0
+
+
+@dataclass
+class WikiConfig:
+    enabled: bool = True
+    root_dir: str = "~/Library/Application Support/Qimingxing/wiki"
+    auto_compile_enabled: bool = True
+    read_min_noul: float = 0.70
+    write_min_noul: float = 0.75
+    journal_min_noul: float = 0.70
+
+
+@dataclass
 class SchedulerConfig:
     enabled: bool = True
     poll_interval_sec: float = 5.0
@@ -495,6 +520,8 @@ class AppConfig:
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     context_budget: ContextBudgetConfig = field(default_factory=ContextBudgetConfig)
     tools: ToolsConfig = field(default_factory=ToolsConfig)
+    decision: DecisionConfig = field(default_factory=DecisionConfig)
+    wiki: WikiConfig = field(default_factory=WikiConfig)
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
     mcp_servers: List[MCPServerConfig] = field(default_factory=list)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -598,13 +625,18 @@ class AppConfig:
             profile.supports_vision = bool(caps.get("supports_vision"))
         return profile
 
-    def resolve_slot_profile(self, slot: str) -> ProfileConfig:
+    def resolve_slot_profile(self, slot: str) -> Optional[ProfileConfig]:
         """Resolve a capability slot to a ProfileConfig.
 
         Planner/critic routes cascade to worker, then chat. An unconfigured
-        phase therefore never downgrades an existing Worker setup.
+        phase therefore never downgrades an existing Worker setup. The
+        `decision` slot returns None instead of falling back to chat.
         """
         slot_clean = (slot or "chat").strip().lower()
+        if slot_clean == "decision":
+            route = getattr(self.model_routing, "decision", None)
+            if route is None or not route.provider or not route.model:
+                return None
         if slot_clean in ("worker_planner", "worker_critic"):
             route = getattr(self.model_routing, slot_clean, None)
             if route is None or not route.provider or not route.model:
