@@ -481,11 +481,16 @@ def _check_json(check: Dict[str, Any], path: Path) -> List[str]:
 
 
 def _check_tool_used(check: Dict[str, Any], trace: List[Dict[str, Any]]) -> List[str]:
-    name = str(check.get("name") or "")
+    names = [
+        str(item)
+        for item in [check.get("name"), *(check.get("any_of") or [])]
+        if str(item or "").strip()
+    ]
     used = {str(step.get("tool") or "") for step in trace}
+    matched = [name for name in names if name in used]
     if check.get("present", True):
-        return [] if name in used else [f"未调用必需工具：{name}"]
-    return [] if name not in used else [f"调用了禁止工具：{name}"]
+        return [] if matched else [f"未调用必需工具：{names}"]
+    return [] if not matched else [f"调用了禁止工具：{matched}"]
 
 
 def _check_media_within_workspace(
@@ -728,7 +733,7 @@ async def judge_case(
         f"验收标准：\n{rubric}\n\n"
         f"任务状态：{record.status if record is not None else 'missing'}\n"
         f"最终总结：\n{(summary or '')[:3000]}\n\n"
-        f"确定性检查未通过项：{deterministic_issues or '无'}\n\n"
+        f"确定性检查：{'全部通过' if not deterministic_issues else deterministic_issues}\n\n"
         "产物预览为头尾抽样，长文件中段会省略；不得仅因预览看不到某段就判定缺失，"
         "除非确定性检查已报错或总结与可见证据矛盾。\n\n"
         f"产物预览：\n{_artifact_preview(workspace)}"

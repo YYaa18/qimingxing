@@ -166,6 +166,29 @@ def test_deterministic_checks_catch_bad_office_outputs(tmp_path: Path) -> None:
     assert any("#VALUE!" in issue for issue in issues)
 
 
+def test_tool_used_any_of_accepts_direct_fetch(tmp_path: Path) -> None:
+    case = L2Case(
+        case_id="tool_any",
+        category="research_compare",
+        title="tool any",
+        goal_prompt="g",
+        deterministic_checks=[
+            {"type": "tool_used", "any_of": ["web_search", "web_fetch"]}
+        ],
+    )
+    passed, issues = run_deterministic_checks(
+        case,
+        workspace=tmp_path,
+        case_root=tmp_path,
+        artifact_dir=tmp_path / "artifacts",
+        record=None,
+        trace=[{"tool": "web_fetch", "status": "ok"}],
+        summary="",
+    )
+    assert passed is True
+    assert issues == []
+
+
 def test_eval_approval_allows_report_ellipsis_but_blocks_traversal() -> None:
     assert (
         _approval_allowed(
