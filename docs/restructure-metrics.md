@@ -413,6 +413,20 @@ wc -l brain/hub/*.py
 按顶层类型做 move-only 拆分；`safeURL` / `openMediaCacheDirectory` 从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
 
 
+### 3.25 Phase 6f 证据（SettingsWindowController 拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Features/Settings/SettingsWindowController.swift` | 114（原 1,990） |
+| `SettingsModels.swift` | 164 |
+| `SettingsViewStore.swift` | 266 |
+| `SettingsRootView.swift` | 1,167 |
+| `CustomProviderSheet.swift` | 149 |
+| `BrowserSettingsPane.swift` | 159 |
+
+按顶层类型做 move-only 拆分；跨文件共用的 model helper / 内嵌视图从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
+
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |

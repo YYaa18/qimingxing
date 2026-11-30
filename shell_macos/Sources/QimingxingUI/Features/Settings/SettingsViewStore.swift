@@ -1,0 +1,266 @@
+import AppKit
+import ApplicationServices
+import AVFoundation
+import ServiceManagement
+import Speech
+import SwiftUI
+
+@MainActor
+final class SettingsViewStore: ObservableObject {
+    @Published var selectedSection: SettingsSection = .general
+    @Published var statusMessage: String = ""
+    @Published var isSaving: Bool = false
+
+    @Published var earconsEnabled: Bool = true
+    @Published var roamEnabled: Bool = true
+    @Published var ambientEnabled: Bool = false
+    @Published var launchAtLogin: Bool = false
+
+    @Published var providers: [ProviderViewModel] = []
+    @Published var chatSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-chat")
+    @Published var visionSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-flash")
+    @Published var fastSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-chat")
+    @Published var workerSlot = SlotRouteViewModel(provider: "", model: "")
+    @Published var workerFollowsChat = true
+    @Published var autoResumeTasks = true
+    @Published var asrSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-asr")
+    @Published var ttsSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-tts", voice: "stella")
+    @Published var privacyMode: String = "meta_only"
+    @Published var audioEnabled: Bool = true
+    @Published var deepseekThinking: String = "auto"
+    @Published var deepseekEffort: String = ""
+    @Published var deepseekNativeWeb: Bool = true
+    @Published var deepseekSafety: Bool = false
+    @Published var geminiThinkingLevel: String = "auto"
+    @Published var geminiGoogleSearch: Bool = false
+    @Published var geminiURLContext: Bool = false
+    @Published var imageSearchEnabled: Bool = true
+    @Published var imageSearchKey: String = ""
+    @Published var imageSearchHasKey: Bool = false
+    @Published var imageSearchMasked: String = ""
+    @Published var pttHotkey: String = "right_option"
+    @Published var chatInputHotkey: String = "option+space"
+    @Published var cancelHotkey: String = "option+esc"
+    @Published var settingsHotkey: String = "option+k"
+    @Published var toggleDockHotkey: String = "option+h"
+
+    @Published var mcpServers: [MCPServerViewModel] = []
+
+    private static func parseModelCapabilities(
+        _ raw: [String: [String: Any]]
+    ) -> [String: ModelCapabilityViewModel] {
+        raw.reduce(into: [:]) { result, entry in
+            let value = entry.value
+            result[entry.key] = ModelCapabilityViewModel(
+                contextWindow: (value["context_window"] as? Int) ?? 0,
+                maxOutputTokens: (value["max_output_tokens"] as? Int) ?? 0,
+                supportsTools: (value["supports_tools"] as? Bool) ?? true,
+                supportsVision: (value["supports_vision"] as? Bool) ?? false,
+                supportsCache: (value["supports_cache"] as? Bool) ?? false,
+                supportsReasoning: (value["supports_reasoning"] as? Bool) ?? false,
+                isPreview: (value["is_preview"] as? Bool) ?? false,
+                source: (value["source"] as? String) ?? "manual"
+            )
+        }
+    }
+
+    func reload(brainClient: BrainClient) async {
+        if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+        if let settings = await brainClient.fetchSettings() {
+            if let ui = settings["ui"] as? [String: Any] {
+                earconsEnabled = (ui["earcons"] as? Bool) ?? true
+                roamEnabled = (ui["roam"] as? Bool) ?? true
+                ambientEnabled = (ui["ambient"] as? Bool) ?? false
+            }
+            if let priv = settings["privacy"] as? [String: Any] {
+                privacyMode = (priv["default_mode"] as? String) ?? "meta_only"
+            }
+            if let audio = settings["audio"] as? [String: Any] {
+                audioEnabled = (audio["enabled"] as? Bool) ?? true
+            }
+            if let ds = settings["deepseek"] as? [String: Any] {
+                deepseekThinking = (ds["thinking"] as? String) ?? "auto"
+                deepseekEffort = (ds["reasoning_effort"] as? String) ?? ""
+                deepseekNativeWeb = (ds["native_web_tools"] as? Bool) ?? true
+                deepseekSafety = (ds["safety_check"] as? Bool) ?? false
+            }
+            if let gem = settings["gemini"] as? [String: Any] {
+                geminiThinkingLevel = (gem["thinking_level"] as? String) ?? "auto"
+                geminiGoogleSearch = (gem["google_search"] as? Bool) ?? false
+                geminiURLContext = (gem["url_context"] as? Bool) ?? false
+            }
+            if let img = settings["image_search"] as? [String: Any] {
+                imageSearchEnabled = (img["enabled"] as? Bool) ?? true
+                imageSearchHasKey = (img["has_key"] as? Bool) ?? false
+                imageSearchMasked = (img["key_masked"] as? String) ?? ""
+            }
+            if let bg = settings["background_tasks"] as? [String: Any] {
+                autoResumeTasks = (bg["auto_resume_on_restart"] as? Bool) ?? true
+            }
+            if let sc = settings["shortcuts"] as? [String: Any] {
+                pttHotkey = (sc["ptt_hotkey"] as? String) ?? pttHotkey
+                chatInputHotkey = (sc["chat_input_hotkey"] as? String) ?? chatInputHotkey
+                cancelHotkey = (sc["cancel_hotkey"] as? String) ?? cancelHotkey
+                settingsHotkey = (sc["settings_hotkey"] as? String) ?? settingsHotkey
+                toggleDockHotkey = (sc["toggle_dock_hotkey"] as? String) ?? toggleDockHotkey
+            }
+            if let provMap = settings["providers"] as? [String: [String: Any]] {
+                let builtinOrder = ["deepseek": 0, "gemini": 1, "openai": 2]
+                let existingDrafts = Dictionary(
+                    uniqueKeysWithValues: providers.compactMap { prov -> (String, String)? in
+                        guard !prov.draftApiKey.isEmpty else { return nil }
+                        return (prov.name, prov.draftApiKey)
+                    }
+                )
+                providers = provMap.keys.sorted { a, b in
+                    let ra = builtinOrder[a] ?? 99
+                    let rb = builtinOrder[b] ?? 99
+                    return ra == rb ? a < b : ra < rb
+                }.compactMap { key -> ProviderViewModel? in
+                    guard let p = provMap[key] else { return nil }
+                    var prov = ProviderViewModel(
+                        name: (p["name"] as? String) ?? key,
+                        label: (p["label"] as? String) ?? key,
+                        protocolName: (p["protocol"] as? String) ?? "openai_compatible",
+                        baseURL: (p["base_url"] as? String) ?? "",
+                        authRequired: (p["auth_required"] as? Bool) ?? true,
+                        hasKey: (p["has_key"] as? Bool) ?? false,
+                        keyMasked: (p["key_masked"] as? String) ?? "",
+                        models: (p["models"] as? [String]) ?? [],
+                        modelCapabilities: Self.parseModelCapabilities(
+                            (p["model_capabilities"] as? [String: [String: Any]]) ?? [:]
+                        )
+                    )
+                    prov.draftApiKey = existingDrafts[prov.name] ?? ""
+                    return prov
+                }
+            }
+            if let firstWithModels = providers.first(where: {
+                $0.name == "deepseek" && !compatibleModels($0.models, kind: .chat).isEmpty
+            }) ?? providers.first(where: {
+                !compatibleModels($0.models, kind: .chat).isEmpty
+            }), chatSlot.provider.isEmpty {
+                chatSlot = SlotRouteViewModel(provider: firstWithModels.name, model: "")
+            }
+            if let mr = settings["model_routing"] as? [String: [String: Any]] {
+                if let c = mr["chat"] {
+                    chatSlot = SlotRouteViewModel(provider: (c["provider"] as? String) ?? "deepseek", model: (c["model"] as? String) ?? "")
+                }
+                if let v = mr["vision_ocr"] {
+                    visionSlot = SlotRouteViewModel(provider: (v["provider"] as? String) ?? "deepseek", model: (v["model"] as? String) ?? "")
+                }
+                if let f = mr["fast_utility"] {
+                    fastSlot = SlotRouteViewModel(provider: (f["provider"] as? String) ?? "deepseek", model: (f["model"] as? String) ?? "")
+                }
+                if let w = mr["worker"],
+                   let wp = w["provider"] as? String, !wp.isEmpty,
+                   let wm = w["model"] as? String, !wm.isEmpty {
+                    workerSlot = SlotRouteViewModel(provider: wp, model: wm)
+                    workerFollowsChat = false
+                } else {
+                    workerSlot = SlotRouteViewModel(provider: "", model: "")
+                    workerFollowsChat = true
+                }
+                if let a = mr["asr"] {
+                    asrSlot = SlotRouteViewModel(provider: (a["provider"] as? String) ?? "deepseek", model: (a["model"] as? String) ?? "")
+                }
+                if let t = mr["tts"] {
+                    ttsSlot = SlotRouteViewModel(provider: (t["provider"] as? String) ?? "deepseek", model: (t["model"] as? String) ?? "", voice: (t["voice"] as? String) ?? "stella")
+                }
+            }
+            chatSlot = normalizedSlot(chatSlot, kind: .chat, providers: providers)
+            visionSlot = normalizedSlot(visionSlot, kind: .vision, providers: providers)
+            fastSlot = normalizedSlot(fastSlot, kind: .fast, providers: providers)
+            if !workerFollowsChat {
+                workerSlot = normalizedSlot(workerSlot, kind: .fast, providers: providers)
+            }
+            asrSlot = normalizedSlot(asrSlot, kind: .asr, providers: providers)
+            ttsSlot = normalizedSlot(ttsSlot, kind: .tts, providers: providers)
+        }
+        mcpServers = await brainClient.fetchMCPServers()
+    }
+
+    func clearDraftKeys() {
+        for index in providers.indices {
+            providers[index].draftApiKey = ""
+        }
+        imageSearchKey = ""
+    }
+}
+
+struct ProviderFeedback: Equatable {
+    var text: String
+    var isError: Bool
+}
+
+struct RouteModelMenu: View {
+    @Binding var selection: String
+    let options: [String]
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(selection.isEmpty ? "选择模型" : selection)
+                    .font(.system(size: 12))
+                    .foregroundStyle(selection.isEmpty ? QMXTheme.textTertiary : QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(QMXTheme.surfaceMuted)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择模型")
+        .accessibilityValue(selection)
+        .popover(isPresented: $isPresented, arrowEdge: .top) {
+            let listHeight = min(CGFloat(options.count) * 27 + 8, 320)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(options, id: \.self) { model in
+                        Button {
+                            selection = model
+                            isPresented = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(model)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if selection == model {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(QMXTheme.accent)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+            }
+            .frame(width: 280, height: listHeight)
+        }
+    }
+}
