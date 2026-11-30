@@ -427,6 +427,18 @@ wc -l brain/hub/*.py
 按顶层类型做 move-only 拆分；跨文件共用的 model helper / 内嵌视图从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
 
 
+### 3.26 Phase 6g 证据（UIPreviewDumper 移出 release 编译）
+
+| 项 | 改造前 | 实测 |
+|---|---|---|
+| `Preview/UIPreviewDumper.swift` | 1,359 行，release 内含 dump fixture | 757 行 + `#if DEBUG`，release 不编译 |
+| 预览 verifier | 与 dumper 同文件 | 拆到 `Preview/Verifiers.swift`，release 保留 |
+| release 二进制 | 含 `quick_entry_card_only.png` 等 fixture 字符串 | `strings` 命中 **0**；verifier 字符串保留 |
+| 调试截图 | 任意构建可跑 `--dump-ui` | 仅 debug 构建可跑；32 张 + PANEL_VERIFY PASS |
+| 打包 | — | 388 MB，codesign PASS；5 verifier 在安装包内全 PASS |
+
+未单独建 `Tools/` target：dumper 引用大量 UI 类型，拆 target 需要先 public 化整套视图 API；当前用 `#if DEBUG` 把它排除出 release 编译，达到同样的生产包瘦身目标。
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
