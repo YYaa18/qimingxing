@@ -380,6 +380,8 @@ Tests/QimingxingCoreTests/
 
 `[现状]` Phase 0 已验证：SwiftPM 6.4 允许 test target 直接依赖 executable target，`@testable import Qimingxing` 可用（`ModuleSmokeTests` 通过；本地 debug 构建 18.5s、release 27.6s）。Phase 1a 直接测；`QimingxingCore` 拆分留到 Phase 4，按需进行。
 
+`[现状]` Phase 6a 最终落地：没有单独拆 `QimingxingCore`；`QimingxingUI` library 承载当前全部 UI/服务代码，`QimingxingApp` 只保留 `main.swift`，测试改为 `@testable import QimingxingUI`（101 XCTest）。
+
 首期（Phase 1a）≥20 个 XCTest，覆盖：
 
 - 卡片 payload 解码（含缺字段、未知 action、空 actions）；
@@ -451,33 +453,35 @@ brain/
 ### 7.2 Swift 目标结构
 
 ```text
+Sources/QimingxingApp/main.swift   # 仅启动 AppDelegate
 Sources/QimingxingUI/
   App/
   Core/Window/{WindowCoordinator,FocusArbitrator,HotkeyArbitrator,PanelFactory,WindowRole}.swift
-  Core/Transport/{BrainClient,WebSocketTransport,ReconnectPolicy,MessageDecoding}.swift
+  Core/Transport/{BrainClient,Streaming*,ReconnectPolicy,MessageDecoding}.swift
   Core/Process/ProcessSupervisor.swift
   Core/Services/{DesktopActions,NotificationService,PermissionService,MediaCache}.swift
   Features/{QuickEntry,Workspace,Media,Settings,Approval,Interactions,Cards}/...
   UI/DesignSystem/...
-  Preview/UIPreviewDumper.swift
-Sources/QimingxingApp/main.swift
-Tools/UIPreviewDumper/
+  Preview/UIPreviewDumper.swift    # #if DEBUG only
+  Preview/Verifiers.swift          # release 保留
 ```
 
-`[现状]` Phase 6a 已完成目标拆分：`QimingxingUI` library + 薄 `QimingxingApp` 可执行 + 测试依赖 library；源码已按上图搬入 `App/Core/Features/UI/Preview`（`UIPreviewDumper` 暂在 `Preview/`，仍在 library 内；移出到 `Tools/` 需要先 public 化它引用的 UI 类型）。
+`[现状]` Phase 6a 已完成目标拆分：`QimingxingUI` library + 薄 `QimingxingApp` 可执行 + 测试依赖 library；源码已按上图搬入 `App/Core/Features/UI/Preview`。`UIPreviewDumper` 没有单独 `Tools/` target（需要 public 化整套 UI API），Phase 6g 改为 `#if DEBUG` 排除出 release 编译，verifier 留在 `Preview/Verifiers.swift`。
 
-`[现状]` Phase 6b 已完成 `QuickEntryPanel.swift`（3,165 行）按顶层类型拆分为 5 个文件：`QuickEntryLayout` / `FloatingQuickEntryPanel` / `QuickEntryController`（908）/ `QuickEntryInputState` / `QuickEntryRootView`（2,184）。下一步提取 RootView 内的 Live Line / Composer / 媒体侧翼子视图。
+`[现状]` Phase 6b 已完成 `QuickEntryPanel.swift`（3,165 行）按顶层类型拆分为 5 个文件：`QuickEntryLayout` / `FloatingQuickEntryPanel` / `QuickEntryController`（908）/ `QuickEntryInputState` / `QuickEntryRootView`（2,184）；6h 再把 RootView 后 5 个子视图/编辑器拆出，RootView 降至 1,440。
 
 `[现状]` Phase 6c 已完成 `StreamingEngine.swift`（1,326 行）按 section 拆分为 6 个文件：`DisplayLinkDriver` / `AdaptiveStreamRevealer` / `StreamingMarkdownSanitizer` / `StreamingBlockParser` / `StreamingScrollSupport` / `QMXNativeAnswerScrollView`。
 
 `[现状]` Phase 6d 已完成 `WorkspaceWindowController.swift`（1,239 行）按顶层类型拆分为 5 个文件：`WorkspaceModels` / `WorkspaceStore` / `WorkspaceThreads` / `WorkspaceWindowController`（149）/ `WorkspaceRootView`（611）。
 
-重点拆分：
+`[现状]` Phase 6e–6h 已完成：`MediaViewer`（1,253→Models/Window/Content 906/AuxWing）、`SettingsWindowController`（1,990→114 + 5 文件）、`UIPreviewDumper` 改为 `#if DEBUG` 并拆出 `Verifiers.swift`（release 不编译 dumper）、`QuickEntryRootView` 2,184→1,440（另拆 5 个子视图/编辑器）。
 
-- `QuickEntryPanel.swift` 2,548 行：面板、布局、Live Line、Composer、媒体侧翼分离；
-- `StreamingEngine.swift` 1,288 行：解析器、揭示器、滚动驱动分离；
-- `UIPreviewDumper.swift` 1,342 行：移出生产 target；
-- `WorkspaceWindowController`、`MediaViewer`、`SettingsWindowController` 按 Feature 拆。
+重点拆分（Phase 6 全部完成）：
+
+- `[已完成]` `QuickEntryPanel.swift` 3,165 行 → 5 文件；`QuickEntryRootView` 再拆 5 个子视图/编辑器（2,184 → 1,440）；
+- `[已完成]` `StreamingEngine.swift` 1,326 行 → 6 文件（解析器 / 揭示器 / 滚动驱动 / sanitizer）；
+- `[已完成]` `UIPreviewDumper.swift` 1,342 行：`#if DEBUG`，release 不编译；
+- `[已完成]` `WorkspaceWindowController`（1,239→149）、`MediaViewer`（1,253→906 Content）、`SettingsWindowController`（1,990→114）按 Feature 拆。
 
 ### 7.3 拆分纪律
 
