@@ -77,6 +77,8 @@ struct SettingsRootView: View {
         if store.visionSlot.provider == pid { store.visionSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.fastSlot.provider == pid { store.fastSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.workerSlot.provider == pid { store.workerSlot = SlotRouteViewModel(provider: "", model: "") }
+        if store.plannerSlot.provider == pid { store.plannerSlot = SlotRouteViewModel(provider: "", model: "") }
+        if store.criticSlot.provider == pid { store.criticSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.asrSlot.provider == pid { store.asrSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.ttsSlot.provider == pid { store.ttsSlot = SlotRouteViewModel(provider: "", model: "", voice: "stella") }
         providerPendingRemoval = nil
@@ -583,6 +585,38 @@ struct SettingsRootView: View {
                 .frame(minHeight: 40)
                 if !store.workerFollowsChat {
                     slotRow("后台执行（Worker）", slot: $store.workerSlot, kind: .fast, showVoice: false)
+                }
+                HStack {
+                    Toggle("规划 / 返工模型跟随 Worker", isOn: $store.plannerFollowsWorker)
+                        .onChange(of: store.plannerFollowsWorker) { follows in
+                            if !follows && store.plannerSlot.provider.isEmpty {
+                                store.plannerSlot = store.workerFollowsChat
+                                    ? store.chatSlot
+                                    : store.workerSlot
+                            }
+                        }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 40)
+                .help("规划与 Watchdog/返工阶段可单独使用更强推理模型；关闭后自动回退 Worker -> 对话模型。")
+                if !store.plannerFollowsWorker {
+                    slotRow("规划 / 返工（Planner）", slot: $store.plannerSlot, kind: .fast, showVoice: false)
+                }
+                HStack {
+                    Toggle("交付验收 Critic 跟随 Worker", isOn: $store.criticFollowsWorker)
+                        .onChange(of: store.criticFollowsWorker) { follows in
+                            if !follows && store.criticSlot.provider.isEmpty {
+                                store.criticSlot = store.workerFollowsChat
+                                    ? store.chatSlot
+                                    : store.workerSlot
+                            }
+                        }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 40)
+                .help("独立语义验收可单独指定模型；关闭后自动回退 Worker -> 对话模型。")
+                if !store.criticFollowsWorker {
+                    slotRow("交付验收（Critic）", slot: $store.criticSlot, kind: .fast, showVoice: false)
                 }
                 HStack {
                     Toggle("图像生成自动探测可用模型", isOn: $store.imageGenAuto)
@@ -1268,6 +1302,12 @@ struct SettingsRootView: View {
                 "worker": store.workerFollowsChat
                     ? ["provider": "", "model": ""]
                     : ["provider": store.workerSlot.provider, "model": store.workerSlot.model],
+                "worker_planner": store.plannerFollowsWorker
+                    ? ["provider": "", "model": ""]
+                    : ["provider": store.plannerSlot.provider, "model": store.plannerSlot.model],
+                "worker_critic": store.criticFollowsWorker
+                    ? ["provider": "", "model": ""]
+                    : ["provider": store.criticSlot.provider, "model": store.criticSlot.model],
                 "image_gen": store.imageGenAuto
                     ? ["provider": "", "model": ""]
                     : ["provider": store.imageGenSlot.provider, "model": store.imageGenSlot.model],
