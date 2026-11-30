@@ -24,6 +24,8 @@ from brain.config_models import (
     ImageSearchToolConfig,
     ImageGenToolConfig,
     PythonSandboxConfig,
+    DecisionConfig,
+    WikiConfig,
     ShellToolConfig,
     SkillsConfig,
     UsageAlertConfig,

@@ -166,6 +166,77 @@ class WatchdogMixin:
                 return ""
         except Exception:
             return ""
+
+        decision_router = getattr(self, "decision_router", None)
+        if (
+            decision_router is not None
+            and getattr(decision_router, "available", False)
+        ):
+            try:
+                answers, _usage, _backend = await decision_router.decide(
+                    state=signals,
+                    questions={
+                        "action": {
+                            "type": "choice",
+                            "options": [
+                                "continue",
+                                "nudge",
+                                "escalate",
+                                "abort",
+                            ],
+                        },
+                        "stalled": {
+                            "type": "noul",
+                            "question": (
+                                "Is the worker stuck in a non-productive "
+                                "loop?"
+                            ),
+                        },
+                    },
+                    timeout_sec=self.config.decision.timeout_sec,
+                )
+                action_answer = answers.get("action")
+                action = (
+                    str(action_answer.choice or "").strip().lower()
+                    if action_answer is not None
+                    else ""
+                )
+                if action not in ("continue", "nudge", "escalate", "abort"):
+                    action = "continue"
+                confidence = float(
+                    action_answer.confidence if action_answer is not None else 0.0
+                )
+                if confidence < self.config.decision.watchdog_min_confidence:
+                    return json.dumps(
+                        {
+                            "action": "continue",
+                            "reason": (
+                                "决策层置信度不足，保守继续观察"
+                                f"（{confidence:.2f}）"
+                            ),
+                        },
+                        ensure_ascii=False,
+                    )
+                stalled = answers.get("stalled")
+                stalled_noul = (
+                    float(stalled.noul)
+                    if stalled is not None and stalled.noul is not None
+                    else 0.0
+                )
+                return json.dumps(
+                    {
+                        "action": action,
+                        "reason": (
+                            f"决策层判断 action={action}, "
+                            f"confidence={confidence:.2f}, "
+                            f"stalled={stalled_noul:.2f}"
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+            except Exception as exc:
+                logger.debug("Decision watchdog path degraded: %s", exc)
+
         if not self.config.has_explicit_routing:
             return ""
         prompt = (

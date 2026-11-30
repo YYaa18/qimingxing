@@ -22,3 +22,4 @@ class RouteDeps:
     config_injected: bool
     desktop_command_runner: Any
     probe_transport: Any
+    wiki_store: Any = None

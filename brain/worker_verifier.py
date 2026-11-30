@@ -245,11 +245,75 @@ async def verify_semantic(
     router: LLMRouter,
     profile_name: Optional[str],
     timeout_sec: float = 60.0,
+    decision_router: Any = None,
+    fastpass_noul: float = 0.85,
+    fastpass_score: float = 4.0,
 ) -> SemanticVerdict:
     """Layer 2: independent Critic call with a strict JSON contract."""
-    criteria = "\n".join(
-        f"- {item}" for item in (acceptance_criteria or ["结果完整、可交付、无编造"])
+    criteria_items = list(
+        acceptance_criteria or ["结果完整、可交付、无编造"]
     )
+    # Cheap System One pre-screen: only a configured real decision backend may
+    # skip the generative Critic. A fast_utility fallback still gets reviewed.
+    if decision_router is not None and getattr(
+        decision_router, "available", False
+    ):
+        try:
+            questions: Dict[str, Dict[str, Any]] = {}
+            for index, criterion in enumerate(criteria_items[:8]):
+                questions[f"c{index}"] = {
+                    "type": "noul",
+                    "question": (
+                        "Does the delivered result satisfy this acceptance "
+                        f"criterion: {criterion}"
+                    ),
+                }
+            questions["overall"] = {
+                "type": "score",
+                "min": 1,
+                "max": 5,
+                "question": (
+                    "Overall delivery quality for the goal and acceptance "
+                    "criteria"
+                ),
+            }
+            answers, usage, backend = await decision_router.decide(
+                state={
+                    "goal": goal_prompt[:2000],
+                    "acceptance_criteria": criteria_items,
+                    "summary": summary[:2500],
+                    "artifacts": build_artifact_previews(artifact_paths),
+                },
+                questions=questions,
+                timeout_sec=min(2.0, float(timeout_sec)),
+            )
+            if backend != "fast_utility":
+                nouls = [
+                    float(answer.noul)
+                    for key, answer in answers.items()
+                    if key.startswith("c") and answer.noul is not None
+                ]
+                overall = answers.get("overall")
+                score = (
+                    float(overall.score)
+                    if overall is not None and overall.score is not None
+                    else 0.0
+                )
+                if (
+                    len(nouls) == len(questions) - 1
+                    and nouls
+                    and all(value >= fastpass_noul for value in nouls)
+                    and score >= fastpass_score
+                ):
+                    return SemanticVerdict(
+                        passed=True,
+                        issues=[],
+                        rework_hint="",
+                        usage=usage,
+                    )
+        except Exception as exc:
+            logger.debug("Decision critic fast-pass degraded: %s", exc)
+    criteria = "\n".join(f"- {item}" for item in criteria_items)
     prompt = (
         "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准和产物预览判断"
         "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。"

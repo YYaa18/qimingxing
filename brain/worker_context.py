@@ -41,6 +41,7 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 class WorkerContextBundle:
     text: str = ""
     injected_skill_ids: List[str] = field(default_factory=list)
+    injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
 
 
@@ -145,12 +146,60 @@ async def _load_recalled_memories(
     max_tokens: int,
     count: TokenCounter,
     min_score: float = 0.0,
+    decision_router: Any = None,
+    recall_min_noul: float = 0.65,
 ) -> tuple[str, int]:
     if retriever is None:
         return "", 0
     memories, _elapsed_ms = await retriever.search(
-        goal_prompt[:800], top_k=3, min_score=min_score
+        goal_prompt[:800], top_k=8, min_score=min_score
     )
+    if (
+        memories
+        and decision_router is not None
+        and getattr(decision_router, "available", False)
+    ):
+        try:
+            questions = {
+                f"m{index}": {
+                    "type": "noul",
+                    "question": (
+                        "Is this candidate genuinely useful for the current "
+                        "task goal?"
+                    ),
+                }
+                for index in range(len(memories))
+            }
+            answers, _usage, backend = await decision_router.decide(
+                state={
+                    "goal": goal_prompt[:800],
+                    "candidates": [
+                        {
+                            "id": index,
+                            "type": item.item_type,
+                            "content": str(item.content or "")[:600],
+                        }
+                        for index, item in enumerate(memories)
+                    ],
+                },
+                questions=questions,
+                timeout_sec=1.5,
+            )
+            if backend != "fast_utility" and answers:
+                scored = []
+                for index, item in enumerate(memories):
+                    answer = answers.get(f"m{index}")
+                    noul = float(answer.noul) if answer and answer.noul is not None else 0.0
+                    if noul >= recall_min_noul:
+                        scored.append((noul, index, item))
+                scored.sort(key=lambda row: row[0], reverse=True)
+                memories = [item for _noul, _index, item in scored[:3]]
+            else:
+                memories = memories[:3]
+        except Exception:
+            memories = memories[:3]
+    else:
+        memories = memories[:3]
     labels = {"fact": "长期事实", "episode": "工作情景", "message": "近期对话"}
     lines: List[str] = []
     seen: set[str] = set()
@@ -284,6 +333,106 @@ async def _load_recent_work_history(
     return block, count(block)
 
 
+async def _load_wiki_navigation(
+    wiki_store: Any,
+    goal_prompt: str,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+    decision_router: Any = None,
+    min_noul: float = 0.70,
+) -> tuple[str, int, List[str]]:
+    if wiki_store is None:
+        return "", 0, []
+    try:
+        pages = await wiki_store.list_pages(kind="topic", limit=15)
+    except Exception:
+        return "", 0, []
+    pages = [page for page in pages if not page.get("private")]
+    if not pages:
+        return "", 0, []
+    selected: List[Dict[str, Any]] = []
+    if decision_router is not None and getattr(decision_router, "available", False):
+        try:
+            questions = {
+                f"w{index}": {
+                    "type": "noul",
+                    "question": (
+                        "Is this wiki topic genuinely useful for the current "
+                        "task goal?"
+                    ),
+                }
+                for index in range(len(pages))
+            }
+            answers, _usage, backend = await decision_router.decide(
+                state={
+                    "goal": goal_prompt[:800],
+                    "topics": [
+                        {
+                            "path": page["path"],
+                            "title": page["title"],
+                            "summary": page["summary"],
+                        }
+                        for page in pages
+                    ],
+                },
+                questions=questions,
+                timeout_sec=1.5,
+            )
+            if backend != "fast_utility" and answers:
+                scored = []
+                for index, page in enumerate(pages):
+                    answer = answers.get(f"w{index}")
+                    noul = (
+                        float(answer.noul)
+                        if answer is not None and answer.noul is not None
+                        else 0.0
+                    )
+                    if noul >= min_noul:
+                        scored.append((noul, page))
+                scored.sort(key=lambda row: row[0], reverse=True)
+                selected = [page for _noul, page in scored[:2]]
+        except Exception:
+            selected = []
+    if not selected:
+        scored = [
+            (
+                _lexical_relevance(
+                    goal_prompt, f"{page['title']} {page['summary']}"
+                ),
+                page,
+            )
+            for page in pages
+        ]
+        scored = [row for row in scored if row[0] >= 0.12]
+        scored.sort(key=lambda row: row[0], reverse=True)
+        selected = [page for _score, page in scored[:2]]
+    if not selected:
+        return "", 0, []
+    lines = [
+        "【Wiki 知识导航（需要细节时用 wiki_read 懒加载，不要凭空补全）】"
+    ]
+    for page in selected:
+        line = f"- [[{page['path']}]] {page['title']}"
+        if page.get("summary"):
+            line += f" — {str(page['summary'])[:160]}"
+        try:
+            detail = await wiki_store.read_page(page["path"])
+            neighbor_paths = [
+                item.get("path", "")
+                for group in (detail.get("neighbors") or {}).values()
+                for item in group[:2]
+                if item.get("path")
+            ][:3]
+            if neighbor_paths:
+                line += f"；关联：{', '.join(neighbor_paths)}"
+        except Exception:
+            pass
+        lines.append(line)
+    block = _fit_to_tokens("\n".join(lines), max_tokens, count)
+    return block, count(block), [page["path"] for page in selected]
+
+
 async def build_worker_context(
     *,
     goal_prompt: str,
@@ -295,6 +444,10 @@ async def build_worker_context(
     max_tokens: int = WORKER_CONTEXT_TOTAL_TOKENS,
     allowed_packs: Optional[Sequence[str]] = None,
     recall_min_score: float = 0.0,
+    decision_router: Any = None,
+    recall_min_noul: float = 0.65,
+    wiki_store: Any = None,
+    wiki_min_noul: float = 0.70,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -308,7 +461,7 @@ async def build_worker_context(
     meter = getattr(context_builder, "meter", None)
     count: TokenCounter = meter.count if meter is not None else estimate_tokens
 
-    l1_result, memory_result, skills_result, history_result = await asyncio.gather(
+    l1_result, memory_result, skills_result, history_result, wiki_result = await asyncio.gather(
         _safe_load(
             _load_l1_profile(backend, max_tokens=_L1_TOKENS, count=count),
             label="l1_profile",
@@ -321,6 +474,8 @@ async def build_worker_context(
                 max_tokens=_RECALL_TOKENS,
                 count=count,
                 min_score=recall_min_score,
+                decision_router=decision_router,
+                recall_min_noul=recall_min_noul,
             ),
             label="recalled_memories",
             fallback=("", 0),
@@ -347,16 +502,35 @@ async def build_worker_context(
             label="work_history",
             fallback=("", 0),
         ),
+        _safe_load(
+            _load_wiki_navigation(
+                wiki_store,
+                query,
+                max_tokens=400,
+                count=count,
+                decision_router=decision_router,
+                min_noul=wiki_min_noul,
+            ),
+            label="wiki_navigation",
+            fallback=("", 0, []),
+        ),
     )
 
     l1_block, l1_tokens = l1_result
     memory_block, memory_tokens = memory_result
     skills_block, skills_tokens, skill_ids = skills_result
     history_block, history_tokens = history_result
+    wiki_block, wiki_tokens, wiki_paths = wiki_result
 
     sections = [
         block
-        for block in (l1_block, memory_block, skills_block, history_block)
+        for block in (
+            l1_block,
+            memory_block,
+            skills_block,
+            history_block,
+            wiki_block,
+        )
         if block
     ]
     if not sections:
@@ -366,6 +540,7 @@ async def build_worker_context(
                 "recalled_memories": memory_tokens,
                 "skills": skills_tokens,
                 "work_history": history_tokens,
+                "wiki_navigation": wiki_tokens,
             }
         )
 
@@ -374,10 +549,12 @@ async def build_worker_context(
     return WorkerContextBundle(
         text=fitted,
         injected_skill_ids=skill_ids,
+        injected_wiki_paths=wiki_paths,
         section_tokens={
             "l1_profile": l1_tokens,
             "recalled_memories": memory_tokens,
             "skills": skills_tokens,
             "work_history": history_tokens,
+            "wiki_navigation": wiki_tokens,
         },
     )

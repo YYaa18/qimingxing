@@ -271,6 +271,18 @@ async def run_cli(args: argparse.Namespace) -> int:
             return 0
         if args.command == "reindex":
             return await cmd_reindex(backend, args.config)
+        if args.command == "wiki-reindex":
+            from brain.wiki.store import WikiStore
+
+            store = WikiStore(
+                cfg.wiki,
+                backend,
+                root_dir=args.root,
+                redact=cfg.redact_secrets,
+            )
+            count = await store.reindex()
+            print(f"Reindexed {count} Wiki page(s) from {store.root}")
+            return 0
         if args.command == "categories":
             if args.add:
                 key = normalize_category_key(args.add)
@@ -516,6 +528,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_import.add_argument("path", type=Path)
 
     sub.add_parser("reindex", help="Backfill embeddings for active records")
+
+    p_wiki = sub.add_parser("wiki-reindex", help="Rebuild Wiki FTS/link indexes from Markdown")
+    p_wiki.add_argument("--root", default=None, help="Wiki root (default: config.wiki.root_dir)")
 
     p_cats = sub.add_parser("categories", help="List or register dynamic memory categories")
     p_cats.add_argument("--add", default=None, help="Category key to register/update (e.g. fitness_log)")

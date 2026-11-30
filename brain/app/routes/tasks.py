@@ -36,6 +36,16 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
                         "result_summary": t.result_summary,
                         "artifact_path": t.artifact_path,
                         "bundle_path": t.bundle_path,
+                        "wiki_topic_path": (
+                            (t.checkpoint or {}).get("wiki_topic_path", "")
+                            if isinstance(t.checkpoint, dict)
+                            else ""
+                        ),
+                        "wiki_topic_title": (
+                            (t.checkpoint or {}).get("wiki_topic_title", "")
+                            if isinstance(t.checkpoint, dict)
+                            else ""
+                        ),
                         "result_files": list(t.result_files),
                         "result_media": (
                             collect_media(t.result_files)

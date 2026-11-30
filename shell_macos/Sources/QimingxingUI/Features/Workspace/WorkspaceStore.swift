@@ -7,6 +7,12 @@ import SwiftUI
 @MainActor
 final class WorkspaceStore: ObservableObject {
     @Published private(set) var items: [WorkspaceItem] = []
+    @Published private(set) var wikiPages: [WikiPageSummary] = []
+    @Published private(set) var wikiPage: WikiPageDetail?
+    @Published private(set) var wikiCounts: [String: Int] = [:]
+    @Published private(set) var wikiLoading = false
+    @Published private(set) var wikiError = ""
+    @Published private(set) var wikiHistory: [String] = []
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
@@ -147,6 +153,83 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    // MARK: - Wiki
+
+    func loadWikiCounts() async {
+        guard let brainClient else { return }
+        async let topics = brainClient.fetchWikiIndex(kind: "topic")
+        async let journal = brainClient.fetchWikiIndex(kind: "journal")
+        async let sources = brainClient.fetchWikiIndex(kind: "source")
+        let (t, j, s) = await (topics, journal, sources)
+        wikiCounts = ["topic": t.count, "journal": j.count, "source": s.count]
+    }
+
+    func loadWiki(kind: String) async {
+        guard let brainClient else { return }
+        wikiLoading = true
+        wikiError = ""
+        defer { wikiLoading = false }
+        let pages = await brainClient.fetchWikiIndex(kind: kind)
+        wikiPages = pages
+        if pages.isEmpty {
+            wikiError = "知识库暂时为空，完成任务后会自动沉淀。"
+        }
+    }
+
+    func searchWiki(query: String) async {
+        guard let brainClient else { return }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return
+        }
+        wikiLoading = true
+        defer { wikiLoading = false }
+        wikiPages = await brainClient.searchWiki(query: trimmed)
+    }
+
+    func openWikiPage(_ path: String) async {
+        guard let brainClient, !path.isEmpty else { return }
+        if wikiPage?.path != path {
+            if let current = wikiPage?.path, !current.isEmpty {
+                wikiHistory.append(current)
+            }
+        }
+        wikiLoading = true
+        defer { wikiLoading = false }
+        if let page = await brainClient.fetchWikiPage(path: path) {
+            wikiPage = page
+            wikiError = ""
+        } else {
+            wikiError = "无法读取 Wiki 页面：\(path)"
+        }
+    }
+
+    func wikiBack() async {
+        guard let previous = wikiHistory.popLast() else { return }
+        guard let brainClient else { return }
+        if let page = await brainClient.fetchWikiPage(path: previous) {
+            wikiPage = page
+        }
+    }
+
+    func setWikiPrivate(_ isPrivate: Bool) async {
+        guard let brainClient, let path = wikiPage?.path else { return }
+        let value = await brainClient.setWikiPrivate(path: path, isPrivate: isPrivate)
+        if let page = wikiPage {
+            wikiPage = WikiPageDetail(
+                path: page.path,
+                title: page.title,
+                kind: page.kind,
+                markdown: page.markdown,
+                isPrivate: value,
+                fileURL: page.fileURL,
+                topics: page.topics,
+                sources: page.sources,
+                pitfalls: page.pitfalls
+            )
+        }
+    }
+
     func sendCardAction(_ card: OutputCardItem, action: CardActionItem, turnItemID: String) {
         switch CardActionRouter.route(action.id) {
         case .remote:
@@ -264,7 +347,9 @@ final class WorkspaceStore: ObservableObject {
                 createdAt: existing?.createdAt ?? Date(),
                 updatedAt: Date(),
                 media: media,
-                bundlePath: bundle
+                bundlePath: bundle,
+                wikiTopicPath: task.wikiTopicPath.isEmpty ? nil : task.wikiTopicPath,
+                wikiTopicTitle: task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle
             ))
         }
     }

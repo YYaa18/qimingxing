@@ -1,0 +1,449 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import yaml
+
+from brain.config_models import WikiConfig
+from brain.memory.models import tokenize_query_for_fts
+
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
+_LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
+_SAFE_PAGE_ROOTS = ("topics", "Journal", "sources")
+
+
+def _now() -> float:
+    return time.time()
+
+
+def split_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
+    match = _FRONTMATTER_RE.match(text or "")
+    if not match:
+        return {}, text or ""
+    try:
+        meta = yaml.safe_load(match.group(1)) or {}
+    except yaml.YAMLError:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return meta, (text or "")[match.end() :]
+
+
+def render_frontmatter(meta: Dict[str, Any], body: str) -> str:
+    clean = {
+        key: value
+        for key, value in (meta or {}).items()
+        if value is not None and value != "" and value != []
+    }
+    if not clean:
+        return body.strip() + "\n"
+    dumped = yaml.safe_dump(clean, allow_unicode=True, sort_keys=False).strip()
+    return f"---\n{dumped}\n---\n\n{body.strip()}\n"
+
+
+def _title(meta: Dict[str, Any], body: str, fallback: str) -> str:
+    title = str(meta.get("title") or "").strip()
+    if title:
+        return title
+    heading = _HEADING_RE.search(body or "")
+    if heading:
+        return heading.group(1).strip()[:120]
+    return fallback
+
+
+def _summary(meta: Dict[str, Any], body: str) -> str:
+    value = str(meta.get("summary") or "").strip()
+    if value:
+        return value[:240]
+    lines = [
+        line.strip()
+        for line in (body or "").splitlines()
+        if line.strip() and not line.lstrip().startswith(("#", "[[", "- ", "* "))
+    ]
+    return (lines[0] if lines else "")[:240]
+
+
+def _tags(meta: Dict[str, Any]) -> List[str]:
+    raw = meta.get("tags") or []
+    if not isinstance(raw, list):
+        raw = [raw]
+    return [str(item).strip() for item in raw if str(item).strip()][:12]
+
+
+class WikiStore:
+    """Markdown-first local wiki with disposable SQLite FTS/link indexes."""
+
+    def __init__(
+        self,
+        config: WikiConfig,
+        backend: Optional[Any] = None,
+        *,
+        root_dir: Optional[Path | str] = None,
+        redact: Optional[Callable[[str], str]] = None,
+    ) -> None:
+        self.config = config
+        self.backend = backend
+        self.root = Path(
+            root_dir if root_dir is not None else config.root_dir
+        ).expanduser().resolve()
+        self._redact = redact or (lambda text: text)
+
+    # ---------------------------------------------------------------- paths
+    def ensure(self) -> None:
+        for name in (*_SAFE_PAGE_ROOTS, "assets", ".qimingxing"):
+            (self.root / name).mkdir(parents=True, exist_ok=True)
+        index = self.root / "index.md"
+        if not index.exists():
+            index.write_text("# Wiki\n\n", encoding="utf-8")
+
+    def _path(self, relative: str, *, must_exist: bool = False) -> Path:
+        raw = str(relative or "").strip().replace("\\", "/").lstrip("/")
+        parts = [part for part in raw.split("/") if part]
+        if not parts or any(part in (".", "..") for part in parts):
+            raise ValueError("非法 Wiki 路径")
+        target = (self.root / Path(*parts)).resolve()
+        if target != self.root and self.root not in target.parents:
+            raise ValueError("Wiki 路径越界")
+        probe = target
+        while probe != self.root:
+            if probe.is_symlink():
+                raise ValueError("Wiki 路径包含符号链接")
+            probe = probe.parent
+        if must_exist and not target.is_file():
+            raise FileNotFoundError(f"Wiki 页面不存在: {relative}")
+        return target
+
+    def _relative(self, path: Path) -> str:
+        return path.resolve().relative_to(self.root).as_posix()
+
+    def _atomic_write(self, path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    # ----------------------------------------------------------- read model
+    async def list_pages(
+        self,
+        *,
+        kind: str = "topic",
+        tag: str = "",
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        self.ensure()
+        base = {
+            "topic": self.root / "topics",
+            "journal": self.root / "Journal",
+            "source": self.root / "sources",
+        }.get(str(kind or "topic").strip().lower())
+        if base is None or not base.exists():
+            return []
+        items: List[Dict[str, Any]] = []
+        for path in base.rglob("*.md"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+            except OSError:
+                continue
+            meta, body = split_frontmatter(text)
+            tags = _tags(meta)
+            if tag and str(tag).strip() not in tags:
+                continue
+            rel = self._relative(path)
+            try:
+                updated = path.stat().st_mtime
+            except OSError:
+                updated = 0.0
+            items.append(
+                {
+                    "path": rel,
+                    "title": _title(meta, body, path.stem),
+                    "kind": str(kind).lower(),
+                    "summary": _summary(meta, body),
+                    "tags": tags,
+                    "updated_at": updated,
+                    "private": bool(meta.get("private", False)),
+                    "link_count": int(meta.get("link_count") or 0),
+                }
+            )
+        items.sort(key=lambda item: item["updated_at"], reverse=True)
+        return items[: max(1, int(limit))]
+
+    async def read_page(self, path: str) -> Dict[str, Any]:
+        self.ensure()
+        target = self._path(path, must_exist=True)
+        text = target.read_text(encoding="utf-8-sig")
+        meta, body = split_frontmatter(text)
+        rel = self._relative(target)
+        neighbors: Dict[str, List[Dict[str, Any]]] = {
+            "topics": [],
+            "sources": [],
+            "pitfalls": [],
+        }
+        if self.backend is not None and hasattr(self.backend, "wiki_links_for"):
+            try:
+                links = await self.backend.wiki_links_for(rel, direction="both", limit=50)
+            except Exception:
+                links = []
+            for link in links:
+                other = (
+                    link["dst_path"]
+                    if link["src_path"] == rel
+                    else link["src_path"]
+                )
+                entry = {
+                    "path": other,
+                    "relation": link["relation"],
+                    "weight": link["weight"],
+                }
+                if other.startswith("topics/"):
+                    neighbors["topics"].append(entry)
+                elif other.startswith("sources/"):
+                    neighbors["sources"].append(entry)
+                else:
+                    neighbors["pitfalls"].append(entry)
+        return {
+            "path": rel,
+            "title": _title(meta, body, target.stem),
+            "kind": (
+                "topic"
+                if rel.startswith("topics/")
+                else "journal"
+                if rel.startswith("Journal/")
+                else "source"
+            ),
+            "markdown": body,
+            "raw": text,
+            "frontmatter": meta,
+            "private": bool(meta.get("private", False)),
+            "file_url": target.as_uri(),
+            "neighbors": neighbors,
+        }
+
+    async def search(self, query: str, *, limit: int = 30) -> List[Dict[str, Any]]:
+        self.ensure()
+        query = (query or "").strip()
+        if not query:
+            return []
+        paths: List[str] = []
+        scores: Dict[str, float] = {}
+        expr = tokenize_query_for_fts(query)
+        if self.backend is not None and hasattr(self.backend, "search_wiki"):
+            try:
+                hits = await self.backend.search_wiki(expr, limit=limit)
+            except Exception:
+                hits = []
+            for path, score in hits:
+                paths.append(path)
+                scores[path] = score
+        if not paths:
+            lowered = query.lower()
+            for base in (self.root / "topics", self.root / "Journal", self.root / "sources"):
+                if not base.exists():
+                    continue
+                for path in base.rglob("*.md"):
+                    if path.is_symlink():
+                        continue
+                    try:
+                        text = path.read_text(encoding="utf-8-sig")
+                    except OSError:
+                        continue
+                    if lowered in text.lower():
+                        rel = self._relative(path)
+                        paths.append(rel)
+                        scores[rel] = 1.0
+                        if len(paths) >= limit:
+                            break
+        results: List[Dict[str, Any]] = []
+        for rel in paths[:limit]:
+            try:
+                page = await self.read_page(rel)
+            except Exception:
+                continue
+            body = page["markdown"]
+            pos = body.lower().find(query.lower())
+            snippet = body[max(0, pos - 60) : pos + 180] if pos >= 0 else page["title"]
+            results.append(
+                {
+                    "path": rel,
+                    "title": page["title"],
+                    "kind": page["kind"],
+                    "summary": " ".join(snippet.split())[:240],
+                    "score": scores.get(rel, 0.0),
+                }
+            )
+        return results
+
+    async def neighbors(self, path: str, *, limit: int = 50) -> List[Dict[str, Any]]:
+        rel = self._relative(self._path(path))
+        if self.backend is None or not hasattr(self.backend, "wiki_links_for"):
+            return []
+        return await self.backend.wiki_links_for(rel, direction="both", limit=limit)
+
+    # ---------------------------------------------------------- write model
+    def _links(self, body: str) -> List[Tuple[str, str, float]]:
+        out: List[Tuple[str, str, float]] = []
+        seen: set[Tuple[str, str]] = set()
+        for match in _LINK_RE.finditer(body or ""):
+            raw = match.group(1).strip()
+            if not raw or raw.startswith(("http://", "https://")):
+                continue
+            if raw.startswith("skill:"):
+                relation = "uses_skill"
+            elif raw.startswith("pitfall:"):
+                relation = "avoids_pitfall"
+            elif raw.startswith("sources/"):
+                relation = "derived_from"
+            else:
+                relation = "mentions"
+            key = (raw, relation)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((raw, relation, 1.0))
+        return out
+
+    async def write_page(
+        self,
+        path: str,
+        body: str,
+        *,
+        frontmatter: Optional[Dict[str, Any]] = None,
+        private: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        self.ensure()
+        target = self._path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        meta = dict(frontmatter or {})
+        if private is not None:
+            meta["private"] = bool(private)
+        clean_body = self._redact(str(body or "")).strip() + "\n"
+        text = render_frontmatter(meta, clean_body)
+        self._atomic_write(target, text)
+        rel = self._relative(target)
+        if self.backend is not None:
+            if hasattr(self.backend, "upsert_wiki_page"):
+                await self.backend.upsert_wiki_page(
+                    rel, _title(meta, clean_body, target.stem), clean_body
+                )
+            if hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, self._links(clean_body))
+        self._rebuild_index()
+        return {
+            "path": rel,
+            "title": _title(meta, clean_body, target.stem),
+            "private": bool(meta.get("private", False)),
+        }
+
+    async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
+        target = self._path(path, must_exist=True)
+        text = target.read_text(encoding="utf-8-sig")
+        meta, body = split_frontmatter(text)
+        meta["private"] = bool(private)
+        self._atomic_write(target, render_frontmatter(meta, body))
+        return {"path": self._relative(target), "private": bool(private)}
+
+    async def append_journal(
+        self,
+        *,
+        date: str,
+        lines: Sequence[str],
+        links: Sequence[str] = (),
+    ) -> Dict[str, Any]:
+        match = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", str(date or ""))
+        if not match:
+            raise ValueError("日期必须是 YYYY-MM-DD")
+        year, month, _day = match.groups()
+        rel = f"Journal/{year}/{date}.md"
+        target = self._path(rel)
+        meta: Dict[str, Any] = {"title": f"{date} 日记", "tags": ["journal"]}
+        body = f"# {date}\n\n"
+        if target.exists():
+            meta, existing = split_frontmatter(
+                target.read_text(encoding="utf-8-sig")
+            )
+            body = existing.rstrip() + "\n\n"
+        bullets = [f"- {str(line).strip()}" for line in lines if str(line).strip()]
+        if not bullets:
+            return {"path": rel, "appended": 0}
+        body += "\n".join(bullets)
+        for link in links:
+            text = str(link).strip()
+            if text and f"[[{text}]]" not in body:
+                body += f"\n- 关联：[[{text}]]"
+        body += "\n"
+        result = await self.write_page(rel, body, frontmatter=meta)
+        return {"path": result["path"], "appended": len(bullets)}
+
+    # ------------------------------------------------------------- indexing
+    async def reindex(self) -> int:
+        self.ensure()
+        if self.backend is not None and hasattr(self.backend, "clear_wiki_index"):
+            await self.backend.clear_wiki_index()
+        count = 0
+        for base in (self.root / "topics", self.root / "Journal", self.root / "sources"):
+            if not base.exists():
+                continue
+            for path in base.rglob("*.md"):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8-sig")
+                except OSError:
+                    continue
+                meta, body = split_frontmatter(text)
+                rel = self._relative(path)
+                if self.backend is not None:
+                    if hasattr(self.backend, "upsert_wiki_page"):
+                        await self.backend.upsert_wiki_page(
+                            rel, _title(meta, body, path.stem), body
+                        )
+                    if hasattr(self.backend, "replace_wiki_links"):
+                        await self.backend.replace_wiki_links(
+                            rel, self._links(body)
+                        )
+                count += 1
+        self._rebuild_index()
+        return count
+
+    def _rebuild_index(self) -> None:
+        lines = ["# Wiki", ""]
+        for title, folder, kind in (
+            ("Topics", "topics", "topic"),
+            ("Journal", "Journal", "journal"),
+            ("Sources", "sources", "source"),
+        ):
+            lines.append(f"## {title}")
+            base = self.root / folder
+            entries: List[Tuple[float, str]] = []
+            if base.exists():
+                for path in base.rglob("*.md"):
+                    if path.is_symlink():
+                        continue
+                    try:
+                        text = path.read_text(encoding="utf-8-sig")
+                        meta, body = split_frontmatter(text)
+                        rel = self._relative(path)
+                        summary = _summary(meta, body)
+                        line = f"- [[{rel}]] {_title(meta, body, path.stem)}"
+                        if summary:
+                            line += f" — {summary[:100]}"
+                        entries.append((path.stat().st_mtime, line))
+                    except Exception:
+                        continue
+            entries.sort(reverse=True)
+            lines.extend(line for _mtime, line in entries[:80])
+            lines.append("")
+        self._atomic_write(self.root / "index.md", "\n".join(lines).rstrip() + "\n")

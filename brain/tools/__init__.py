@@ -69,6 +69,13 @@ from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
 from brain.tools.shell_tool import ShellTool
 from brain.tools.ui_control import OpenQimingxingUITool
+from brain.tools.wiki_tools import (
+    JournalAppendTool,
+    WikiCompileTool,
+    WikiNeighborsTool,
+    WikiReadTool,
+    WikiSearchTool,
+)
 from brain.tools.web_search import (
     DeepSeekSearchProvider,
     SearchProvider,
@@ -104,6 +111,13 @@ def build_default_tool_registry(
 
     if config.tools.python_sandbox.enabled:
         registry.register(PythonSandboxTool(config.tools.python_sandbox))
+
+    if config.wiki.enabled:
+        registry.register(WikiSearchTool())
+        registry.register(WikiReadTool())
+        registry.register(WikiNeighborsTool())
+        registry.register(JournalAppendTool())
+        registry.register(WikiCompileTool())
 
     registry.register(ClipboardTool())
     registry.register(FinderGetSelectionTool(
@@ -197,6 +211,11 @@ __all__ = [
     "SheetTransformTool",
     "ShellTool",
     "PythonSandboxTool",
+    "WikiSearchTool",
+    "WikiReadTool",
+    "WikiNeighborsTool",
+    "JournalAppendTool",
+    "WikiCompileTool",
     "Tool",
     "ToolExecutionContext",
     "ToolExecutor",

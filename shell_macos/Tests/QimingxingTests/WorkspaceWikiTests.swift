@@ -1,0 +1,82 @@
+import XCTest
+@testable import QimingxingUI
+
+final class WorkspaceWikiTests: XCTestCase {
+    func testKnowledgeFiltersAndKinds() {
+        XCTAssertEqual(
+            WorkspaceFilter.knowledgeFilters,
+            [.journal, .topics, .sources]
+        )
+        XCTAssertTrue(WorkspaceFilter.journal.isKnowledge)
+        XCTAssertTrue(WorkspaceFilter.topics.isKnowledge)
+        XCTAssertTrue(WorkspaceFilter.sources.isKnowledge)
+        XCTAssertFalse(WorkspaceFilter.tasks.isKnowledge)
+        XCTAssertEqual(WorkspaceFilter.journal.wikiKind, "journal")
+        XCTAssertEqual(WorkspaceFilter.topics.wikiKind, "topic")
+        XCTAssertEqual(WorkspaceFilter.sources.wikiKind, "source")
+    }
+
+    func testWikiPageSummaryAndNeighborIdentity() {
+        let page = WikiPageSummary(
+            path: "topics/invoice.md",
+            title: "发票核对",
+            kind: "topic",
+            summary: "核对流程",
+            tags: ["finance"],
+            updatedAt: Date(timeIntervalSince1970: 0),
+            isPrivate: false,
+            linkCount: 2
+        )
+        XCTAssertEqual(page.id, "topics/invoice.md")
+        let neighbor = WikiNeighborItem(
+            path: "sources/2026/12/src_a.md",
+            relation: "derived_from",
+            weight: 1
+        )
+        XCTAssertEqual(neighbor.id, "sources/2026/12/src_a.md|derived_from")
+    }
+
+    func testWorkspaceItemDecodesLegacyJSONWithoutWikiFields() throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let item = WorkspaceItem(
+            id: "task_1",
+            kind: .task,
+            title: "任务",
+            prompt: "",
+            body: "完成",
+            status: "completed",
+            progress: 100,
+            path: "",
+            createdAt: Date(timeIntervalSince1970: 1),
+            updatedAt: Date(timeIntervalSince1970: 2)
+        )
+        let data = try encoder.encode(item)
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        object.removeValue(forKey: "wikiTopicPath")
+        object.removeValue(forKey: "wikiTopicTitle")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(WorkspaceItem.self, from: legacy)
+        XCTAssertNil(decoded.wikiTopicPath)
+        XCTAssertNil(decoded.wikiTopicTitle)
+    }
+
+    func testBackgroundTaskWikiFieldsDefaultEmpty() {
+        let item = BackgroundTaskItem(
+            taskId: "t",
+            title: "t",
+            status: "completed",
+            progressPct: 100,
+            currentStep: "",
+            resultSummary: "",
+            artifactPath: "",
+            errorMessage: ""
+        )
+        XCTAssertEqual(item.wikiTopicPath, "")
+        XCTAssertEqual(item.wikiTopicTitle, "")
+    }
+}

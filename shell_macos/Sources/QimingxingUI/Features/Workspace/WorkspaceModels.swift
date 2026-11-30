@@ -44,4 +44,39 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var media: [MediaItem]? = nil
     var cards: [OutputCardItem]? = nil
     var bundlePath: String? = nil
+    var wikiTopicPath: String? = nil
+    var wikiTopicTitle: String? = nil
+}
+
+struct WikiPageSummary: Identifiable, Equatable, Sendable {
+    let path: String
+    let title: String
+    let kind: String
+    let summary: String
+    let tags: [String]
+    let updatedAt: Date
+    let isPrivate: Bool
+    let linkCount: Int
+
+    var id: String { path }
+}
+
+struct WikiNeighborItem: Identifiable, Equatable, Sendable {
+    let path: String
+    let relation: String
+    let weight: Double
+
+    var id: String { "\(path)|\(relation)" }
+}
+
+struct WikiPageDetail: Equatable, Sendable {
+    let path: String
+    let title: String
+    let kind: String
+    let markdown: String
+    let isPrivate: Bool
+    let fileURL: String
+    let topics: [WikiNeighborItem]
+    let sources: [WikiNeighborItem]
+    let pitfalls: [WikiNeighborItem]
 }
