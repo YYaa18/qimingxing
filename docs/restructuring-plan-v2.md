@@ -468,6 +468,8 @@ Tools/UIPreviewDumper/
 
 `[现状]` Phase 6b 已完成 `QuickEntryPanel.swift`（3,165 行）按顶层类型拆分为 5 个文件：`QuickEntryLayout` / `FloatingQuickEntryPanel` / `QuickEntryController`（908）/ `QuickEntryInputState` / `QuickEntryRootView`（2,184）。下一步提取 RootView 内的 Live Line / Composer / 媒体侧翼子视图。
 
+`[现状]` Phase 6c 已完成 `StreamingEngine.swift`（1,326 行）按 section 拆分为 6 个文件：`DisplayLinkDriver` / `AdaptiveStreamRevealer` / `StreamingMarkdownSanitizer` / `StreamingBlockParser` / `StreamingScrollSupport` / `QMXNativeAnswerScrollView`。
+
 重点拆分：
 
 - `QuickEntryPanel.swift` 2,548 行：面板、布局、Live Line、Composer、媒体侧翼分离；
