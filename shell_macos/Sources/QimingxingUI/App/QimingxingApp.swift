@@ -1,9 +1,8 @@
 import AppKit
 import Combine
 
-@main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var supervisor: ProcessSupervisor!
     private var desktopActions: DesktopActions!
     private var audioPlayer: AudioStreamPlayer!
@@ -25,14 +24,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let singleInstanceNotice = Notification.Name("com.qimingxing.desktop.activateExisting")
     private static let insertAtCursorNotice = Notification.Name("com.qimingxing.desktop.insertAtCursor")
 
-    static func main() {
+    public static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         app.run()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    public func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--verify-streaming") {
             StreamingEngineVerifier.runAll()
@@ -180,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    public func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager.unregisterAll()
         workspaceStore?.flushOnTerminate()
         audioPlayer?.stop()

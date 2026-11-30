@@ -1,5 +1,5 @@
 import XCTest
-@testable import Qimingxing
+@testable import QimingxingUI
 
 final class CardsTests: XCTestCase {
     // MARK: - Payload decoding

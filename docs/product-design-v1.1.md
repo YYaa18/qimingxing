@@ -2,7 +2,7 @@
 
 > 日期：2026-11-28  
 > 状态：**v1.1 Final（v0.3 定稿增补，冻结候选）**；工程 Phase 0–5 与 Godot 迁出均已落地  
-> 基线：`main @ e7b4bf4`（Phase 0–5；P0 298 / 90 → P2 314 / 100；P2 trim 后包体 395 MB）  
+> 基线：`main @ f5773ff`（Phase 0–5 + v1.2 insert；317 pytest / 101 XCTest；包体 388 MB）  
 > 关联：`docs/restructuring-plan-v2.md`（工程顺序）、`docs/restructure-metrics.md`（指标）、`docs/interaction-prompt-spec.md`（现状交互，未覆盖 PR #7–#9 的四个新交互）  
 > 标记：`[现状]` 已在代码/报告中验证；`[目标]` 本文档要求；`[决策]` 已拍板；`[不做]` 明确不做；`[待定]` 未决
 
@@ -44,12 +44,13 @@
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、314 Python / 100 Swift（P2 后） |
-| Phase 1b 删除 body_web | **已完成** | `body_web/` 不存在；`/` 返回 JSON；产品代码 0 引用；包体 418 MB |
+| Phase 1a 原生卡片 | **已完成** | `QMXOutputCardView.swift`、`BrainClient.swift:514`、`cards_json`、317 Python / 101 Swift（v1.2 后） |
+| Phase 1b 删除 body_web | **已完成** | `body_web/` 不存在；`/` 返回 JSON；产品代码 0 引用；包体 388 MB |
 | Phase 1c 安全门禁 | **已完成（代码 + 测试）** | loopback 绑定、Host/Origin/Content-Type 门禁、artifact 穿越修复、shell 默认拒绝、MCP env allowlist；`tests/test_security_gate.py` |
 | Phase 2 Godot 迁出 | **已完成（主仓移除）** | `2e98a17`（PR #19）；`body_godot/` 不存在 |
 | Phase 3 窗口仲裁 | **已完成** | `Core/Window/`（WindowRole / WindowCoordinator / FocusArbitrator）；QE/Settings/Media/Workspace/Approval 已接线 |
-| Phase 4–5 测试与拆分 | **已完成** | 90 XCTest；`main.py` 1,161→502、`hub/core.py` 3,207→1,617、`sqlite_store.py` 2,517→264、`config.py` 2,069→72 |
+| Phase 4–5 测试与拆分 | **已完成** | 101 XCTest；`main.py` 1,161→502、`hub/core.py` 3,207→1,617、`sqlite_store.py` 2,517→264、`config.py` 2,069→72 |
+| Phase 6a Swift 目标拆分 | **已完成** | `QimingxingUI` library + 薄 `QimingxingApp` + 测试依赖 library；源码按 App/Core/Features/UI/Preview 布局 |
 | 产品增量 | **已完成（P1-A–D）** | 结果动作条 / 本地路由 / 折叠；rewrite 提示词 / 模式继承 / 撤销 / 跨模型；表面审计 / 任务角标 / Workspace note；Services + 焦点校验 |
 | v1.1 验收 | **Conditional Pass** | `docs/v1.1-acceptance-report.md`：核心闭环 / 替换撤销 / Safari 只读 / Services PASS；PAR 矩阵、Safari 输入框、包体 trim 待 P2 |
 
