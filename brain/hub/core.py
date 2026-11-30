@@ -1097,6 +1097,16 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                     await close()
                 except Exception:
                     logger.debug("Failed closing disabled image search tool", exc_info=True)
+        # web_search/web_fetch cache their API key at construction time; without
+        # this a key entered in settings only took effect after an app restart.
+        for tool_name in ("web_search", "web_fetch"):
+            web_tool = self.tool_registry.get(tool_name)
+            if web_tool is None:
+                continue
+            if hasattr(web_tool, "update_config"):
+                web_tool.update_config(fresh_cfg.tools.web_search)  # type: ignore[attr-defined]
+            elif hasattr(web_tool, "config"):
+                web_tool.config = fresh_cfg.tools.web_search  # type: ignore[attr-defined]
         self.router_include_mcp = False
         self.router_tool_registry = build_router_registry(
             self.tool_registry,

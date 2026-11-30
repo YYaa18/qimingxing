@@ -596,6 +596,44 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     )
 
 
+def apply_provider_key_fallbacks(cfg: AppConfig) -> None:
+    """Backfill empty tool/OCR/audio keys from a provider entry with the same host.
+
+    ``load_config`` parses those sections before models.db is merged in, so a
+    YAML ``${DEEPSEEK_API_KEY}`` placeholder expands to "" when the app was
+    launched from Finder (a GUI app inherits no shell environment) and stays
+    empty even though the key lives in models.db. Filling it here keeps the
+    provider chosen in the app as the single source of truth.
+    """
+
+    def _host(url: str) -> str:
+        try:
+            return (urlparse(url or "").hostname or "").strip().lower()
+        except Exception:
+            return ""
+
+    def _backfill(target: Any, base_url: str = "") -> None:
+        if target is None or (getattr(target, "api_key", "") or "").strip():
+            return
+        host = _host(base_url or getattr(target, "base_url", ""))
+        if host:
+            for prov in cfg.providers.values():
+                if prov.api_key and _host(prov.base_url) == host:
+                    target.api_key = prov.api_key
+                    return
+        # No host match: fall back to the DeepSeek provider for DeepSeek slots.
+        ds = cfg.providers.get("deepseek")
+        if ds is not None and ds.api_key:
+            target.api_key = ds.api_key
+
+    _backfill(getattr(getattr(cfg, "tools", None), "web_search", None))
+    _backfill(getattr(cfg, "ocr", None))
+    audio = getattr(cfg, "audio", None)
+    if audio is not None:
+        _backfill(getattr(audio, "asr", None))
+        _backfill(getattr(audio, "tts", None))
+
+
 def mask_secret(secret: str) -> str:
     """Return a non-reversible masked preview of a secret key."""
     s = (secret or "").strip()

@@ -2020,7 +2020,8 @@ private struct SmartAnswerScrollView: View {
                     turnID: turnID,
                     isScrollable: isScrollable,
                     controller: scrollController,
-                    onContentHeightChange: onContentHeightChange
+                    onContentHeightChange: onContentHeightChange,
+                    contentSignature: contentSignature
                 ) {
                     answerContent
                 }
@@ -2049,6 +2050,14 @@ private struct SmartAnswerScrollView: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollController.isPinnedToBottom)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scrollController.hasUnreadContentBelow)
+    }
+
+    /// Cheap identity of the rendered answer. Used by the native scroll host to
+    /// skip rebuilding its hosting view when a SwiftUI update changed nothing
+    /// the answer view actually depends on.
+    private var contentSignature: String {
+        let media = tableMedia.map(\.mediaId).joined(separator: ",")
+        return "\(turnID)|\(fontSize)|\(isServerStreaming)|\(text.count)|\(text.hashValue)|\(media)"
     }
 
     private var answerContent: some View {

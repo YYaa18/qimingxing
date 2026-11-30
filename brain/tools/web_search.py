@@ -55,6 +55,10 @@ class DeepSeekSearchProvider(PooledHTTPClientMixin, SearchProvider):
         self.config = config
         self._transport = transport
 
+    def update_config(self, config: WebSearchToolConfig) -> None:
+        """Pick up a hot-reloaded tool config (base URL, key, timeouts)."""
+        self.config = config
+
     def _headers(self) -> Dict[str, str]:
         return {
             "Authorization": f"Bearer {self.config.api_key}",
@@ -132,6 +136,15 @@ class WebSearchTool(Tool):
         self.config = config
         self.provider = provider or DeepSeekSearchProvider(config)
 
+    def update_config(self, config: WebSearchToolConfig) -> None:
+        """Rebind the tool and its provider to a hot-reloaded config."""
+        self.config = config
+        update = getattr(self.provider, "update_config", None)
+        if callable(update):
+            update(config)
+        elif hasattr(self.provider, "config"):
+            self.provider.config = config
+
     async def aclose(self) -> None:
         close = getattr(self.provider, "aclose", None)
         if close is not None:
@@ -204,6 +217,15 @@ class WebFetchTool(Tool):
     def __init__(self, config: WebSearchToolConfig, provider: Optional[SearchProvider] = None) -> None:
         self.config = config
         self.provider = provider or DeepSeekSearchProvider(config)
+
+    def update_config(self, config: WebSearchToolConfig) -> None:
+        """Rebind the tool and its provider to a hot-reloaded config."""
+        self.config = config
+        update = getattr(self.provider, "update_config", None)
+        if callable(update):
+            update(config)
+        elif hasattr(self.provider, "config"):
+            self.provider.config = config
 
     async def aclose(self) -> None:
         close = getattr(self.provider, "aclose", None)

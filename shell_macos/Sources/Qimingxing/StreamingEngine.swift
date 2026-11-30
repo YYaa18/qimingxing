@@ -1139,6 +1139,10 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
     let isScrollable: Bool
     let controller: SmartAutoScrollController
     let onContentHeightChange: (CGFloat) -> Void
+    /// Cheap identity of `content`. Rebuilding the NSHostingView root on every
+    /// SwiftUI update forced a full AppKit layout per pass; comparing this
+    /// string lets unchanged updates no-op instead of re-entering layout.
+    let contentSignature: String
     @ViewBuilder let content: () -> Content
 
     func makeCoordinator() -> Coordinator {
@@ -1180,6 +1184,7 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
         context.coordinator.documentView = doc
         context.coordinator.hostingView = hosting
         context.coordinator.widthConstraint = widthConstraint
+        context.coordinator.lastContentSignature = contentSignature
         context.coordinator.observeFrameChanges(of: hosting)
         controller.attach(to: scroll)
         return scroll
@@ -1194,23 +1199,35 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: QMXScrollView, context: Context) {
+        let coordinator = context.coordinator
         if nsView.hasVerticalScroller != isScrollable {
             nsView.hasVerticalScroller = isScrollable
         }
-        if let widthConstraint = context.coordinator.widthConstraint,
+        var layoutInvalidated = false
+        if let widthConstraint = coordinator.widthConstraint,
            abs(widthConstraint.constant - width) > 0.5 {
             widthConstraint.constant = width
+            layoutInvalidated = true
         }
-        context.coordinator.onContentHeightChange = onContentHeightChange
-        context.coordinator.hostingView?.rootView = content()
+        coordinator.onContentHeightChange = onContentHeightChange
+        if coordinator.lastContentSignature != contentSignature {
+            coordinator.lastContentSignature = contentSignature
+            coordinator.hostingView?.rootView = content()
+            layoutInvalidated = true
+        }
 
-        if context.coordinator.lastTurnID != turnID {
-            context.coordinator.lastTurnID = turnID
+        if coordinator.lastTurnID != turnID {
+            coordinator.lastTurnID = turnID
             controller.resetForNewTurn()
+            layoutInvalidated = true
         }
 
-        DispatchQueue.main.async { [weak coordinator = context.coordinator] in
-            coordinator?.syncDocumentHeight(syncScroll: true)
+        // The frame observer already syncs once the hosted content changes
+        // size. Scheduling an unconditional sync on every update made each
+        // sync invalidate layout, which re-ran updateNSView, which scheduled
+        // another sync — a self-sustaining loop that pinned a CPU core.
+        if layoutInvalidated {
+            coordinator.scheduleSync()
         }
     }
 
@@ -1230,7 +1247,9 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
         weak var documentView: QMXFlippedDocumentView?
         weak var hostingView: NSHostingView<Content>?
         var widthConstraint: NSLayoutConstraint?
+        var lastContentSignature: String = ""
         private(set) var lastReportedHeight: CGFloat = 0
+        private var syncScheduled = false
         nonisolated(unsafe) private var frameObserver: NSObjectProtocol?
 
         init(
@@ -1252,11 +1271,21 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
                 object: hosting,
                 queue: .main
             ) { [weak self] _ in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self?.syncDocumentHeight(syncScroll: true)
-                    }
+                MainActor.assumeIsolated {
+                    self?.scheduleSync()
                 }
+            }
+        }
+
+        /// Coalesces sync requests so a burst of layout notifications results
+        /// in a single document-height pass per run loop turn.
+        func scheduleSync() {
+            guard !syncScheduled else { return }
+            syncScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.syncScheduled = false
+                self.syncDocumentHeight(syncScroll: true)
             }
         }
 
@@ -1272,14 +1301,18 @@ struct QMXNativeAnswerScrollView<Content: View>: NSViewRepresentable {
             let fittingHeight = ceil(hosting.fittingSize.height)
             let frameHeight = ceil(hosting.frame.height)
             let targetHeight = max(1, max(fittingHeight, frameHeight))
+            var heightChanged = false
             if abs(doc.frame.height - targetHeight) > 0.5 || abs(doc.frame.width - width) > 0.5 {
                 doc.frame = NSRect(x: 0, y: 0, width: width, height: targetHeight)
+                heightChanged = true
             }
             if abs(lastReportedHeight - targetHeight) > 0.5 {
                 lastReportedHeight = targetHeight
                 onContentHeightChange(targetHeight)
             }
-            if syncScroll {
+            // Scrolling on every sync re-invalidated layout even when nothing
+            // moved, so only follow the bottom when the content really grew.
+            if syncScroll && heightChanged {
                 controller.syncToBottomIfPinned()
             }
         }
