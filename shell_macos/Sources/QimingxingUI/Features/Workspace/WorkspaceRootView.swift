@@ -57,6 +57,19 @@ struct WorkspaceRootView: View {
     @State private var search = ""
     @State private var selectedID: String?
     @State private var copiedThreadID: String?
+    @State private var selectedWikiTag = ""
+    @State private var expandedNeighborSections: Set<String> = []
+    @State private var pitfallItem: WikiNeighborItem?
+
+    init(
+        store: WorkspaceStore,
+        brainClient: BrainClient,
+        initialFilter: WorkspaceFilter = .today
+    ) {
+        self.store = store
+        self.brainClient = brainClient
+        _filter = State(initialValue: initialFilter)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -77,6 +90,9 @@ struct WorkspaceRootView: View {
         .onChange(of: filter) { _ in
             if filter.isKnowledge {
                 selectedID = nil
+                selectedWikiTag = ""
+                expandedNeighborSections.removeAll()
+                pitfallItem = nil
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
                 selectedID = filteredEntries.first?.id
@@ -188,19 +204,61 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private var availableWikiTags: [String] {
+        Array(Set(store.wikiPages.flatMap(\.tags))).sorted()
+    }
+
+    private var visibleWikiPages: [WikiPageSummary] {
+        guard !selectedWikiTag.isEmpty else { return store.wikiPages }
+        return store.wikiPages.filter { $0.tags.contains(selectedWikiTag) }
+    }
+
     private var wikiTimeline: some View {
         VStack(spacing: 0) {
-            TextField("搜索知识库", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .padding(12)
+            HStack(spacing: 8) {
+                TextField("搜索知识库", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                Button {
+                    Task {
+                        await store.refreshWiki(kind: filter.wikiKind, query: search)
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.qmxIcon)
+                .help("刷新知识库列表与计数（外部编辑 .md 后使用）")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, availableWikiTags.isEmpty ? 12 : 6)
+
+            if !availableWikiTags.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        wikiTagChip("全部", tag: "")
+                        ForEach(availableWikiTags, id: \.self) { tag in
+                            wikiTagChip(tag, tag: tag)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+                .scrollIndicators(.hidden)
+                .frame(height: 26)
+                .padding(.bottom, 8)
+            }
 
             if store.wikiLoading {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.top, 18)
-            } else if store.wikiPages.isEmpty {
-                Text(store.wikiError.isEmpty ? "暂无知识页" : store.wikiError)
+            } else if visibleWikiPages.isEmpty {
+                Text(
+                    store.wikiPages.isEmpty
+                        ? (store.wikiError.isEmpty ? "暂无知识页" : store.wikiError)
+                        : "当前标签下暂无知识页"
+                )
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .multilineTextAlignment(.center)
@@ -208,7 +266,7 @@ struct WorkspaceRootView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(store.wikiPages) { page in
+                        ForEach(visibleWikiPages) { page in
                             wikiRow(page)
                         }
                     }
@@ -220,6 +278,33 @@ struct WorkspaceRootView: View {
         }
         .frame(width: 300)
         .background(QMXTheme.surface.opacity(0.25))
+    }
+
+    private func wikiTagChip(_ label: String, tag: String) -> some View {
+        let selected = selectedWikiTag == tag
+        return Button {
+            selectedWikiTag = tag
+        } label: {
+            Text(label)
+                .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(
+                    Capsule()
+                        .fill(selected ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            selected ? QMXTheme.accent.opacity(0.35) : QMXTheme.hairline,
+                            lineWidth: 0.5
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func wikiRow(_ page: WikiPageSummary) -> some View {
@@ -578,70 +663,129 @@ struct WorkspaceRootView: View {
     }
 
     private func wikiDetail(_ page: WikiPageDetail) -> some View {
+        GeometryReader { proxy in
+            wikiDetailContent(page, compact: proxy.size.width < 380)
+        }
+    }
+
+    private func wikiDetailContent(_ page: WikiPageDetail, compact: Bool) -> some View {
         let fileURL = URL(string: page.fileURL)
         return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 if !store.wikiHistory.isEmpty {
                     Button {
                         Task { await store.wikiBack() }
                     } label: {
                         Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
                     }
-                    .buttonStyle(.qmxSecondary)
+                    .buttonStyle(.qmxIcon)
+                    .help("返回上一页")
                 }
-                Text(page.title)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1)
-                Spacer()
-                if let fileURL {
-                    Button("在 Finder 显示") {
-                        NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(page.title)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                        .truncationMode(.tail)
+                    HStack(spacing: 6) {
+                        Text(page.path)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if page.isPrivate {
+                            Text("私密 · 不参与召回")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(QMXTheme.warning)
+                                .padding(.horizontal, 6)
+                                .frame(height: 16)
+                                .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
+                        }
                     }
-                    .buttonStyle(.qmxSecondary)
-                    Button("外部编辑器打开") {
-                        NSWorkspace.shared.open(fileURL)
-                    }
-                    .buttonStyle(.qmxSecondary)
                 }
-                Button(page.isPrivate ? "恢复召回" : "设为私密") {
+                .layoutPriority(1)
+                Spacer(minLength: 6)
+
+                Button {
                     Task { await store.setWikiPrivate(!page.isPrivate) }
+                } label: {
+                    Image(systemName: page.isPrivate ? "lock.fill" : "lock.open")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(page.isPrivate ? QMXTheme.warning : QMXTheme.textSecondary)
                 }
-                .buttonStyle(.qmxSecondary)
-                Button("让启明星更新这页") {
+                .buttonStyle(.qmxIcon)
+                .help(page.isPrivate ? "恢复自动召回" : "设为私密（不参与自动召回）")
+
+                Button {
                     NotificationCenter.default.post(
                         name: .qmxOpenQuickEntry,
                         object: "请基于 Wiki 页面 \(page.path) 更新并补充最新结论。"
                     )
+                } label: {
+                    if compact {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11, weight: .semibold))
+                    } else {
+                        Label("更新", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 11, weight: .medium))
+                    }
                 }
-                .buttonStyle(.qmxSecondary)
+                .buttonStyle(compact ? .qmxIcon : .qmxSecondary)
+                .help("让启明星基于这页更新并补充最新结论")
+                .accessibilityLabel("更新这页")
+
+                Menu {
+                    if let fileURL {
+                        Button("在 Finder 显示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                        }
+                        Button("在外部编辑器打开") {
+                            NSWorkspace.shared.open(fileURL)
+                        }
+                        Divider()
+                    }
+                    Button("复制文件路径") {
+                        copyToPasteboard(page.path)
+                    }
+                    Button("复制 Markdown 原文") {
+                        copyToPasteboard(page.markdown)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
+                .help("更多")
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .frame(height: 52)
 
             Divider().opacity(0.45)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "books.vertical")
-                        Text(page.path)
-                            .font(.system(size: 10.5, design: .monospaced))
-                        Spacer()
-                    }
-                    .foregroundStyle(QMXTheme.textTertiary)
-
                     MarkdownMessageView(
                         text: page.markdown,
                         inlineMaxColumns: 4,
-                        onOpenTable: { _ in }
+                        onOpenTable: { table in
+                            store.openCardTable(
+                                table,
+                                media: nil,
+                                contextTitle: page.title
+                            )
+                        }
                     )
 
                     if !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty {
                         Divider().opacity(0.3)
-                        wikiNeighborSection("关联主题", items: page.topics)
-                        wikiNeighborSection("引用来源", items: page.sources)
-                        wikiNeighborSection("关联避坑", items: page.pitfalls)
+                        wikiNeighborSection("关联主题", items: page.topics, icon: "books.vertical")
+                        wikiNeighborSection("引用来源", items: page.sources, icon: "link")
+                        wikiNeighborSection("关联避坑", items: page.pitfalls, icon: "exclamationmark.triangle")
                     }
                 }
                 .padding(24)
@@ -651,24 +795,161 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private func copyToPasteboard(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+
     @ViewBuilder
-    private func wikiNeighborSection(_ title: String, items: [WikiNeighborItem]) -> some View {
+    private func wikiNeighborSection(
+        _ title: String,
+        items: [WikiNeighborItem],
+        icon: String
+    ) -> some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                HStack(spacing: 6) {
-                    ForEach(items.prefix(4)) { item in
-                        Button(item.path) {
-                            selectedID = item.path
-                            Task { await store.openWikiPage(item.path) }
+            let expanded = expandedNeighborSections.contains(title)
+            let visible = expanded ? items : Array(items.prefix(8))
+            let hiddenCount = max(0, items.count - visible.count)
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .medium))
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text("\(items.count)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary.opacity(0.8))
+                }
+                .foregroundStyle(QMXTheme.textTertiary)
+
+                QMXFlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(visible) { item in
+                        wikiNeighborChip(item, section: title)
+                    }
+                    if hiddenCount > 0 {
+                        Button {
+                            expandedNeighborSections.insert(title)
+                        } label: {
+                            Text("+\(hiddenCount)")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .padding(.horizontal, 8)
+                                .frame(height: 24)
+                                .background(Capsule().fill(QMXTheme.surfaceMuted))
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.qmxSecondary)
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
+    }
+
+    private func wikiNeighborChip(
+        _ item: WikiNeighborItem,
+        section: String
+    ) -> some View {
+        let isPitfall = section == "关联避坑" || item.isSkill
+        return Button {
+            if item.isSkill {
+                pitfallItem = item
+            } else {
+                selectedID = item.path
+                Task { await store.openWikiPage(item.path) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if isPitfall {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(QMXTheme.warning)
+                }
+                Text(item.displayLabel)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !item.isSkill {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Capsule().fill(QMXTheme.surfaceRaised))
+            .overlay(Capsule().strokeBorder(QMXTheme.hairline, lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(item.path)
+        .popover(
+            isPresented: Binding(
+                get: { pitfallItem?.id == item.id },
+                set: { if !$0 { pitfallItem = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            pitfallPopover(item)
+        }
+    }
+
+    private func pitfallPopover(_ item: WikiNeighborItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.warning)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.displayLabel)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("关联避坑经验")
+                        .font(.system(size: 10))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+
+            if !item.summary.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("触发场景")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text(item.summary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !item.antiPatterns.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("避坑要点")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    ForEach(Array(item.antiPatterns.prefix(5).enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .top, spacing: 5) {
+                            Text("·")
+                                .foregroundStyle(QMXTheme.warning)
+                            Text(line)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            if !item.packTags.isEmpty {
+                Text(item.packTags.joined(separator: " · "))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
     }
 
     private func itemDetail(_ item: WorkspaceItem) -> some View {

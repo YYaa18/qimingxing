@@ -65,8 +65,31 @@ struct WikiNeighborItem: Identifiable, Equatable, Sendable {
     let path: String
     let relation: String
     let weight: Double
+    var title: String = ""
+    var summary: String = ""
+    var antiPatterns: [String] = []
+    var packTags: [String] = []
 
     var id: String { "\(path)|\(relation)" }
+
+    var isSkill: Bool {
+        path.hasPrefix("skill:") || path.hasPrefix("pitfall:")
+    }
+
+    var displayLabel: String {
+        if !title.isEmpty { return title }
+        if path.hasPrefix("skill:") || path.hasPrefix("pitfall:") {
+            return String(path.split(separator: ":", maxSplits: 1).last ?? "")
+        }
+        var name = path
+        if let slash = name.lastIndex(of: "/") {
+            name = String(name[name.index(after: slash)...])
+        }
+        if name.hasSuffix(".md") {
+            name.removeLast(3)
+        }
+        return name
+    }
 }
 
 struct WikiPageDetail: Equatable, Sendable {

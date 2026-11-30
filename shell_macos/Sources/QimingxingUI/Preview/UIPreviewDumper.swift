@@ -422,6 +422,42 @@ enum UIPreviewDumper {
         render(settingsRouting, size: CGSize(width: 860, height: 1400), to: outputDir.appendingPathComponent("settings_routing_full.png"))
         render(settingsRouting, size: CGSize(width: 760, height: 760), to: outputDir.appendingPathComponent("settings_routing_narrow.png"))
 
+        let allProviders = store.providers
+        store.providers = Array(allProviders.prefix(1))
+        store.decisionCustomModel = true
+        store.decisionSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-flash")
+        let settingsDecision = SettingsRootView(
+            store: store,
+            brainClient: client,
+            supervisor: supervisor,
+            desktopActions: desktop,
+            onClose: {}
+        )
+        render(settingsDecision, size: CGSize(width: 860, height: 1240), to: outputDir.appendingPathComponent("settings_decision.png"))
+        store.providers = allProviders
+
+        store.selectedSection = .knowledge
+        store.decisionCustomModel = true
+        store.decisionSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-flash")
+        store.wikiRootDir = "~/Library/Application Support/Qimingxing/wiki"
+        store.todayUsage = TodayUsageSnapshot(
+            calls: 12,
+            promptTokens: 28_400,
+            cachedInputTokens: 19_800,
+            completionTokens: 4_200,
+            totalCostCny: 1.27,
+            cacheHitRate: 0.697
+        )
+        let settingsKnowledge = SettingsRootView(
+            store: store,
+            brainClient: client,
+            supervisor: supervisor,
+            desktopActions: desktop,
+            onClose: {}
+        )
+        render(settingsKnowledge, size: CGSize(width: 860, height: 1280), to: outputDir.appendingPathComponent("settings_knowledge.png"))
+        render(settingsKnowledge, size: CGSize(width: 760, height: 900), to: outputDir.appendingPathComponent("settings_knowledge_narrow.png"))
+
         store.selectedSection = .shortcuts
         render(
             SettingsRootView(store: store, brainClient: client, supervisor: supervisor, desktopActions: desktop, onClose: {}),
@@ -732,6 +768,100 @@ enum UIPreviewDumper {
         let workspaceView = WorkspaceRootView(store: workspaceStore, brainClient: client)
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))
         render(workspaceView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
+
+        let wikiPages = [
+            WikiPageSummary(
+                path: "topics/qimingxing-architecture.md",
+                title: "启明星原生架构与 Worker 编排",
+                kind: "topic",
+                summary: "从多入口到单舞台，以及 System One 与 LLM Wiki 的职责边界。",
+                tags: ["architecture", "worker", "wiki"],
+                updatedAt: now,
+                isPrivate: false,
+                linkCount: 12
+            ),
+            WikiPageSummary(
+                path: "topics/invoice-sop.md",
+                title: "发票核对 SOP",
+                kind: "topic",
+                summary: "含税/未税列并存时的核对流程。",
+                tags: ["finance", "sop"],
+                updatedAt: now.addingTimeInterval(-3600),
+                isPrivate: true,
+                linkCount: 4
+            )
+        ]
+        let topicNeighbors = (1...10).map { index in
+            WikiNeighborItem(
+                path: "topics/related-\(index).md",
+                relation: "mentions",
+                weight: 1,
+                title: "关联主题 \(index) · \(["上下文预算", "工具编排", "验收契约", "本地知识库", "语音闭环"][index % 5])"
+            )
+        }
+        let wikiPreviewStore = WorkspaceStore(
+            previewWikiPages: wikiPages,
+            wikiPage: WikiPageDetail(
+                path: "topics/qimingxing-architecture.md",
+                title: "启明星原生架构与 Worker 编排",
+                kind: "topic",
+                markdown: """
+                # 启明星原生架构与 Worker 编排
+
+                多入口最终汇入同一个结果舞台；System One 只做低成本决策，不替代 Worker。
+
+                | 层 | 职责 | 输入 | 输出 | 风险 | 备注 |
+                | --- | --- | --- | --- | --- | --- |
+                | 入口 | 收集意图 | 语音/选中/快捷键 | 任务 | 低 | 多入口 |
+                | Router | 快筛与召回 | 候选记忆 | 决策 | 中 | 可回退 |
+                | Worker | 执行与验收 | 计划 | 交付 | 高 | 可返工 |
+                | Wiki | 本地沉淀 | 任务结果 | Markdown | 低 | 可重建 |
+
+                ## 关键约束
+
+                - Wiki 以 Markdown 为唯一事实来源，SQLite 只做索引。
+                - 私密页不参与自动召回。
+                """,
+                isPrivate: false,
+                fileURL: "",
+                topics: topicNeighbors,
+                sources: [
+                    WikiNeighborItem(
+                        path: "sources/2026/12/src_demo.md",
+                        relation: "derived_from",
+                        weight: 1,
+                        title: "System One 设计讨论"
+                    )
+                ],
+                pitfalls: [
+                    WikiNeighborItem(
+                        path: "skill:skill_invoice",
+                        relation: "avoids_pitfall",
+                        weight: 1,
+                        title: "发票金额核对",
+                        summary: "含税/未税两列并存时，直接相加会重复计税。",
+                        antiPatterns: ["不要直接相加未税金额", "先确认列含义再汇总"],
+                        packTags: ["doc_office"]
+                    ),
+                    WikiNeighborItem(
+                        path: "skill:skill_sandbox",
+                        relation: "avoids_pitfall",
+                        weight: 1,
+                        title: "沙箱越界读取",
+                        summary: "脚本尝试通过符号链接访问授权目录外的文件。",
+                        antiPatterns: ["解析真实路径后再校验根目录"],
+                        packTags: ["python_sandbox"]
+                    )
+                ]
+            )
+        )
+        let wikiView = WorkspaceRootView(
+            store: wikiPreviewStore,
+            brainClient: client,
+            initialFilter: .topics
+        )
+        render(wikiView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace_wiki.png"))
+        render(wikiView, size: CGSize(width: 820, height: 620), to: outputDir.appendingPathComponent("workspace_wiki_narrow.png"))
 
         // 7. Real NSPanel lifecycle verification (idle -> Q&A -> New Chat).
         // Offscreen-only CI runs pass includePanelLifecycle=false.

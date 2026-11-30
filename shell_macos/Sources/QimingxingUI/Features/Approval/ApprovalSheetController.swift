@@ -649,6 +649,11 @@ struct ApprovalModalView: View {
         case "macos_browser_tabs": return "允许读取浏览器标签页？"
         case "browser_open": return "允许接入浏览器？"
         case "browser_act": return "允许执行网页高危操作？"
+        case "wiki_compile": return "允许更新本地知识库主题页？"
+        case "journal_append": return "允许写入今日知识库日记？"
+        case "python_sandbox": return "允许在隔离沙箱中运行分析脚本？"
+        case "skill_install": return "允许安装外部领域技能？"
+        case "skill_manage": return "允许修改或卸载技能配置？"
         default: return "允许执行这项操作？"
         }
     }
@@ -657,7 +662,13 @@ struct ApprovalModalView: View {
         if item.isClarification { return "启明星需要补充一点信息" }
         if item.toolName.hasPrefix("macos_") { return "来自 macOS 应用联动" }
         if item.toolName.hasPrefix("mcp") { return "来自 MCP 工具" }
-        return "来自启明星"
+        switch item.toolName {
+        case "wiki_compile", "journal_append": return "来自启明星知识库"
+        case "python_sandbox": return "来自 Python 沙箱"
+        case "skill_install": return "来自外部技能源 · Tier A/B"
+        case "skill_manage": return "来自启明星技能管理"
+        default: return "来自启明星"
+        }
     }
 
     private func displayValue(_ key: String, _ value: String) -> String {
@@ -689,6 +700,12 @@ struct ApprovalModalView: View {
         case "preview_image_path": return "页面截图"
         case "reason": return "原因"
         case "instruction": return "需要你做什么"
+        case "topic_path": return "主题页"
+        case "source_tier": return "来源等级"
+        case "scan_summary": return "安全扫描"
+        case "risk_flags": return "风险项"
+        case "writable_paths": return "可写目录"
+        case "use_seatbelt": return "内核隔离"
         default: return key.replacingOccurrences(of: "_", with: " ")
         }
     }

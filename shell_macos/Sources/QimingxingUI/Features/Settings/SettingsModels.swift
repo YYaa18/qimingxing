@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general = "通用与外观"
     case routing = "模型与路由"
     case voicePrivacy = "语音与隐私"
+    case knowledge = "知识与后台"
     case shortcuts = "快捷键"
     case browser = "浏览器自动化"
     case mcp = "MCP 服务"
@@ -21,6 +22,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .routing: return "cpu"
         case .voicePrivacy: return "waveform.and.mic"
+        case .knowledge: return "books.vertical"
         case .shortcuts: return "command"
         case .browser: return "safari"
         case .mcp: return "puzzlepiece.extension"
@@ -30,8 +32,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var subtitle: String {
         switch self {
         case .general: return "启动、外观与系统权限"
-        case .routing: return "按能力分配模型与服务商"
+        case .routing: return "服务商池、能力槽位与 System One"
         case .voicePrivacy: return "隐私模式与语音闭环"
+        case .knowledge: return "本地 Wiki、后台认知与沙箱隔离"
         case .shortcuts: return "全局与壳内快捷键"
         case .browser: return "隔离浏览器与 live 接管"
         case .mcp: return "第三方 MCP Server"

@@ -38,6 +38,7 @@ struct SettingsRootView: View {
         .background(QMXTheme.window)
         .onAppear {
             refreshSystemPermissionStatuses()
+            Task { await store.loadTodayUsage(brainClient: brainClient) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshSystemPermissionStatuses()
@@ -90,7 +91,8 @@ struct SettingsRootView: View {
             VStack(alignment: .leading, spacing: 0) {
                 brand
                 navSection("核心设置", items: [.general, .routing, .voicePrivacy])
-                navSection("效率与扩展", items: [.shortcuts, .browser, .mcp])
+                navSection("知识与能力", items: [.knowledge])
+                navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
                 Spacer(minLength: 0)
             }
         }
@@ -107,6 +109,7 @@ struct SettingsRootView: View {
                     case .general: generalPane
                     case .routing: routingPane
                     case .voicePrivacy: voicePrivacyPane
+                    case .knowledge: knowledgePane
                     case .shortcuts: shortcutsPane
                     case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                     case .mcp: mcpPane
@@ -520,6 +523,192 @@ struct SettingsRootView: View {
         .frame(minHeight: 38)
     }
 
+    private var knowledgePane: some View {
+        Group {
+            Section("本地知识库（LLM Wiki）") {
+                Toggle("启用本地知识库（LLM Wiki）", isOn: $store.wikiEnabled)
+                    .frame(minHeight: 40)
+                    .help("Wiki 以本地 Markdown 为唯一事实来源，SQLite 索引可随时重建；私密页不参与自动召回。")
+                Toggle("后台任务完成后自动沉淀主题页与日记", isOn: $store.wikiAutoCompile)
+                    .disabled(!store.wikiEnabled)
+                    .frame(minHeight: 40)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("存储目录")
+                            .font(.system(size: 11))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text(store.wikiRootDir.isEmpty ? "默认（应用支持目录）" : store.wikiRootDir)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                    Button("更改目录…") {
+                        chooseWikiDirectory()
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(!store.wikiEnabled)
+                    Button("在访达中打开") {
+                        openWikiDirectory()
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(store.wikiRootDir.isEmpty)
+                }
+                .frame(minHeight: 44)
+
+                DisclosureGroup("沉淀与召回门槛") {
+                    settingThresholdRow(
+                        "读取导航最低 Noul",
+                        value: $store.wikiReadMinNoul,
+                        range: 0.30...1.0,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                    settingThresholdRow(
+                        "自动沉淀最低 Noul",
+                        value: $store.wikiWriteMinNoul,
+                        range: 0.30...1.0,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                    settingThresholdRow(
+                        "写入日记最低 Noul",
+                        value: $store.wikiJournalMinNoul,
+                        range: 0.30...1.0,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                }
+                .font(.system(size: 12))
+                .disabled(!store.wikiEnabled)
+            }
+
+            Section("后台任务认知引擎") {
+                Toggle("重启后自动恢复中断的后台任务", isOn: $store.autoResumeTasks)
+                    .frame(minHeight: 40)
+                    .help("开启时只读/排队任务从检查点续跑；写操作中断后仍会转为等待审批，绝不静默重放。关闭时所有中断任务保持挂起。")
+                Toggle("任务执行前自动规划（Planner）", isOn: $store.planEnabled)
+                    .frame(minHeight: 40)
+                    .help("先产出可核对的步骤计划，执行中允许按证据显式重规划。")
+                Toggle("交付前独立语义验收（Critic）", isOn: $store.criticEnabled)
+                    .frame(minHeight: 40)
+                    .help("用确定性检查 + 独立 Critic 验收交付；不通过时最多触发有限返工。")
+                Toggle("只读工具并行执行", isOn: $store.parallelReadonlyTools)
+                    .frame(minHeight: 40)
+                    .help("同一批只读工具并行，写工具仍串行并保持有序回写。")
+                Toggle("启用停滞看门狗（Watchdog）", isOn: $store.watchdogEnabled)
+                    .frame(minHeight: 40)
+                    .help("长时间无进展时先做一次低成本停滞判断，再决定继续、重规划或中止。")
+            }
+
+            Section("Python 代码沙箱（python_sandbox）") {
+                Toggle("启用本地 Python 数据分析沙箱", isOn: $store.sandboxEnabled)
+                    .frame(minHeight: 40)
+                Toggle("强制 macOS Seatbelt 内核隔离（fail-closed）", isOn: $store.sandboxUseSeatbelt)
+                    .disabled(!store.sandboxEnabled)
+                    .frame(minHeight: 40)
+                Text("开启后拒绝联网与越界读取；若系统隔离不可用则直接拦截，绝不降级裸跑。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Section("今日用量概览") {
+                todayUsageCard
+            }
+        }
+    }
+
+    private var todayUsageCard: some View {
+        HStack(spacing: 14) {
+            usageMetric(
+                title: "今日调用",
+                value: "\(store.todayUsage.calls)",
+                unit: "次"
+            )
+            Divider().frame(height: 22)
+            usageMetric(
+                title: "今日费用",
+                value: String(format: "¥%.2f", store.todayUsage.totalCostCny),
+                unit: ""
+            )
+            Divider().frame(height: 22)
+            usageMetric(
+                title: "前缀缓存命中率",
+                value: String(format: "%.0f%%", store.todayUsage.cacheHitRate * 100),
+                unit: ""
+            )
+            Spacer(minLength: 0)
+            Button {
+                Task { await store.loadTodayUsage(brainClient: brainClient) }
+            } label: {
+                if store.usageLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(.qmxIcon)
+            .disabled(store.usageLoading)
+            .help("刷新今日用量")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(QMXTheme.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private func usageMetric(title: String, value: String, unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 10))
+                .foregroundStyle(QMXTheme.textTertiary)
+            HStack(spacing: 2) {
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .monospacedDigit()
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 10))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+        }
+    }
+
+    private func chooseWikiDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "选择知识库目录"
+        if !store.wikiRootDir.isEmpty {
+            panel.directoryURL = URL(
+                fileURLWithPath: (store.wikiRootDir as NSString).expandingTildeInPath
+            )
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            store.wikiRootDir = url.path
+        }
+    }
+
+    private func openWikiDirectory() {
+        let expanded = (store.wikiRootDir as NSString).expandingTildeInPath
+        guard !expanded.isEmpty else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+    }
+
     private var routingPane: some View {
         let deepseekReady = store.providers.first(where: { $0.name == "deepseek" })?.hasKey == true
             || store.chatSlot.provider == "deepseek"
@@ -569,10 +758,13 @@ struct SettingsRootView: View {
                 }
             }
 
-            Section("能力路由") {
+            Section("对话与感知") {
                 slotRow("对话", slot: $store.chatSlot, kind: .chat, showVoice: false)
                 slotRow("识图 / 看屏 / OCR", slot: $store.visionSlot, kind: .vision, showVoice: false)
                 slotRow("后台快任务", slot: $store.fastSlot, kind: .fast, showVoice: false)
+            }
+
+            Section("后台执行与认知") {
                 HStack {
                     Toggle("后台 Worker 跟随对话模型", isOn: $store.workerFollowsChat)
                         .onChange(of: store.workerFollowsChat) { follows in
@@ -618,6 +810,69 @@ struct SettingsRootView: View {
                 if !store.criticFollowsWorker {
                     slotRow("交付验收（Critic）", slot: $store.criticSlot, kind: .fast, showVoice: false)
                 }
+            }
+
+            Section("决策快筛（System One）") {
+                Toggle("启用独立 System One 决策模型", isOn: $store.decisionCustomModel)
+                    .onChange(of: store.decisionCustomModel) { enabled in
+                        if enabled && store.decisionSlot.provider.isEmpty {
+                            store.decisionSlot = store.fastSlot
+                        }
+                    }
+                    .frame(minHeight: 40)
+                    .help("用于 Watchdog 停滞判断、召回精筛与 Critic 快筛。关闭时自动回退后台快任务模型。")
+
+                if store.decisionCustomModel {
+                    slotRow("决策模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
+                } else {
+                    Text("未单独指定时，自动回退至「后台快任务」模型执行 Watchdog、召回精筛与 Critic 快筛。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 4)
+                }
+
+                DisclosureGroup("高级决策阈值") {
+                    settingThresholdRow(
+                        "单次决策超时",
+                        value: $store.decisionTimeout,
+                        range: 1...30,
+                        step: 1,
+                        format: "%.0fs"
+                    )
+                    settingThresholdRow(
+                        "Watchdog 最低置信度",
+                        value: $store.watchdogMinConfidence,
+                        range: 0.30...0.95,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                    settingThresholdRow(
+                        "召回精筛最低 Noul",
+                        value: $store.recallMinNoul,
+                        range: 0.30...0.95,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                    settingThresholdRow(
+                        "Critic 快筛最低 Noul",
+                        value: $store.criticFastpassNoul,
+                        range: 0.50...1.0,
+                        step: 0.05,
+                        format: "%.2f"
+                    )
+                    settingThresholdRow(
+                        "Critic 快筛最低评分",
+                        value: $store.criticFastpassScore,
+                        range: 0...5,
+                        step: 0.25,
+                        format: "%.2f"
+                    )
+                }
+                .font(.system(size: 12))
+            }
+
+            Section("语音与生图") {
                 HStack {
                     Toggle("图像生成自动探测可用模型", isOn: $store.imageGenAuto)
                         .onChange(of: store.imageGenAuto) { isAuto in
@@ -633,12 +888,6 @@ struct SettingsRootView: View {
                 }
                 slotRow("语音识别", slot: $store.asrSlot, kind: .asr, showVoice: false)
                 slotRow("语音合成", slot: $store.ttsSlot, kind: .tts, showVoice: true)
-            }
-
-            Section("后台任务") {
-                Toggle("重启后自动恢复中断的后台任务", isOn: $store.autoResumeTasks)
-                    .frame(minHeight: 40)
-                    .help("开启时只读/排队任务从检查点续跑；写操作中断后仍会转为等待审批，绝不静默重放。关闭时所有中断任务保持挂起。")
             }
 
             Section("图片搜索") {
@@ -1043,6 +1292,30 @@ struct SettingsRootView: View {
         .frame(minHeight: 40)
     }
 
+    private func settingThresholdRow(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double,
+        format: String
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .frame(width: 150, alignment: .leading)
+            Slider(value: value, in: range, step: step)
+                .frame(maxWidth: 200)
+            Text(String(format: format, value.wrappedValue))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(QMXTheme.textTertiary)
+                .monospacedDigit()
+                .frame(width: 42, alignment: .trailing)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 32)
+    }
+
     private func refreshModels(for provider: ProviderViewModel) {
         guard provider.isPersisted, !busyProviders.contains(provider.name) else { return }
         busyProviders.insert(provider.name)
@@ -1308,6 +1581,9 @@ struct SettingsRootView: View {
                 "worker_critic": store.criticFollowsWorker
                     ? ["provider": "", "model": ""]
                     : ["provider": store.criticSlot.provider, "model": store.criticSlot.model],
+                "decision": store.decisionCustomModel
+                    ? ["provider": store.decisionSlot.provider, "model": store.decisionSlot.model]
+                    : ["provider": "", "model": ""],
                 "image_gen": store.imageGenAuto
                     ? ["provider": "", "model": ""]
                     : ["provider": store.imageGenSlot.provider, "model": store.imageGenSlot.model],
@@ -1315,7 +1591,30 @@ struct SettingsRootView: View {
                 "tts": ["provider": store.ttsSlot.provider, "model": store.ttsSlot.model, "voice": store.ttsSlot.voice]
             ],
             "background_tasks": [
-                "auto_resume_on_restart": store.autoResumeTasks
+                "auto_resume_on_restart": store.autoResumeTasks,
+                "plan_enabled": store.planEnabled,
+                "critic_enabled": store.criticEnabled,
+                "parallel_readonly_tools": store.parallelReadonlyTools,
+                "watchdog_enabled": store.watchdogEnabled
+            ],
+            "decision": [
+                "timeout_sec": store.decisionTimeout,
+                "watchdog_min_confidence": store.watchdogMinConfidence,
+                "recall_min_noul": store.recallMinNoul,
+                "critic_fastpass_noul": store.criticFastpassNoul,
+                "critic_fastpass_score": store.criticFastpassScore
+            ],
+            "wiki": [
+                "enabled": store.wikiEnabled,
+                "auto_compile_enabled": store.wikiAutoCompile,
+                "root_dir": store.wikiRootDir,
+                "read_min_noul": store.wikiReadMinNoul,
+                "write_min_noul": store.wikiWriteMinNoul,
+                "journal_min_noul": store.wikiJournalMinNoul
+            ],
+            "python_sandbox": [
+                "enabled": store.sandboxEnabled,
+                "use_seatbelt": store.sandboxUseSeatbelt
             ]
         ]
 

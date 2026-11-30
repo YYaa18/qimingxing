@@ -34,6 +34,37 @@ final class WorkspaceWikiTests: XCTestCase {
             weight: 1
         )
         XCTAssertEqual(neighbor.id, "sources/2026/12/src_a.md|derived_from")
+        XCTAssertEqual(neighbor.displayLabel, "src_a")
+        XCTAssertFalse(neighbor.isSkill)
+    }
+
+    func testWikiNeighborSkillMetadataAndReadableLabels() {
+        let skill = WikiNeighborItem(
+            path: "skill:skill_invoice",
+            relation: "avoids_pitfall",
+            weight: 1,
+            title: "发票金额核对",
+            summary: "含税/未税两列并存时",
+            antiPatterns: ["不要直接相加未税金额"],
+            packTags: ["doc_office"]
+        )
+        XCTAssertTrue(skill.isSkill)
+        XCTAssertEqual(skill.displayLabel, "发票金额核对")
+        XCTAssertEqual(skill.antiPatterns.count, 1)
+
+        let topic = WikiNeighborItem(
+            path: "topics/billing-sop.md",
+            relation: "mentions",
+            weight: 1
+        )
+        XCTAssertEqual(topic.displayLabel, "billing-sop")
+        XCTAssertEqual(topic.title, "")
+    }
+
+    func testKnowledgeSectionAddedToSettings() {
+        XCTAssertEqual(SettingsSection.knowledge.title, "知识与后台")
+        XCTAssertEqual(SettingsSection.knowledge.iconName, "books.vertical")
+        XCTAssertTrue(SettingsSection.allCases.contains(.knowledge))
     }
 
     func testWorkspaceItemDecodesLegacyJSONWithoutWikiFields() throws {

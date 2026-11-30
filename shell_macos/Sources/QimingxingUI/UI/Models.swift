@@ -390,6 +390,15 @@ struct MCPServerViewModel: Identifiable, Equatable, Sendable {
     var id: String { name }
 }
 
+struct TodayUsageSnapshot: Equatable, Sendable {
+    var calls: Int = 0
+    var promptTokens: Int = 0
+    var cachedInputTokens: Int = 0
+    var completionTokens: Int = 0
+    var totalCostCny: Double = 0
+    var cacheHitRate: Double = 0
+}
+
 extension Notification.Name {
     static let qmxOpenWorkspace = Notification.Name("com.qimingxing.desktop.openWorkspace")
     static let qmxDetachWorkspace = Notification.Name("com.qimingxing.desktop.detachWorkspace")

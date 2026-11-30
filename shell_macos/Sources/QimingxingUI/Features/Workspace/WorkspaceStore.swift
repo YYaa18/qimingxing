@@ -40,6 +40,15 @@ final class WorkspaceStore: ObservableObject {
         self.items = previewItems.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    init(previewWikiPages: [WikiPageSummary], wikiPage: WikiPageDetail?) {
+        self.brainClient = nil
+        self.fileURL = nil
+        self.wikiPages = previewWikiPages
+        self.wikiPage = wikiPage
+        self.wikiCounts = ["topic": previewWikiPages.count]
+        self.wikiHistory = wikiPage == nil ? [] : ["topics/previous-topic.md"]
+    }
+
     private func observe() {
         guard let brainClient else { return }
         brainClient.$messages
@@ -173,6 +182,21 @@ final class WorkspaceStore: ObservableObject {
         wikiPages = pages
         if pages.isEmpty {
             wikiError = "知识库暂时为空，完成任务后会自动沉淀。"
+        }
+    }
+
+    func refreshWiki(kind: String, query: String = "") async {
+        guard let brainClient else { return }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            await loadWiki(kind: kind)
+        } else {
+            await searchWiki(query: trimmed)
+        }
+        await loadWikiCounts()
+        if let path = wikiPage?.path,
+           let page = await brainClient.fetchWikiPage(path: path) {
+            wikiPage = page
         }
     }
 

@@ -26,9 +26,33 @@ final class SettingsViewStore: ObservableObject {
     @Published var plannerFollowsWorker = true
     @Published var criticSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var criticFollowsWorker = true
+    @Published var decisionSlot = SlotRouteViewModel(provider: "", model: "")
+    @Published var decisionCustomModel = false
+    @Published var decisionTimeout: Double = 8
+    @Published var watchdogMinConfidence: Double = 0.70
+    @Published var recallMinNoul: Double = 0.65
+    @Published var criticFastpassNoul: Double = 0.85
+    @Published var criticFastpassScore: Double = 4.0
     @Published var imageGenSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var imageGenAuto = true
     @Published var autoResumeTasks = true
+    @Published var planEnabled = true
+    @Published var criticEnabled = true
+    @Published var parallelReadonlyTools = true
+    @Published var watchdogEnabled = true
+
+    @Published var wikiEnabled = true
+    @Published var wikiAutoCompile = true
+    @Published var wikiRootDir = ""
+    @Published var wikiReadMinNoul: Double = 0.70
+    @Published var wikiWriteMinNoul: Double = 0.75
+    @Published var wikiJournalMinNoul: Double = 0.70
+
+    @Published var sandboxEnabled = true
+    @Published var sandboxUseSeatbelt = true
+
+    @Published var todayUsage = TodayUsageSnapshot()
+    @Published var usageLoading = false
     @Published var asrSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-asr")
     @Published var ttsSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-tts", voice: "stella")
     @Published var privacyMode: String = "meta_only"
@@ -56,6 +80,13 @@ final class SettingsViewStore: ObservableObject {
     @Published var cdpEndpoint: String = "http://127.0.0.1:9222"
 
     @Published var mcpServers: [MCPServerViewModel] = []
+
+    private static func doubleValue(_ raw: Any?) -> Double? {
+        if let value = raw as? Double { return value }
+        if let value = raw as? Int { return Double(value) }
+        if let value = raw as? NSNumber { return value.doubleValue }
+        return nil
+    }
 
     private static func parseModelCapabilities(
         _ raw: [String: [String: Any]]
@@ -110,6 +141,29 @@ final class SettingsViewStore: ObservableObject {
             }
             if let bg = settings["background_tasks"] as? [String: Any] {
                 autoResumeTasks = (bg["auto_resume_on_restart"] as? Bool) ?? true
+                planEnabled = (bg["plan_enabled"] as? Bool) ?? true
+                criticEnabled = (bg["critic_enabled"] as? Bool) ?? true
+                parallelReadonlyTools = (bg["parallel_readonly_tools"] as? Bool) ?? true
+                watchdogEnabled = (bg["watchdog_enabled"] as? Bool) ?? true
+            }
+            if let d = settings["decision"] as? [String: Any] {
+                decisionTimeout = Self.doubleValue(d["timeout_sec"]) ?? 8
+                watchdogMinConfidence = Self.doubleValue(d["watchdog_min_confidence"]) ?? 0.70
+                recallMinNoul = Self.doubleValue(d["recall_min_noul"]) ?? 0.65
+                criticFastpassNoul = Self.doubleValue(d["critic_fastpass_noul"]) ?? 0.85
+                criticFastpassScore = Self.doubleValue(d["critic_fastpass_score"]) ?? 4.0
+            }
+            if let w = settings["wiki"] as? [String: Any] {
+                wikiEnabled = (w["enabled"] as? Bool) ?? true
+                wikiAutoCompile = (w["auto_compile_enabled"] as? Bool) ?? true
+                wikiRootDir = (w["root_dir"] as? String) ?? ""
+                wikiReadMinNoul = Self.doubleValue(w["read_min_noul"]) ?? 0.70
+                wikiWriteMinNoul = Self.doubleValue(w["write_min_noul"]) ?? 0.75
+                wikiJournalMinNoul = Self.doubleValue(w["journal_min_noul"]) ?? 0.70
+            }
+            if let sb = settings["python_sandbox"] as? [String: Any] {
+                sandboxEnabled = (sb["enabled"] as? Bool) ?? true
+                sandboxUseSeatbelt = (sb["use_seatbelt"] as? Bool) ?? true
             }
             if let sc = settings["shortcuts"] as? [String: Any] {
                 pttHotkey = (sc["ptt_hotkey"] as? String) ?? pttHotkey
@@ -192,6 +246,15 @@ final class SettingsViewStore: ObservableObject {
                     criticSlot = SlotRouteViewModel(provider: "", model: "")
                     criticFollowsWorker = true
                 }
+                if let d = mr["decision"],
+                   let dp = d["provider"] as? String, !dp.isEmpty,
+                   let dm = d["model"] as? String, !dm.isEmpty {
+                    decisionSlot = SlotRouteViewModel(provider: dp, model: dm)
+                    decisionCustomModel = true
+                } else {
+                    decisionSlot = SlotRouteViewModel(provider: "", model: "")
+                    decisionCustomModel = false
+                }
                 if let ig = mr["image_gen"],
                    let ip = ig["provider"] as? String, !ip.isEmpty,
                    let im = ig["model"] as? String, !im.isEmpty {
@@ -220,6 +283,9 @@ final class SettingsViewStore: ObservableObject {
             if !criticFollowsWorker {
                 criticSlot = normalizedSlot(criticSlot, kind: .fast, providers: providers)
             }
+            if decisionCustomModel {
+                decisionSlot = normalizedSlot(decisionSlot, kind: .fast, providers: providers)
+            }
             if !imageGenAuto {
                 imageGenSlot = normalizedSlot(imageGenSlot, kind: .chat, providers: providers)
             }
@@ -232,6 +298,17 @@ final class SettingsViewStore: ObservableObject {
             cdpEndpoint = endpoint
         }
         mcpServers = await brainClient.fetchMCPServers()
+        if let snapshot = await brainClient.fetchTodayUsage() {
+            todayUsage = snapshot
+        }
+    }
+
+    func loadTodayUsage(brainClient: BrainClient) async {
+        usageLoading = true
+        defer { usageLoading = false }
+        if let snapshot = await brainClient.fetchTodayUsage() {
+            todayUsage = snapshot
+        }
     }
 
     func clearDraftKeys() {
