@@ -374,6 +374,20 @@ wc -l brain/hub/*.py
 
 按顶层类型做 move-only 拆分；`QuickEntryRootView` 仍需下一步提取 Live Line / Composer / 媒体侧翼子视图。101 XCTest、32 张截图、5 verifier 均通过。
 
+### 3.22 Phase 6c 证据（StreamingEngine 拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Core/Transport/StreamingEngine.swift` | 0（原 1,326，已删除） |
+| `DisplayLinkDriver.swift` | 104 |
+| `AdaptiveStreamRevealer.swift` | 192 |
+| `StreamingMarkdownSanitizer.swift` | 154 |
+| `StreamingBlockParser.swift` | 485 |
+| `StreamingScrollSupport.swift` | 211 |
+| `QMXNativeAnswerScrollView.swift` | 200 |
+
+按 section 做 move-only 拆分；101 XCTest、32 张截图、5 verifier 均通过。
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
