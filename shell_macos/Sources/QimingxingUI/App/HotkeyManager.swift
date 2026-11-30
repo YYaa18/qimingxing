@@ -133,7 +133,9 @@ final class HotkeyManager {
         onSettings: @escaping @MainActor () -> Void,
         onEmergencyStop: @escaping @MainActor () -> Void,
         onDropPocket: (@MainActor () -> Void)? = nil,
-        onSpatialLasso: (@MainActor () -> Void)? = nil
+        onSpatialLasso: (@MainActor () -> Void)? = nil,
+        onInsertAtCursor: (@MainActor () -> Void)? = nil,
+        onWorkspace: (@MainActor () -> Void)? = nil
     ) {
         unregisterAll()
         Self.sharedInstance = self
@@ -160,6 +162,12 @@ final class HotkeyManager {
                 onPress: onSpatialLasso
             )
         }
+        if let onInsertAtCursor {
+            register(id: 6, keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey), onPress: onInsertAtCursor)
+        }
+        if let onWorkspace {
+            register(id: 7, keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey), onPress: onWorkspace)
+        }
     }
 
     func updateFromStrings(
@@ -168,6 +176,8 @@ final class HotkeyManager {
         cancel: String,
         dropPocket: String = "option+d",
         spatialLasso: String = "option+shift+space",
+        insertAtCursor: String = "option+i",
+        workspace: String = "option+w",
         onQuickEntry: @escaping @MainActor () -> Void,
         onQuickEntryHoldStart: (@MainActor () -> Void)? = nil,
         onQuickEntryHoldEnd: (@MainActor () -> Void)? = nil,
@@ -175,7 +185,9 @@ final class HotkeyManager {
         onSettings: @escaping @MainActor () -> Void,
         onEmergencyStop: @escaping @MainActor () -> Void,
         onDropPocket: (@MainActor () -> Void)? = nil,
-        onSpatialLasso: (@MainActor () -> Void)? = nil
+        onSpatialLasso: (@MainActor () -> Void)? = nil,
+        onInsertAtCursor: (@MainActor () -> Void)? = nil,
+        onWorkspace: (@MainActor () -> Void)? = nil
     ) {
         unregisterAll()
         Self.sharedInstance = self
@@ -213,6 +225,20 @@ final class HotkeyManager {
                 register(id: 5, keyCode: kc, modifiers: mods, onPress: onSpatialLasso)
             } else {
                 register(id: 5, keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey), onPress: onSpatialLasso)
+            }
+        }
+        if let onInsertAtCursor {
+            if let (kc, mods) = Self.parseHotkey(insertAtCursor) {
+                register(id: 6, keyCode: kc, modifiers: mods, onPress: onInsertAtCursor)
+            } else {
+                register(id: 6, keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey), onPress: onInsertAtCursor)
+            }
+        }
+        if let onWorkspace {
+            if let (kc, mods) = Self.parseHotkey(workspace) {
+                register(id: 7, keyCode: kc, modifiers: mods, onPress: onWorkspace)
+            } else {
+                register(id: 7, keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey), onPress: onWorkspace)
             }
         }
     }

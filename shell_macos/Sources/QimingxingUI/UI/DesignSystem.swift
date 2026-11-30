@@ -69,6 +69,56 @@ enum QMXTheme {
     static let isHeadlessDump: Bool = ProcessInfo.processInfo.arguments.contains("--dump-ui")
 }
 
+enum QMXAppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    static let defaultsKey = "qmx.appearanceMode"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    static var current: QMXAppearanceMode {
+        let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? ""
+        return QMXAppearanceMode(rawValue: raw) ?? .system
+    }
+
+    @MainActor
+    static func apply(_ mode: QMXAppearanceMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: defaultsKey)
+        let targetAppearance = mode.nsAppearance
+        if let app = NSApp {
+            app.appearance = targetAppearance
+            for window in app.windows {
+                window.appearance = targetAppearance
+                window.invalidateShadow()
+            }
+        }
+        NotificationCenter.default.post(name: .qmxAppearanceModeChanged, object: mode.rawValue)
+    }
+
+    @MainActor
+    static func applySaved() {
+        apply(current)
+    }
+}
+
 extension View {
     func qmxCard(
         radius: CGFloat = QMXTheme.cardRadius,

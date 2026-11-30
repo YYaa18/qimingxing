@@ -318,7 +318,10 @@ enum UIPreviewDumper {
             onOpenWorkspace: {},
             onQuit: {}
         )
-        render(popover, size: CGSize(width: 280, height: 496), to: outputDir.appendingPathComponent("menubar_popover.png"))
+        let popoverHost = NSHostingView(rootView: popover)
+        popoverHost.layoutSubtreeIfNeeded()
+        let popoverHeight = max(340, ceil(popoverHost.fittingSize.height))
+        render(popover, size: CGSize(width: 280, height: popoverHeight), to: outputDir.appendingPathComponent("menubar_popover.png"))
 
         // 4. Settings Window (General & Routing)
         let store = SettingsViewStore()

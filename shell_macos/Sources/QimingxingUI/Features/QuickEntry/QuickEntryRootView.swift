@@ -242,25 +242,32 @@ struct QuickEntryRootView: View {
     private var chatColumn: some View {
         VStack(spacing: 0) {
             inputRow
+                .layoutPriority(2)
 
             if ghostCapsuleHeight > 0 {
                 ghostSelectionBar
+                    .layoutPriority(2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if attachmentBarHeight > 0 {
                 attachmentBar
+                    .layoutPriority(2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if errorBannerHeight > 0 {
                 errorBanner
+                    .layoutPriority(2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if inputState.isExpanded {
                 Divider().opacity(0.5)
                 liveStage
+                    .frame(minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .layoutPriority(0)
                     .transition(.opacity.combined(with: .offset(y: 4)))
                 Divider().opacity(0.5)
             } else {
@@ -268,6 +275,7 @@ struct QuickEntryRootView: View {
             }
 
             footer
+                .layoutPriority(2)
         }
         .frame(width: QuickEntryLayout.chatWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -539,10 +547,12 @@ struct QuickEntryRootView: View {
 
                 if !turn.cards.isEmpty {
                     cardsView(turn)
+                        .layoutPriority(0)
                 }
 
                 if !turn.sources.isEmpty {
                     SourceChipsView(sources: turn.sources)
+                        .layoutPriority(1)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
                 let stripMedia = qmxMediaWithoutInlineTables(
@@ -550,10 +560,12 @@ struct QuickEntryRootView: View {
                 )
                 if !stripMedia.isEmpty {
                     MediaStripView(media: stripMedia, contextTitle: "本轮回答")
+                        .layoutPriority(1)
                         .transition(reduceMotion ? .identity : .opacity)
                 }
 
                 resultActionBar(turn, isEnabled: !turn.isStreaming && !brainClient.isGenerating)
+                    .layoutPriority(1)
             } else if let turn = latestTurn,
                       !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
                 // Card-only answers have no spoken text; the card is the answer.
@@ -632,43 +644,53 @@ struct QuickEntryRootView: View {
         )
     }
 
-    @ViewBuilder
     private func cardsView(_ turn: LiveTurn) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(turn.cards) { card in
-                QMXOutputCardView(
-                    card: card,
-                    isBusy: brainClient.isGenerating,
-                    onOpenTable: { table in openCardTable(table, turn: turn) },
-                    onCopy: { copyText($0) },
-                    onCollapsedChange: { _ in
-                        DispatchQueue.main.async {
-                            turnPeakHeight = naturalAnswerChatHeight
-                            onDesiredHeightChange(chatHeight, true)
+        let maxH = maxCardsContentHeight
+        let needsScroll = cardsContentHeight > maxH + 0.5
+        return ScrollView(.vertical, showsIndicators: needsScroll) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(turn.cards) { card in
+                    QMXOutputCardView(
+                        card: card,
+                        isBusy: brainClient.isGenerating,
+                        onOpenTable: { table in openCardTable(table, turn: turn) },
+                        onCopy: { copyText($0) },
+                        onCollapsedChange: { _ in
+                            DispatchQueue.main.async {
+                                turnPeakHeight = naturalAnswerChatHeight
+                                onDesiredHeightChange(chatHeight, true)
+                            }
                         }
-                    }
-                ) { action in
-                    switch CardActionRouter.route(action.id) {
-                    case .remote:
-                        brainClient.sendCardAction(
-                            cardId: card.cardId,
-                            action: action.id,
-                            turnId: turn.id
-                        )
-                    case .local:
-                        if action.id == "copy" {
-                            copyText(card.contentMarkdown)
+                    ) { action in
+                        switch CardActionRouter.route(action.id) {
+                        case .remote:
+                            brainClient.sendCardAction(
+                                cardId: card.cardId,
+                                action: action.id,
+                                turnId: turn.id
+                            )
+                        case .local:
+                            if action.id == "copy" {
+                                copyText(card.contentMarkdown)
+                            }
+                        case .ignore:
+                            break
                         }
-                    case .ignore:
-                        break
                     }
                 }
             }
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: CardsHeightKey.self, value: geo.size.height)
+                }
+            )
         }
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(key: CardsHeightKey.self, value: geo.size.height)
-            }
+        .scrollDisabled(!needsScroll)
+        .frame(
+            minHeight: needsScroll ? min(120, maxH) : 0,
+            idealHeight: cardsContentHeight > 0 ? min(cardsContentHeight, maxH) : nil,
+            maxHeight: maxH,
+            alignment: .topLeading
         )
         .onPreferenceChange(CardsHeightKey.self) { height in
             if abs(cardsContentHeight - height) > 0.5 {
@@ -1068,16 +1090,40 @@ struct QuickEntryRootView: View {
 
     private var cardsBarHeight: CGFloat {
         guard let turn = latestTurn, !turn.cards.isEmpty else { return 0 }
-        if cardsContentHeight > 0 { return cardsContentHeight }
-        // Headless dumps render synchronously and may not receive the
-        // GeometryReader preference before the second pass.
-        return turn.cards.reduce(CGFloat(0)) { total, card in
-            let lineCount = max(1, card.contentMarkdown.components(separatedBy: "\n").count)
-            let body = CGFloat(min(lineCount, 12)) * 18
-            let tableExtra: CGFloat = card.contentMarkdown.contains("|") ? 40 : 0
-            let actions: CGFloat = card.actions.isEmpty ? 0 : 30
-            return total + 12 + 20 + 8 + body + tableExtra + actions + 12 + 8
+        let rawHeight: CGFloat
+        if cardsContentHeight > 0 {
+            rawHeight = cardsContentHeight
+        } else {
+            // Headless dumps render synchronously and may not receive the
+            // GeometryReader preference before the second pass.
+            rawHeight = turn.cards.reduce(CGFloat(0)) { total, card in
+                let lineCount = max(1, card.contentMarkdown.components(separatedBy: "\n").count)
+                let body = CGFloat(min(lineCount, 12)) * 18
+                let tableExtra: CGFloat = card.contentMarkdown.contains("|") ? 40 : 0
+                let actions: CGFloat = card.actions.isEmpty ? 0 : 30
+                return total + 12 + 20 + 8 + body + tableExtra + actions + 12 + 8
+            }
         }
+        return min(rawHeight, maxCardsContentHeight)
+    }
+
+    private var maxCardsContentHeight: CGFloat {
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 960
+        let prompt = promptBlockHeight
+        let promptSpacing: CGFloat = prompt > 0 ? 10 : 0
+        let sourceGap: CGFloat = sourceBarHeight > 0 ? 10 : 0
+        let mediaGap: CGFloat = mediaBarHeight > 0 ? 10 : 0
+        let answerCap = max(
+            120,
+            min(CGFloat(answerMaxLines) * answerLineHeight, visibleHeight * 0.35)
+        )
+        let answerBlock: CGFloat = answerContentHeight > 0 ? (min(answerContentHeight, answerCap) + 10) : 0
+        let budget = visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight
+            - ghostCapsuleHeight - attachmentBarHeight - errorBannerHeight
+            - 40 - prompt - promptSpacing - foldedStatusHeight - answerBlock
+            - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap
+            - resultActionBarHeight - 24
+        return max(160, floor(budget))
     }
 
     private var attachmentBarHeight: CGFloat {
@@ -1129,7 +1175,7 @@ struct QuickEntryRootView: View {
         let screenCap = max(
             160,
             visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight - 40 - prompt - promptSpacing
-                - foldedStatusHeight
+                - foldedStatusHeight - ghostCapsuleHeight
                 - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap - cardsBarHeight - cardsGap
                 - resultActionBarHeight - attachmentBarHeight - errorBannerHeight
         )

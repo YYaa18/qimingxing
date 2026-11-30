@@ -309,3 +309,100 @@ def test_image_artifact_octet_stream_normalizes_mime_for_gemini(tmp_path: Path) 
     )
     inline_parts = [p["inlineData"] for p in contents[0]["parts"] if "inlineData" in p]
     assert inline_parts and inline_parts[0]["mimeType"] == "image/png"
+
+
+def test_office_code_and_macos_image_artifact_upload_and_extract(tmp_path: Path) -> None:
+    import io
+    import zipfile
+    import docx
+    import openpyxl
+
+    cfg = AppConfig(
+        default_profile="mock_local",
+        profiles={"mock_local": ProfileConfig(name="mock_local", label="Mock", provider="mock", model="m")},
+    )
+    cfg.memory.sqlite_path = str(tmp_path / "office_arts.db")
+    store = ArtifactStore(base_dir=tmp_path / "office_arts", max_bytes=25 * 1024 * 1024)
+    app = create_app(config=cfg, artifact_store=store)
+
+    # Real minimal .docx
+    docx_buf = io.BytesIO()
+    d = docx.Document()
+    d.add_paragraph("Qimingxing Drop Pocket Word 2026")
+    d.save(docx_buf)
+
+    # Real minimal .xlsx
+    xlsx_buf = io.BytesIO()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Metrics"
+    ws.append(["Module", "Status"])
+    ws.append(["DropPocket", "OK"])
+    wb.save(xlsx_buf)
+
+    # Minimal .pptx XML archive
+    pptx_buf = io.BytesIO()
+    with zipfile.ZipFile(pptx_buf, "w") as zf:
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r>"
+            "<a:t>Qimingxing Slide One</a:t>"
+            "</a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+        )
+
+    with TestClient(app) as client:
+        r_docx = client.post(
+            "/api/artifacts",
+            files={"file": ("brief.docx", docx_buf.getvalue(), "application/octet-stream")},
+        )
+        assert r_docx.status_code == 200
+        assert r_docx.json()["kind"] == "office"
+        txt_docx, err_docx = store.extract_text(r_docx.json()["artifact_id"])
+        assert err_docx is None
+        assert "Qimingxing Drop Pocket Word 2026" in txt_docx
+
+        r_xlsx = client.post(
+            "/api/artifacts",
+            files={"file": ("sheet.xlsx", xlsx_buf.getvalue(), "application/octet-stream")},
+        )
+        assert r_xlsx.status_code == 200
+        assert r_xlsx.json()["kind"] == "office"
+        txt_xlsx, err_xlsx = store.extract_text(r_xlsx.json()["artifact_id"])
+        assert err_xlsx is None
+        assert "DropPocket" in txt_xlsx
+
+        r_pptx = client.post(
+            "/api/artifacts",
+            files={"file": ("deck.pptx", pptx_buf.getvalue(), "application/octet-stream")},
+        )
+        assert r_pptx.status_code == 200
+        assert r_pptx.json()["kind"] == "office"
+        txt_pptx, err_pptx = store.extract_text(r_pptx.json()["artifact_id"])
+        assert err_pptx is None
+        assert "Qimingxing Slide One" in txt_pptx
+
+        r_swift = client.post(
+            "/api/artifacts",
+            files={"file": ("Sample.swift", b"let greeting = \"hello\"\n", "application/octet-stream")},
+        )
+        assert r_swift.status_code == 200
+        assert r_swift.json()["kind"] == "text"
+        txt_swift, err_swift = store.extract_text(r_swift.json()["artifact_id"])
+        assert err_swift is None
+        assert "greeting" in txt_swift
+
+        r_heic = client.post(
+            "/api/artifacts",
+            files={"file": ("photo.HEIC", b"fakeheicbytes", "application/octet-stream")},
+        )
+        assert r_heic.status_code == 200
+        assert r_heic.json()["kind"] == "image"
+
+        # Unsafe binaries must still be rejected
+        r_exe = client.post(
+            "/api/artifacts",
+            files={"file": ("malware.exe", b"MZ\x90\x00", "application/octet-stream")},
+        )
+        assert r_exe.status_code == 400

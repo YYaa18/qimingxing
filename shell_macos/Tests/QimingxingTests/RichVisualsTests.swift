@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import QimingxingUI
 
@@ -120,5 +122,141 @@ final class RichVisualsTests: XCTestCase {
         let comp = QMXStructuredCardParser.parseComparison(compJSON)
         XCTAssertEqual(comp?.columns.count, 2)
         XCTAssertEqual(comp?.columns[1].title, "Rust")
+    }
+
+    @MainActor
+    func testExpandedMediaStripNeverOverflowsContainerWidthAcrossResize() async throws {
+        // 1. Direct metrics verification across narrow -> wide widths (including < minTileWidth)
+        let expectedColumns: [(CGFloat, Int)] = [
+            (120, 1),
+            (268, 1),
+            (360, 2),
+            (560, 3),
+            (820, 4),
+            (1120, 4),
+        ]
+        for (width, expectedColCount) in expectedColumns {
+            let m = MediaWrapGridLayout.metrics(for: width, itemCount: 4)
+            XCTAssertEqual(m.columns, expectedColCount, "Unexpected column count at width \(width)")
+            let usedWidth = CGFloat(m.columns) * m.tileWidth + CGFloat(max(0, m.columns - 1)) * 10
+            XCTAssertLessThanOrEqual(usedWidth, width + 0.01, "Grid row width \(usedWidth) exceeded container \(width)")
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qmx-media-strip-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let specs: [(String, Int, Int, NSColor)] = [
+            ("wide", 1600, 900, .systemBlue),
+            ("ultrawide", 2100, 900, .systemOrange),
+            ("square", 600, 600, .systemGreen),
+            ("tall", 600, 1200, .systemPurple),
+        ]
+
+        var items: [MediaItem] = []
+        for (idx, spec) in specs.enumerated() {
+            let (name, w, h, color) = spec
+            let url = tempDir.appendingPathComponent("\(name).png")
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: w,
+                pixelsHigh: h,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                XCTFail("Failed to allocate bitmap for \(name)")
+                return
+            }
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                color.setFill()
+                NSRect(x: 0, y: 0, width: w, height: h).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            guard let pngData = rep.representation(using: .png, properties: [:]) else {
+                XCTFail("Failed to encode PNG for \(name)")
+                return
+            }
+            try pngData.write(to: url)
+
+            let item = MediaItem(
+                mediaId: "test-\(idx)-\(name)-\(UUID().uuidString.prefix(6))",
+                kind: "image",
+                title: "Test Image \(name)",
+                localPath: url.path,
+                mimeType: "image/png",
+                width: w,
+                height: h,
+                sourceTitle: "Very Long Source Attribution Title That Should Truncate Cleanly \(name)",
+                license: "CC BY-SA 4.0"
+            )
+            _ = await MediaThumbnailCache.shared.thumbnail(for: item)
+            items.append(item)
+        }
+
+        // 2. Unconstrained hosting view must not inherit oversized intrinsic width from long captions
+        let unconstrainedHost = NSHostingView(
+            rootView: MediaStripView(media: items, mode: .expanded, contextTitle: "工作区")
+        )
+        unconstrainedHost.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(
+            unconstrainedHost.fittingSize.width,
+            268,
+            "Unconstrained MediaStripView intrinsic width \(unconstrainedHost.fittingSize.width) exceeded 268pt"
+        )
+
+        // 3. Dynamic resize sequence simulating narrowing, widening, and narrowing back down
+        let host = NSHostingView(
+            rootView: AnyView(
+                MediaStripView(media: items, mode: .expanded, contextTitle: "工作区")
+                    .frame(width: 560, alignment: .topLeading)
+            )
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 800),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        var recordedHeights: [CGFloat] = []
+        let sequence: [CGFloat] = [268, 360, 560, 820, 1120, 268]
+        for width in sequence {
+            host.rootView = AnyView(
+                MediaStripView(media: items, mode: .expanded, contextTitle: "工作区")
+                    .frame(width: width, alignment: .topLeading)
+            )
+            window.setContentSize(NSSize(width: width, height: 1200))
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 1200)
+            host.layoutSubtreeIfNeeded()
+            let fitting = host.fittingSize
+            XCTAssertLessThanOrEqual(
+                fitting.width,
+                width + 1.0,
+                "Expanded MediaStripView overflowed width \(width): fittingWidth=\(fitting.width)"
+            )
+            XCTAssertGreaterThan(fitting.height, 0, "Expected positive height at width \(width)")
+            recordedHeights.append(fitting.height)
+        }
+
+        // [0]=268 (4 rows), [1]=360 (2 rows), [2]=560 (2 rows), [3]=820 (1 row), [4]=1120 (1 row), [5]=268 (4 rows)
+        XCTAssertGreaterThan(recordedHeights[0], recordedHeights[1], "Expected height(268) > height(360)")
+        XCTAssertGreaterThan(recordedHeights[1], recordedHeights[3], "Expected height(360) > height(820)")
+        XCTAssertEqual(
+            recordedHeights[5],
+            recordedHeights[0],
+            accuracy: 1.0,
+            "Expected narrowing back to 268pt to restore identical row height"
+        )
     }
 }

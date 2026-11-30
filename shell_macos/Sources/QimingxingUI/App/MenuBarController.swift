@@ -50,6 +50,12 @@ final class MenuBarController: NSObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshBadge() }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .qmxAppearanceModeChanged)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.popover.appearance = QMXAppearanceMode.current.nsAppearance
+            }
+            .store(in: &cancellables)
     }
 
     func setDropPocketBadgeCount(_ count: Int) {
@@ -157,37 +163,47 @@ final class MenuBarController: NSObject {
     }
 
     private func updatePopoverSize() {
-        let taskRows = min(2, brainClient.backgroundTasks.filter(\.isActive).count)
-        let insertRow: CGFloat = onOpenInsert == nil ? 0 : 38
-        let dropPocketRow: CGFloat = onOpenDropPocket == nil ? 0 : 38
-        let lassoRow: CGFloat = onSpatialLasso == nil ? 0 : 38
-        let taskBlock: CGFloat = taskRows == 0 ? 0 : (28 + CGFloat(taskRows) * 50)
-        // Base rows: quickEntry + settings + workspace + divider + privacy + 3 toggles + divider + quit + padding
-        let height: CGFloat = 382 + insertRow + dropPocketRow + lassoRow + taskBlock
+        guard let view = popover.contentViewController?.view else { return }
+        view.layoutSubtreeIfNeeded()
+        let fitting = view.fittingSize
+        let height = fitting.height > 80 ? ceil(fitting.height) : 400
         popover.contentSize = NSSize(width: 280, height: height)
     }
 
     private func configureContextMenu() {
         let chatHk = ShortcutFormatter.displaySymbols(for: brainClient.chatInputHotkey)
+        let insertHk = ShortcutFormatter.displaySymbols(for: brainClient.insertAtCursorHotkey)
         let dropHk = ShortcutFormatter.displaySymbols(for: brainClient.dropPocketHotkey)
         let lassoHk = ShortcutFormatter.displaySymbols(for: brainClient.spatialLassoHotkey)
+        let workspaceHk = ShortcutFormatter.displaySymbols(for: brainClient.workspaceHotkey)
         let settingsHk = ShortcutFormatter.displaySymbols(for: brainClient.settingsHotkey)
-        let items: [(String, Selector)] = [
-            ("打开对话 (\(chatHk))", #selector(menuQuickEntry)),
-            ("光标处插入…", #selector(menuInsert)),
-            ("投喂口袋 (\(dropHk))", #selector(menuDropPocket)),
-            ("屏幕圈选问答 (\(lassoHk))", #selector(menuSpatialLasso)),
-            ("打开工作区", #selector(menuWorkspace)),
-            ("设置与 API Key (\(settingsHk))", #selector(menuSettings)),
-            ("打开日志目录", #selector(menuOpenLogs)),
-            ("紧急停止", #selector(menuEmergencyStop)),
-            ("退出启明星", #selector(menuQuit))
-        ]
-        for (title, sel) in items {
+
+        func addAction(_ title: String, _ sel: Selector) {
             let mi = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             mi.target = self
             contextMenu.addItem(mi)
         }
+
+        // 操作分组
+        addAction("呼出对话 (\(chatHk))", #selector(menuQuickEntry))
+        addAction("光标处插入 (\(insertHk))", #selector(menuInsert))
+        addAction("投喂口袋 (\(dropHk))", #selector(menuDropPocket))
+        addAction("屏幕圈选问答 (\(lassoHk))", #selector(menuSpatialLasso))
+
+        contextMenu.addItem(.separator())
+
+        // 窗口与设置分组
+        addAction("打开工作区 (\(workspaceHk))", #selector(menuWorkspace))
+        addAction("设置与 API Key (\(settingsHk))", #selector(menuSettings))
+
+        contextMenu.addItem(.separator())
+
+        // 工具与控制分组
+        addAction("打开日志目录", #selector(menuOpenLogs))
+        addAction("紧急停止", #selector(menuEmergencyStop))
+
+        contextMenu.addItem(.separator())
+        addAction("退出启明星", #selector(menuQuit))
     }
 
     @objc private func handleStatusButtonClick(_ sender: Any?) {
@@ -209,6 +225,7 @@ final class MenuBarController: NSObject {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            popover.appearance = QMXAppearanceMode.current.nsAppearance
             updatePopoverSize()
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             Task { [weak self] in
@@ -242,139 +259,186 @@ struct MenuBarPopoverView: View {
     let onOpenWorkspace: () -> Void
     let onQuit: () -> Void
 
+    @AppStorage(QMXAppearanceMode.defaultsKey) private var appearanceModeRaw: String = QMXAppearanceMode.system.rawValue
+
+    private var appearanceMode: QMXAppearanceMode {
+        QMXAppearanceMode(rawValue: appearanceModeRaw) ?? .system
+    }
+
     var body: some View {
-        ZStack {
-            VisualEffectBlur(material: .popover, blendingMode: .behindWindow)
-
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
+            // 操作区
+            MenuActionRow(
+                icon: "bubble.left.and.bubble.right",
+                title: "呼出对话",
+                keycap: ShortcutFormatter.displaySymbols(for: brainClient.chatInputHotkey),
+                action: onOpenQuickEntry
+            )
+            if let onOpenInsert {
                 MenuActionRow(
-                    icon: "bubble.left.and.bubble.right",
-                    title: "呼出对话",
-                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.chatInputHotkey),
-                    action: onOpenQuickEntry
-                )
-                if let onOpenInsert {
-                    MenuActionRow(
-                        icon: "text.insert",
-                        title: "光标处插入",
-                        keycap: "",
-                        action: onOpenInsert
-                    )
-                }
-                if let onOpenDropPocket {
-                    MenuActionRow(
-                        icon: "tray.and.arrow.down",
-                        title: "投喂口袋",
-                        keycap: ShortcutFormatter.displaySymbols(for: brainClient.dropPocketHotkey),
-                        action: onOpenDropPocket
-                    )
-                }
-                if let onSpatialLasso {
-                    MenuActionRow(
-                        icon: "viewfinder",
-                        title: "屏幕圈选问答",
-                        keycap: ShortcutFormatter.displaySymbols(for: brainClient.spatialLassoHotkey),
-                        action: onSpatialLasso
-                    )
-                }
-                MenuActionRow(
-                    icon: "gearshape",
-                    title: "设置与 API Key",
-                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.settingsHotkey),
-                    action: onOpenSettings
-                )
-                MenuActionRow(
-                    icon: "square.grid.2x2",
-                    title: "打开工作区",
-                    keycap: "",
-                    action: onOpenWorkspace
-                )
-
-                if !activeTasks.isEmpty {
-                    Divider().opacity(0.5)
-                    Text("后台任务")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 2)
-
-                    ForEach(activeTasks.prefix(2)) { task in
-                        TaskRow(task: task) {
-                            Task { await brainClient.cancelBackgroundTask(taskId: task.taskId) }
-                        }
-                    }
-                }
-
-                Divider().opacity(0.5)
-
-                MenuActionRow(
-                    icon: "eye",
-                    title: "隐私模式",
-                    keycap: "",
-                    trailing: AnyView(
-                        Menu {
-                            Button("关闭") { brainClient.setPrivacyMode("off") }
-                            Button("仅窗口") { brainClient.setPrivacyMode("meta_only") }
-                            Button("按需看屏") { brainClient.setPrivacyMode("full_on_demand") }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(privacyShortLabel(brainClient.privacyMode))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(QMXTheme.textSecondary)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    ),
-                    action: {}
-                )
-
-                ToggleRow(
-                    icon: "speaker.wave.2",
-                    title: "状态提示音",
-                    isOn: Binding(
-                        get: { brainClient.earconsEnabled },
-                        set: { brainClient.setUIStatePatch(["earcons": $0]) }
-                    )
-                )
-                ToggleRow(
-                    icon: "speaker.wave.2.fill",
-                    title: "朗读回答",
-                    isOn: Binding(
-                        get: { brainClient.ttsEnabled },
-                        set: { brainClient.setTTSEnabled($0) }
-                    )
-                )
-                ToggleRow(
-                    icon: "music.note",
-                    title: "背景氛围音",
-                    isOn: Binding(
-                        get: { brainClient.ambientEnabled },
-                        set: { brainClient.setUIStatePatch(["ambient": $0]) }
-                    )
-                )
-
-                Divider().opacity(0.5)
-
-                MenuActionRow(
-                    icon: "power",
-                    title: "退出启明星",
-                    keycap: "⌘Q",
-                    action: onQuit
+                    icon: "text.insert",
+                    title: "光标处插入",
+                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.insertAtCursorHotkey),
+                    action: onOpenInsert
                 )
             }
-            .padding(10)
+            if let onOpenDropPocket {
+                MenuActionRow(
+                    icon: "tray.and.arrow.down",
+                    title: "投喂口袋",
+                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.dropPocketHotkey),
+                    action: onOpenDropPocket
+                )
+            }
+            if let onSpatialLasso {
+                MenuActionRow(
+                    icon: "viewfinder",
+                    title: "屏幕圈选问答",
+                    keycap: ShortcutFormatter.displaySymbols(for: brainClient.spatialLassoHotkey),
+                    action: onSpatialLasso
+                )
+            }
+
+            menuDivider
+
+            // 窗口与设置区
+            MenuActionRow(
+                icon: "square.grid.2x2",
+                title: "打开工作区",
+                keycap: ShortcutFormatter.displaySymbols(for: brainClient.workspaceHotkey),
+                action: onOpenWorkspace
+            )
+            MenuActionRow(
+                icon: "gearshape",
+                title: "设置与 API Key",
+                keycap: ShortcutFormatter.displaySymbols(for: brainClient.settingsHotkey),
+                action: onOpenSettings
+            )
+
+            if !activeTasks.isEmpty {
+                menuDivider
+                Text("后台任务")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+
+                ForEach(activeTasks.prefix(2)) { task in
+                    TaskRow(task: task) {
+                        Task { await brainClient.cancelBackgroundTask(taskId: task.taskId) }
+                    }
+                }
+            }
+
+            menuDivider
+
+            // 偏好开关区
+            MenuActionRow(
+                icon: "eye",
+                title: "隐私模式",
+                keycap: "",
+                trailing: AnyView(
+                    Menu {
+                        Button("关闭") { brainClient.setPrivacyMode("off") }
+                        Button("仅窗口") { brainClient.setPrivacyMode("meta_only") }
+                        Button("按需看屏") { brainClient.setPrivacyMode("full_on_demand") }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(privacyShortLabel(brainClient.privacyMode))
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                ),
+                action: {}
+            )
+
+            MenuActionRow(
+                icon: "circle.lefthalf.filled",
+                title: "外观主题",
+                keycap: "",
+                trailing: AnyView(
+                    Menu {
+                        ForEach(QMXAppearanceMode.allCases) { mode in
+                            Button(mode.label) {
+                                appearanceModeRaw = mode.rawValue
+                                QMXAppearanceMode.apply(mode)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(appearanceMode.label)
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                ),
+                action: {}
+            )
+
+            ToggleRow(
+                icon: "speaker.wave.2",
+                title: "状态提示音",
+                isOn: Binding(
+                    get: { brainClient.earconsEnabled },
+                    set: { brainClient.setUIStatePatch(["earcons": $0]) }
+                )
+            )
+            ToggleRow(
+                icon: "speaker.wave.2.fill",
+                title: "朗读回答",
+                isOn: Binding(
+                    get: { brainClient.ttsEnabled },
+                    set: { brainClient.setTTSEnabled($0) }
+                )
+            )
+            ToggleRow(
+                icon: "music.note",
+                title: "背景氛围音",
+                isOn: Binding(
+                    get: { brainClient.ambientEnabled },
+                    set: { brainClient.setUIStatePatch(["ambient": $0]) }
+                )
+            )
+
+            menuDivider
+
+            // 退出
+            MenuActionRow(
+                icon: "power",
+                title: "退出启明星",
+                keycap: "⌘Q",
+                action: onQuit
+            )
         }
-        .frame(width: 280)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .frame(width: 280, alignment: .topLeading)
+        .background(VisualEffectBlur(material: .popover, blendingMode: .behindWindow))
         .clipShape(RoundedRectangle(cornerRadius: QMXTheme.popoverRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: QMXTheme.popoverRadius, style: .continuous)
                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
+    }
+
+    private var menuDivider: some View {
+        Divider()
+            .opacity(0.45)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
     }
 
     private var activeTasks: [BackgroundTaskItem] {
@@ -417,7 +481,7 @@ private struct MenuActionRow: View {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(height: 32)
+            .frame(height: 30)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                     .fill(isHovering ? QMXTheme.surfaceRaised : .clear)
@@ -450,7 +514,7 @@ private struct ToggleRow: View {
                 .controlSize(.mini)
         }
         .padding(.horizontal, 8)
-        .frame(height: 32)
+        .frame(height: 30)
     }
 }
 

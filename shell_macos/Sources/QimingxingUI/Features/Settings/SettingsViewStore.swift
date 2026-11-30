@@ -45,8 +45,10 @@ final class SettingsViewStore: ObservableObject {
     @Published var chatInputHotkey: String = "option+space"
     @Published var cancelHotkey: String = "option+esc"
     @Published var settingsHotkey: String = "option+k"
+    @Published var insertAtCursorHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.insertAtCursorDefaultsKey) ?? "option+i"
     @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"
     @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? "option+shift+space"
+    @Published var workspaceHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.workspaceDefaultsKey) ?? "option+w"
     @Published var cdpEndpoint: String = "http://127.0.0.1:9222"
 
     @Published var mcpServers: [MCPServerViewModel] = []

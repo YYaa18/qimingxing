@@ -78,6 +78,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApp.setActivationPolicy(.accessory)
+        QMXAppearanceMode.applySaved()
         installMainMenu()
 
         supervisor = ProcessSupervisor()
@@ -159,14 +160,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
             onOpenInsert: { [weak self] in self?.quickEntryController.beginInsertEntry() },
             onOpenSettings: { [weak self] in self?.settingsController.show() },
-            onOpenWorkspace: { [weak self] in
-                self?.workspaceController.show(
-                    anchoredTo: self?.quickEntryController.visiblePanelFrame,
-                    movePanelBy: { [weak self] dx in
-                        self?.quickEntryController.shiftHorizontally(by: dx)
-                    }
-                )
-            },
+            onOpenWorkspace: { [weak self] in self?.showWorkspaceWindow() },
             onOpenDropPocket: { [weak self] in self?.dropPocketController.toggleAtCursor() },
             onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() }
         )
@@ -341,6 +335,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 cancel: cancelHk,
                 dropPocket: self.brainClient.dropPocketHotkey,
                 spatialLasso: self.brainClient.spatialLassoHotkey,
+                insertAtCursor: self.brainClient.insertAtCursorHotkey,
+                workspace: self.brainClient.workspaceHotkey,
                 onQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
                 onQuickEntryHoldStart: { [weak self] in self?.walkieTalkieController.startHoldRecording() },
                 onQuickEntryHoldEnd: { [weak self] in self?.walkieTalkieController.endHoldAndSubmit() },
@@ -348,7 +344,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onSettings: { [weak self] in self?.settingsController.show() },
                 onEmergencyStop: { [weak self] in self?.brainClient.cancelActiveTurn(reason: "hotkey_stop") },
                 onDropPocket: { [weak self] in self?.dropPocketController.toggleAtCursor() },
-                onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() }
+                onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() },
+                onInsertAtCursor: { [weak self] in self?.quickEntryController.beginInsertEntry() },
+                onWorkspace: { [weak self] in self?.showWorkspaceWindow() }
             )
             self.menuBarController.refreshShortcuts()
         }
@@ -477,8 +475,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
     }
 
+    private func showWorkspaceWindow() {
+        workspaceController.show(
+            anchoredTo: quickEntryController.visiblePanelFrame,
+            movePanelBy: { [weak self] dx in
+                self?.quickEntryController.shiftHorizontally(by: dx)
+            }
+        )
+    }
+
     private func registerHotkeys() {
-        hotkeyManager.registerDefaults(
+        hotkeyManager.updateFromStrings(
+            chatInput: brainClient.chatInputHotkey,
+            settings: brainClient.settingsHotkey,
+            cancel: brainClient.cancelHotkey,
+            dropPocket: brainClient.dropPocketHotkey,
+            spatialLasso: brainClient.spatialLassoHotkey,
+            insertAtCursor: brainClient.insertAtCursorHotkey,
+            workspace: brainClient.workspaceHotkey,
             onQuickEntry: { [weak self] in self?.quickEntryController.toggle() },
             onQuickEntryHoldStart: { [weak self] in self?.walkieTalkieController.startHoldRecording() },
             onQuickEntryHoldEnd: { [weak self] in self?.walkieTalkieController.endHoldAndSubmit() },
@@ -486,7 +500,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onSettings: { [weak self] in self?.settingsController.show() },
             onEmergencyStop: { [weak self] in self?.brainClient.cancelActiveTurn(reason: "hotkey_stop") },
             onDropPocket: { [weak self] in self?.dropPocketController.toggleAtCursor() },
-            onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() }
+            onSpatialLasso: { [weak self] in self?.spatialLassoController.startSelection() },
+            onInsertAtCursor: { [weak self] in self?.quickEntryController.beginInsertEntry() },
+            onWorkspace: { [weak self] in self?.showWorkspaceWindow() }
         )
     }
 }

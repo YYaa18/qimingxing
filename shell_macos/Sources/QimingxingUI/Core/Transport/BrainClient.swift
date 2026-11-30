@@ -31,8 +31,10 @@ final class BrainClient: ObservableObject {
     @Published var chatInputHotkey: String = "option+space"
     @Published var settingsHotkey: String = "option+k"
     @Published var cancelHotkey: String = "option+esc"
+    @Published var insertAtCursorHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.insertAtCursorDefaultsKey) ?? "option+i"
     @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"
     @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? "option+shift+space"
+    @Published var workspaceHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.workspaceDefaultsKey) ?? "option+w"
     private var terminalTaskStatuses: [String: String] = [:]
 
     var onShortcutsSynced: ((String, String, String) -> Void)?
@@ -899,19 +901,38 @@ final class BrainClient: ObservableObject {
     }
 
     func uploadArtifact(fileURL: URL) async -> StagedAttachment? {
-        guard let url = URL(string: "\(httpBase)/api/artifacts"),
-              let fileData = try? Data(contentsOf: fileURL)
-        else { return nil }
+        await uploadArtifactDetailed(fileURL: fileURL).attachment
+    }
+
+    func uploadArtifactDetailed(fileURL: URL) async -> (attachment: StagedAttachment?, errorMessage: String?) {
+        let filename = fileURL.lastPathComponent
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir), isDir.boolValue {
+            return (nil, "暂不支持直接投喂文件夹，请拖入具体文件")
+        }
+        guard let url = URL(string: "\(httpBase)/api/artifacts") else {
+            return (nil, "本地服务地址无效")
+        }
+        guard let fileData = try? Data(contentsOf: fileURL) else {
+            return (nil, "无法读取文件「\(filename)」，请检查文件权限")
+        }
+        guard !fileData.isEmpty else {
+            return (nil, "文件「\(filename)」内容为空")
+        }
+
         let boundary = "Boundary-\(UUID().uuidString)"
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         var body = Data()
-        let filename = fileURL.lastPathComponent
+        let safeFilename = filename
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\"", with: "_")
         let partContentType = Self.mimeType(for: fileURL)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: \(partContentType)\r\n\r\n".data(using: .utf8)!)
         body.append(fileData)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -919,17 +940,31 @@ final class BrainClient: ObservableObject {
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                  let obj = JSONHelper.dict(from: data),
-                  let aid = obj["artifact_id"] as? String
-            else { return nil }
-            return StagedAttachment(
+            guard let http = resp as? HTTPURLResponse else {
+                return (nil, "上传响应异常")
+            }
+            let obj = JSONHelper.dict(from: data)
+            guard http.statusCode == 200 else {
+                let serverDetail = (obj?["detail"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if http.statusCode == 413 {
+                    return (nil, "文件「\(filename)」超过单次上传大小上限（25 MB）")
+                }
+                if !serverDetail.isEmpty {
+                    return (nil, serverDetail)
+                }
+                return (nil, "文件「\(filename)」上传失败（HTTP \(http.statusCode)）")
+            }
+            guard let obj, let aid = obj["artifact_id"] as? String else {
+                return (nil, "上传返回缺少 artifact_id")
+            }
+            let att = StagedAttachment(
                 artifactId: aid,
                 filename: (obj["filename"] as? String) ?? filename,
                 kind: (obj["kind"] as? String) ?? "file"
             )
+            return (att, nil)
         } catch {
-            return nil
+            return (nil, "无法连接本地 Brain 服务：\(error.localizedDescription)")
         }
     }
 
@@ -940,8 +975,22 @@ final class BrainClient: ObservableObject {
         case "webp": return "image/webp"
         case "gif": return "image/gif"
         case "heic": return "image/heic"
+        case "bmp": return "image/bmp"
+        case "tif", "tiff": return "image/tiff"
+        case "svg": return "image/svg+xml"
         case "pdf": return "application/pdf"
-        case "txt", "md", "markdown": return "text/plain"
+        case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        case "xlsm": return "application/vnd.ms-excel.sheet.macroenabled.12"
+        case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        case "csv": return "text/csv"
+        case "tsv": return "text/tab-separated-values"
+        case "html": return "text/html"
+        case "css": return "text/css"
+        case "xml": return "application/xml"
+        case "yaml", "yml": return "application/x-yaml"
+        case "js": return "application/javascript"
+        case "txt", "md", "markdown", "log", "swift", "py", "ts", "rtf": return "text/plain"
         case "json": return "application/json"
         default: return "application/octet-stream"
         }

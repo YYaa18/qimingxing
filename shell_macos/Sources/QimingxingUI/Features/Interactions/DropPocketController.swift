@@ -366,6 +366,7 @@ private final class EdgeDropHostView: NSView {
     var onDropped: ((ShelfQuickSlot?, ExtractedDragPayload) -> Void)?
 
     private var hoveredSlot: ShelfQuickSlot?
+    private var didAcceptDrop = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -383,6 +384,7 @@ private final class EdgeDropHostView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        didAcceptDrop = false
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         onDragEntered?()
         updateHoveredSlot(resolveSlot(for: sender))
@@ -403,6 +405,10 @@ private final class EdgeDropHostView: NSView {
     override func draggingEnded(_ sender: any NSDraggingInfo) {
         hoveredSlot = nil
         onHoverSlotChanged?(nil)
+        if didAcceptDrop {
+            didAcceptDrop = false
+            return
+        }
         onDragExited?()
     }
 
@@ -415,6 +421,7 @@ private final class EdgeDropHostView: NSView {
             onDragExited?()
             return false
         }
+        didAcceptDrop = true
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         onDropped?(slot, payload)
         return true
@@ -829,7 +836,7 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
 
             Task { [weak self] in
                 guard let self else { return }
-                let uploaded = await self.brainClient.uploadArtifact(fileURL: url)
+                let (uploaded, errorMessage) = await self.brainClient.uploadArtifactDetailed(fileURL: url)
                 if let idx = self.items.firstIndex(where: { $0.id == itemId }) {
                     self.items[idx].isUploading = false
                     self.items[idx].attachment = uploaded
@@ -838,6 +845,11 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
                         self.onPendingCountChanged?(self.items.count)
                         let nextPhase: ShelfPhase = self.items.isEmpty ? .idleEar : .stashedStack
                         self.morph(to: nextPhase, animated: true)
+                        TaskToastController.shared.show(
+                            title: "无法投喂「\(url.lastPathComponent)」",
+                            message: errorMessage ?? "文件上传失败",
+                            style: .warning
+                        )
                     }
                 }
             }
@@ -863,7 +875,7 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
                 let tmp = FileManager.default.temporaryDirectory
                     .appendingPathComponent("qmx_pocket_\(UUID().uuidString.prefix(8)).png")
                 try? png.write(to: tmp)
-                let uploaded = await self.brainClient.uploadArtifact(fileURL: tmp)
+                let (uploaded, errorMessage) = await self.brainClient.uploadArtifactDetailed(fileURL: tmp)
                 try? FileManager.default.removeItem(at: tmp)
                 if let idx = self.items.firstIndex(where: { $0.id == itemId }) {
                     self.items[idx].isUploading = false
@@ -873,6 +885,11 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
                         self.onPendingCountChanged?(self.items.count)
                         let nextPhase: ShelfPhase = self.items.isEmpty ? .idleEar : .stashedStack
                         self.morph(to: nextPhase, animated: true)
+                        TaskToastController.shared.show(
+                            title: "无法投喂「\(name)」",
+                            message: errorMessage ?? "图片上传失败",
+                            style: .warning
+                        )
                     }
                 }
             }
@@ -931,23 +948,37 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
         Task { [weak self] in
             guard let self else { return }
             var uploadedAttachments = existingAttachments
+            var failureMessages: [String] = []
             for url in payload.fileURLs {
-                if let att = await self.brainClient.uploadArtifact(fileURL: url) {
+                let (att, err) = await self.brainClient.uploadArtifactDetailed(fileURL: url)
+                if let att {
                     uploadedAttachments.append(att)
+                } else if let err {
+                    failureMessages.append(err)
                 }
             }
             for png in payload.imageDataList {
                 let tmp = FileManager.default.temporaryDirectory
                     .appendingPathComponent("qmx_pocket_slot_\(UUID().uuidString.prefix(8)).png")
                 try? png.write(to: tmp)
-                if let att = await self.brainClient.uploadArtifact(fileURL: tmp) {
+                let (att, err) = await self.brainClient.uploadArtifactDetailed(fileURL: tmp)
+                if let att {
                     uploadedAttachments.append(att)
+                } else if let err {
+                    failureMessages.append(err)
                 }
                 try? FileManager.default.removeItem(at: tmp)
             }
 
             let allSnippets = existingSnippets + payload.textSnippets
-            guard !uploadedAttachments.isEmpty || !allSnippets.isEmpty else { return }
+            guard !uploadedAttachments.isEmpty || !allSnippets.isEmpty else {
+                TaskToastController.shared.show(
+                    title: "投喂失败",
+                    message: failureMessages.first ?? "无法处理该文件",
+                    style: .warning
+                )
+                return
+            }
 
             var prompt = slot.promptPrefix
             if !allSnippets.isEmpty {

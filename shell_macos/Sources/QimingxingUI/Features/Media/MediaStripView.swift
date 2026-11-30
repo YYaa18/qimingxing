@@ -75,23 +75,24 @@ struct MediaStripView: View {
         VStack(alignment: .leading, spacing: 10) {
             let images = media.filter { $0.kind == "image" }
             if !images.isEmpty {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 112, maximum: 180), spacing: 8)],
-                    spacing: 8
-                ) {
+                MediaWrapGridLayout(minTileWidth: 156, maxTileWidth: 220, spacing: 10) {
                     ForEach(images) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            thumbnailTile(item, width: nil, height: 118)
+                            thumbnailTile(item, width: nil, height: 126)
                             if let caption = attributionCaption(item) {
                                 Text(caption)
                                     .font(.system(size: 9))
                                     .foregroundStyle(QMXTheme.textTertiary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .help(caption)
                             }
                         }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(media.filter { $0.kind == "audio" }) { item in
                 audioPill(item, expanded: true)
@@ -103,6 +104,7 @@ struct MediaStripView: View {
                 fileRow(item)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func thumbnailTile(_ item: MediaItem, width: CGFloat? = 112, height: CGFloat = 76) -> some View {
@@ -111,59 +113,69 @@ struct MediaStripView: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             openViewer(item)
         }
-        return ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(QMXTheme.surfaceMuted)
-            MediaThumbnailView(media: item)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            if item.kind == "video" {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(11)
-                    .background(Circle().fill(Color.black.opacity(0.45)))
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        if item.durationSec > 0 {
-                            Text(durationLabel(item.durationSec))
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
+        let tileShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return tileShape
+            .fill(QMXTheme.surfaceMuted)
+            .frame(width: width, height: height)
+            .frame(
+                minWidth: width == nil ? 0 : nil,
+                maxWidth: width == nil ? .infinity : nil
+            )
+            .overlay {
+                MediaThumbnailView(media: item)
+            }
+            .overlay {
+                if item.kind == "video" {
+                    ZStack {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(11)
+                            .background(Circle().fill(Color.black.opacity(0.45)))
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                if item.durationSec > 0 {
+                                    Text(durationLabel(item.durationSec))
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                                }
+                            }
                         }
+                        .padding(6)
                     }
                 }
-                .padding(6)
             }
-        }
-        .frame(width: width, height: height)
-        .frame(maxWidth: width == nil ? .infinity : nil)
-        .clipped()
-        .overlay(alignment: .topTrailing) {
-            if !QMXTheme.isHeadlessDump, let path = item.fileURL?.path, FileManager.default.fileExists(atPath: path) {
-                QMXDragOutHandle(payload: .file(path: path, suggestedName: item.title))
-                    .frame(width: 22, height: 22)
-                    .padding(4)
+            .clipShape(tileShape)
+            .overlay {
+                tileShape.strokeBorder(QMXTheme.hairline.opacity(0.55), lineWidth: 0.5)
             }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .gesture(ExclusiveGesture(doubleTap, singleTap))
-        .help(attributionCaption(item) ?? item.title)
-        .contextMenu {
-            if let path = item.fileURL?.path {
-                Button("在媒体预览中查看") { openViewer(item) }
-                Button("快速预览") { _ = DesktopActions().quickLook(path) }
-                Button("复制文件") { _ = DesktopActions().copyFile(path) }
-                Button("在访达中显示") { _ = DesktopActions().revealPath(path) }
+            .overlay(alignment: .topTrailing) {
+                if !QMXTheme.isHeadlessDump, let path = item.fileURL?.path, FileManager.default.fileExists(atPath: path) {
+                    QMXDragOutHandle(payload: .file(path: path, suggestedName: item.title))
+                        .frame(width: 22, height: 22)
+                        .padding(4)
+                }
             }
-            if !item.sourceURL.isEmpty, let url = URL(string: item.sourceURL),
-               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                Button("打开来源页面") { NSWorkspace.shared.open(url) }
+            .contentShape(tileShape)
+            .gesture(ExclusiveGesture(doubleTap, singleTap))
+            .help(attributionCaption(item) ?? item.title)
+            .contextMenu {
+                if let path = item.fileURL?.path {
+                    Button("在媒体预览中查看") { openViewer(item) }
+                    Button("快速预览") { _ = DesktopActions().quickLook(path) }
+                    Button("复制文件") { _ = DesktopActions().copyFile(path) }
+                    Button("在访达中显示") { _ = DesktopActions().revealPath(path) }
+                }
+                if !item.sourceURL.isEmpty, let url = URL(string: item.sourceURL),
+                   let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    Button("打开来源页面") { NSWorkspace.shared.open(url) }
+                }
             }
-        }
     }
 
     private func fileDeliveryCard(_ item: MediaItem) -> some View {
@@ -416,21 +428,22 @@ private struct MediaThumbnailView: View {
     }
 
     var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .clipped()
-            } else {
-                Image(systemName: placeholderSymbol)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(QMXTheme.textTertiary)
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: placeholderSymbol)
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
             }
-        }
-        .task(id: media.mediaId) {
-            image = await MediaThumbnailCache.shared.thumbnail(for: media)
-        }
+            .clipped()
+            .task(id: media.mediaId) {
+                image = await MediaThumbnailCache.shared.thumbnail(for: media)
+            }
     }
 
     private var placeholderSymbol: String {
@@ -440,6 +453,126 @@ private struct MediaThumbnailView: View {
         case "audio": return "waveform"
         case "file": return "doc"
         default: return "photo"
+        }
+    }
+}
+
+/// Deterministic wrapping grid layout for expanded media tiles.
+/// Computes exact column counts and pixel-aligned tile widths synchronously on every
+/// resize pass so landscape/tall thumbnails never overlap or block window shrinking.
+struct MediaWrapGridLayout: Layout {
+    struct Metrics: Equatable {
+        let columns: Int
+        let tileWidth: CGFloat
+    }
+
+    var minTileWidth: CGFloat = 156
+    var maxTileWidth: CGFloat = 220
+    var spacing: CGFloat = 10
+
+    static func metrics(
+        for availableWidth: CGFloat,
+        itemCount: Int,
+        minTileWidth: CGFloat = 156,
+        maxTileWidth: CGFloat = 220,
+        spacing: CGFloat = 10
+    ) -> Metrics {
+        guard itemCount > 0, availableWidth.isFinite, availableWidth > 0 else {
+            return Metrics(columns: 1, tileWidth: minTileWidth)
+        }
+        let maxColsFitting = max(1, Int(floor((availableWidth + spacing) / (minTileWidth + spacing))))
+        let columns = min(maxColsFitting, itemCount)
+        let rawWidth = (availableWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let tileWidth = floor(min(maxTileWidth, max(1, min(availableWidth, rawWidth))))
+        return Metrics(columns: columns, tileWidth: tileWidth)
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        if let proposedWidth = proposal.width, proposedWidth <= 0 {
+            return .zero
+        }
+        let availableWidth: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 {
+            availableWidth = proposedWidth
+        } else {
+            availableWidth = minTileWidth
+        }
+        let m = Self.metrics(
+            for: availableWidth,
+            itemCount: subviews.count,
+            minTileWidth: minTileWidth,
+            maxTileWidth: maxTileWidth,
+            spacing: spacing
+        )
+        let cellProposal = ProposedViewSize(width: m.tileWidth, height: nil)
+        let rowCount = Int(ceil(Double(subviews.count) / Double(m.columns)))
+        var totalHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for row in 0..<rowCount {
+            let start = row * m.columns
+            let end = min(subviews.count, start + m.columns)
+            let countInRow = end - start
+            var rowHeight: CGFloat = 0
+            for idx in start..<end {
+                let measured = subviews[idx].sizeThatFits(cellProposal)
+                rowHeight = max(rowHeight, measured.height)
+            }
+            let rowWidth = CGFloat(countInRow) * m.tileWidth + CGFloat(max(0, countInRow - 1)) * spacing
+            maxRowWidth = max(maxRowWidth, min(availableWidth, rowWidth))
+            totalHeight += rowHeight
+            if row > 0 {
+                totalHeight += spacing
+            }
+        }
+        return CGSize(width: maxRowWidth, height: totalHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        let widthForMetrics = bounds.width > 0 ? bounds.width : minTileWidth
+        let m = Self.metrics(
+            for: widthForMetrics,
+            itemCount: subviews.count,
+            minTileWidth: minTileWidth,
+            maxTileWidth: maxTileWidth,
+            spacing: spacing
+        )
+        let cellProposal = ProposedViewSize(width: m.tileWidth, height: nil)
+        let rowCount = Int(ceil(Double(subviews.count) / Double(m.columns)))
+        var y = bounds.minY
+
+        for row in 0..<rowCount {
+            let start = row * m.columns
+            let end = min(subviews.count, start + m.columns)
+            var rowHeight: CGFloat = 0
+            var measuredHeights: [CGFloat] = []
+            measuredHeights.reserveCapacity(end - start)
+            for idx in start..<end {
+                let measured = subviews[idx].sizeThatFits(cellProposal)
+                measuredHeights.append(measured.height)
+                rowHeight = max(rowHeight, measured.height)
+            }
+            for offset in 0..<(end - start) {
+                let subview = subviews[start + offset]
+                let x = bounds.minX + CGFloat(offset) * (m.tileWidth + spacing)
+                subview.place(
+                    at: CGPoint(x: x, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: m.tileWidth, height: measuredHeights[offset])
+                )
+            }
+            y += rowHeight + spacing
         }
     }
 }

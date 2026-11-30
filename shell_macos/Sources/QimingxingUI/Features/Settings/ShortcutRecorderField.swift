@@ -5,6 +5,8 @@ import SwiftUI
 enum ShortcutFormatter {
     static let dropPocketDefaultsKey = "qmx.hotkey.dropPocket"
     static let spatialLassoDefaultsKey = "qmx.hotkey.spatialLasso"
+    static let insertAtCursorDefaultsKey = "qmx.hotkey.insertAtCursor"
+    static let workspaceDefaultsKey = "qmx.hotkey.workspace"
 
     static func displaySymbols(for spec: String) -> String {
         let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

@@ -9,6 +9,7 @@ struct SettingsRootView: View {
     @AppStorage("qmx.answerFontSize") private var answerFontSize: Double = 16
     @AppStorage("qmx.answerMaxLines") private var answerMaxLines: Int = 30
     @AppStorage("qmx.dropPocket.dragShakeEnabled") private var dragShakeEnabled: Bool = false
+    @AppStorage(QMXAppearanceMode.defaultsKey) private var appearanceModeRaw: String = QMXAppearanceMode.system.rawValue
     @AppStorage(DesktopActions.inAppToastEnabledKey) private var inAppToastEnabled: Bool = true
     @AppStorage(DesktopActions.nativeNotificationsEnabledKey) private var nativeNotificationsEnabled: Bool = true
     @ObservedObject var store: SettingsViewStore
@@ -253,6 +254,17 @@ struct SettingsRootView: View {
     private var generalPane: some View {
         Group {
             Section("运行与外观") {
+                Picker("外观主题", selection: $appearanceModeRaw) {
+                    ForEach(QMXAppearanceMode.allCases) { mode in
+                        Text(mode.label).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 40)
+                .onChange(of: appearanceModeRaw) { newValue in
+                    QMXAppearanceMode.apply(QMXAppearanceMode(rawValue: newValue) ?? .system)
+                }
+
                 Toggle("开机自动启动启明星", isOn: $store.launchAtLogin)
                     .onChange(of: store.launchAtLogin) { enabled in
                         if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
@@ -1093,10 +1105,12 @@ struct SettingsRootView: View {
         Section {
             shortcutRow("呼出对话", value: $store.chatInputHotkey, defaultValue: "option+space")
             shortcutRow("按住说话（PTT）", value: $store.pttHotkey, defaultValue: "right_option", allowSingleModifier: true)
-            shortcutRow("打开设置", value: $store.settingsHotkey, defaultValue: "option+k")
-            shortcutRow("紧急停止", value: $store.cancelHotkey, defaultValue: "option+esc")
+            shortcutRow("光标处插入", value: $store.insertAtCursorHotkey, defaultValue: "option+i")
             shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "option+d")
             shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "option+shift+space")
+            shortcutRow("打开工作区", value: $store.workspaceHotkey, defaultValue: "option+w")
+            shortcutRow("打开设置", value: $store.settingsHotkey, defaultValue: "option+k")
+            shortcutRow("紧急停止", value: $store.cancelHotkey, defaultValue: "option+esc")
         } header: {
             Text("点击按钮即可录制新快捷键；Esc 取消录制")
                 .font(.system(size: 11))
@@ -1269,10 +1283,14 @@ struct SettingsRootView: View {
         store.statusMessage = msg
         if ok {
             removedProviderIDs.removeAll()
+            UserDefaults.standard.set(store.insertAtCursorHotkey, forKey: ShortcutFormatter.insertAtCursorDefaultsKey)
             UserDefaults.standard.set(store.dropPocketHotkey, forKey: ShortcutFormatter.dropPocketDefaultsKey)
             UserDefaults.standard.set(store.spatialLassoHotkey, forKey: ShortcutFormatter.spatialLassoDefaultsKey)
+            UserDefaults.standard.set(store.workspaceHotkey, forKey: ShortcutFormatter.workspaceDefaultsKey)
+            brainClient.insertAtCursorHotkey = store.insertAtCursorHotkey
             brainClient.dropPocketHotkey = store.dropPocketHotkey
             brainClient.spatialLassoHotkey = store.spatialLassoHotkey
+            brainClient.workspaceHotkey = store.workspaceHotkey
             brainClient.chatInputHotkey = store.chatInputHotkey
             brainClient.settingsHotkey = store.settingsHotkey
             brainClient.cancelHotkey = store.cancelHotkey

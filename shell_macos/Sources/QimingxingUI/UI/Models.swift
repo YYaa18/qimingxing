@@ -400,6 +400,7 @@ extension Notification.Name {
     static let qmxToggleWalkieTalkie = Notification.Name("com.qimingxing.desktop.toggleWalkieTalkie")
     static let qmxStartSpatialLasso = Notification.Name("com.qimingxing.desktop.startSpatialLasso")
     static let qmxDragShakeSettingChanged = Notification.Name("com.qimingxing.desktop.dragShakeSettingChanged")
+    static let qmxAppearanceModeChanged = Notification.Name("com.qimingxing.desktop.appearanceModeChanged")
 }
 
 enum JSONHelper {

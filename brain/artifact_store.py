@@ -14,17 +14,24 @@ from brain.utils import truncate_head_tail
 
 logger = logging.getLogger("qimingxing.artifact_store")
 
-DEFAULT_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024  # 10 MB
+DEFAULT_MAX_ARTIFACT_BYTES = 25 * 1024 * 1024  # 25 MB
 DEFAULT_TTL_SECONDS = 300  # 5 minutes
 
-ArtifactKind = Literal["image", "text", "pdf"]
+ArtifactKind = Literal["image", "text", "pdf", "office"]
 
 # Artifact ids are server-generated (`art_<hex>`), but `delete` is reachable
 # from a client-supplied id over the WebSocket, so validate before globbing.
 _ARTIFACT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
-_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".bmp", ".tif", ".tiff"}
 _PDF_EXTS = {".pdf"}
+_OFFICE_EXTS = {".docx", ".xlsx", ".xlsm", ".pptx"}
+_OFFICE_MIMES = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel.sheet.macroenabled.12",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
 _TEXT_EXTS = {
     ".txt",
     ".md",
@@ -40,6 +47,8 @@ _TEXT_EXTS = {
     ".toml",
     ".log",
     ".csv",
+    ".tsv",
+    ".rtf",
     ".sh",
     ".zsh",
     ".bash",
@@ -53,14 +62,31 @@ _TEXT_EXTS = {
     ".rs",
     ".go",
     ".java",
+    ".swift",
+    ".kt",
+    ".kts",
+    ".rb",
+    ".php",
+    ".vue",
+    ".svelte",
+    ".m",
+    ".mm",
     ".cpp",
     ".c",
     ".h",
+    ".hpp",
+    ".plist",
+    ".svg",
+    ".graphql",
+    ".proto",
+    ".env",
+    ".cmake",
+    ".gradle",
 }
 
 
 def classify_artifact_kind(filename: str = "", content_type: str = "") -> ArtifactKind:
-    """Classify an uploaded temporary artifact as image, text/code, or pdf."""
+    """Classify an uploaded temporary artifact as image, text/code, pdf, or office."""
     ext = Path(filename or "").suffix.lower()
     ctype = (content_type or "").lower().split(";")[0].strip()
 
@@ -68,10 +94,18 @@ def classify_artifact_kind(filename: str = "", content_type: str = "") -> Artifa
         return "image"
     if ext in _PDF_EXTS or ctype == "application/pdf":
         return "pdf"
+    if ext in _OFFICE_EXTS or ctype in _OFFICE_MIMES:
+        return "office"
     if (
         ext in _TEXT_EXTS
         or ctype.startswith("text/")
-        or ctype in ("application/json", "application/x-yaml", "application/xml", "application/javascript")
+        or ctype in (
+            "application/json",
+            "application/x-yaml",
+            "application/xml",
+            "application/javascript",
+            "image/svg+xml",
+        )
     ):
         return "text"
     raise ValueError(f"不支持的文件类型: filename={filename!r}, content_type={content_type!r}")
@@ -83,6 +117,13 @@ def _pick_extension(kind: ArtifactKind, filename: str, content_type: str) -> str
         return ext
     if kind == "pdf":
         return ".pdf"
+    if kind == "office":
+        ctype = (content_type or "").lower()
+        if "spreadsheetml" in ctype or "macroenabled" in ctype:
+            return ".xlsx"
+        if "presentationml" in ctype:
+            return ".pptx"
+        return ".docx"
     if kind == "text":
         return ".txt"
     return ".png" if "png" in (content_type or "").lower() else ".jpg"
@@ -91,11 +132,21 @@ def _pick_extension(kind: ArtifactKind, filename: str, content_type: str) -> str
 def _normalize_content_type(
     kind: ArtifactKind, filename: str, content_type: str, data: bytes
 ) -> str:
-    """Ensure image artifacts always carry a valid image/* MIME type for multimodal APIs."""
+    """Ensure image and office artifacts always carry a canonical MIME type."""
     ctype = (content_type or "").lower().split(";")[0].strip()
     if kind != "image":
         if kind == "pdf" and ctype != "application/pdf":
             return "application/pdf"
+        if kind == "office":
+            ext = Path(filename or "").suffix.lower()
+            office_map = {
+                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
+                ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            }
+            if ext in office_map:
+                return office_map[ext]
         return ctype or "application/octet-stream"
     if ctype.startswith("image/"):
         return ctype
@@ -252,6 +303,60 @@ class ArtifactStore:
             except Exception as exc:
                 logger.warning("Failed to parse PDF artifact=%s: %s", artifact_id, exc)
                 return "", f"PDF「{rec.filename}」解析失败（文件可能已损坏: {type(exc).__name__}）"
+
+        if rec.kind == "office":
+            suffix = Path(rec.filename or rec.path.name).suffix.lower()
+            if suffix in {".docx", ".xlsx", ".xlsm"}:
+                try:
+                    from brain.doc_office import inspect_document, inspect_text_summary
+
+                    inspected = inspect_document(rec.path, max_rows=30)
+                    summary = inspect_text_summary(inspected, max_chars=max_chars)
+                    if redact_fn is not None:
+                        summary = redact_fn(summary)
+                    if not summary.strip():
+                        return f"（文档「{rec.filename}」未包含可提取内容）", None
+                    return truncate_head_tail(summary, max_chars, notice="超长文档内容已按预算截断"), None
+                except Exception as exc:
+                    logger.warning("Failed to parse Office artifact=%s: %s", artifact_id, exc)
+                    return "", f"Office 文档「{rec.filename}」解析失败（{type(exc).__name__}）"
+
+            if suffix == ".pptx":
+                try:
+                    import xml.etree.ElementTree as ET
+                    import zipfile
+
+                    slide_texts: list[str] = []
+                    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                        slide_names = sorted(
+                            (
+                                name
+                                for name in zf.namelist()
+                                if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+                            ),
+                            key=lambda s: (
+                                int(m.group(1)) if (m := re.search(r"slide(\d+)\.xml$", s)) else 0,
+                                s,
+                            ),
+                        )
+                        for idx, slide_name in enumerate(slide_names, start=1):
+                            root = ET.fromstring(zf.read(slide_name))
+                            runs = [
+                                elem.text.strip()
+                                for elem in root.iter()
+                                if elem.tag.endswith("}t") and elem.text and elem.text.strip()
+                            ]
+                            if runs:
+                                slide_texts.append(f"[第 {idx} 页]\n" + "\n".join(runs))
+                    joined = "\n\n".join(slide_texts).strip()
+                    if redact_fn is not None:
+                        joined = redact_fn(joined)
+                    if not joined:
+                        return f"（PPT「{rec.filename}」未提取到可选中文本）", None
+                    return truncate_head_tail(joined, max_chars, notice="超长 PPT 文本已按预算截断"), None
+                except Exception as exc:
+                    logger.warning("Failed to parse PPTX artifact=%s: %s", artifact_id, exc)
+                    return "", f"PPT「{rec.filename}」解析失败（{type(exc).__name__}）"
 
         return "", "图片附件应走视觉/OCR 通路，不支持直接提取文本"
 

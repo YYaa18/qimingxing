@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import QimingxingUI
 
@@ -53,6 +55,80 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "ctrl+opt+k"), "⌃⌥K")
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "right_option"), "右 ⌥")
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: ""), "未设置")
+        XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+i"), "⌥I")
+        XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+w"), "⌥W")
+    }
+
+    @MainActor
+    func testMenuBarPopoverCompactFittingSizeAndDefaultActionHotkeys() {
+        let defaults = UserDefaults.standard
+        let savedInsert = defaults.object(forKey: ShortcutFormatter.insertAtCursorDefaultsKey)
+        let savedWorkspace = defaults.object(forKey: ShortcutFormatter.workspaceDefaultsKey)
+        defaults.removeObject(forKey: ShortcutFormatter.insertAtCursorDefaultsKey)
+        defaults.removeObject(forKey: ShortcutFormatter.workspaceDefaultsKey)
+        defer {
+            if let savedInsert { defaults.set(savedInsert, forKey: ShortcutFormatter.insertAtCursorDefaultsKey) }
+            if let savedWorkspace { defaults.set(savedWorkspace, forKey: ShortcutFormatter.workspaceDefaultsKey) }
+        }
+
+        let supervisor = ProcessSupervisor()
+        let desktop = DesktopActions()
+        let audio = AudioStreamPlayer()
+        let client = BrainClient(
+            httpBase: "http://127.0.0.1:18790",
+            wsURLString: "ws://127.0.0.1:18790/ws",
+            appVersion: "1.3.0",
+            desktopActions: desktop,
+            audioPlayer: audio
+        )
+        XCTAssertEqual(client.insertAtCursorHotkey, "option+i")
+        XCTAssertEqual(client.workspaceHotkey, "option+w")
+
+        let popover = MenuBarPopoverView(
+            brainClient: client,
+            supervisor: supervisor,
+            desktopActions: desktop,
+            onOpenQuickEntry: {},
+            onOpenInsert: {},
+            onOpenDropPocket: {},
+            onSpatialLasso: {},
+            onOpenSettings: {},
+            onOpenWorkspace: {},
+            onQuit: {}
+        )
+        let host = NSHostingView(rootView: popover)
+        host.layoutSubtreeIfNeeded()
+        let fitting = host.fittingSize
+        XCTAssertEqual(fitting.width, 280, accuracy: 1.0)
+        XCTAssertGreaterThan(fitting.height, 250)
+        XCTAssertLessThanOrEqual(fitting.height, 455, "MenuBarPopoverView fitting height inflated: \(fitting.height)")
+    }
+
+    @MainActor
+    func testAppearanceModeDefaultsAndMapping() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: QMXAppearanceMode.defaultsKey)
+        defaults.removeObject(forKey: QMXAppearanceMode.defaultsKey)
+        defer {
+            if let saved {
+                defaults.set(saved, forKey: QMXAppearanceMode.defaultsKey)
+            } else {
+                defaults.removeObject(forKey: QMXAppearanceMode.defaultsKey)
+            }
+        }
+
+        XCTAssertEqual(QMXAppearanceMode.current, .system)
+        XCTAssertNil(QMXAppearanceMode.system.nsAppearance)
+        XCTAssertEqual(QMXAppearanceMode.light.nsAppearance?.name, .aqua)
+        XCTAssertEqual(QMXAppearanceMode.dark.nsAppearance?.name, .darkAqua)
+        XCTAssertEqual(QMXAppearanceMode.system.label, "跟随系统")
+        XCTAssertEqual(QMXAppearanceMode.light.label, "浅色")
+        XCTAssertEqual(QMXAppearanceMode.dark.label, "深色")
+
+        QMXAppearanceMode.apply(.dark)
+        XCTAssertEqual(QMXAppearanceMode.current, .dark)
+        QMXAppearanceMode.apply(.light)
+        XCTAssertEqual(QMXAppearanceMode.current, .light)
     }
 
     func testWorkspaceThreadDisplayTitleAndStaleWaiting() {
@@ -115,5 +191,72 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertFalse(WorkspaceThread.isStaleWaiting(freshItem, now: now))
         XCTAssertEqual(WorkspaceThread(id: "t2", day: old, turns: [staleItem]).preview, "未完成")
         XCTAssertEqual(WorkspaceThread(id: "t3", day: recent, turns: [freshItem]).preview, "等待回复…")
+    }
+
+    @MainActor
+    func testQuickEntryTallCardScrollsWithoutClippingChrome() {
+        let desktop = DesktopActions()
+        let audio = AudioStreamPlayer()
+        let client = BrainClient(
+            httpBase: "http://127.0.0.1:18790",
+            wsURLString: "ws://127.0.0.1:18790/ws",
+            appVersion: "1.3.0",
+            desktopActions: desktop,
+            audioPlayer: audio
+        )
+        let workspaceStore = WorkspaceStore(brainClient: client)
+
+        let longBullets = (1...35).map { "- 第 \($0) 条关键审核要点：甲方信息、费用比例与付款节点需逐条核对完整后再签署生效" }.joined(separator: "\n")
+        let tallCard = OutputCardItem(
+            cardId: "card_tall_test",
+            cardType: "card",
+            title: "标前合作协议·关键信息速览",
+            contentMarkdown: longBullets,
+            actions: [CardActionItem(id: "dismiss", label: "知道了，收起")]
+        )
+        let docMedia = MediaItem(
+            mediaId: "art_doc_1",
+            kind: "file",
+            title: "标前合作协议_排版版.docx",
+            localPath: "/tmp/nonexistent_demo.docx",
+            mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            summaryBadge: "32 段 · 3 表"
+        )
+        client.messages = [
+            ChatEntry(id: "u-tall", turnId: "t-tall", isUser: true, meta: "我", text: "[附件: 标前合作协议.docx] 请提炼核心结论与关键信息"),
+            ChatEntry(
+                id: "a-tall",
+                turnId: "t-tall",
+                isUser: false,
+                meta: "启明星 · DeepSeek",
+                text: "这份文件是一份还没填完的《标前合作协议》模板，关键信息已提炼如下：",
+                media: [docMedia],
+                cards: [tallCard]
+            ),
+        ]
+
+        let inputState = QuickEntryInputState()
+        inputState.isExpanded = true
+
+        let qe = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputState,
+            onClose: {}
+        )
+        let host = NSHostingView(
+            rootView: qe.frame(width: QuickEntryLayout.chatWidth, height: 720, alignment: .top)
+        )
+        host.frame = NSRect(x: 0, y: 0, width: QuickEntryLayout.chatWidth, height: 720)
+        host.layoutSubtreeIfNeeded()
+
+        let screenCap = NSScreen.main?.visibleFrame.height ?? 960
+        XCTAssertEqual(host.fittingSize.width, QuickEntryLayout.chatWidth, accuracy: 1.0)
+        XCTAssertLessThanOrEqual(
+            host.fittingSize.height,
+            screenCap,
+            "Tall expanded card caused QuickEntryRootView to exceed screen height cap: \(host.fittingSize.height)"
+        )
     }
 }
