@@ -221,7 +221,7 @@ cases:
     goal_prompt: |
       用受控浏览器打开 https://example.com，读取页面标题和正文第一段，
       写到 `{workspace}/browser.md`。正文必须逐字复制页面上的英文原文，
-      不要翻译、改写或概括；文件中必须包含页面标题和该英文原文。
+      不要翻译、改写或概括；文件中必须包含页面标题、该英文原文和实际访问的 URL。
     packs: [browser_auto, doc_office]
     deterministic_checks:
       - type: status_completed
