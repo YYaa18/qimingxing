@@ -439,6 +439,19 @@ wc -l brain/hub/*.py
 
 未单独建 `Tools/` target：dumper 引用大量 UI 类型，拆 target 需要先 public 化整套视图 API；当前用 `#if DEBUG` 把它排除出 release 编译，达到同样的生产包瘦身目标。
 
+### 3.27 Phase 6h 证据（QuickEntry 子视图拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Features/QuickEntry/QuickEntryRootView.swift` | 2,184 → 1,440 |
+| `QuickEntryPreferenceKeys.swift` | 18 |
+| `SmartAnswerScrollView.swift` | 107 |
+| `StreamingAnswerContentView.swift` | 268 |
+| `ChineseIMETextView.swift` | 134 |
+| `QMXTextView.swift` | 237 |
+
+把 RootView 之后的 5 个顶层子视图/编辑器 move-only 拆出；跨文件类型从 `private` 提升为模块内可见。101 XCTest、32 张截图、5 verifier 均通过。
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |
