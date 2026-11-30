@@ -388,6 +388,18 @@ wc -l brain/hub/*.py
 
 按 section 做 move-only 拆分；101 XCTest、32 张截图、5 verifier 均通过。
 
+### 3.23 Phase 6d 证据（WorkspaceWindowController 拆分）
+
+| 文件 | 行数 |
+|---|---:|
+| `Features/Workspace/WorkspaceWindowController.swift` | 149（原 1,239） |
+| `WorkspaceModels.swift` | 47 |
+| `WorkspaceStore.swift` | 369 |
+| `WorkspaceThreads.swift` | 75 |
+| `WorkspaceRootView.swift` | 611 |
+
+按顶层类型做 move-only 拆分；101 XCTest、32 张截图、5 verifier 均通过。
+
 ## 4. 性能
 
 | 指标 | 基线 `22ca135` | 目标 | 实测 |

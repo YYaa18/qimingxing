@@ -1,0 +1,369 @@
+import AppKit
+import Combine
+import SwiftUI
+
+// MARK: - Store
+
+@MainActor
+final class WorkspaceStore: ObservableObject {
+    @Published private(set) var items: [WorkspaceItem] = []
+
+    private let brainClient: BrainClient?
+    private let fileURL: URL?
+    private var cancellables = Set<AnyCancellable>()
+    private var persistTask: Task<Void, Never>?
+    private var messageSignatures: [String: MessageSignature] = [:]
+    private let persistQueue = DispatchQueue(
+        label: "com.qimingxing.workspace.persist",
+        qos: .utility
+    )
+
+    init(brainClient: BrainClient) {
+        self.brainClient = brainClient
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("Qimingxing", isDirectory: true)
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        self.fileURL = support.appendingPathComponent("workspace.json")
+        load()
+        observe()
+    }
+
+    init(previewItems: [WorkspaceItem]) {
+        self.brainClient = nil
+        self.fileURL = nil
+        self.items = previewItems.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func observe() {
+        guard let brainClient else { return }
+        brainClient.$messages
+            .sink { [weak self] messages in self?.ingestMessages(messages) }
+            .store(in: &cancellables)
+        brainClient.$backgroundTasks
+            .sink { [weak self] tasks in self?.ingestTasks(tasks) }
+            .store(in: &cancellables)
+        brainClient.$artifactCapsules
+            .sink { [weak self] artifacts in self?.ingestArtifacts(artifacts) }
+            .store(in: &cancellables)
+    }
+
+    private struct TurnSnapshot {
+        let id: String
+        var prompt: String = ""
+        var answer: String = ""
+        var streaming: Bool = false
+        var sources: [SourceItem] = []
+        var media: [MediaItem] = []
+        var cards: [OutputCardItem] = []
+    }
+
+    private struct MessageSignature: Equatable {
+        let textCount: Int
+        let streaming: Bool
+        let sources: [SourceItem]
+        let media: [MediaItem]
+        let cards: [OutputCardItem]
+
+        init(_ message: ChatEntry) {
+            textCount = message.text.count
+            streaming = message.isStreaming
+            sources = message.sources
+            media = message.media
+            cards = message.cards
+        }
+    }
+
+    private func ingestMessages(_ messages: [ChatEntry]) {
+        guard !messages.isEmpty else {
+            messageSignatures = [:]
+            return
+        }
+        // Turn 1 may finish while Turn 2 is already streaming, so "last turn"
+        // is not enough: detect every message whose text/status/media changed.
+        var dirtyTurnIds: Set<String> = []
+        var nextSignatures: [String: MessageSignature] = [:]
+        nextSignatures.reserveCapacity(messages.count)
+        for message in messages {
+            let signature = MessageSignature(message)
+            nextSignatures[message.id] = signature
+            if messageSignatures[message.id] != signature {
+                dirtyTurnIds.insert(message.turnId)
+            }
+        }
+        messageSignatures = nextSignatures
+        guard !dirtyTurnIds.isEmpty else { return }
+
+        var order: [String] = []
+        var map: [String: TurnSnapshot] = [:]
+        for message in messages where dirtyTurnIds.contains(message.turnId) {
+            if map[message.turnId] == nil {
+                order.append(message.turnId)
+                map[message.turnId] = TurnSnapshot(id: message.turnId)
+            }
+            if message.isUser {
+                map[message.turnId]?.prompt = message.text
+            } else {
+                map[message.turnId]?.answer = qmxCleanAssistantText(message.text)
+                map[message.turnId]?.streaming = message.isStreaming
+                map[message.turnId]?.sources = message.sources
+                map[message.turnId]?.media = message.media
+                map[message.turnId]?.cards = message.cards
+            }
+        }
+
+        for id in order {
+            guard let turn = map[id] else { continue }
+            guard !turn.prompt.isEmpty || !turn.answer.isEmpty || !turn.cards.isEmpty else { continue }
+            let itemID = "turn_\(id)"
+            let existing = items.first(where: { $0.id == itemID })
+            let titleSource = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = titleSource.isEmpty ? "对话" : String(titleSource.prefix(80))
+            let hasContent = !turn.answer.isEmpty || !turn.cards.isEmpty
+            let status = hasContent ? (turn.streaming ? "streaming" : "completed") : "waiting"
+            if let existing,
+               existing.prompt == turn.prompt,
+               existing.body == turn.answer,
+               existing.status == status,
+               existing.sources == turn.sources,
+               existing.media == turn.media,
+               (existing.cards ?? []) == turn.cards {
+                continue
+            }
+            upsert(WorkspaceItem(
+                id: itemID,
+                kind: .answer,
+                title: title,
+                prompt: turn.prompt,
+                body: turn.answer,
+                status: status,
+                progress: 0,
+                path: "",
+                createdAt: existing?.createdAt ?? Date(),
+                updatedAt: Date(),
+                sources: turn.sources.isEmpty ? nil : turn.sources,
+                media: turn.media.isEmpty ? nil : turn.media,
+                cards: turn.cards.isEmpty ? nil : turn.cards
+            ))
+        }
+    }
+
+    func sendCardAction(_ card: OutputCardItem, action: CardActionItem, turnItemID: String) {
+        switch CardActionRouter.route(action.id) {
+        case .remote:
+            guard let brainClient else { return }
+            let turnId = turnItemID.hasPrefix("turn_")
+                ? String(turnItemID.dropFirst("turn_".count))
+                : turnItemID
+            brainClient.sendCardAction(cardId: card.cardId, action: action.id, turnId: turnId)
+        case .local:
+            if action.id == "copy" {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(card.contentMarkdown, forType: .string)
+            }
+        case .ignore:
+            break
+        }
+    }
+
+    func addNote(title: String, body: String, question: String = "") {
+        let now = Date()
+        let note = WorkspaceItem(
+            id: "note_\(UUID().uuidString.prefix(12).lowercased())",
+            kind: .note,
+            title: title,
+            prompt: question,
+            body: body,
+            status: "completed",
+            progress: 100,
+            path: "",
+            createdAt: now,
+            updatedAt: now
+        )
+        upsert(note)
+    }
+
+    /// Card tables are deduped out of the media strip; the notice inside the
+    /// card opens the full viewer, preferring the brain media twin.
+    func openCardTable(
+        _ table: QMXMarkdownTable,
+        media: [MediaItem]?,
+        contextTitle: String
+    ) {
+        let signature = table.dedupeSignature
+        if let match = (media ?? []).first(where: {
+            $0.isMarkdownTable
+                && QMXTableDedupe.signature(
+                    columns: $0.previewColumns,
+                    rows: $0.previewRows
+                ) == signature
+        }) {
+            MediaViewerLauncher.open(
+                items: [match],
+                selectedID: match.mediaId,
+                title: match.title.isEmpty ? "表格" : match.title,
+                contextLabel: contextTitle,
+                prefersLargeWindow: true
+            )
+            return
+        }
+        let fallback = table.asMediaItem(
+            id: "card_table_\(table.id)",
+            contextTitle: contextTitle
+        )
+        MediaViewerLauncher.open(
+            items: [fallback],
+            selectedID: fallback.mediaId,
+            title: fallback.title,
+            contextLabel: contextTitle,
+            prefersLargeWindow: true
+        )
+    }
+
+    private func ingestTasks(_ tasks: [BackgroundTaskItem]) {
+        for task in tasks {
+            let itemID = "task_\(task.taskId)"
+            let existing = items.first(where: { $0.id == itemID })
+            var parts: [String] = []
+            if !task.resultSummary.isEmpty {
+                parts.append(task.resultSummary)
+            } else if !task.currentStep.isEmpty {
+                parts.append(task.currentStep)
+            }
+            if !task.blockReason.isEmpty {
+                parts.append(task.blockReason)
+            }
+            if !task.followupAck.isEmpty {
+                parts.append(task.followupAck)
+            }
+            if !task.watchdogReason.isEmpty && task.blockReason != task.watchdogReason {
+                parts.append(task.watchdogReason)
+            }
+            let body = parts.joined(separator: " · ")
+            let media = task.resultMedia.isEmpty ? nil : task.resultMedia
+            let bundle = task.bundlePath.isEmpty ? nil : task.bundlePath
+            if let existing,
+               existing.title == task.title,
+               existing.body == body,
+               existing.status == task.status,
+               existing.progress == task.progressPct,
+               existing.path == task.artifactPath,
+               existing.media == media,
+               existing.bundlePath == bundle {
+                continue
+            }
+            upsert(WorkspaceItem(
+                id: itemID,
+                kind: .task,
+                title: task.title,
+                prompt: "",
+                body: body,
+                status: task.status,
+                progress: task.progressPct,
+                path: task.artifactPath,
+                createdAt: existing?.createdAt ?? Date(),
+                updatedAt: Date(),
+                media: media,
+                bundlePath: bundle
+            ))
+        }
+    }
+
+    private func ingestArtifacts(_ artifacts: [ArtifactCapsuleItem]) {
+        for artifact in artifacts {
+            let itemID = "artifact_\(artifact.id)"
+            let existing = items.first(where: { $0.id == itemID })
+            if let existing,
+               existing.title == artifact.title,
+               existing.path == artifact.path {
+                continue
+            }
+            upsert(WorkspaceItem(
+                id: itemID,
+                kind: .artifact,
+                title: artifact.title,
+                prompt: "",
+                body: artifact.path,
+                status: "ready",
+                progress: 100,
+                path: artifact.path,
+                createdAt: existing?.createdAt ?? Date(),
+                updatedAt: Date()
+            ))
+        }
+    }
+
+    private func upsert(_ item: WorkspaceItem) {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            var merged = item
+            merged.createdAt = items[index].createdAt
+            items[index] = merged
+        } else {
+            items.insert(item, at: 0)
+        }
+        items.sort { $0.updatedAt > $1.updatedAt }
+        if items.count > 500 {
+            items = Array(items.prefix(500))
+        }
+        schedulePersist()
+    }
+
+    private func schedulePersist() {
+        guard fileURL != nil else { return }
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistNow()
+        }
+    }
+
+    private func persistNow() {
+        guard let fileURL else { return }
+        let snapshot = items
+        // Encoding ~500 items (hundreds of KB) on the main actor caused a
+        // visible hitch at the end of long turns; a serial queue keeps writes
+        // ordered without blocking UI.
+        persistQueue.async {
+            Self.write(snapshot, to: fileURL)
+        }
+    }
+
+    /// Flush pending debounced/queued writes before the app terminates.
+    func flushOnTerminate() {
+        guard let fileURL else { return }
+        persistTask?.cancel()
+        persistTask = nil
+        let snapshot = items
+        persistQueue.sync {
+            Self.write(snapshot, to: fileURL)
+        }
+    }
+
+    nonisolated private static func write(_ snapshot: [WorkspaceItem], to fileURL: URL) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: fileURL.path
+        )
+    }
+
+    private func load() {
+        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        items = ((try? decoder.decode([WorkspaceItem].self, from: data)) ?? []).map { item in
+            var cleaned = item
+            if cleaned.kind == .answer {
+                cleaned.body = qmxCleanAssistantText(cleaned.body)
+                cleaned.prompt = qmxCleanAssistantText(cleaned.prompt)
+            }
+            return cleaned
+        }
+        items.sort { $0.updatedAt > $1.updatedAt }
+    }
+}
