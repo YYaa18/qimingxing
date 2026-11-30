@@ -112,6 +112,12 @@ struct WorkspaceRootView: View {
                 selectedID = filteredEntries.first?.id
             }
         }
+        .onChange(of: store.wikiPages) { pages in
+            let reconciled = reconciledWikiTag(selectedWikiTag, pages: pages)
+            if reconciled != selectedWikiTag {
+                selectedWikiTag = reconciled
+            }
+        }
     }
 
     // MARK: Sidebar
@@ -852,7 +858,7 @@ struct WorkspaceRootView: View {
     ) -> some View {
         let isPitfall = section == "关联避坑" || item.isSkill
         return Button {
-            if item.isSkill {
+            if isPitfall {
                 pitfallItem = item
             } else {
                 selectedID = item.path

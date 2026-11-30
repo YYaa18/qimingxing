@@ -67,6 +67,25 @@ final class WorkspaceWikiTests: XCTestCase {
         XCTAssertTrue(SettingsSection.allCases.contains(.knowledge))
     }
 
+    func testWikiTagSelectionDropsWhenResultsLoseTheTag() {
+        let pages = [
+            WikiPageSummary(
+                path: "topics/a.md",
+                title: "A",
+                kind: "topic",
+                summary: "",
+                tags: ["finance", "sop"],
+                updatedAt: Date(timeIntervalSince1970: 0),
+                isPrivate: false,
+                linkCount: 0
+            )
+        ]
+        XCTAssertEqual(reconciledWikiTag("finance", pages: pages), "finance")
+        XCTAssertEqual(reconciledWikiTag("worker", pages: pages), "")
+        XCTAssertEqual(reconciledWikiTag("", pages: pages), "")
+        XCTAssertEqual(reconciledWikiTag("finance", pages: []), "")
+    }
+
     func testWorkspaceItemDecodesLegacyJSONWithoutWikiFields() throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

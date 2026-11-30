@@ -80,6 +80,14 @@ struct SettingsRootView: View {
         if store.workerSlot.provider == pid { store.workerSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.plannerSlot.provider == pid { store.plannerSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.criticSlot.provider == pid { store.criticSlot = SlotRouteViewModel(provider: "", model: "") }
+        if store.decisionSlot.provider == pid {
+            store.decisionSlot = SlotRouteViewModel(provider: "", model: "")
+            store.decisionCustomModel = false
+        }
+        if store.imageGenSlot.provider == pid {
+            store.imageGenSlot = SlotRouteViewModel(provider: "", model: "")
+            store.imageGenAuto = true
+        }
         if store.asrSlot.provider == pid { store.asrSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.ttsSlot.provider == pid { store.ttsSlot = SlotRouteViewModel(provider: "", model: "", voice: "stella") }
         providerPendingRemoval = nil

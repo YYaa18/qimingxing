@@ -103,3 +103,12 @@ struct WikiPageDetail: Equatable, Sendable {
     let sources: [WikiNeighborItem]
     let pitfalls: [WikiNeighborItem]
 }
+
+/// Drops a tag selection when the current result set no longer contains it.
+func reconciledWikiTag(
+    _ selected: String,
+    pages: [WikiPageSummary]
+) -> String {
+    guard !selected.isEmpty else { return "" }
+    return pages.contains(where: { $0.tags.contains(selected) }) ? selected : ""
+}
