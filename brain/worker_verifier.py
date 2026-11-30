@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import asyncio
+import csv
+import json
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from brain.llm_router import LLMRouter, LLMUsage
+from brain.utils import truncate_head_tail
+
+logger = logging.getLogger("qimingxing.worker.verifier")
+
+_ERROR_CELLS = {"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NULL!", "#NUM!"}
+_TEXT_SUFFIXES = {".md", ".txt", ".json", ".csv", ".html", ".py", ".yaml", ".yml"}
+_MAX_SHEET_CELLS = 20_000
+
+
+@dataclass
+class SemanticVerdict:
+    passed: bool = True
+    issues: List[str] = field(default_factory=list)
+    rework_hint: str = ""
+    error: str = ""
+    usage: LLMUsage = field(default_factory=LLMUsage)
+
+
+def _dedupe_paths(paths: Iterable[str]) -> List[Path]:
+    out: List[Path] = []
+    seen: set[str] = set()
+    for raw in paths:
+        text = str(raw or "").strip().rstrip(".,;:，。；：")
+        if not text:
+            continue
+        try:
+            path = Path(text).expanduser()
+        except OSError:
+            continue
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(path)
+    return out
+
+
+def _check_xlsx(path: Path) -> List[str]:
+    from openpyxl import load_workbook
+
+    issues: List[str] = []
+    workbook = None
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        for sheet in workbook.worksheets:
+            non_empty = False
+            scanned = 0
+            for row in sheet.iter_rows(values_only=True):
+                for value in row:
+                    scanned += 1
+                    if value is None:
+                        continue
+                    non_empty = True
+                    text = str(value).strip().upper()
+                    if text in _ERROR_CELLS:
+                        issues.append(
+                            f"公式错误 {text} @ {path.name}/{sheet.title}"
+                        )
+                if scanned >= _MAX_SHEET_CELLS:
+                    break
+            if not non_empty:
+                issues.append(f"工作表为空：{path.name}/{sheet.title}")
+        return issues
+    except Exception as exc:
+        return [f"Excel 无法解析：{type(exc).__name__}: {exc}"]
+    finally:
+        if workbook is not None:
+            try:
+                workbook.close()
+            except Exception:
+                pass
+
+
+def _check_csv(path: Path) -> List[str]:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+    except Exception as exc:
+        return [f"CSV 无法解析：{type(exc).__name__}: {exc}"]
+    non_empty = [row for row in rows if any(cell.strip() for cell in row)]
+    if not non_empty:
+        return [f"CSV 为空：{path.name}"]
+    header = non_empty[0]
+    if not any(cell.strip() for cell in header):
+        return [f"CSV 缺少表头：{path.name}"]
+    issues: List[str] = []
+    if len(non_empty) <= 1:
+        issues.append(f"CSV 只有表头，没有数据行：{path.name}")
+    for index, row in enumerate(non_empty[1:], start=2):
+        if len(row) != len(header):
+            issues.append(f"CSV 第 {index} 行列数 {len(row)} != 表头 {len(header)}：{path.name}")
+            break
+    return issues
+
+
+def _check_pdf(path: Path) -> List[str]:
+    try:
+        from pypdf import PdfReader
+
+        pages = len(PdfReader(str(path)).pages)
+    except Exception as exc:
+        return [f"PDF 无法解析：{type(exc).__name__}: {exc}"]
+    return [] if pages > 0 else [f"PDF 没有页面：{path.name}"]
+
+
+def _check_json(path: Path) -> List[str]:
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [f"JSON 语法错误：{type(exc).__name__}: {exc}"]
+    return []
+
+
+def verify_file_paths(paths: Iterable[str]) -> Tuple[bool, List[str]]:
+    """Layer 1: deterministic existence + structural checks (zero tokens)."""
+    issues: List[str] = []
+    for path in _dedupe_paths(paths):
+        try:
+            if not path.exists():
+                issues.append(f"声称生成的文件不存在：{path}")
+                continue
+            if path.is_file() and path.stat().st_size <= 0:
+                issues.append(f"声称生成的文件为空：{path}")
+                continue
+        except OSError as exc:
+            issues.append(f"无法校验文件 {path}: {exc}")
+            continue
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        try:
+            if suffix in (".xlsx", ".xlsm"):
+                issues.extend(_check_xlsx(path))
+            elif suffix == ".csv":
+                issues.extend(_check_csv(path))
+            elif suffix == ".pdf":
+                issues.extend(_check_pdf(path))
+            elif suffix == ".json":
+                issues.extend(_check_json(path))
+        except Exception as exc:
+            issues.append(f"深度校验 {path.name} 异常：{type(exc).__name__}: {exc}")
+    return (not issues, issues)
+
+
+def _preview_file(path: Path, limit: int = 4000) -> str:
+    suffix = path.suffix.lower()
+    try:
+        if suffix in (".xlsx", ".xlsm"):
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            try:
+                lines: List[str] = []
+                for sheet in workbook.worksheets[:2]:
+                    rows = []
+                    for index, row in enumerate(
+                        sheet.iter_rows(values_only=True)
+                    ):
+                        if index >= 6:
+                            break
+                        rows.append(
+                            " | ".join(
+                                str(cell) for cell in row if cell is not None
+                            )
+                        )
+                    lines.append(f"[{sheet.title}] " + " / ".join(rows))
+                return "\n".join(lines)[:limit]
+            finally:
+                try:
+                    workbook.close()
+                except Exception:
+                    pass
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+
+            reader = PdfReader(str(path))
+            return "\n".join(
+                (page.extract_text() or "")[:500] for page in reader.pages[:2]
+            )[:limit]
+        if suffix in _TEXT_SUFFIXES or suffix == "":
+            text = path.read_text(encoding="utf-8-sig", errors="ignore")
+            if len(text) <= limit:
+                return text
+            return truncate_head_tail(
+                text,
+                max_chars=limit,
+                notice="预览为头尾抽样，中间内容已省略",
+            )
+    except Exception as exc:
+        return f"（预览失败：{type(exc).__name__}）"
+    return "（二进制文件）"
+
+
+def build_artifact_previews(paths: Sequence[str], *, max_files: int = 4) -> str:
+    chunks: List[str] = []
+    for path in _dedupe_paths(paths)[:max_files]:
+        if not path.is_file():
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        chunks.append(
+            f"### {path.name} ({size} bytes)\n{_preview_file(path)}"
+        )
+    return "\n\n".join(chunks) if chunks else "（无产物文件）"
+
+
+def _parse_verdict(raw: str) -> Dict[str, Any]:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("critic output contains no JSON object")
+    value = json.loads(text[start : end + 1])
+    if not isinstance(value, dict):
+        raise ValueError("critic output is not a JSON object")
+    return value
+
+
+async def verify_semantic(
+    *,
+    goal_prompt: str,
+    acceptance_criteria: Sequence[str],
+    summary: str,
+    artifact_paths: Sequence[str],
+    router: LLMRouter,
+    profile_name: Optional[str],
+    timeout_sec: float = 60.0,
+) -> SemanticVerdict:
+    """Layer 2: independent Critic call with a strict JSON contract."""
+    criteria = "\n".join(
+        f"- {item}" for item in (acceptance_criteria or ["结果完整、可交付、无编造"])
+    )
+    prompt = (
+        "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准和产物预览判断"
+        "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。"
+        "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
+        "只有确定性检查已报错或总结与可见证据矛盾时才判未通过。\n"
+        '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
+        f"任务目标：\n{goal_prompt[:2000]}\n\n"
+        f"验收标准：\n{criteria}\n\n"
+        f"最终总结：\n{(summary or '')[:2500]}\n\n"
+        f"产物预览：\n{build_artifact_previews(artifact_paths)}"
+    )
+    try:
+        result = await asyncio.wait_for(
+            router.complete_with_tools(
+                [{"role": "user", "content": prompt}],
+                [],
+                profile_name=profile_name,
+            ),
+            timeout=timeout_sec,
+        )
+        parsed = _parse_verdict(result.content or "")
+        issues = [str(item)[:300] for item in (parsed.get("issues") or []) if str(item).strip()]
+        return SemanticVerdict(
+            passed=bool(parsed.get("passed", False)),
+            issues=issues,
+            rework_hint=str(parsed.get("rework_hint") or "")[:500],
+            usage=result.usage,
+        )
+    except Exception as exc:
+        logger.warning("Semantic Critic failed; delivery check degrades gracefully: %s", exc)
+        return SemanticVerdict(
+            passed=True,
+            issues=[],
+            rework_hint="",
+            error=f"{type(exc).__name__}: {exc}",
+        )

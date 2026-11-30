@@ -460,6 +460,7 @@ class MacOSNotesSearchTool(_MacOSJxaToolBase):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return "safe"
@@ -565,6 +566,7 @@ class MacOSCalendarListTool(_MacOSJxaToolBase):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return "safe"
@@ -683,6 +685,7 @@ class MacOSRemindersListTool(_MacOSJxaToolBase):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return "safe"
@@ -809,6 +812,7 @@ class MacOSBrowserTabsTool(_MacOSJxaToolBase):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return "safe"
@@ -867,6 +871,7 @@ class MacOSMailSearchTool(_MacOSJxaToolBase):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return "safe"

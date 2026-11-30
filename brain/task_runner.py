@@ -113,11 +113,19 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         on_task_state_changed: Optional[TaskStateCallback] = None,
         on_followup_acked: Optional[TaskFollowupCallback] = None,
         on_watchdog_alert: Optional[WatchdogAlertCallback] = None,
+        memory_retriever: Optional[Any] = None,
+        skill_manager: Optional[Any] = None,
+        context_builder: Optional[Any] = None,
     ) -> None:
         self.backend = backend
         self.llm_router = llm_router
         self.config = config
         self.tool_registry = tool_registry
+        # Optional recall/learning collaborators. Kept duck-typed so tests and
+        # lightweight harnesses can construct the runner without a memory stack.
+        self.memory_retriever = memory_retriever
+        self.skill_manager = skill_manager
+        self.context_builder = context_builder
         self.artifact_dir = Path(
             artifact_dir
             if artifact_dir is not None
@@ -431,6 +439,28 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             return "@slot:worker"
         return None
 
+    def _resolve_worker_phase_profile(self, phase: str) -> Optional[str]:
+        """Pick a model per cognitive phase, with a worker -> chat cascade.
+
+        `plan`/`replan` may use a stronger reasoner; `execute` keeps the cheap
+        worker route; `critic` uses the review route. Unconfigured phase slots
+        resolve exactly like the existing worker route.
+        """
+        phase_clean = (phase or "execute").strip().lower()
+        slot = {
+            "plan": "worker_planner",
+            "replan": "worker_planner",
+            "critic": "worker_critic",
+        }.get(phase_clean)
+        if slot is None:
+            return self._resolve_bg_profile_name()
+        if not self.config.has_explicit_routing:
+            return self._resolve_bg_profile_name()
+        route = getattr(self.config.model_routing, slot, None)
+        if route is None or not route.provider or not route.model:
+            return self._resolve_bg_profile_name()
+        return f"@slot:{slot}"
+
     async def _humanize_failure(
         self, record: BackgroundTaskRecord, raw_error: str
     ) -> str:
@@ -541,6 +571,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 "status": s.status,
                 "summary": s.summary,
                 "elapsed_ms": s.elapsed_ms,
+                "media_paths": list(getattr(s, "media_paths", []) or []),
             }
             for s in trace_steps
         ]

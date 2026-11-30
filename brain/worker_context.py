@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from brain.context_builder import estimate_tokens
+from brain.memory.backend import MemoryBackend
+from brain.memory.models import (
+    MemoryCategory,
+    MemoryFact,
+    MemorySkill,
+    RetrievedMemory,
+    WorkHistoryRecord,
+)
+from brain.memory.retrieval import MemoryRetriever
+from brain.memory.skills import SkillManager
+
+logger = logging.getLogger("qimingxing.worker.context")
+
+WORKER_CONTEXT_TOTAL_TOKENS = 1800
+_L1_TOKENS = 500
+_RECALL_TOKENS = 500
+_SKILLS_TOKENS = 600
+_HISTORY_TOKENS = 200
+_CONTEXT_LOAD_TIMEOUT_SEC = 2.5
+
+_CONTEXT_HEADER = (
+    "【后台任务上下文（系统自动召回，仅供你规划与执行时参考；"
+    "不要向用户复述本段，也不要把未观测到的内容当成事实）】"
+)
+
+_ASCII_TERM_RE = re.compile(r"[a-z0-9_]{2,}")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+
+
+@dataclass
+class WorkerContextBundle:
+    text: str = ""
+    injected_skill_ids: List[str] = field(default_factory=list)
+    section_tokens: Dict[str, int] = field(default_factory=dict)
+
+
+TokenCounter = Callable[[str], int]
+
+
+def _fit_to_tokens(text: str, max_tokens: int, count: TokenCounter) -> str:
+    """Trim to the token cap without splitting the final newline budget."""
+    if not text or max_tokens <= 0:
+        return ""
+    if count(text) <= max_tokens:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if count(text[:mid]) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    cut = text[:lo].rstrip()
+    return (cut + "…") if cut else ""
+
+
+def _terms(text: str) -> set[str]:
+    """Cheap lexical terms for CJK bigrams + ASCII words (no embedding call)."""
+    lower = (text or "").lower()
+    terms = set(_ASCII_TERM_RE.findall(lower))
+    for run in _CJK_RUN_RE.findall(lower):
+        if len(run) == 1:
+            terms.add(run)
+        else:
+            terms.update(run[index : index + 2] for index in range(len(run) - 1))
+    return terms
+
+
+def _lexical_relevance(query: str, document: str) -> float:
+    query_terms = _terms(query)
+    if not query_terms:
+        return 0.0
+    doc_terms = _terms(document)
+    if not doc_terms:
+        return 0.0
+    return len(query_terms & doc_terms) / float(len(query_terms))
+
+
+async def _safe_load(
+    awaitable: Any,
+    *,
+    label: str,
+    fallback: Any,
+) -> Any:
+    try:
+        return await asyncio.wait_for(awaitable, timeout=_CONTEXT_LOAD_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        logger.info("Worker context block %s timed out; continuing without it", label)
+    except Exception as exc:
+        logger.warning("Worker context block %s failed: %s", label, exc)
+    return fallback
+
+
+async def _load_l1_profile(
+    backend: MemoryBackend,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+) -> tuple[str, int]:
+    facts: List[MemoryFact] = await backend.list_facts(status="active", limit=80)
+    categories: List[MemoryCategory] = await backend.list_categories()
+    eligible = {category.category_key for category in categories if category.inject_to_l1}
+    category_map = {category.category_key: category for category in categories}
+
+    selected: List[MemoryFact] = []
+    for fact in facts:
+        if fact.status != "active":
+            continue
+        category = category_map.get(fact.category)
+        if category is not None:
+            if not category.inject_to_l1:
+                continue
+        elif fact.category in ("chitchat", "work_log"):
+            # No category row yet (legacy DB): keep the same conservative
+            # exclusions the main ContextBuilder applies.
+            continue
+        elif eligible and fact.category not in eligible:
+            continue
+        selected.append(fact)
+
+    selected.sort(key=lambda fact: (-fact.importance, -fact.updated_at))
+    lines = [f"- {fact.content.strip()}" for fact in selected if fact.content.strip()]
+    if not lines:
+        return "", 0
+    block = _fit_to_tokens(
+        "【长期画像】\n" + "\n".join(lines), max_tokens, count
+    )
+    return block, count(block)
+
+
+async def _load_recalled_memories(
+    retriever: Optional[MemoryRetriever],
+    goal_prompt: str,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+) -> tuple[str, int]:
+    if retriever is None:
+        return "", 0
+    memories, _elapsed_ms = await retriever.search(goal_prompt[:800], top_k=3)
+    labels = {"fact": "长期事实", "episode": "工作情景", "message": "近期对话"}
+    lines: List[str] = []
+    seen: set[str] = set()
+    for item in memories:
+        content = str(item.content or "").strip()
+        if not content or content in seen:
+            continue
+        seen.add(content)
+        label = labels.get(str(item.item_type), "相关记忆")
+        lines.append(f"- [{label}] {content}")
+    if not lines:
+        return "", 0
+    block = _fit_to_tokens(
+        "【相关记忆】\n" + "\n".join(lines), max_tokens, count
+    )
+    return block, count(block)
+
+
+def _compact_skill_steps(raw_steps: str, limit: int = 4) -> str:
+    try:
+        steps = json_load_steps(raw_steps)
+    except Exception:
+        return ""
+    rendered: List[str] = []
+    for step in steps[:limit]:
+        if isinstance(step, dict):
+            text = str(
+                step.get("action")
+                or step.get("step")
+                or step.get("description")
+                or step.get("tool")
+                or ""
+            ).strip()
+            if text:
+                rendered.append(text[:80])
+        elif isinstance(step, str) and step.strip():
+            rendered.append(step.strip()[:80])
+    return " → ".join(rendered)
+
+
+def json_load_steps(raw: str) -> List[Any]:
+    value = json.loads(raw or "[]")
+    return value if isinstance(value, list) else []
+
+
+async def _load_skills(
+    skill_manager: Optional[SkillManager],
+    goal_prompt: str,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+) -> tuple[str, int, List[str]]:
+    if skill_manager is None:
+        return "", 0, []
+    skills: List[MemorySkill] = await skill_manager.recall_skills(goal_prompt[:800], limit=2)
+    lines: List[str] = []
+    ids: List[str] = []
+    for skill in skills:
+        ids.append(skill.skill_id)
+        steps = _compact_skill_steps(skill.steps_json)
+        detail = (
+            f"- {skill.name}（触发：{skill.trigger_intent or '未标注'}；"
+            f"成功 {skill.success_count}/失败 {skill.failure_count}）"
+        )
+        if steps:
+            detail += f"\n  参考步骤：{steps}"
+        lines.append(detail)
+    if not lines:
+        return "", 0, []
+    block = _fit_to_tokens(
+        "【可复用技能】\n" + "\n".join(lines), max_tokens, count
+    )
+    return block, count(block), ids
+
+
+async def _load_recent_work_history(
+    backend: MemoryBackend,
+    goal_prompt: str,
+    *,
+    current_turn_id: str,
+    max_tokens: int,
+    count: TokenCounter,
+) -> tuple[str, int]:
+    records: List[WorkHistoryRecord] = await backend.list_work_history(limit=20)
+    scored: List[Tuple[float, WorkHistoryRecord]] = []
+    for record in records:
+        if record.turn_id == current_turn_id:
+            continue
+        if record.status not in ("completed", "partial"):
+            continue
+        score = _lexical_relevance(
+            goal_prompt, f"{record.goal} {record.result_summary}"
+        )
+        if score >= 0.15:
+            scored.append((score, record))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    lines: List[str] = []
+    for _score, record in scored[:2]:
+        goal = " ".join(str(record.goal or "").split())[:60]
+        summary = " ".join(str(record.result_summary or "").split())[:120]
+        lines.append(f"- 过去任务《{goal}》：{summary}")
+    if not lines:
+        return "", 0
+    block = _fit_to_tokens(
+        "【近期同类任务】\n" + "\n".join(lines), max_tokens, count
+    )
+    return block, count(block)
+
+
+async def build_worker_context(
+    *,
+    goal_prompt: str,
+    backend: MemoryBackend,
+    memory_retriever: Optional[MemoryRetriever] = None,
+    skill_manager: Optional[SkillManager] = None,
+    context_builder: Any = None,
+    current_turn_id: str = "",
+    max_tokens: int = WORKER_CONTEXT_TOTAL_TOKENS,
+) -> WorkerContextBundle:
+    """Recall four cheap context blocks for a background Worker.
+
+    The call is best-effort: every block has its own timeout/fallback, so a
+    slow embedding provider or damaged FTS index can never block the task.
+    """
+    query = (goal_prompt or "").strip()
+    if not query:
+        return WorkerContextBundle()
+
+    meter = getattr(context_builder, "meter", None)
+    count: TokenCounter = meter.count if meter is not None else estimate_tokens
+
+    l1_result, memory_result, skills_result, history_result = await asyncio.gather(
+        _safe_load(
+            _load_l1_profile(backend, max_tokens=_L1_TOKENS, count=count),
+            label="l1_profile",
+            fallback=("", 0),
+        ),
+        _safe_load(
+            _load_recalled_memories(
+                memory_retriever, query, max_tokens=_RECALL_TOKENS, count=count
+            ),
+            label="recalled_memories",
+            fallback=("", 0),
+        ),
+        _safe_load(
+            _load_skills(
+                skill_manager, query, max_tokens=_SKILLS_TOKENS, count=count
+            ),
+            label="skills",
+            fallback=("", 0, []),
+        ),
+        _safe_load(
+            _load_recent_work_history(
+                backend,
+                query,
+                current_turn_id=current_turn_id,
+                max_tokens=_HISTORY_TOKENS,
+                count=count,
+            ),
+            label="work_history",
+            fallback=("", 0),
+        ),
+    )
+
+    l1_block, l1_tokens = l1_result
+    memory_block, memory_tokens = memory_result
+    skills_block, skills_tokens, skill_ids = skills_result
+    history_block, history_tokens = history_result
+
+    sections = [
+        block
+        for block in (l1_block, memory_block, skills_block, history_block)
+        if block
+    ]
+    if not sections:
+        return WorkerContextBundle(
+            section_tokens={
+                "l1_profile": l1_tokens,
+                "recalled_memories": memory_tokens,
+                "skills": skills_tokens,
+                "work_history": history_tokens,
+            }
+        )
+
+    body = "\n\n".join(sections)
+    fitted = _fit_to_tokens(f"{_CONTEXT_HEADER}\n\n{body}", max_tokens, count)
+    return WorkerContextBundle(
+        text=fitted,
+        injected_skill_ids=skill_ids,
+        section_tokens={
+            "l1_profile": l1_tokens,
+            "recalled_memories": memory_tokens,
+            "skills": skills_tokens,
+            "work_history": history_tokens,
+        },
+    )

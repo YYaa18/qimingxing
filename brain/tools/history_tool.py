@@ -13,6 +13,7 @@ class WorkHistoryInspectTool(Tool):
         "仅当用户明确追问“刚才怎么操作的 / 哪一步出错了 / 查看工作记录”时调用。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {

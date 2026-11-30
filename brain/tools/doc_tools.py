@@ -46,10 +46,11 @@ def _media_metadata(path: str) -> Dict[str, Any]:
 class DocInspectTool(Tool):
     name = "doc_inspect"
     description = (
-        "结构化读取本地 PDF、Excel/CSV、Word、Markdown 或文本文件，也可传目录列出其中文件。"
+        "结构化读取本地 PDF、Excel/CSV、Word、Markdown、JSON 或文本文件，也可传目录列出其中文件。"
         "返回页数/工作表/标题大纲/列类型与前 N 行预览；大文件必须先读结构再按需展开。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {
@@ -471,12 +472,24 @@ class PDFOpsTool(Tool):
 
 class DocGenerateTool(Tool):
     name = "doc_generate"
-    description = "生成交付级 XLSX（多 Sheet/冻结首行/表头样式）、DOCX（标题层级/表格/页眉页脚）或 PDF 报告。"
+    description = (
+        "生成交付级 XLSX（多 Sheet/冻结首行/表头样式）、DOCX（标题层级/表格/页眉页脚）、"
+        "PDF、CSV、JSON 或 Markdown 报告。JSON 可直接用 data 传对象；"
+        "Markdown 复用 sections 的标题/段落/列表/表格。"
+    )
     default_risk: RiskLevel = "confirm"
     parameters_schema = {
         "type": "object",
         "properties": {
-            "format": {"type": "string", "enum": ["xlsx", "docx", "pdf", "csv"]},
+            "format": {
+                "type": "string",
+                "enum": ["xlsx", "docx", "pdf", "csv", "json", "md", "markdown"],
+            },
+            "data": {
+                "type": "object",
+                "description": "JSON 输出内容；提供时直接序列化该对象（如 {\"key\": value}）",
+                "additionalProperties": True,
+            },
             "output_path": {"type": "string"},
             "title": {"type": "string"},
             "sheets": {
@@ -531,8 +544,15 @@ class DocGenerateTool(Tool):
 
     async def execute(self, arguments: Dict[str, Any], ctx: ToolExecutionContext) -> ToolResult:
         fmt = str(arguments.get("format") or "").lower()
-        if fmt not in ("xlsx", "docx", "pdf", "csv"):
-            return ToolResult(ok=False, output="format 仅支持 xlsx/docx/pdf/csv", summary="格式无效", status="error")
+        if fmt == "markdown":
+            fmt = "md"
+        if fmt not in ("xlsx", "docx", "pdf", "csv", "json", "md"):
+            return ToolResult(
+                ok=False,
+                output="format 仅支持 xlsx/docx/pdf/csv/json/md",
+                summary="格式无效",
+                status="error",
+            )
         out = _output_path(ctx, str(arguments.get("output_path") or ""), "." + fmt, "doc")
         try:
             result = await asyncio.to_thread(
@@ -544,6 +564,7 @@ class DocGenerateTool(Tool):
                 sections=arguments.get("sections"),
                 header=str(arguments.get("header") or ""),
                 footer=str(arguments.get("footer") or ""),
+                data=arguments.get("data"),
             )
         except Exception as exc:
             return ToolResult(

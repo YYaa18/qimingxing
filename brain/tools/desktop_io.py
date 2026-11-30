@@ -377,6 +377,7 @@ class FinderGetSelectionTool(Tool):
     )
     parameters_schema = {"type": "object", "properties": {}}
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def __init__(
         self,
@@ -468,6 +469,7 @@ class InboxScanTool(Tool):
         },
     }
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
 
     def __init__(self, config: AppConfig) -> None:
         self.config = config

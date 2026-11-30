@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 # pypdf is imported lazily inside the PDF paths: importing it at Brain startup
 # costs ~170ms cold / ~43ms warm even when the user never opens a PDF.
 
-SUPPORTED_EXTENSIONS = {".pdf", ".xlsx", ".xlsm", ".csv", ".docx", ".md", ".markdown", ".txt"}
+SUPPORTED_EXTENSIONS = {".pdf", ".xlsx", ".xlsm", ".csv", ".docx", ".md", ".markdown", ".txt", ".json"}
 SPREADSHEET_EXTENSIONS = {".xlsx", ".xlsm", ".csv"}
 TEXT_EXTENSIONS = {".md", ".markdown", ".txt"}
 MAX_PREVIEW_ROWS = 50
@@ -398,6 +398,32 @@ def _inspect_markdown(path: Path) -> Dict[str, Any]:
     }
 
 
+def _inspect_json(path: Path) -> Dict[str, Any]:
+    raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return _inspect_text(path)
+    if isinstance(value, dict):
+        keys = [str(key) for key in list(value.keys())[:30]]
+        badge = f"{len(value)} 个键 · {_human_size(path.stat().st_size)}"
+    elif isinstance(value, list):
+        keys = []
+        badge = f"{len(value)} 项数组 · {_human_size(path.stat().st_size)}"
+    else:
+        keys = []
+        badge = f"{type(value).__name__} · {_human_size(path.stat().st_size)}"
+    return {
+        "format": "json",
+        "keys": keys,
+        "outline": [],
+        "paragraph_preview": [
+            json.dumps(value, ensure_ascii=False, indent=2, default=str)[:4000]
+        ],
+        "summary_badge": badge,
+    }
+
+
 def _inspect_text(path: Path) -> Dict[str, Any]:
     raw = path.read_text(encoding="utf-8", errors="replace")
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
@@ -478,6 +504,8 @@ def inspect_document(
         result.update(_inspect_docx(target))
     elif ext in (".md", ".markdown"):
         result.update(_inspect_markdown(target))
+    elif ext == ".json":
+        result.update(_inspect_json(target))
     else:
         result.update(_inspect_text(target))
     return result
@@ -804,6 +832,100 @@ def rename_files(
             shutil.move(str(source), str(target))
         done.append({"source": str(source.resolve()), "target": str(target)})
     return {"renames": done, "count": len(done)}
+
+
+def _markdown_escape_cell(value: Any) -> str:
+    text = str(value if value is not None else "").replace("|", "\\|")
+    return " ".join(text.split())
+
+
+def _markdown_generate(
+    out: Path,
+    title: str,
+    sections: List[Dict[str, Any]],
+    header: str = "",
+    footer: str = "",
+) -> None:
+    lines: List[str] = []
+    if header:
+        lines.extend([f"> {header}", ""])
+    if title:
+        lines.extend([f"# {title}", ""])
+    for section in sections:
+        if section["heading"]:
+            level = max(1, min(6, int(section.get("level") or 1)))
+            lines.extend(["#" * level + " " + section["heading"], ""])
+        for paragraph in section["paragraphs"]:
+            lines.extend([paragraph, ""])
+        for bullet in section["bullets"]:
+            lines.append(f"- {bullet}")
+        if section["bullets"]:
+            lines.append("")
+        table = section["table"]
+        if table and table.get("columns"):
+            columns = table["columns"]
+            lines.append(
+                "| " + " | ".join(_markdown_escape_cell(c) for c in columns) + " |"
+            )
+            lines.append("| " + " | ".join("---" for _ in columns) + " |")
+            for row in table["rows"]:
+                cells = list(row[: len(columns)])
+                cells.extend([""] * (len(columns) - len(cells)))
+                lines.append(
+                    "| "
+                    + " | ".join(_markdown_escape_cell(cell) for cell in cells)
+                    + " |"
+                )
+            lines.append("")
+    if footer:
+        lines.extend(["---", footer, ""])
+    text = "\n".join(lines).strip()
+    if not text:
+        raise ValueError("md 生成需要 title/sections/header/footer 中的至少一项")
+    tmp = out.with_name(out.stem + "_tmp.md")
+    try:
+        tmp.write_text(text + "\n", encoding="utf-8")
+        os.replace(tmp, out)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def _json_generate(
+    out: Path,
+    title: str,
+    data: Any = None,
+    sheets: Any = None,
+    sections: Optional[List[Dict[str, Any]]] = None,
+) -> None:
+    if data is not None:
+        if isinstance(data, str):
+            text = data.strip()
+            try:
+                payload: Any = json.loads(text)
+            except json.JSONDecodeError:
+                payload = {"content": data}
+        else:
+            payload = data
+    else:
+        payload = {}
+        if title:
+            payload["title"] = title
+        if isinstance(sheets, list) and sheets:
+            payload["sheets"] = sheets
+        if sections:
+            payload["sections"] = sections
+        if not payload:
+            raise ValueError("json 生成需要 data，或 title/sheets/sections 中的至少一项")
+    tmp = out.with_name(out.stem + "_tmp.json")
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, default=str)
+            handle.write("\n")
+        os.replace(tmp, out)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
 def _csv_generate(
@@ -1238,13 +1360,16 @@ def doc_generate(
     sections: Any = None,
     header: str = "",
     footer: str = "",
+    data: Any = None,
 ) -> Dict[str, Any]:
     fmt = str(format or "").lower().lstrip(".")
+    if fmt == "markdown":
+        fmt = "md"
     out = Path(str(output_path or "")).expanduser()
     if not out.is_absolute():
         out = Path.cwd() / out
-    if fmt not in ("xlsx", "docx", "pdf", "csv"):
-        raise ValueError("format 仅支持 xlsx / docx / pdf / csv")
+    if fmt not in ("xlsx", "docx", "pdf", "csv", "json", "md"):
+        raise ValueError("format 仅支持 xlsx / docx / pdf / csv / json / md")
     out = out.with_suffix("." + fmt)
     out.parent.mkdir(parents=True, exist_ok=True)
     clean_sections = _normalize_sections(sections)
@@ -1254,6 +1379,10 @@ def doc_generate(
         _docx_generate(out, title, clean_sections, header, footer)
     elif fmt == "csv":
         _csv_generate(out, sheets, clean_sections)
+    elif fmt == "json":
+        _json_generate(out, title, data, sheets, clean_sections)
+    elif fmt == "md":
+        _markdown_generate(out, title, clean_sections, header, footer)
     else:
         _pdf_generate(out, title, clean_sections, header, footer)
     size = out.stat().st_size

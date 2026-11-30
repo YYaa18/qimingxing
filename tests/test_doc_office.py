@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -329,6 +330,70 @@ def test_doc_match_rename_by_table(tmp_path: Path) -> None:
     assert (out / "2.798905_999-333_电子行程单.pdf").exists()
     report = Path(result["report_path"]).read_text(encoding="utf-8-sig")
     assert report.count("匹配成功") == 2
+
+
+def test_doc_generate_json_and_markdown(tmp_path: Path) -> None:
+    json_result = doc_generate(
+        format="json",
+        output_path=str(tmp_path / "facts.txt"),
+        data={"meal_limit_cny": 5000, "hotel_limit_cny": 1200},
+    )
+    json_path = Path(json_result["output_path"])
+    assert json_path.suffix == ".json"
+    assert json.loads(json_path.read_text(encoding="utf-8")) == {
+        "meal_limit_cny": 5000,
+        "hotel_limit_cny": 1200,
+    }
+    inspected_json = inspect_document(json_path)
+    assert inspected_json["format"] == "json"
+    assert "meal_limit_cny" in inspected_json["keys"]
+
+    md_result = doc_generate(
+        format="markdown",
+        output_path=str(tmp_path / "report.txt"),
+        title="差旅核对报告",
+        sections=[
+            {
+                "heading": "结论",
+                "level": 2,
+                "paragraphs": ["两个限额均已核对。"],
+                "bullets": ["餐费 5000", "住宿 1200"],
+                "table": {
+                    "columns": ["字段", "值"],
+                    "rows": [["meal_limit_cny", 5000], ["hotel_limit_cny", 1200]],
+                },
+            }
+        ],
+    )
+    md_path = Path(md_result["output_path"])
+    assert md_path.suffix == ".md"
+    text = md_path.read_text(encoding="utf-8")
+    assert "# 差旅核对报告" in text
+    assert "## 结论" in text
+    assert "- 餐费 5000" in text
+    assert "| 字段 | 值 |" in text
+    assert "| meal_limit_cny | 5000 |" in text
+    inspected_md = inspect_document(md_path)
+    assert inspected_md["format"] == "markdown"
+    assert inspected_md["outline"][-1]["text"] == "结论"
+
+
+def test_doc_generate_json_can_derive_payload_from_sheets(tmp_path: Path) -> None:
+    result = doc_generate(
+        format="json",
+        output_path=str(tmp_path / "payload.json"),
+        title="汇总",
+        sheets=[
+            {
+                "name": "差异",
+                "columns": ["invoice_id", "diff"],
+                "rows": [["INV-002", 500]],
+            }
+        ],
+    )
+    payload = json.loads(Path(result["output_path"]).read_text(encoding="utf-8"))
+    assert payload["title"] == "汇总"
+    assert payload["sheets"][0]["name"] == "差异"
 
 
 def test_doc_generate_csv_accepts_section_table_and_rejects_empty(tmp_path: Path) -> None:

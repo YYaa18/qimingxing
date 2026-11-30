@@ -177,6 +177,10 @@ class ShellTool(Tool):
                 return "safe"
         return "confirm"
 
+    def is_concurrency_safe(self, arguments: Dict[str, Any]) -> bool:
+        """Only commands that already classify as SAFE may join a read batch."""
+        return self.classify_risk(arguments) == "safe"
+
     def approval_scope_key(self, arguments: Dict[str, Any]) -> Optional[str]:
         """Bind remember_for_session to a narrow non-mutating command prefix; disable for mutating ops."""
         cmd = str(arguments.get("command") or "").strip()

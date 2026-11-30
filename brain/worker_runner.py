@@ -18,14 +18,23 @@ from protocol.models import (
 from brain.browser_runtime import shutdown_runtime
 from brain.llm_router import LLMUsage, parse_dsml_tool_calls
 from brain.memory.models import BackgroundTaskRecord
-from brain.tools.base import ToolExecutionContext
+from brain.tools.base import ToolExecutionContext, ToolResult
 from brain.tools.executor import ToolExecutor
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
 from brain.worker_bundle import (
     collect_result_files,
     copy_task_results,
+    describe_deliverable_disk_state,
     write_report_artifact,
 )
+from brain.worker_context import build_worker_context
+from brain.worker_plan import (
+    PlanUpdateTool,
+    WorkerPlan,
+    build_plan_messages,
+    parse_worker_plan,
+)
+from brain.worker_verifier import SemanticVerdict, verify_semantic
 
 logger = logging.getLogger("qimingxing.worker.runner")
 
@@ -114,6 +123,24 @@ def result_summary_preview(text: str, limit: int = 500) -> str:
     return (head.rstrip() + "…")[:limit]
 
 
+def build_rework_messages(
+    messages: List[Dict[str, Any]],
+    summary_text: str,
+    instruction: str,
+) -> List[Dict[str, Any]]:
+    """Add a rework turn without breaking strict user/assistant alternation.
+
+    The previous draft is inserted as an assistant message so the model can
+    point at exactly what the Critic rejected. Appending a second user message
+    directly after the goal is rejected by strict providers (DeepSeek 400).
+    """
+    draft = (summary_text or "").strip()[:12000] or "（上一版交付草稿为空）"
+    return list(messages) + [
+        {"role": "assistant", "content": draft},
+        {"role": "user", "content": instruction},
+    ]
+
+
 def with_doc_key_facts(summary_text: str, trace_steps: list) -> str:
     """Guarantee the invoice workflow leads with its deterministic numbers."""
     match_fact = next(
@@ -134,6 +161,175 @@ def with_doc_key_facts(summary_text: str, trace_steps: list) -> str:
 class WorkerRunMixin:
     """Background task execution loop (moved verbatim from BackgroundTaskRunner)."""
 
+    async def _record_injected_skill_feedback(
+        self,
+        record: BackgroundTaskRecord,
+        *,
+        success: bool,
+    ) -> None:
+        """Update success/failure counters for skills injected into this task.
+
+        The marker is in-memory only: it prevents double counting when a
+        failure path runs after the completion path, without another DB write.
+        """
+        checkpoint = record.checkpoint if isinstance(record.checkpoint, dict) else {}
+        if checkpoint.get("skill_feedback_recorded"):
+            return
+        skill_ids = [
+            str(item)
+            for item in (checkpoint.get("injected_skill_ids") or [])
+            if str(item).strip()
+        ]
+        if not skill_ids:
+            return
+        checkpoint["skill_feedback_recorded"] = True
+        record.checkpoint = checkpoint
+        manager = getattr(self, "skill_manager", None)
+        if manager is None:
+            return
+        for skill_id in skill_ids:
+            try:
+                await manager.record_feedback(skill_id, success=success)
+            except Exception:
+                logger.debug(
+                    "Failed recording skill feedback for %s",
+                    skill_id,
+                    exc_info=True,
+                )
+
+    def _schedule_skill_learning(
+        self,
+        record: BackgroundTaskRecord,
+        trace_steps: list,
+        summary_text: str,
+    ) -> None:
+        manager = getattr(self, "skill_manager", None)
+        if manager is None:
+            return
+        try:
+            manager.schedule_learn_from_trace(
+                user_text=record.goal_prompt,
+                trace_steps=list(trace_steps),
+                final_summary=summary_text,
+            )
+        except Exception:
+            logger.debug("Failed scheduling skill distillation", exc_info=True)
+
+    def _worker_is_mock(self) -> bool:
+        try:
+            return self.llm_router.get_profile().provider == "mock"
+        except Exception:
+            return True
+
+    async def _create_worker_plan(
+        self,
+        record: BackgroundTaskRecord,
+        context_text: str,
+        *,
+        max_steps: int,
+    ) -> tuple[Optional[WorkerPlan], Optional[LLMUsage]]:
+        if not self.config.background_tasks.plan_enabled:
+            return None, None
+        if max_steps < 6 or self._worker_is_mock():
+            return None, None
+        profile_name = self._resolve_worker_phase_profile("plan")
+        try:
+            result = await asyncio.wait_for(
+                self.llm_router.complete_with_tools(
+                    build_plan_messages(record.goal_prompt, context_text),
+                    [],
+                    profile_name=profile_name,
+                ),
+                timeout=45.0,
+            )
+        except Exception:
+            logger.warning("Worker planning call failed; continuing without a plan", exc_info=True)
+            return None, None
+        plan = parse_worker_plan(result.content or "", record.goal_prompt)
+        if plan is None:
+            logger.info("Worker planner returned no parseable plan; continuing without one")
+        return plan, result.usage
+
+    async def apply_plan_update(
+        self,
+        task_id: str,
+        arguments: Dict[str, Any],
+        *,
+        record: Optional[BackgroundTaskRecord] = None,
+    ) -> ToolResult:
+        """Apply a `plan_update` tool call and surface milestone progress."""
+        latest = record
+        if latest is None:
+            latest = await self.backend.get_background_task(task_id)
+        if latest is None:
+            return ToolResult(
+                ok=False,
+                output="任务记录不存在，无法更新计划。",
+                summary="计划更新失败",
+                status="error",
+            )
+        checkpoint = dict(latest.checkpoint or {})
+        plan = WorkerPlan.from_dict(checkpoint.get("plan"))
+        if plan is None:
+            return ToolResult(
+                ok=False,
+                output="当前任务没有执行计划；请继续完成实际交付。",
+                summary="没有可更新的计划",
+                status="error",
+            )
+
+        action = str(arguments.get("action") or "").strip().lower()
+        changed = False
+        if action in ("milestone", "update_milestone"):
+            changed = plan.update_milestone(
+                str(arguments.get("milestone_id") or ""),
+                str(arguments.get("status") or ""),
+                note=str(arguments.get("note") or ""),
+            )
+        elif action in ("fact", "add_fact"):
+            changed = plan.add_fact(str(arguments.get("fact") or ""))
+        elif action == "note":
+            current = plan.current_milestone()
+            if current is not None:
+                current.note = str(arguments.get("note") or "")[:300]
+                changed = True
+        else:
+            return ToolResult(
+                ok=False,
+                output=f"未知的 plan_update action: {action or '空'}",
+                summary="计划更新参数无效",
+                status="error",
+            )
+
+        if not changed:
+            return ToolResult(
+                ok=True,
+                output=plan.reminder_text(),
+                summary="计划无需变更",
+                status="ok",
+            )
+
+        plan.revision += 1
+        checkpoint["plan"] = plan.to_dict()
+        latest.checkpoint = checkpoint
+        label = plan.progress_label() or "执行计划已更新"
+        updated = await self.backend.update_background_task(
+            task_id,
+            status="running",
+            current_step=label,
+            checkpoint=checkpoint,
+            last_heartbeat_at=time.time(),
+        )
+        if updated is not None:
+            await self._emit_status(updated)
+        return ToolResult(
+            ok=True,
+            output=plan.reminder_text(),
+            summary=label,
+            status="ok",
+            metadata={"plan_revision": plan.revision},
+        )
+
     async def _run_task(
         self,
         record: BackgroundTaskRecord,
@@ -149,9 +345,16 @@ class WorkerRunMixin:
             min(int(self.config.background_tasks.timeout_sec), mandate.max_wall_seconds),
         )
         usages: List[LLMUsage] = []
+        # Executor vs cognition-phase usage buckets keep the ledger honest:
+        # planner/critic calls are recorded under their own slots.
+        exec_usages: List[LLMUsage] = []
+        planner_usages: List[LLMUsage] = []
+        rework_usages: List[LLMUsage] = []
+        phase_routing_used = False
         trace_steps = []
         held_locks: List[str] = []
         usage_slot = "worker" if mandate.allowed_packs else "bg_task"
+        exec_usage_slot = usage_slot
         self._resume_events.setdefault(task_id, asyncio.Event()).set()
 
         try:
@@ -189,18 +392,95 @@ class WorkerRunMixin:
                         )
                     held_locks.append(key)
 
+                prep_rec = await self.backend.update_background_task(
+                    task_id,
+                    status="running",
+                    progress_pct=5,
+                    current_step="正在召回相关记忆、技能与近期任务…",
+                    started_at=time.time(),
+                )
+                if prep_rec is not None:
+                    await self._emit_status(prep_rec)
+
+                context_bundle = await build_worker_context(
+                    goal_prompt=record.goal_prompt,
+                    backend=self.backend,
+                    memory_retriever=getattr(self, "memory_retriever", None),
+                    skill_manager=getattr(self, "skill_manager", None),
+                    context_builder=getattr(self, "context_builder", None),
+                    current_turn_id=task_id,
+                )
+                injected_skill_ids = list(context_bundle.injected_skill_ids)
+                context_checkpoint = dict(record.checkpoint or {})
+                if injected_skill_ids:
+                    context_checkpoint["injected_skill_ids"] = injected_skill_ids
+                record.checkpoint = context_checkpoint
+
+                plan = WorkerPlan.from_dict(context_checkpoint.get("plan"))
+                resumed_with_plan = plan is not None
+                should_plan = (
+                    plan is None
+                    and self.config.background_tasks.plan_enabled
+                    and max_steps >= 6
+                    and not self._worker_is_mock()
+                )
+                if should_plan:
+                    planning_rec = await self.backend.update_background_task(
+                        task_id,
+                        status="planning",
+                        progress_pct=7,
+                        current_step="正在制定执行计划…",
+                    )
+                    if planning_rec is not None:
+                        await self._emit_status(planning_rec)
+                    plan, planner_usage = await self._create_worker_plan(
+                        record,
+                        context_bundle.text,
+                        max_steps=max_steps,
+                    )
+                    if plan is not None:
+                        context_checkpoint["plan"] = plan.to_dict()
+                        record.checkpoint = context_checkpoint
+                        phase_routing_used = True
+                        if planner_usage is not None:
+                            planner_usages.append(planner_usage)
+                            usages.append(planner_usage)
+                            await self._record_bg_usage(
+                                record.source_session_id,
+                                task_id,
+                                planner_usages,
+                                slot="worker_plan",
+                            )
+                elif plan is not None:
+                    phase_routing_used = True
+                if phase_routing_used and usage_slot == "worker":
+                    exec_usage_slot = "worker_exec"
+
                 started_rec = await self.backend.update_background_task(
                     task_id,
                     status="running",
                     progress_pct=10,
-                    current_step="正在后台分析与调用工具…",
+                    current_step=(
+                        plan.progress_label()
+                        if plan is not None
+                        else "正在后台分析与调用工具…"
+                    ),
+                    checkpoint=context_checkpoint,
                     started_at=time.time(),
                 )
                 if started_rec is not None:
                     await self._emit_status(started_rec)
 
                 sub_registry = self._build_sub_registry(record)
+                if self.config.background_tasks.plan_enabled:
+                    sub_registry.register(PlanUpdateTool())
                 profile_name = self._resolve_bg_profile_name()
+
+                def _profile_for_step(step_idx: int) -> Optional[str]:
+                    if watchdog_replan_step["value"] == step_idx:
+                        return self._resolve_worker_phase_profile("replan")
+                    return profile_name
+
                 executor = ToolExecutor(self.llm_router)
 
                 async def _on_status(
@@ -213,11 +493,19 @@ class WorkerRunMixin:
                     step_val = step or 1
                     lim_val = max(1, limit or max_steps)
                     pct = min(90, 10 + int(75 * step_val / lim_val))
+                    plan_obj = WorkerPlan.from_dict(
+                        (record.checkpoint or {}).get("plan")
+                    )
+                    display = label or f"执行 {tool_name} ({step_val}/{lim_val})"
+                    if plan_obj is not None:
+                        plan_label = plan_obj.progress_label()
+                        if plan_label and not display.startswith("["):
+                            display = f"{plan_label} · {display}"
                     upd = await self.backend.update_background_task(
                         task_id,
                         status="running",
                         progress_pct=pct,
-                        current_step=label or f"执行 {tool_name} ({step_val}/{lim_val})",
+                        current_step=display,
                     )
                     if upd is not None:
                         await self._emit_status(upd)
@@ -283,6 +571,9 @@ class WorkerRunMixin:
                 # "Remember for this session" is scoped to this one background
                 # task; it must never auto-approve a CONFIRM tool in another task.
                 task_approved_tools: set[str] = set()
+                # Watchdog nudge switches exactly the next LLM round to the
+                # planner/replan route, then execution returns to the worker.
+                watchdog_replan_step = {"value": 0}
                 async def _on_step_start(
                     step_idx: int, working_messages: List[Dict[str, Any]]
                 ) -> None:
@@ -295,7 +586,28 @@ class WorkerRunMixin:
                         if cur is not None and cur.status == "waiting_input":
                             await resume.wait()
                     inbox = await self.backend.consume_task_inbox(task_id)
+                    plan_obj = WorkerPlan.from_dict(
+                        (record.checkpoint or {}).get("plan")
+                    )
+                    if plan_obj is not None:
+                        reminder = plan_obj.reminder_text()
+                        if reminder:
+                            working_messages[:] = [
+                                message
+                                for message in working_messages
+                                if not (
+                                    message.get("role") == "system"
+                                    and str(message.get("content", "")).startswith(
+                                        "[计划提醒]"
+                                    )
+                                )
+                            ]
+                            working_messages.append(
+                                {"role": "system", "content": reminder}
+                            )
                     for item in inbox:
+                        if item.sender == "watchdog":
+                            watchdog_replan_step["value"] = step_idx
                         working_messages.append(
                             {
                                 "role": "system",
@@ -423,14 +735,27 @@ class WorkerRunMixin:
                     task_runner=self,
                     allowed_tools={tool.name for tool in sub_registry.list_tools()},
                     worker_mandate=mandate,
+                    worker_record=record,
                     on_step_start=_on_step_start,
                     on_step_complete=_on_step_complete,
                 )
 
                 messages: List[Dict[str, Any]] = [
                     {"role": "system", "content": _BG_TASK_SYSTEM_PROMPT},
-                    {"role": "user", "content": record.goal_prompt},
                 ]
+                if context_bundle.text:
+                    messages.append(
+                        {"role": "system", "content": context_bundle.text}
+                    )
+                if plan is not None:
+                    messages.append(
+                        {"role": "system", "content": plan.render_for_prompt()}
+                    )
+                if resumed_with_plan and plan is not None:
+                    messages.append(
+                        {"role": "system", "content": plan.resume_hint()}
+                    )
+                messages.append({"role": "user", "content": record.goal_prompt})
 
                 loop_res = await asyncio.wait_for(
                     executor.run(
@@ -439,52 +764,150 @@ class WorkerRunMixin:
                         ctx=ctx,
                         profile_name=profile_name,
                         max_steps=max_steps,
+                        profile_name_resolver=_profile_for_step,
                     ),
                     timeout=timeout_sec,
                 )
                 trace_steps = loop_res.trace_steps
+                exec_usages.extend(loop_res.usages)
                 if not usages:
                     usages.extend(loop_res.usages)
 
                 summary_text = (loop_res.final_text or "").strip() or "后台任务已完成。"
 
-                # Deterministic pre-delivery verification. One bounded rework
+                # Two-layer pre-delivery verification: deterministic structure
+                # first, then an independent semantic Critic. One bounded rework
                 # pass is allowed; we never silently claim a missing file.
+                artifact_paths = collect_result_files(trace_steps)
                 verify_ok, verify_issues = verify_delivery(
-                    summary=summary_text, artifact_paths=[], mandate=mandate
+                    summary=summary_text,
+                    artifact_paths=artifact_paths,
+                    mandate=mandate,
                 )
+                acceptance_criteria = (
+                    list(plan.acceptance_criteria) if plan is not None else []
+                )
+
+                async def _critic_pass(
+                    paths: List[str],
+                    *,
+                    step_count: int,
+                ) -> Optional[SemanticVerdict]:
+                    nonlocal phase_routing_used, exec_usage_slot
+                    if (
+                        not self.config.background_tasks.critic_enabled
+                        or self._worker_is_mock()
+                        or (step_count < 3 and not paths)
+                    ):
+                        return None
+                    await self.backend.update_background_task(
+                        task_id,
+                        status="verifying",
+                        current_step="正在进行独立语义验收…",
+                    )
+                    verdict = await verify_semantic(
+                        goal_prompt=record.goal_prompt,
+                        acceptance_criteria=acceptance_criteria,
+                        summary=summary_text,
+                        artifact_paths=paths,
+                        router=self.llm_router,
+                        profile_name=self._resolve_worker_phase_profile("critic"),
+                    )
+                    if (
+                        int(verdict.usage.prompt_tokens or 0)
+                        + int(verdict.usage.completion_tokens or 0)
+                        > 0
+                    ):
+                        usages.append(verdict.usage)
+                        # Record only this call. Passing the aggregate bucket
+                        # would re-write the first Critic pass on rework.
+                        await self._record_bg_usage(
+                            record.source_session_id,
+                            task_id,
+                            [verdict.usage],
+                            slot="worker_critic",
+                        )
+                        phase_routing_used = True
+                        if usage_slot == "worker":
+                            exec_usage_slot = "worker_exec"
+                    if verdict.error:
+                        logger.info(
+                            "Semantic Critic degraded for %s: %s",
+                            task_id,
+                            verdict.error,
+                        )
+                    return verdict
+
+                semantic = await _critic_pass(
+                    artifact_paths, step_count=len(trace_steps)
+                )
+                if semantic is not None and not semantic.passed:
+                    verify_ok = False
+                    verify_issues.extend(
+                        semantic.issues or ["独立验收 Critic 未通过"]
+                    )
                 if not verify_ok:
                     await self.backend.update_background_task(
                         task_id,
                         status="verifying",
                         current_step="交付自检未通过，正在局部返工…",
                     )
-                    rework_messages = list(messages) + [
-                        {
-                            "role": "user",
-                            "content": (
-                                "交付自检发现以下问题，请仅修正它们并重新给出最终结论，"
-                                "不要编造或声称未真实生成的文件；上一版草稿中的过程叙述不要重复：\n- "
-                                + "\n- ".join(verify_issues[:5])
-                            ),
-                        },
-                    ]
+                    rework_instruction = (
+                        "交付验收发现以下问题，请仅修正它们并重新给出最终结论，"
+                        "不要编造或声称未真实生成的文件；上一版草稿中的过程叙述不要重复：\n- "
+                        + "\n- ".join(verify_issues[:5])
+                    )
+                    if semantic is not None and semantic.rework_hint:
+                        rework_instruction += (
+                            "\n定向返工提示：" + semantic.rework_hint[:300]
+                        )
+                    rework_instruction += (
+                        "\n\n" + describe_deliverable_disk_state(trace_steps)
+                    )
+                    rework_messages = build_rework_messages(
+                        messages, summary_text, rework_instruction
+                    )
+                    # Replan/rework is a cognition phase: use the planner route
+                    # and book its cost separately from normal execution.
+                    replan_profile = self._resolve_worker_phase_profile("replan")
                     rework = await asyncio.wait_for(
                         executor.run(
                             messages=rework_messages,
                             registry=sub_registry,
                             ctx=ctx,
-                            profile_name=profile_name,
+                            profile_name=replan_profile,
                             max_steps=min(3, max_steps),
                         ),
                         timeout=min(120.0, float(timeout_sec)),
                     )
                     trace_steps.extend(rework.trace_steps)
-                    usages.extend(rework.usages)
+                    rework_usages.extend(rework.usages)
+                    # ctx.usage_collector already appended these usages.
                     summary_text = (rework.final_text or "").strip() or summary_text
+                    if rework_usages:
+                        phase_routing_used = True
+                        if usage_slot == "worker":
+                            exec_usage_slot = "worker_exec"
+                        await self._record_bg_usage(
+                            record.source_session_id,
+                            task_id,
+                            rework_usages,
+                            slot="worker_plan",
+                        )
+                    artifact_paths = collect_result_files(trace_steps)
                     verify_ok, verify_issues = verify_delivery(
-                        summary=summary_text, artifact_paths=[], mandate=mandate
+                        summary=summary_text,
+                        artifact_paths=artifact_paths,
+                        mandate=mandate,
                     )
+                    semantic = await _critic_pass(
+                        artifact_paths, step_count=len(trace_steps)
+                    )
+                    if semantic is not None and not semantic.passed:
+                        verify_ok = False
+                        verify_issues.extend(
+                            semantic.issues or ["独立验收 Critic 未通过"]
+                        )
                     if not verify_ok:
                         summary_text = (
                             "⚠️ 交付自检未通过："
@@ -511,8 +934,20 @@ class WorkerRunMixin:
                     seen_steps.add(step_no)
                     refs.append(result_ref(task_id, f"step_{step_no}"))
 
-                await self._record_bg_usage(record.source_session_id, task_id, usages, slot=usage_slot)
+                await self._record_bg_usage(
+                record.source_session_id,
+                task_id,
+                exec_usages,
+                slot=exec_usage_slot,
+            )
                 await self._archive_work_history(record, summary_text, trace_steps, status="completed")
+                await self._record_injected_skill_feedback(
+                    record, success=verify_ok
+                )
+                if verify_ok:
+                    self._schedule_skill_learning(
+                        record, trace_steps, summary_text
+                    )
 
                 done_rec = await self.backend.update_background_task(
                     task_id,
@@ -533,7 +968,12 @@ class WorkerRunMixin:
                 await self._deliver_completion(record, summary_text, artifact_path)
 
         except asyncio.CancelledError:
-            await self._record_bg_usage(record.source_session_id, task_id, usages, slot=usage_slot)
+            await self._record_bg_usage(
+                record.source_session_id,
+                task_id,
+                exec_usages,
+                slot=exec_usage_slot,
+            )
             cur = await self.backend.get_background_task(task_id)
             if cur is not None and cur.status not in ("cancelled", "failed", "stalled"):
                 cancelled_rec = await self.backend.update_background_task(
@@ -573,8 +1013,14 @@ class WorkerRunMixin:
             raise
         except asyncio.TimeoutError:
             err_msg = f"后台任务执行超时（超过 {timeout_sec} 秒）"
-            await self._record_bg_usage(record.source_session_id, task_id, usages, slot=usage_slot)
+            await self._record_bg_usage(
+                record.source_session_id,
+                task_id,
+                exec_usages,
+                slot=exec_usage_slot,
+            )
             await self._archive_work_history(record, err_msg, trace_steps, status="error")
+            await self._record_injected_skill_feedback(record, success=False)
             friendly = await self._humanize_failure(record, err_msg)
             fail_rec = await self.backend.update_background_task(
                 task_id,
@@ -589,8 +1035,14 @@ class WorkerRunMixin:
         except Exception as exc:
             safe_err = self.config.redact_secrets(f"{type(exc).__name__}: {exc}")
             logger.exception("Background task failed task_id=%s", task_id)
-            await self._record_bg_usage(record.source_session_id, task_id, usages, slot=usage_slot)
+            await self._record_bg_usage(
+                record.source_session_id,
+                task_id,
+                exec_usages,
+                slot=exec_usage_slot,
+            )
             await self._archive_work_history(record, safe_err, trace_steps, status="error")
+            await self._record_injected_skill_feedback(record, success=False)
             friendly = await self._humanize_failure(record, safe_err)
             fail_rec = await self.backend.update_background_task(
                 task_id,

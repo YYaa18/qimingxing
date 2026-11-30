@@ -43,6 +43,7 @@ class ClipboardTool(Tool):
         "仅在用户明确提到“看下我刚复制的内容/报错/剪贴板”时才可调用；禁止在无关对话中调用。"
     )
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {},

@@ -241,6 +241,7 @@ class TaskInspectTool(Tool):
     name = "task_inspect"
     description = "查看后台任务状态、摘要或按 Ref 读取产物；用于追问任务细节。"
     default_risk: RiskLevel = "safe"
+    concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {

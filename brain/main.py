@@ -204,6 +204,9 @@ def create_app(
         on_task_state_changed=hub.broadcast_task_state_changed,
         on_followup_acked=hub.broadcast_task_followup_acked,
         on_watchdog_alert=hub.broadcast_task_watchdog_alert,
+        memory_retriever=retriever,
+        skill_manager=skill_manager,
+        context_builder=context_builder,
     )
     hub.task_runner = task_runner
 

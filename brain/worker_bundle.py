@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any, List
 
@@ -79,6 +80,39 @@ def collect_result_files(trace_steps: list) -> List[str]:
             seen.add(key)
             paths.append(key)
     return paths
+
+
+def describe_deliverable_disk_state(trace_steps: list) -> str:
+    """Ground-truth artifact list injected into wrap-up/rework prompts.
+
+    Models sometimes deny files they just wrote (or call a freshly rewritten
+    file "old"). Give the final turn the actual disk state so it cannot argue
+    with the filesystem.
+    """
+    paths = collect_result_files(trace_steps)
+    if not paths:
+        return (
+            "【磁盘实测产物（Ground Truth）】\n"
+            "未检测到任何已落盘的交付文件。严禁声称已生成文件。"
+        )
+    lines = ["【磁盘实测产物（Ground Truth，以此为准）】"]
+    for raw in paths:
+        path = Path(raw)
+        try:
+            stat = path.stat()
+            modified = time.strftime(
+                "%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)
+            )
+            lines.append(
+                f"- {path.name}: 存在，{stat.st_size} 字节，mtime {modified}"
+            )
+        except OSError:
+            lines.append(f"- {path.name}: 已消失/不可读")
+    lines.append(
+        "收尾与返工必须以本清单为准：严禁否认已落盘文件，"
+        "也不要把已覆盖文件说成旧文件。"
+    )
+    return "\n".join(lines)
 
 
 def copy_task_results(bundle_dir: Path, paths: List[str]) -> List[str]:

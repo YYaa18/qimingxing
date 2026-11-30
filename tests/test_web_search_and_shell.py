@@ -9,7 +9,13 @@ import httpx
 from brain.config import AppConfig, ShellToolConfig, WebSearchToolConfig
 from brain.tools.base import ToolExecutionContext
 from brain.tools.shell_tool import ShellTool
-from brain.tools.web_search import DeepSeekSearchProvider, WebFetchTool, WebSearchTool
+from brain.tools.web_search import (
+    DeepSeekSearchProvider,
+    FetchPageResult,
+    WebFetchTool,
+    WebSearchTool,
+    _html_to_text,
+)
 
 
 async def test_deepseek_search_and_fetch_with_mock_transport() -> None:
@@ -56,6 +62,46 @@ async def test_deepseek_search_and_fetch_with_mock_transport() -> None:
     assert "HEAD_PART" in f_res.output
     assert "TAIL_PART" in f_res.output
     assert "截断" in f_res.output
+
+
+def test_html_to_text_skips_scripts_and_keeps_body() -> None:
+    title, text = _html_to_text(
+        "<html><head><title>Example Domain</title>"
+        "<script>tracker()</script></head>"
+        "<body><h1>Example Domain</h1>"
+        "<p>This domain is for use in illustrative examples.</p>"
+        "</body></html>"
+    )
+    assert title == "Example Domain"
+    assert "illustrative examples" in text
+    assert "tracker" not in text
+
+
+async def test_web_fetch_falls_back_to_direct_http(monkeypatch) -> None:
+    class _BrokenProvider:
+        async def fetch(self, url: str):
+            raise RuntimeError("404 /tools/fetch")
+
+    async def _fake_direct_fetch(url: str, *, timeout_seconds: float = 20.0):
+        return FetchPageResult(
+            url=url,
+            title="Example Domain",
+            content="This domain is for use in illustrative examples.",
+        )
+
+    monkeypatch.setattr(
+        "brain.tools.web_search.direct_fetch", _fake_direct_fetch
+    )
+    cfg = AppConfig()
+    tool = WebFetchTool(
+        WebSearchToolConfig(api_key="sk-test"),
+        provider=_BrokenProvider(),
+    )
+    ctx = ToolExecutionContext(turn_id="t_fetch", session_id="s1", config=cfg)
+    result = await tool.execute({"url": "https://example.com"}, ctx)
+    assert result.ok is True
+    assert "illustrative examples" in result.output
+    assert "Example Domain" in result.output
 
 
 def test_shell_tool_three_tier_risk_classification() -> None:

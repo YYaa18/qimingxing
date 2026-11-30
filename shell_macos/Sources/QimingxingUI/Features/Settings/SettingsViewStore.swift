@@ -22,6 +22,10 @@ final class SettingsViewStore: ObservableObject {
     @Published var fastSlot = SlotRouteViewModel(provider: "deepseek", model: "deepseek-chat")
     @Published var workerSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var workerFollowsChat = true
+    @Published var plannerSlot = SlotRouteViewModel(provider: "", model: "")
+    @Published var plannerFollowsWorker = true
+    @Published var criticSlot = SlotRouteViewModel(provider: "", model: "")
+    @Published var criticFollowsWorker = true
     @Published var imageGenSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var imageGenAuto = true
     @Published var autoResumeTasks = true
@@ -170,6 +174,24 @@ final class SettingsViewStore: ObservableObject {
                     workerSlot = SlotRouteViewModel(provider: "", model: "")
                     workerFollowsChat = true
                 }
+                if let p = mr["worker_planner"],
+                   let pp = p["provider"] as? String, !pp.isEmpty,
+                   let pm = p["model"] as? String, !pm.isEmpty {
+                    plannerSlot = SlotRouteViewModel(provider: pp, model: pm)
+                    plannerFollowsWorker = false
+                } else {
+                    plannerSlot = SlotRouteViewModel(provider: "", model: "")
+                    plannerFollowsWorker = true
+                }
+                if let c = mr["worker_critic"],
+                   let cp = c["provider"] as? String, !cp.isEmpty,
+                   let cm = c["model"] as? String, !cm.isEmpty {
+                    criticSlot = SlotRouteViewModel(provider: cp, model: cm)
+                    criticFollowsWorker = false
+                } else {
+                    criticSlot = SlotRouteViewModel(provider: "", model: "")
+                    criticFollowsWorker = true
+                }
                 if let ig = mr["image_gen"],
                    let ip = ig["provider"] as? String, !ip.isEmpty,
                    let im = ig["model"] as? String, !im.isEmpty {
@@ -191,6 +213,12 @@ final class SettingsViewStore: ObservableObject {
             fastSlot = normalizedSlot(fastSlot, kind: .fast, providers: providers)
             if !workerFollowsChat {
                 workerSlot = normalizedSlot(workerSlot, kind: .fast, providers: providers)
+            }
+            if !plannerFollowsWorker {
+                plannerSlot = normalizedSlot(plannerSlot, kind: .fast, providers: providers)
+            }
+            if !criticFollowsWorker {
+                criticSlot = normalizedSlot(criticSlot, kind: .fast, providers: providers)
             }
             if !imageGenAuto {
                 imageGenSlot = normalizedSlot(imageGenSlot, kind: .chat, providers: providers)
