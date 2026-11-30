@@ -466,6 +466,8 @@ Tools/UIPreviewDumper/
 
 `[现状]` Phase 6a 已完成目标拆分：`QimingxingUI` library + 薄 `QimingxingApp` 可执行 + 测试依赖 library；源码已按上图搬入 `App/Core/Features/UI/Preview`（`UIPreviewDumper` 暂在 `Preview/`，仍在 library 内；移出到 `Tools/` 需要先 public 化它引用的 UI 类型）。
 
+`[现状]` Phase 6b 已完成 `QuickEntryPanel.swift`（3,165 行）按顶层类型拆分为 5 个文件：`QuickEntryLayout` / `FloatingQuickEntryPanel` / `QuickEntryController`（908）/ `QuickEntryInputState` / `QuickEntryRootView`（2,184）。下一步提取 RootView 内的 Live Line / Composer / 媒体侧翼子视图。
+
 重点拆分：
 
 - `QuickEntryPanel.swift` 2,548 行：面板、布局、Live Line、Composer、媒体侧翼分离；
