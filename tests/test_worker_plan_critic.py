@@ -34,6 +34,7 @@ from brain.worker_plan import (
 )
 from brain.worker_verifier import (
     SemanticVerdict,
+    build_artifact_previews,
     verify_file_paths,
     verify_semantic,
 )
@@ -323,6 +324,20 @@ def test_verifier_deep_checks_catch_structural_failures(tmp_path: Path) -> None:
     assert "JSON 语法错误" in joined
     assert "#REF!" in joined
     assert "工作表为空" in joined
+
+
+def test_artifact_preview_keeps_head_and_tail_of_long_reports(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "long.md"
+    path.write_text(
+        "# 报告\n\n" + ("正文段落。\n" * 1200) + "TAIL-SOURCE: https://example.com/source\n",
+        encoding="utf-8",
+    )
+    preview = build_artifact_previews([str(path)])
+    assert "# 报告" in preview
+    assert "TAIL-SOURCE: https://example.com/source" in preview
+    assert "头尾抽样" in preview
 
 
 def test_verify_delivery_delegates_to_deep_checks(tmp_path: Path) -> None:

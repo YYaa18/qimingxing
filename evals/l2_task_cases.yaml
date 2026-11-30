@@ -8,7 +8,7 @@ cases:
     goal_prompt: |
       调研 Python 3.13 的 free-threading（PEP 703）是否已进入正式版，并对比官方文档与 PEP 的说明。
       必须联网检索至少 2 个来源。把结果写到 `{workspace}/research.md`：
-      先用 3 行给出结论，再列出来源标题与 URL。不要编造未访问过的链接。
+      在标题之后用 3 行给出结论，再列出来源标题与 URL。不要编造未访问过的链接。
     packs: [web_research, doc_office]
     deterministic_checks:
       - type: status_completed

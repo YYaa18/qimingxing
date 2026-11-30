@@ -23,6 +23,7 @@ from brain.memory.models import BackgroundTaskRecord
 from brain.model_config_store import ModelConfigStore
 from brain.task_runner import BackgroundTaskRunner
 from brain.tools import build_default_tool_registry
+from brain.utils import truncate_head_tail
 
 logger = logging.getLogger("qimingxing.eval.l2")
 
@@ -614,7 +615,7 @@ def _artifact_preview(
     workspace: Path,
     *,
     max_files: int = 4,
-    max_chars: int = 1200,
+    max_chars: int = 4000,
 ) -> str:
     if not workspace.exists():
         return "（无工作区产物）"
@@ -668,10 +669,22 @@ def _artifact_preview(
                     _read_text(path, limit=max_chars).splitlines()[:12]
                 )
             else:
-                preview = _read_text(path, limit=max_chars)
+                full_text = _read_text(path, limit=200_000)
+                preview = (
+                    full_text
+                    if len(full_text) <= max_chars
+                    else truncate_head_tail(
+                        full_text,
+                        max_chars=max_chars,
+                        notice="预览为头尾抽样，中间内容已省略",
+                    )
+                )
         except Exception as exc:
             preview = f"（预览失败：{type(exc).__name__}）"
-        chunks.append(f"### {path.relative_to(workspace)}\n{preview[:max_chars]}")
+        chunks.append(
+            f"### {path.relative_to(workspace)} "
+            f"({path.stat().st_size} bytes)\n{preview[:max_chars + 200]}"
+        )
     return "\n\n".join(chunks) if chunks else "（无工作区产物）"
 
 
@@ -716,6 +729,8 @@ async def judge_case(
         f"任务状态：{record.status if record is not None else 'missing'}\n"
         f"最终总结：\n{(summary or '')[:3000]}\n\n"
         f"确定性检查未通过项：{deterministic_issues or '无'}\n\n"
+        "产物预览为头尾抽样，长文件中段会省略；不得仅因预览看不到某段就判定缺失，"
+        "除非确定性检查已报错或总结与可见证据矛盾。\n\n"
         f"产物预览：\n{_artifact_preview(workspace)}"
     )
     usage = LLMUsage()

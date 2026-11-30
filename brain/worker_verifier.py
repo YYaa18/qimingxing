@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from brain.llm_router import LLMRouter, LLMUsage
+from brain.utils import truncate_head_tail
 
 logger = logging.getLogger("qimingxing.worker.verifier")
 
@@ -152,7 +153,7 @@ def verify_file_paths(paths: Iterable[str]) -> Tuple[bool, List[str]]:
     return (not issues, issues)
 
 
-def _preview_file(path: Path, limit: int = 1200) -> str:
+def _preview_file(path: Path, limit: int = 4000) -> str:
     suffix = path.suffix.lower()
     try:
         if suffix in (".xlsx", ".xlsm"):
@@ -188,7 +189,14 @@ def _preview_file(path: Path, limit: int = 1200) -> str:
                 (page.extract_text() or "")[:500] for page in reader.pages[:2]
             )[:limit]
         if suffix in _TEXT_SUFFIXES or suffix == "":
-            return path.read_text(encoding="utf-8-sig", errors="ignore")[:limit]
+            text = path.read_text(encoding="utf-8-sig", errors="ignore")
+            if len(text) <= limit:
+                return text
+            return truncate_head_tail(
+                text,
+                max_chars=limit,
+                notice="预览为头尾抽样，中间内容已省略",
+            )
     except Exception as exc:
         return f"（预览失败：{type(exc).__name__}）"
     return "（二进制文件）"
@@ -199,7 +207,13 @@ def build_artifact_previews(paths: Sequence[str], *, max_files: int = 4) -> str:
     for path in _dedupe_paths(paths)[:max_files]:
         if not path.is_file():
             continue
-        chunks.append(f"### {path.name}\n{_preview_file(path)}")
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        chunks.append(
+            f"### {path.name} ({size} bytes)\n{_preview_file(path)}"
+        )
     return "\n\n".join(chunks) if chunks else "（无产物文件）"
 
 
@@ -238,7 +252,9 @@ async def verify_semantic(
     )
     prompt = (
         "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准和产物预览判断"
-        "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。\n"
+        "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。"
+        "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
+        "只有确定性检查已报错或总结与可见证据矛盾时才判未通过。\n"
         '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
         f"任务目标：\n{goal_prompt[:2000]}\n\n"
         f"验收标准：\n{criteria}\n\n"
