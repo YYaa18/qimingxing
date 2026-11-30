@@ -497,3 +497,98 @@ cases:
     judge_threshold: 0.75
     max_steps: 8
     timeout_sec: 180
+
+  - id: l2_sandbox_01
+    category: data_analysis
+    title: "Python 沙箱：销售明细聚合与汇总"
+    goal_prompt: |
+      必须使用 `python_sandbox` 读取 `{workspace}/sales.csv`，按 region 聚合 amount 与 quantity。
+      输出两份文件：
+      1. `{workspace}/analysis.json`，只包含 `total_amount`、`total_quantity`、`top_region` 三个键；
+      2. `{workspace}/analysis.xlsx`，必须包含名为“Summary”的工作表，列出各 region 汇总。
+      不要用 shell_exec、doc_generate 或 sheet_transform 代替实际数据分析。
+    packs: [doc_office]
+    workspace_fixture:
+      files:
+        - path: sales.csv
+          content: |
+            region,product,amount,quantity
+            East,A,100,2
+            East,B,250,5
+            West,A,300,3
+            West,B,150,1
+            North,A,400,4
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: python_sandbox
+      - type: file_exists
+        path: analysis.json
+      - type: json_valid
+        path: analysis.json
+        exact_keys: [total_amount, total_quantity, top_region]
+      - type: file_contains
+        path: analysis.json
+        all_of: ["1200", "15", "West"]
+      - type: file_exists
+        path: analysis.xlsx
+      - type: xlsx_valid
+        path: analysis.xlsx
+        require_sheet: Summary
+    rubric:
+      - 必须真实调用 python_sandbox 完成聚合
+      - total_amount=1200、total_quantity=15、top_region=West
+      - Excel 含 Summary 工作表且数据可读
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 300
+
+  - id: l2_sandbox_02
+    category: data_analysis
+    title: "Python 沙箱：库存补货清单"
+    goal_prompt: |
+      必须使用 `python_sandbox` 读取 `{workspace}/inventory.xlsx` 的 Stock 工作表，
+      找出 on_hand < reorder 的商品。输出两份文件：
+      1. `{workspace}/reorder.json`，只包含 `count` 与 `skus` 两个键；
+      2. `{workspace}/reorder.csv`，表头必须是 `sku,on_hand,reorder`，只列需要补货的商品。
+      不要用 doc_generate 或 sheet_transform 代替实际数据分析。
+    packs: [doc_office]
+    workspace_fixture:
+      xlsx:
+        - path: inventory.xlsx
+          sheets:
+            - name: Stock
+              rows:
+                - [sku, on_hand, reorder]
+                - [A, 5, 10]
+                - [B, 20, 8]
+                - [C, 2, 6]
+                - [D, 12, 12]
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: python_sandbox
+      - type: file_exists
+        path: reorder.json
+      - type: json_valid
+        path: reorder.json
+        exact_keys: [count, skus]
+      - type: file_contains
+        path: reorder.json
+        all_of: ["2", "A", "C"]
+      - type: file_exists
+        path: reorder.csv
+      - type: csv_valid
+        path: reorder.csv
+        columns: [sku, on_hand, reorder]
+        min_rows: 3
+      - type: file_contains
+        path: reorder.csv
+        all_of: ["A", "C"]
+    rubric:
+      - 必须真实调用 python_sandbox 完成筛选
+      - count=2 且 skus 只含 A/C
+      - CSV 表头与补货明细正确
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 300

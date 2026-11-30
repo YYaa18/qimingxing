@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import pytest
 from brain.config import AppConfig
 from brain.config_models import PythonSandboxConfig
 from brain.tools.base import ToolExecutionContext
+import brain.tools.python_sandbox as sandbox_module
 from brain.tools.python_sandbox import (
     PythonSandboxTool,
     _seatbelt_profile,
@@ -268,6 +270,49 @@ async def test_sandbox_seatbelt_denies_forbidden_reads_and_network(
         timeout=10,
     )
     assert "NETWORK_OK" not in proc.stdout
+
+
+async def test_sandbox_rejects_output_symlink_escape(tmp_path: Path) -> None:
+    if not hasattr(os, "symlink"):
+        pytest.skip("symlink unavailable")
+    cfg = AppConfig()
+    out = tmp_path / "out"
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=False))
+    result = await tool.execute(
+        {
+            "code": (
+                "import os\n"
+                "from pathlib import Path\n"
+                "out = Path(os.environ['QMX_OUT_DIR'])\n"
+                "os.symlink('/etc/hosts', out / 'leak.txt')\n"
+            ),
+            "output_dir": str(out),
+        },
+        _ctx(cfg),
+    )
+    assert result.ok is False
+    assert result.status == "blocked"
+    assert "符号链接" in result.output
+
+
+async def test_sandbox_fails_closed_when_seatbelt_missing(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    if platform.system() != "Darwin":
+        pytest.skip("Seatbelt fail-closed is macOS-specific")
+    monkeypatch.setattr(
+        sandbox_module, "_SANDBOX_EXEC", tmp_path / "missing-sandbox-exec"
+    )
+    cfg = AppConfig()
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=True))
+    result = await tool.execute(
+        {"code": "print('should not run')", "output_dir": str(tmp_path / "out")},
+        _ctx(cfg),
+    )
+    assert result.ok is False
+    assert result.status == "blocked"
+    assert "sandbox-exec" in result.output
 
 
 def test_python_sandbox_pack_placement() -> None:
