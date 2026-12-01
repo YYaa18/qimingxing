@@ -1,6 +1,14 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// Swift 6.4 运行时缺陷：ObjC -> Swift(@MainActor) 回调边界的动态隔离检查
+// （_checkExpectedExecutor）在一次被吞掉的 Objective-C 异常之后会读取损坏的
+// 执行器 TLS，导致 EXC_BAD_ACCESS（swiftlang/swift#94156、#89197）。AppKit/Carbon
+// 回调本身保证主线程，编译期 Swift 6 隔离检查仍然生效，这里只关闭运行时检查。
+let qmxSwiftSettings: [SwiftSetting] = [
+    .unsafeFlags(["-disable-dynamic-actor-isolation"])
+]
+
 let package = Package(
     name: "Qimingxing",
     platforms: [
@@ -14,6 +22,7 @@ let package = Package(
         .target(
             name: "QimingxingUI",
             path: "Sources/QimingxingUI",
+            swiftSettings: qmxSwiftSettings,
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
@@ -31,12 +40,14 @@ let package = Package(
         .executableTarget(
             name: "QimingxingApp",
             dependencies: ["QimingxingUI"],
-            path: "Sources/QimingxingApp"
+            path: "Sources/QimingxingApp",
+            swiftSettings: qmxSwiftSettings
         ),
         .testTarget(
             name: "QimingxingTests",
             dependencies: ["QimingxingUI"],
-            path: "Tests/QimingxingTests"
+            path: "Tests/QimingxingTests",
+            swiftSettings: qmxSwiftSettings
         )
     ]
 )
