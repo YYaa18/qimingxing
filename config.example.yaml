@@ -239,6 +239,16 @@ tools:
     default_profile_id: ""
     allow_shared_import: false
     max_profiles: 100
+  data_rsi:
+    # 可选离线 Data-RSI 定时任务（默认关闭，用户按需开启）
+    enabled: false
+    schedule_kind: "daily"      # daily | interval
+    schedule_expr: "03:30"      # daily 如 "03:30"；interval 如 "7d" / "24h"
+    window_days: 30
+    min_cluster_failures: 2
+    max_candidates_per_run: 3
+    output_path: "evals/candidates/l2_candidates.yaml"
+    use_llm: true
   usage_alert:
     enabled: true
     daily_warn_cny: 5.0
