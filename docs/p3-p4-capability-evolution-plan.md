@@ -85,6 +85,14 @@ data/external_skills/<slug>/
 - **技能冷热分层（`skills_usage.py` + `cli.py`）**：在 `SkillStatus` 扩展 `"cold"`；连续 60 天未命中或低胜率触发降权的技能从 `memory_fts` 热索引移出，仍保留在 `memory_skills` 表中供显式检索与恢复。
 - **L1 画像离线压缩（`brain/memory/cli.py`）**：新增 `python -m brain.memory.cli consolidate`，合并冗余 L1 `memory_facts` 并将旧条目标记为 `superseded`，长期锁死 L1 Token 预算与 Prefix-Cache 命中率。
 
+### 2.4 P3 附属低风险项：评测集去波动
+
+这是不改变评测标准、只降低环境噪声的 P3 附属项，优先在 P3/P4 回归对比前完成：
+
+- **`browser_01` 本地化**：用进程内/本地 HTTP fixture 提供固定 HTML 页面（标题与首段固定），替换实时 `https://example.com`；保留原有「标题 + 英文首段逐字复制 + URL」确定性检查和 rubric。
+- **`research_02` 去网络依赖（可选）**：若仍需外网检索，至少固定允许域名与离线 fallback fixture；否则改为本地只读资料页，避免搜索结果漂移影响 P3/P4 基线。
+- **验收**：`browser_01` 连续 3 次 100% 通过且不再因页面语言/渲染差异失败；新旧用例 rubric 与确定性检查不降低，仅替换数据来源。
+
 ## 3. P4 新增补充：融合 RSI-Harness 的四项进化架构升级
 
 > 核心定位：启明星已经解决了「技能文本层在线自进化」；P4 借鉴 [RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness) 与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)，把进化面从「单条 Skill 文本」扩展到**「Worker 运行配置壳 + 跨会话宏观取证 + 防漂移契约 + 规则晋升与减法」**。
