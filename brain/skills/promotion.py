@@ -316,7 +316,7 @@ def compare_regression(
                 f"平均步数增加 {ratio:.0%}（{base['avg_steps']:.1f} → "
                 f"{cand['avg_steps']:.1f}）"
             )
-        elif ratio < -1e-9:
+        elif ratio < -0.005:
             improvements.append(
                 f"平均步数减少 {abs(ratio):.0%}（{base['avg_steps']:.1f} → "
                 f"{cand['avg_steps']:.1f}）"
@@ -331,7 +331,7 @@ def compare_regression(
                 f"总成本增加 {ratio:.0%}（¥{base['total_cost_cny']:.4f} → "
                 f"¥{cand['total_cost_cny']:.4f}）"
             )
-        elif ratio < -1e-9:
+        elif ratio < -0.005:
             improvements.append(f"总成本减少 {abs(ratio):.0%}")
 
     return RegressionVerdict(

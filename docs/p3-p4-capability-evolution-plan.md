@@ -1,6 +1,6 @@
 # 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
 
-> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；P3/P4 分支 `feat/p4-worker-evolution` 已到 `450 pytest passed / 1 skipped`（P4 新增 27 条回归）
+> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；本地 `main` 已合入 P3/P4 与真实 L2 门禁，`452 pytest passed / 1 skipped`（P4 新增 29 条回归），`125 XCTest passed`
 >
 > 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
 > 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
@@ -24,7 +24,7 @@
 | **System One 决策层（`decision` 槽位）** | **已完成** | `brain/decision_router.py`（已接入 `task_runner.py`、`worker_watchdog.py`、`worker_context.py`、`worker_verifier.py`、`worker_runner.py`，原生设置可见 Gemini `gemini-decision-1`）、`tests/test_decision_router.py`、`tests/test_wiki_system_one_loop.py` | 待接入 P3 `security_scanner.py` 作为可选快速风险初筛层 |
 | **知识新陈代谢（§4.3）** | **已完成（P3-1）** | `SkillStatus` 增加 `cold`、`last_used_at` 迁移与 `archive_cold_skills`；`python -m brain.memory.cli consolidate` 支持确定性 L1 合并、`--apply` 与冷技能归档；`skills --status cold` 可查 | 低胜率自动降权目前仍由 `record_skill_outcome` 现有规则负责，后续可按 30/60 天窗口细化 |
 | **P3 外部领域技能自进化闭环** | **P3-1 MVP + P3-2 主路径已完成** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、Tier B `skill_load(script=...)` + `external_skills` Pack 内置 `python_sandbox`、`/api/skills` external 列表/启停/卸载/重新校验/重置心得、L2 `l2_external_skill_01` 与本地 `browser_01`，`tests/test_external_skills.py` | **未做**：Tier C MCP；Tier B 脚本仍需 Worker 显式选择 `python_sandbox` |
-| **P4 WorkerProfile + 宏观取证 + 防漂移** | **已完成（`feat/p4-worker-evolution`）** | `brain/skills/profile_store.py` / `profile_merge.py`（六域三态补丁、种子哈希、路径/符号链接防护、工具收窄）、`macro_forensics.py` + `list_feedback`、`contracts/*.dev.md` + `contract_loader.py`、`test_surface_guard.py`、`redaction_gate.py`、`promotion.py` + L2 `--gate`/`forensics` CLI、`tests/test_worker_profiles.py`、`tests/test_macro_forensics.py`、`tests/test_promotion.py` | **未做**：P4 提案的原生 UI 审阅页；减法仍要求人工确认 + 外部 L2 回放结果文件 |
+| **P4 WorkerProfile + 宏观取证 + 防漂移** | **已完成并合入 `main`** | `brain/skills/profile_store.py` / `profile_merge.py`（六域三态补丁、种子哈希、路径/符号链接防护、工具收窄）、`macro_forensics.py` + `list_feedback`、`contracts/*.dev.md` + `contract_loader.py`、`test_surface_guard.py`、`redaction_gate.py`、`promotion.py` + L2 `--gate`/`forensics` CLI、`l2_worker_profile_01`、返工落盘守卫、`tests/test_worker_profiles.py`、`tests/test_macro_forensics.py`、`tests/test_promotion.py` | **未做**：P4 提案的原生 UI 审阅页；减法仍要求人工确认 + 外部 L2 回放结果文件 |
 
 ### 1.1 v1.7.0 正式验收基线（后续 P3 / P4 不退化红线）
 
@@ -42,6 +42,7 @@
 
 ### 1.2 P4 真实 L2 门禁实跑（2026-12-01）
 
+**首轮（19 例基线）**
 - 基线：用 v1.7.0 三次 19 例报告的逐项中位数生成
   `evals/reports/l2-v1.7.0-baseline-median.json`（18/19、`.9711`、`10.79` 步、`¥1.2021`）。
 - 运行：`scripts/run_l2_eval.py --gate`，Worker 实际路由为 `deepseek-flash`，Judge 为
@@ -50,10 +51,27 @@
   18/19 = 94.7%（与基线持平）、`.9763`（+0.01）、`11.21` 步（+3.9%）、
   `¥1.3383`（+11.3%），均未触发退化阈值，**门禁 PASS**。
 - 唯一失败为 `l2_ambiguous_01`：返工后 `summary.md` 未真正落盘，Judge 判 0.55；
-  该用例在基线上本身有 0.95/1.0/1.0 的波动，本次不进 P4 回归结论。
-- 门禁已加用例集合一致性检查：基线/本次 case id 不同会直接拒绝比较，避免拿
-  19 例基线硬套 20 例结果。
+  该用例在基线上本身有 0.95/1.0/1.0 的波动。
 - 报告：`evals/reports/l2-20261201-120117.json`（被 `.gitignore` 排除，仅本地留存）。
+
+**新 21 例 3× 中位数基线（当前门禁基线）**
+- 新增 `l2_worker_profile_01`：前置任务挂载禁用 `doc_generate` 的 Profile，主任务切换到
+  `eval_profile_open`，要求先被 `argument_narrowing` 拦截一次，再用 `doc_generate` 成功产出
+  `summary.md`；同时校验 `QMX-PROFILE-914`、`max_steps=14` 与 checkpoint 投影。
+  用例单跑 1/1、3× 中均 3/3 通过。
+- 三次 21 例结果：
+  - Run 1：21/21、`.9976`、10.90 步、`¥1.3282`
+  - Run 2：21/21、`.9767`、10.95 步、`¥1.4311`
+  - Run 3：20/21、`.9619`、10.86 步、`¥1.4794`（`l2_research_02` 编造未核实数字失败）
+- 中位数基线：**21/21 = 100.0%**、`.9767`、`10.90` 步、`¥1.4311`，落盘为
+  `evals/reports/l2-p4-baseline-median-21.json`（含 21 个 case id）。
+- 用新基线复核：Run 1/2 门禁 PASS，Run 3 因通过率下降 4.8% FAIL，说明门禁方向正确。
+  旧 19 例基线保留作历史对照；后续门禁请使用 21 例基线文件。
+- 已知波动：`l2_research_02` 仍会因实时搜索/模型编造失败；新基线中位数为 100%，
+  单次波动会直接触发门禁，这是有意选择（宁严勿松），需要时按 3× 中位数重跑。
+- 返工落盘守卫：`worker_bundle.verify_rework_disk_change()` 已接入；Run 2 的
+  `l2_code_02` 实际触发「返工声称修正但 mtime/大小未变化」告警并进入 Judge 问题列表，
+  `l2_ambiguous_01` 新 3× 全部通过。
 
 ## 2. 未完成主线：P3 外部领域技能自进化与知识新陈代谢
 
@@ -178,6 +196,8 @@ data/external_skills/<slug>/
 | P4-1 运行期接线 | `TaskDispatchTool.profile_id` → `WorkerRunner._run_task` 解析 → 有效 mandate / max_steps / timeout / 子注册表 / 参数收窄 / system prompt / verifier criteria / checkpoint `effective_mandate`；任务结束不残留工具禁用状态 | 运行期用例断言 checkpoint 与提示注入；`tests/test_worker_profiles.py` |
 | P4-1 安全边界 | profile id 正则、根目录逃逸与符号链接拒绝、256KB 上限、`writable_paths` 不可由 Profile 扩大、live 浏览器必须带域名白名单；禁止把 isolated 升级为 live、禁止新增未批准域名/下载/private browser | 单元用例 |
 | P4-1 管理入口 | `python -m brain.memory.cli worker-profiles list/validate/export/import`；导出强制经过脱敏门禁，共享导入由 `allow_shared_import` 开关控制 | `tests/test_worker_profiles.py` |
+| P4-1 真实 L2 | `l2_worker_profile_01`：前置禁用 `doc_generate` → 主任务切换 Profile 后释放；`forbidden.md` 被参数收窄拦截、`summary.md` 成功生成；checkpoint 校验 profile id / narrowing / max_steps。单跑 1/1，3× 中 3/3 | `evals/l2_task_cases.yaml`、`tests/test_eval_l2.py` |
+| 返工落盘守卫 | `verify_rework_disk_change()`：返工文本声称修正/更新，但交付文件 mtime 与 size 均未变化时直接判不通过；Run 2 的 `l2_code_02` 已实际触发 | `tests/test_worker_plan_critic.py` |
 | P4-2 宏观取证 | `list_feedback` + `list_work_history(since_ts)`；工具直方图、失败率、输出目录频次、点踩聚类、低效/冷技能、重复触发技能合并；所有证据经脱敏后输出 | `tests/test_macro_forensics.py` |
 | P4-3 契约/防漂移 | 6 份组件契约 + 2 份提炼 Prompt 单源；`contract_loader` 由运行时读取；Surface Guard 校验 `WorkerMandate` 字段、`PROFILE_DOMAINS`、投影 checkpoint、Router 冻结集合、Pack 工具存在性 | `tests/test_surface_guard.py`（6） |
 | P4-3 脱敏门禁 | 绝对家目录/Windows 路径、私网 IP、内网域名、Bearer/API Key/AWS/GitHub/Google/Slack/私钥/凭据参数、可配置业务标识；Profile 导出与共享导入强制扫描 | `tests/test_macro_forensics.py` |
