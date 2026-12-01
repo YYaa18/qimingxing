@@ -571,6 +571,7 @@ def runtime_for(
     mode: str,
     allowed_domains: Iterable[str],
     allow_downloads: bool,
+    allow_private: bool = False,
     config: Any,
 ) -> BrowserRuntime:
     key = str(turn_id or "default")
@@ -578,6 +579,7 @@ def runtime_for(
     if existing is not None:
         existing.allowed_domains = [str(d) for d in allowed_domains if str(d).strip()] or existing.allowed_domains
         existing.allow_downloads = bool(allow_downloads)
+        existing.allow_private = bool(allow_private)
         return existing
     base = Path(getattr(config.memory, "sqlite_path", "data/qimingxing_memory.db")).expanduser().resolve().parent
     data_dir = base / "browser"
@@ -586,6 +588,7 @@ def runtime_for(
         mode=mode,
         allowed_domains=allowed_domains,
         allow_downloads=allow_downloads,
+        allow_private=allow_private,
         profile_dir=data_dir / "browser_profile",
         media_dir=base / "media" / "browser",
         downloads_dir=data_dir / "downloads",

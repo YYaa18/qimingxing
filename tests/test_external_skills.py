@@ -192,6 +192,17 @@ async def test_external_skills_api_and_toggle_delete(tmp_path: Path) -> None:
         assert payload["external"][0]["source"] == "external"
         assert payload["items"] == []
 
+        revalidated = client.post(
+            f"/api/skills/{item['skill_id']}/revalidate"
+        )
+        assert revalidated.status_code == 200
+        assert revalidated.json()["item"]["status"] == "active"
+        reset = client.post(
+            f"/api/skills/{item['skill_id']}/overlay/reset"
+        )
+        assert reset.status_code == 200
+        assert reset.json()["item"]["overlay"]["local_pitfalls"] == []
+
         toggled = client.post(
             f"/api/skills/{item['skill_id']}/toggle", json={"enabled": False}
         )
@@ -312,3 +323,39 @@ def test_external_skill_tools_never_enter_router_surface() -> None:
     assert {"skill_discover", "skill_load", "skill_install", "skill_manage"}.issubset(
         WORKER_PACK_TOOLS["external_skills"]
     )
+    assert "python_sandbox" in WORKER_PACK_TOOLS["external_skills"]
+    assert "shell_exec" not in WORKER_PACK_TOOLS["external_skills"]
+
+
+async def test_tier_b_script_load_and_ast_gate(tmp_path: Path) -> None:
+    backend, cfg, store = await _setup(tmp_path)
+    try:
+        source = _skill_dir(tmp_path, "脚本技能")
+        scripts = source / "scripts"
+        scripts.mkdir()
+        (scripts / "analyze.py").write_text(
+            "print('safe analysis')\n", encoding="utf-8"
+        )
+        staged = await store.prepare(str(source), tier="B")
+        report = scan_package_deterministic(staged.root, config=cfg, tier="B")
+        assert report.passed is True
+        item = await store.commit(staged, report)
+        loaded = await store.load(item["skill_id"], script="scripts/analyze.py")
+        assert "safe analysis" in loaded["script"]
+
+        bad_source = tmp_path / "bad_source"
+        bad_source.mkdir()
+        (bad_source / "SKILL.md").write_text("# Bad\n", encoding="utf-8")
+        bad_scripts = bad_source / "scripts"
+        bad_scripts.mkdir()
+        (bad_scripts / "bad.py").write_text(
+            "import subprocess\nsubprocess.run(['ls'])\n", encoding="utf-8"
+        )
+        bad_staged = await store.prepare(str(bad_source), tier="B")
+        bad_report = scan_package_deterministic(
+            bad_staged.root, config=cfg, tier="B"
+        )
+        assert bad_report.blocked is True
+        store.discard(bad_staged)
+    finally:
+        await backend.close()

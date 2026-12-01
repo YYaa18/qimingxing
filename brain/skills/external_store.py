@@ -430,6 +430,7 @@ class ExternalSkillStore:
         skill_id: str,
         *,
         reference: str = "",
+        script: str = "",
     ) -> Dict[str, Any]:
         directory = self._find_dir(skill_id)
         manifest = self._load_manifest(directory)
@@ -454,6 +455,21 @@ class ExternalSkillStore:
             if not target.is_file():
                 raise ExternalSkillError(f"reference 不存在: {clean}")
             reference_text = target.read_text(encoding="utf-8-sig", errors="replace")
+        script_text = ""
+        if script:
+            if str(manifest.get("tier") or "A").upper() != "B":
+                raise ExternalSkillError("只有 Tier B 技能可以加载 scripts/")
+            clean = str(script).strip().replace("\\", "/").lstrip("/")
+            if not clean.startswith("scripts/"):
+                clean = f"scripts/{clean}"
+            target = _safe_destination(directory, clean)
+            if target.suffix.lower() != ".py":
+                raise ExternalSkillError("script 仅支持 .py 文件")
+            if not target.is_file():
+                raise ExternalSkillError(f"script 不存在: {clean}")
+            if target.stat().st_size > self.config.max_file_bytes:
+                raise ExternalSkillError("script 超过单文件大小上限")
+            script_text = target.read_text(encoding="utf-8-sig", errors="replace")
         return {
             "skill_id": manifest.get("skill_id"),
             "name": manifest.get("name"),
@@ -463,6 +479,7 @@ class ExternalSkillStore:
             "body": body,
             "overlay": overlay,
             "reference": reference_text,
+            "script": script_text,
             "path": str(directory),
         }
 
@@ -573,6 +590,33 @@ class ExternalSkillStore:
             except Exception:
                 pass
         return True
+
+    async def revalidate(self, skill_id: str) -> Dict[str, Any]:
+        directory = self._find_dir(skill_id)
+        manifest = self._load_manifest(directory)
+        if self.verify_integrity(directory, manifest):
+            if manifest.get("status") == "quarantined":
+                manifest["status"] = "active"
+            manifest["updated_at"] = _now()
+            self._write_json(self._manifest_path(directory), manifest)
+            await self._sync_memory(manifest)
+        else:
+            await self._mark_quarantined(directory, manifest)
+        overlay = self._read_json(
+            self._overlay_path(directory), self._default_overlay()
+        )
+        return self._summary(directory, manifest, overlay)
+
+    async def reset_overlay(self, skill_id: str) -> Dict[str, Any]:
+        directory = self._find_dir(skill_id)
+        manifest = self._load_manifest(directory)
+        overlay = self._read_json(
+            self._overlay_path(directory), self._default_overlay()
+        )
+        reset = self._default_overlay()
+        reset["telemetry"] = overlay.get("telemetry") or reset["telemetry"]
+        self._write_json(self._overlay_path(directory), reset)
+        return self._summary(directory, manifest, reset)
 
     async def record_outcome(
         self,

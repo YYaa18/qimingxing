@@ -1164,7 +1164,9 @@ final class BrainClient: ObservableObject {
             updatedAt: Date(timeIntervalSince1970: updated),
             source: (raw["source"] as? String) ?? "learned",
             sourceTier: (raw["source_tier"] as? String) ?? "",
-            overlay: SkillOverlay.parse(raw["overlay"])
+            overlay: SkillOverlay.parse(raw["overlay"]),
+            path: (raw["path"] as? String) ?? "",
+            integrityOK: (raw["integrity_ok"] as? Bool) ?? true
         )
     }
 
@@ -1215,6 +1217,37 @@ final class BrainClient: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    private func skillMutation(
+        skillId: String,
+        suffix: String
+    ) async -> SkillListItem? {
+        guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(httpBase)/api/skills/\(encoded)/\(suffix)") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = JSONHelper.dict(from: data),
+                  let raw = obj["item"] as? [String: Any] else { return nil }
+            return Self.skillItem(raw)
+        } catch {
+            return nil
+        }
+    }
+
+    func revalidateSkill(skillId: String) async -> SkillListItem? {
+        await skillMutation(skillId: skillId, suffix: "revalidate")
+    }
+
+    func resetSkillOverlay(skillId: String) async -> SkillListItem? {
+        await skillMutation(skillId: skillId, suffix: "overlay/reset")
     }
 
     func saveSkillAutoLearn(_ enabled: Bool) async -> Bool {

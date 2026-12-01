@@ -190,4 +190,32 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=404, detail="Skill not found.")
         return JSONResponse({"status": "ok", "deleted": skill_id})
 
+    @router.post("/api/skills/{skill_id}/revalidate")
+    async def revalidate_skill(skill_id: str, request: Request) -> JSONResponse:
+        _check_loopback(request)
+        store = _external_store(deps)
+        if store is None or not skill_id.startswith("ext_"):
+            raise HTTPException(status_code=404, detail="External skill not found.")
+        try:
+            item = await store.revalidate(skill_id)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse(
+            {"status": "ok", "item": _external_payload(item)}
+        )
+
+    @router.post("/api/skills/{skill_id}/overlay/reset")
+    async def reset_skill_overlay(skill_id: str, request: Request) -> JSONResponse:
+        _check_loopback(request)
+        store = _external_store(deps)
+        if store is None or not skill_id.startswith("ext_"):
+            raise HTTPException(status_code=404, detail="External skill not found.")
+        try:
+            item = await store.reset_overlay(skill_id)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse(
+            {"status": "ok", "item": _external_payload(item)}
+        )
+
     return router

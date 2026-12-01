@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import Combine
 import ServiceManagement
 import Speech
 import SwiftUI
@@ -14,6 +15,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let windowCoordinator: WindowCoordinator?
     private var windowLease: WindowLease?
     private let store = SettingsViewStore()
+    private var cancellables = Set<AnyCancellable>()
 
     init(
         brainClient: BrainClient,
@@ -26,6 +28,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         self.desktopActions = desktopActions
         self.windowCoordinator = windowCoordinator
         super.init()
+        NotificationCenter.default.publisher(for: .qmxFocusSkill)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in
+                let skillID = note.object as? String
+                Task { @MainActor [weak self] in
+                    self?.store.pendingSkillFocus = skillID
+                }
+            }
+            .store(in: &cancellables)
     }
 
     func show(tab: String? = nil) {

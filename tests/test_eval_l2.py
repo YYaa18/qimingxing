@@ -28,8 +28,8 @@ CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml
 
 def test_l2_case_suite_shape_and_categories() -> None:
     cases = load_l2_cases(CASES_PATH)
-    assert len(cases) == 19
-    assert len({case.case_id for case in cases}) == 19
+    assert len(cases) == 20
+    assert len({case.case_id for case in cases}) == 20
     assert {case.category for case in cases} == {
         "research_compare",
         "office_verify",
@@ -38,6 +38,7 @@ def test_l2_case_suite_shape_and_categories() -> None:
         "ambiguity_refusal",
         "data_analysis",
         "wiki_reuse",
+        "external_skills",
     }
     assert all(case.deterministic_checks for case in cases)
     assert all(case.rubric for case in cases)
@@ -276,7 +277,7 @@ def test_judge_json_parser_accepts_fenced_output() -> None:
 def test_dry_run_covers_all_cases(tmp_path: Path) -> None:
     cases = load_l2_cases(CASES_PATH)
     text = dry_run_report(cases, tmp_path)
-    assert "共 19 个用例" in text
+    assert "共 20 个用例" in text
     assert "unknown_checks=无" in text
 
 

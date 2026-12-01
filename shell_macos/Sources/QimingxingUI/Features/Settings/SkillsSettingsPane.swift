@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SkillsSettingsPane: View {
@@ -16,18 +17,21 @@ struct SkillsSettingsPane: View {
     @State private var cancelTarget: ScheduledTaskListItem?
     @State private var busyIDs: Set<String> = []
     private let previewMode: Bool
+    private let focusSkillID: Binding<String?>
 
     init(
         brainClient: BrainClient,
         previewSnapshot: SkillsSnapshot? = nil,
         previewTasks: [ScheduledTaskListItem] = [],
-        previewTab: Int = 0
+        previewTab: Int = 0,
+        focusSkillID: Binding<String?> = .constant(nil)
     ) {
         self.brainClient = brainClient
         _snapshot = State(initialValue: previewSnapshot ?? SkillsSnapshot())
         _scheduledTasks = State(initialValue: previewTasks)
         _autoLearn = State(initialValue: previewSnapshot?.autoLearn ?? true)
         _tab = State(initialValue: previewTab)
+        self.focusSkillID = focusSkillID
         previewMode = previewSnapshot != nil
     }
 
@@ -80,20 +84,14 @@ struct SkillsSettingsPane: View {
         }
         .onAppear {
             guard !previewMode else { return }
-            Task { await reloadAll() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .qmxFocusSkill)) { note in
-            guard let raw = note.object as? String, !raw.isEmpty else { return }
-            let skillID = raw.hasPrefix("skill:")
-                ? String(raw.dropFirst("skill:".count))
-                : raw
-            tab = 0
-            expandedSkills.insert(skillID)
             Task {
-                await reloadSkills()
-                expandedSkills.insert(skillID)
-                highlightedSkillID = skillID
+                await reloadAll()
+                await consumeFocusSkill()
             }
+        }
+        .onChange(of: focusSkillID.wrappedValue) { _ in
+            guard !previewMode else { return }
+            Task { await consumeFocusSkill() }
         }
         .alert("删除这条经验？", isPresented: deleteAlertBinding) {
             Button("删除", role: .destructive) {
@@ -356,7 +354,25 @@ struct SkillsSettingsPane: View {
             if !skill.overlay.isEmpty {
                 overlayDetails(skill.overlay)
             }
-            HStack {
+            HStack(spacing: 8) {
+                if !skill.path.isEmpty {
+                    Button("在访达中打开") {
+                        NSWorkspace.shared.open(
+                            URL(fileURLWithPath: skill.path)
+                        )
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                Button("重置心得") {
+                    Task { await resetExternalOverlay(skill) }
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(busyIDs.contains(skill.skillId))
+                Button("重新校验") {
+                    Task { await revalidateExternalSkill(skill) }
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(busyIDs.contains(skill.skillId))
                 Spacer()
                 Button("卸载", role: .destructive) {
                     deleteTarget = skill
@@ -569,6 +585,18 @@ struct SkillsSettingsPane: View {
         scheduledTasks = await brainClient.fetchScheduledTasks()
     }
 
+    private func consumeFocusSkill() async {
+        guard let raw = focusSkillID.wrappedValue, !raw.isEmpty else { return }
+        focusSkillID.wrappedValue = nil
+        let skillID = raw.hasPrefix("skill:")
+            ? String(raw.dropFirst("skill:".count))
+            : raw
+        tab = skillID.hasPrefix("ext_") ? 1 : 0
+        await reloadSkills()
+        expandedSkills.insert(skillID)
+        highlightedSkillID = skillID
+    }
+
     private func persistAutoLearn(_ enabled: Bool) async {
         if await brainClient.saveSkillAutoLearn(enabled) {
             statusMessage = enabled ? "已开启自动沉淀经验" : "已关闭自动沉淀经验"
@@ -585,6 +613,30 @@ struct SkillsSettingsPane: View {
             await reloadSkills()
         } else {
             statusMessage = "更新技能状态失败"
+        }
+    }
+
+    private func revalidateExternalSkill(_ skill: SkillListItem) async {
+        busyIDs.insert(skill.skillId)
+        defer { busyIDs.remove(skill.skillId) }
+        if let updated = await brainClient.revalidateSkill(skillId: skill.skillId) {
+            await reloadSkills()
+            statusMessage = updated.isQuarantined
+                ? "校验失败，技能仍处于隔离状态"
+                : "校验通过，技能已恢复可用"
+        } else {
+            statusMessage = "重新校验失败，请稍后重试"
+        }
+    }
+
+    private func resetExternalOverlay(_ skill: SkillListItem) async {
+        busyIDs.insert(skill.skillId)
+        defer { busyIDs.remove(skill.skillId) }
+        if await brainClient.resetSkillOverlay(skillId: skill.skillId) != nil {
+            await reloadSkills()
+            statusMessage = "已重置「\(skill.name)」的伴生心得"
+        } else {
+            statusMessage = "重置心得失败，请稍后重试"
         }
     }
 

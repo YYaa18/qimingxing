@@ -43,6 +43,8 @@ struct SkillListItem: Identifiable, Equatable, Sendable {
     let source: String
     let sourceTier: String
     let overlay: SkillOverlay
+    var path: String = ""
+    var integrityOK: Bool = true
 
     var id: String { skillId }
     var enabled: Bool { status == "active" }

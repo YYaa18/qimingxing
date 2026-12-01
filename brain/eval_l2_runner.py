@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import copy
 import csv
+import http.server
 import json
 import logging
 import re
 import shutil
 import subprocess
+import threading
 import time
 import traceback
 from dataclasses import asdict, dataclass, field
@@ -80,6 +82,8 @@ class L2Case:
     goal_prompt: str
     packs: List[str] = field(default_factory=list)
     workspace_fixture: Dict[str, Any] = field(default_factory=dict)
+    local_http: List[Dict[str, str]] = field(default_factory=list)
+    external_skills: List[Dict[str, Any]] = field(default_factory=list)
     deterministic_checks: List[Dict[str, Any]] = field(default_factory=list)
     rubric: List[str] = field(default_factory=list)
     judge_threshold: float = 0.7
@@ -191,6 +195,23 @@ def load_l2_cases(path: Path) -> List[L2Case]:
                 goal_prompt=goal,
                 packs=[str(item) for item in (row.get("packs") or [])],
                 workspace_fixture=dict(row.get("workspace_fixture") or {}),
+                local_http=[
+                    {
+                        "path": str(item.get("path") or "/"),
+                        "content": str(item.get("content") or ""),
+                    }
+                    for item in ((row.get("workspace_fixture") or {}).get("local_http") or [])
+                    if isinstance(item, dict)
+                ],
+                external_skills=[
+                    dict(item)
+                    for item in (
+                        row.get("external_skills")
+                        or (row.get("workspace_fixture") or {}).get("external_skills")
+                        or []
+                    )
+                    if isinstance(item, dict)
+                ],
                 deterministic_checks=[
                     dict(item)
                     for item in (row.get("deterministic_checks") or [])
@@ -858,6 +879,45 @@ def _model_label(cfg: AppConfig, router: LLMRouter) -> str:
         return cfg.default_profile
 
 
+def _start_local_http(
+    fixtures: Sequence[Dict[str, str]],
+) -> tuple[http.server.ThreadingHTTPServer, str]:
+    content_by_path: Dict[str, bytes] = {}
+    for entry in fixtures:
+        path = str(entry.get("path") or "/")
+        if not path.startswith("/"):
+            path = "/" + path
+        content_by_path[path] = str(entry.get("content") or "").encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            path = self.path.split("?", 1)[0]
+            body = content_by_path.get(path)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        name="qmx-l2-local-http",
+        daemon=True,
+    )
+    thread.start()
+    port = int(server.server_address[1])
+    first_path = next(iter(content_by_path), "/")
+    return server, f"http://127.0.0.1:{port}{first_path}"
+
+
 async def run_l2_case(
     case: L2Case,
     cfg: AppConfig,
@@ -872,6 +932,10 @@ async def run_l2_case(
     workspace = prepare_workspace(case, case_root)
     artifact_dir = (case_root / "artifacts").resolve()
     artifact_dir.mkdir(parents=True, exist_ok=True)
+    local_server: Optional[http.server.ThreadingHTTPServer] = None
+    local_url = ""
+    if case.local_http:
+        local_server, local_url = _start_local_http(case.local_http)
 
     case_cfg = copy.deepcopy(cfg)
     case_cfg.memory.sqlite_path = str(case_root / "memory.db")
@@ -889,6 +953,47 @@ async def run_l2_case(
     backend = create_memory_backend(case_cfg.memory)
     await backend.initialize()
     wiki_store = WikiStore(case_cfg.wiki, backend)
+    external_skill_store = None
+    if case.external_skills:
+        from brain.skills.external_store import ExternalSkillStore
+        from brain.skills.security_scanner import (
+            scan_package_deterministic,
+        )
+
+        ext_cfg = case_cfg.tools.external_skills
+        ext_cfg.enabled = True
+        ext_cfg.root_dir = str((case_root / "external_skills").resolve())
+        ext_cfg.security_critic_enabled = False
+        external_skill_store = ExternalSkillStore(ext_cfg, backend)
+        for index, spec in enumerate(case.external_skills):
+            source = case_root / "external_sources" / f"skill_{index}"
+            source.mkdir(parents=True, exist_ok=True)
+            (source / "SKILL.md").write_text(
+                str(spec.get("skill_md") or spec.get("content") or ""),
+                encoding="utf-8",
+            )
+            scripts = spec.get("scripts")
+            if isinstance(scripts, dict):
+                for name, content in scripts.items():
+                    target = source / "scripts" / str(name)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(str(content), encoding="utf-8")
+            staged = await external_skill_store.prepare(
+                str(source),
+                tier=str(spec.get("tier") or "A"),
+                name=str(spec.get("name") or ""),
+                description=str(spec.get("description") or ""),
+                pack_tags=[
+                    str(item) for item in (spec.get("pack_tags") or [])
+                ],
+            )
+            scan = scan_package_deterministic(
+                staged.root,
+                config=ext_cfg,
+                tier=staged.tier,
+            )
+            await external_skill_store.commit(staged, scan)
+            shutil.rmtree(source, ignore_errors=True)
     router = LLMRouter(case_cfg)
     runner: Optional[BackgroundTaskRunner] = None
     task_id = ""
@@ -944,12 +1049,18 @@ async def run_l2_case(
             on_request_approval=_approve,
             on_ask_user=_ask,
             wiki_store=wiki_store,
+            external_skill_store=external_skill_store,
         )
-        goal = case.goal_prompt.replace("{workspace}", str(workspace))
+        goal = (
+            case.goal_prompt.replace("{workspace}", str(workspace))
+            .replace("{local_url}", local_url)
+        )
 
         if case.prelude_goal_prompt:
-            prelude_goal = case.prelude_goal_prompt.replace(
-                "{workspace}", str(workspace)
+            prelude_goal = (
+                case.prelude_goal_prompt.replace(
+                    "{workspace}", str(workspace)
+                ).replace("{local_url}", local_url)
             )
             prelude_rec = await runner.submit(
                 title=f"L2 {case.case_id} · prelude",
@@ -962,6 +1073,7 @@ async def run_l2_case(
                     "max_steps": case.prelude_max_steps,
                     "max_wall_seconds": case.prelude_timeout_sec,
                     "browser_mode": "isolated",
+                    "allow_private_browser": bool(case.local_http),
                 },
             )
             prelude_final = await _wait_for_task(
@@ -1035,6 +1147,7 @@ async def run_l2_case(
                 "max_steps": case.max_steps,
                 "max_wall_seconds": case.timeout_sec,
                 "browser_mode": "isolated",
+                "allow_private_browser": bool(case.local_http),
             },
         )
         task_id = record.task_id
@@ -1113,6 +1226,12 @@ async def run_l2_case(
         result.error = f"{type(exc).__name__}: {exc}"
         logger.debug("L2 case failed\n%s", traceback.format_exc())
     finally:
+        if local_server is not None:
+            try:
+                local_server.shutdown()
+                local_server.server_close()
+            except Exception:
+                pass
         if runner is not None:
             try:
                 await runner.shutdown()

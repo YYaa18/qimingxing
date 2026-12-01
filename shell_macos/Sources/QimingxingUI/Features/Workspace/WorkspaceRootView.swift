@@ -960,16 +960,16 @@ struct WorkspaceRootView: View {
                     Spacer()
                     Button("前往技能管理 →") {
                         pitfallItem = nil
+                        // SettingsWindowController stores this before the
+                        // window is shown; the pane consumes it after loading.
+                        NotificationCenter.default.post(
+                            name: .qmxFocusSkill,
+                            object: item.path
+                        )
                         NotificationCenter.default.post(
                             name: .qmxOpenSettings,
                             object: "skills"
                         )
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            NotificationCenter.default.post(
-                                name: .qmxFocusSkill,
-                                object: item.path
-                            )
-                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10.5, weight: .medium))

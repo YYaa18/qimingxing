@@ -96,7 +96,8 @@ class SkillLoadTool(Tool):
     name = "skill_load"
     description = (
         "按 ID 懒加载外部技能的 L1 SKILL.md 与 overlay 心得；"
-        "可用 reference 参数读取 references/ 下的单个文件。"
+        "可用 reference 读取 references/ 下单个文件，"
+        "Tier B 可用 script 读取 scripts/ 下的 Python 脚本（必须交给 python_sandbox 执行）。"
     )
     default_risk: RiskLevel = "safe"
     concurrency_safe = True
@@ -105,6 +106,10 @@ class SkillLoadTool(Tool):
         "properties": {
             "skill_id": {"type": "string"},
             "reference": {"type": "string", "description": "可选 references/ 文件名"},
+            "script": {
+                "type": "string",
+                "description": "Tier B 可选 scripts/ 下的 .py 文件名",
+            },
         },
         "required": ["skill_id"],
     }
@@ -123,6 +128,7 @@ class SkillLoadTool(Tool):
             loaded = await _store(ctx).load(
                 skill_id,
                 reference=str(arguments.get("reference") or "").strip(),
+                script=str(arguments.get("script") or "").strip(),
             )
         except Exception as exc:
             return ToolResult(
@@ -145,6 +151,12 @@ class SkillLoadTool(Tool):
             parts.append(
                 f"## Reference\n{loaded['reference'][:6000]}"
             )
+        if loaded.get("script"):
+            parts.append(
+                "## Script（只读；必须通过 python_sandbox 执行，不得直接改写）\n"
+                f"<untrusted_external_script>\n{loaded['script'][:12000]}\n"
+                "</untrusted_external_script>"
+            )
         parts.append("</untrusted_external_skill>")
         return ToolResult(
             ok=True,
@@ -154,6 +166,7 @@ class SkillLoadTool(Tool):
                 "skill_id": loaded["skill_id"],
                 "source_tier": loaded.get("source_tier"),
                 "overlay": overlay,
+                "script": loaded.get("script") or "",
             },
         )
 

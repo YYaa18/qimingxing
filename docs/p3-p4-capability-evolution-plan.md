@@ -22,7 +22,7 @@
 | **P2-1 受控 Python 沙箱** | **已完成** | `brain/tools/python_sandbox.py`（AST 预检、macOS Seatbelt、洁净子进程、产物回流）、`brain/worker.py`（归入 `doc_office`/`dev_ops` 与 `_WRITE_TOOLS`）、`tests/test_python_sandbox.py` | 待 P3-2 承接 Tier B 外部脚本执行 |
 | **System One 决策层（`decision` 槽位）** | **已完成** | `brain/decision_router.py`（已接入 `task_runner.py`、`worker_watchdog.py`、`worker_context.py`、`worker_verifier.py`、`worker_runner.py`，原生设置可见 Gemini `gemini-decision-1`）、`tests/test_decision_router.py`、`tests/test_wiki_system_one_loop.py` | 待接入 P3 `security_scanner.py` 作为可选快速风险初筛层 |
 | **知识新陈代谢（§4.3）** | **已完成（P3-1）** | `SkillStatus` 增加 `cold`、`last_used_at` 迁移与 `archive_cold_skills`；`python -m brain.memory.cli consolidate` 支持确定性 L1 合并、`--apply` 与冷技能归档；`skills --status cold` 可查 | 低胜率自动降权目前仍由 `record_skill_outcome` 现有规则负责，后续可按 30/60 天窗口细化 |
-| **P3 外部领域技能自进化闭环** | **P3-1 MVP 已完成；P3-2/P4 未开始** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、L0 目录卡 + `skill_load` 懒加载、`/api/skills` external 列表/启停/卸载、`tests/test_external_skills.py` | **未做**：Tier B 脚本经 `python_sandbox` 执行、外部技能与 L2 对比用例、P4 WorkerProfile/宏观取证/Surface Guard |
+| **P3 外部领域技能自进化闭环** | **P3-1 MVP + P3-2 主路径已完成；P4 未开始** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、Tier B `skill_load(script=...)` + `external_skills` Pack 内置 `python_sandbox`、`/api/skills` external 列表/启停/卸载/重新校验/重置心得、L2 `l2_external_skill_01` 与本地 `browser_01`，`tests/test_external_skills.py` | **未做**：WorkerProfile 三态补丁、宏观取证、Surface Guard、避坑晋升减法、Tier C MCP；Tier B 脚本仍需 Worker 显式选择 `python_sandbox` |
 | **P4 WorkerProfile + 宏观取证 + 防漂移（本次新增）** | **新增规划** | 已有 `WORKER_PACK_TOOLS` / `WorkerMandate`（`brain/worker.py`）、`work_history` / `message_feedback`（`brain/memory/skills_usage.py`）与 `eval_l2_runner.py`（已支持 24 步可核验轨迹 Judge，`e0fb097`）底座 | **全量新增**：Worker 侧三态补丁层、跨会话宏观取证盘点、进化契约 Surface Guard、避坑规则晋升与减法闭环 |
 
 ### 1.1 v1.7.0 正式验收基线（后续 P3 / P4 不退化红线）
@@ -149,8 +149,8 @@ data/external_skills/<slug>/
 
 ### 4.1 推荐迭代顺序
 
-1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）— 已完成 2026-12-01**：`ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` external 联调）、`memory_skills` 冷分层与 `cli.py consolidate` 均已落地；422 pytest / 125 XCTest。
-2. **阶段 B（P3-2 Tier B 脚本技能 + L2 用例加固）**：打通带 `scripts/*.py` 的外部技能接入 `python_sandbox`，将 `browser_01` 改为可控本地页面，并补充 `tests/test_external_skills.py` 与 `evals/l2_task_cases.yaml` 对比用例。
+1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）— 已完成 2026-12-01**：`ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` external 联调）、`memory_skills` 冷分层与 `cli.py consolidate` 均已落地；423 pytest / 125 XCTest。
+2. **阶段 B（P3-2 Tier B 脚本技能 + L2 用例加固）— 主路径已完成**：`skill_load(script=...)` 读取 `scripts/*.py`，`external_skills` Pack 内置 `python_sandbox`；`browser_01` 已改本地 HTTP fixture 并 3/3 通过；新增 `l2_external_skill_01`（L0 导航 + `skill_load` + 对账 SOP）且 1/1 通过。剩余：Tier C MCP、WorkerProfile 下的更强执行契约。
 3. **阶段 C（P4-1 + P4-3 WorkerProfile 三态补丁与防漂移门禁）**：落地 `WorkerProfile` 加载/三态合并/静态校验、`contracts/*.dev.md` 单源契约、`test_surface_guard.py` 与 `redaction_gate.py`。
 4. **阶段 D（P4-2 + P4-4 跨会话宏观取证与 L2 晋升减法闭环）**：上线基于 `work_history` + `message_feedback` 的宏观盘点提案器，并锚定 v1.7.0 基线接入 `eval_l2_runner.py` 完成「避坑晋升 + 冗余减法」回归验证。
 
