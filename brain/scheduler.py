@@ -118,6 +118,7 @@ class TaskScheduler:
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
         self._lock = asyncio.Lock()
+        self._next_data_rsi_at: Optional[float] = None
 
     async def start(self) -> None:
         if not self.config.scheduler.enabled:
@@ -215,7 +216,73 @@ class TaskScheduler:
                         except Exception as exc:
                             logger.warning("Failed dispatching proactive notice: %s", exc)
 
+            data_rsi_notice = await self._maybe_run_data_rsi(now=current)
+            if data_rsi_notice is not None:
+                emitted.append(data_rsi_notice)
+                if self.on_notice is not None:
+                    try:
+                        await self.on_notice(data_rsi_notice)
+                    except Exception as exc:
+                        logger.warning("Failed dispatching Data-RSI notice: %s", exc)
+
             return emitted
+
+    async def _maybe_run_data_rsi(
+        self,
+        *,
+        now: float,
+    ) -> Optional[OutputProactiveNoticePayload]:
+        """Run optional offline Data-RSI candidate synthesis when user enables it."""
+        cfg = getattr(getattr(self.config, "tools", None), "data_rsi", None)
+        if cfg is None or not cfg.enabled:
+            self._next_data_rsi_at = None
+            return None
+
+        if self._next_data_rsi_at is None:
+            self._next_data_rsi_at = compute_next_run_at(
+                cfg.schedule_kind, cfg.schedule_expr, now=now
+            )
+            return None
+
+        if now < self._next_data_rsi_at:
+            return None
+
+        # Always advance schedule first so an error never causes tight-loop retries.
+        self._next_data_rsi_at = compute_next_run_at(
+            cfg.schedule_kind, cfg.schedule_expr, now=now
+        )
+        try:
+            from brain.skills.data_rsi import CaseSynthesizer
+
+            synth = CaseSynthesizer(
+                self.backend,
+                llm_router=self.llm_router,
+                config=cfg,
+                redact=self.config.redact_secrets,
+            )
+            res = await synth.synthesize(apply=True)
+            if not res.candidates_generated:
+                return None
+            created_iso = datetime.fromtimestamp(now).isoformat(timespec="seconds")
+            titles = "、".join(
+                str(item.get("title") or item.get("id"))
+                for item in res.candidates_generated[:3]
+            )
+            return OutputProactiveNoticePayload(
+                notice_id=new_notice_id(),
+                task_id="builtin_data_rsi",
+                kind="reminder",
+                title="Data-RSI 候选回归用例已生成",
+                content=(
+                    f"已从近 {res.window_days} 天失败轨迹脱敏生成 "
+                    f"{len(res.candidates_generated)} 条候选 L2 回归用例（{titles}），"
+                    f"已保存至 {res.output_path} 等待人工审阅。"
+                ),
+                created_at=created_iso,
+            )
+        except Exception as exc:
+            logger.warning("Scheduled Data-RSI synthesis failed (isolated): %s", exc)
+            return None
 
     async def _execute_task(
         self,

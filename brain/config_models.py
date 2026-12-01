@@ -332,6 +332,20 @@ class WorkerProfilesConfig:
 
 
 @dataclass
+class DataRSIConfig:
+    """Optional offline Data-RSI candidate L2 case synthesis (off by default)."""
+
+    enabled: bool = False
+    schedule_kind: Literal["daily", "interval"] = "daily"
+    schedule_expr: str = "03:30"
+    window_days: int = 30
+    min_cluster_failures: int = 2
+    max_candidates_per_run: int = 3
+    output_path: str = "evals/candidates/l2_candidates.yaml"
+    use_llm: bool = True
+
+
+@dataclass
 class UsageAlertConfig:
     enabled: bool = True
     daily_warn_cny: float = 5.0
@@ -367,6 +381,7 @@ class ToolsConfig:
     worker_profiles: WorkerProfilesConfig = field(
         default_factory=WorkerProfilesConfig
     )
+    data_rsi: DataRSIConfig = field(default_factory=DataRSIConfig)
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)
 
 

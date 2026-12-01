@@ -26,6 +26,7 @@ from brain.config_models import (
     PythonSandboxConfig,
     ExternalSkillsConfig,
     WorkerProfilesConfig,
+    DataRSIConfig,
     DecisionConfig,
     WikiConfig,
     ShellToolConfig,
@@ -295,6 +296,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     worker_profiles_raw = tools_raw.get("worker_profiles") or {}
     if not isinstance(worker_profiles_raw, dict):
         worker_profiles_raw = {}
+    data_rsi_raw = tools_raw.get("data_rsi") or {}
+    if not isinstance(data_rsi_raw, dict):
+        data_rsi_raw = {}
     usage_raw = tools_raw.get("usage_alert") or {}
     learn_prof = str(skills_raw.get("learn_profile", ext_profile))
     if learn_prof not in profiles and default_profile:
@@ -446,6 +450,34 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             max_profiles=max(
                 1, min(1000, int(worker_profiles_raw.get("max_profiles", 100)))
             ),
+        ),
+        data_rsi=DataRSIConfig(
+            enabled=bool(data_rsi_raw.get("enabled", False)),
+            schedule_kind=(
+                str(data_rsi_raw.get("schedule_kind", "daily")).strip().lower()
+                if str(data_rsi_raw.get("schedule_kind", "daily")).strip().lower()
+                in ("daily", "interval")
+                else "daily"
+            ),  # type: ignore[arg-type]
+            schedule_expr=str(
+                data_rsi_raw.get("schedule_expr", "03:30") or "03:30"
+            ).strip(),
+            window_days=max(
+                1, min(365, int(data_rsi_raw.get("window_days", 30)))
+            ),
+            min_cluster_failures=max(
+                1, min(50, int(data_rsi_raw.get("min_cluster_failures", 2)))
+            ),
+            max_candidates_per_run=max(
+                1, min(20, int(data_rsi_raw.get("max_candidates_per_run", 3)))
+            ),
+            output_path=str(
+                data_rsi_raw.get(
+                    "output_path", "evals/candidates/l2_candidates.yaml"
+                )
+                or "evals/candidates/l2_candidates.yaml"
+            ).strip(),
+            use_llm=bool(data_rsi_raw.get("use_llm", True)),
         ),
         usage_alert=UsageAlertConfig(
             enabled=bool(usage_raw.get("enabled", True)),
@@ -983,6 +1015,16 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "default_profile_id": cfg.tools.worker_profiles.default_profile_id,
             "allow_shared_import": cfg.tools.worker_profiles.allow_shared_import,
             "max_profiles": cfg.tools.worker_profiles.max_profiles,
+        },
+        "data_rsi": {
+            "enabled": cfg.tools.data_rsi.enabled,
+            "schedule_kind": cfg.tools.data_rsi.schedule_kind,
+            "schedule_expr": cfg.tools.data_rsi.schedule_expr,
+            "window_days": cfg.tools.data_rsi.window_days,
+            "min_cluster_failures": cfg.tools.data_rsi.min_cluster_failures,
+            "max_candidates_per_run": cfg.tools.data_rsi.max_candidates_per_run,
+            "output_path": cfg.tools.data_rsi.output_path,
+            "use_llm": cfg.tools.data_rsi.use_llm,
         },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
@@ -1567,6 +1609,32 @@ def save_settings_to_yaml(
                         1,
                         min(1000, int(worker_profiles_up["max_profiles"])),
                     )
+
+    data_rsi_up = updates.get("data_rsi")
+    if isinstance(data_rsi_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            dr_sec = tools_sec.setdefault("data_rsi", {})
+            if isinstance(dr_sec, dict):
+                for key in ("enabled", "use_llm"):
+                    if key in data_rsi_up:
+                        dr_sec[key] = bool(data_rsi_up[key])
+                if "schedule_kind" in data_rsi_up:
+                    sk = str(data_rsi_up["schedule_kind"] or "daily").strip().lower()
+                    if sk in ("daily", "interval"):
+                        dr_sec["schedule_kind"] = sk
+                for key in ("schedule_expr", "output_path"):
+                    if key in data_rsi_up:
+                        val = str(data_rsi_up.get(key) or "").strip()
+                        if val:
+                            dr_sec[key] = val
+                for key, floor, ceiling in (
+                    ("window_days", 1, 365),
+                    ("min_cluster_failures", 1, 50),
+                    ("max_candidates_per_run", 1, 20),
+                ):
+                    if key in data_rsi_up and data_rsi_up[key] is not None:
+                        dr_sec[key] = max(floor, min(ceiling, int(data_rsi_up[key])))
 
     browser_up = updates.get("browser")
     if isinstance(browser_up, dict):

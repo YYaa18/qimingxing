@@ -375,6 +375,62 @@ async def cmd_forensics(
     return 0
 
 
+async def cmd_synthesize_cases(
+    backend: MemoryBackend,
+    cfg: Any,
+    *,
+    days: int,
+    limit: int,
+    min_failures: int,
+    max_cases: int,
+    output_path: str,
+    no_llm: bool,
+    apply: bool,
+    as_json: bool,
+) -> int:
+    from brain.llm_router import LLMRouter
+    from brain.skills.data_rsi import CaseSynthesizer
+
+    router = None if no_llm else LLMRouter(cfg)
+    try:
+        synth = CaseSynthesizer(
+            backend,
+            llm_router=router,
+            config=cfg.tools.data_rsi,
+            redact=cfg.redact_secrets,
+        )
+        res = await synth.synthesize(
+            window_days=days,
+            limit=limit,
+            min_cluster_failures=min_failures,
+            max_candidates=max_cases,
+            output_path=Path(output_path) if output_path else None,
+            apply=apply,
+            use_llm=not no_llm,
+        )
+    finally:
+        if router is not None:
+            await router.aclose()
+
+    if as_json:
+        print(json.dumps(res.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Sampled {res.sampled_work} work_history ({res.window_days}d) -> "
+            f"{len(res.candidates_generated)} candidate(s) "
+            f"(skipped_dup={res.skipped_duplicates}, "
+            f"rejected_redaction={res.rejected_redaction}, "
+            f"rejected_invalid={res.rejected_invalid})"
+        )
+        for item in res.candidates_generated:
+            print(f"- {item['id']} [{item.get('category')}] {item.get('title')}")
+        if res.written:
+            print(f"已写入候选池: {res.output_path}")
+        elif not apply:
+            print("当前为只读预审；确认后传 --apply 写入候选池（不修改 l2_task_cases.yaml）。")
+    return 0
+
+
 async def cmd_worker_profiles(
     cfg: Any,
     *,
@@ -663,6 +719,19 @@ async def run_cli(args: argparse.Namespace) -> int:
                 eval_report_path=str(args.eval or ""),
                 as_json=bool(args.json),
             )
+        if args.command == "synthesize-cases":
+            return await cmd_synthesize_cases(
+                backend,
+                cfg,
+                days=int(args.days),
+                limit=int(args.limit),
+                min_failures=int(args.min_failures),
+                max_cases=int(args.max_cases),
+                output_path=str(args.output or ""),
+                no_llm=bool(args.no_llm),
+                apply=bool(args.apply),
+                as_json=bool(args.json),
+            )
         if args.command == "history":
             if args.id:
                 rec = await backend.get_work_history(args.id)
@@ -873,6 +942,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--eval", default="", help="Candidate L2 JSON for the subtraction gate"
     )
     p_forensics.add_argument("--json", action="store_true")
+
+    p_synth = sub.add_parser(
+        "synthesize-cases",
+        help="Offline Data-RSI: synthesize redacted candidate L2 cases from failed work_history",
+    )
+    p_synth.add_argument("--days", type=int, default=30)
+    p_synth.add_argument("--limit", type=int, default=500)
+    p_synth.add_argument("--min-failures", type=int, default=2)
+    p_synth.add_argument("--max-cases", type=int, default=3)
+    p_synth.add_argument("--output", default="")
+    p_synth.add_argument("--no-llm", action="store_true")
+    p_synth.add_argument("--apply", action="store_true")
+    p_synth.add_argument("--json", action="store_true")
 
     p_wp = sub.add_parser(
         "worker-profiles",
