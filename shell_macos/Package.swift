@@ -19,8 +19,15 @@ let package = Package(
         .library(name: "QimingxingUI", targets: ["QimingxingUI"])
     ],
     targets: [
+        // Objective-C exception shim for AVFoundation calls that raise
+        // NSException instead of returning NSError.
+        .target(
+            name: "QMXObjCShims",
+            path: "Sources/QMXObjCShims"
+        ),
         .target(
             name: "QimingxingUI",
+            dependencies: ["QMXObjCShims"],
             path: "Sources/QimingxingUI",
             swiftSettings: qmxSwiftSettings,
             linkerSettings: [
@@ -45,7 +52,7 @@ let package = Package(
         ),
         .testTarget(
             name: "QimingxingTests",
-            dependencies: ["QimingxingUI"],
+            dependencies: ["QimingxingUI", "QMXObjCShims"],
             path: "Tests/QimingxingTests",
             swiftSettings: qmxSwiftSettings
         )
