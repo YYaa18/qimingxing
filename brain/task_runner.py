@@ -436,11 +436,21 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             except Exception:
                 logger.debug("Failed emitting task.state_changed for %s", rec.task_id)
 
-    def _build_sub_registry(self, record: Optional[BackgroundTaskRecord] = None) -> ToolRegistry:
-        mandate = WorkerMandate.from_dict(record.mandate if record is not None else {})
-        if not mandate.allowed_packs:
+    def _build_sub_registry(
+        self,
+        record: Optional[BackgroundTaskRecord] = None,
+        *,
+        mandate: Optional[WorkerMandate] = None,
+        strict_packs: bool = False,
+    ) -> ToolRegistry:
+        mandate = mandate or WorkerMandate.from_dict(
+            record.mandate if record is not None else {}
+        )
+        if not mandate.allowed_packs and not strict_packs:
             # Legacy/low-level submits keep the pre-orchestration full worker
-            # surface; Router dispatch always supplies explicit packs.
+            # surface; Router dispatch always supplies explicit packs. A
+            # WorkerProfile that deliberately clears packs must never fall
+            # through to this legacy full surface.
             sub = ToolRegistry()
             for tool in self.tool_registry.list_tools():
                 if tool.name in ("bg_task_submit", "task_dispatch"):

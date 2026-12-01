@@ -93,6 +93,13 @@ class TaskDispatchTool(Tool):
             },
             "allow_downloads": {"type": "boolean"},
             "max_page_actions": {"type": "integer", "minimum": 1, "maximum": 200},
+            "profile_id": {
+                "type": "string",
+                "description": (
+                    "可选 WorkerProfile id（如 doc_office_strict / browser_readonly）；"
+                    "留空使用默认运行配置"
+                ),
+            },
             "priority": {"type": "string", "enum": ["low", "normal", "high"]},
         },
         "required": ["goal"],
@@ -189,6 +196,7 @@ class TaskDispatchTool(Tool):
             "allowed_domains": allowed_domains if "browser_auto" in clean_packs else [],
             "allow_downloads": bool(arguments.get("allow_downloads", False)),
             "max_page_actions": int(arguments.get("max_page_actions") or 40),
+            "profile_id": str(arguments.get("profile_id") or "").strip()[:80],
         }
         record = await runner.submit(
             title=title,

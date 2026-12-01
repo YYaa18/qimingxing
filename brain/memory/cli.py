@@ -271,6 +271,165 @@ async def cmd_consolidate(
     return 0
 
 
+async def cmd_forensics(
+    backend: MemoryBackend,
+    cfg: Any,
+    *,
+    days: int,
+    limit: int,
+    target_profile_id: str,
+    apply: bool,
+    delete_skills: bool,
+    baseline_path: str = "",
+    eval_report_path: str = "",
+    as_json: bool = False,
+) -> int:
+    from brain.skills.external_store import ExternalSkillStore
+    from brain.skills.macro_forensics import MacroForensics
+    from brain.skills.profile_store import WorkerProfileStore
+    from brain.skills.promotion import (
+        PromotionPlanner,
+        apply_subtraction_async,
+        compare_regression,
+        render_promotion_report,
+    )
+
+    skills = await backend.list_skills(status=None, limit=max(1, limit))
+    external_skills = []
+    try:
+        external_skills = ExternalSkillStore(
+            cfg.tools.external_skills
+        ).list_installed(status="active", limit=max(1, limit))
+    except Exception:
+        external_skills = []
+    report = await MacroForensics(
+        backend, redact=cfg.redact_secrets
+    ).scan(
+        window_days=days,
+        limit=limit,
+        target_profile_id=target_profile_id or "evolved",
+    )
+    planner = PromotionPlanner()
+    promotions, candidates = planner.plan(
+        report,
+        skills,
+        target_profile_id=target_profile_id,
+        external_skills=external_skills,
+    )
+
+    verdict = None
+    if baseline_path and eval_report_path:
+        baseline = json.loads(Path(baseline_path).read_text(encoding="utf-8"))
+        candidate = json.loads(Path(eval_report_path).read_text(encoding="utf-8"))
+        verdict = compare_regression(baseline, candidate)
+
+    applied_profiles: list[str] = []
+    deleted_skills: list[str] = []
+    if apply:
+        store = WorkerProfileStore(cfg.tools.worker_profiles)
+        for promotion in promotions:
+            profile = planner.apply_promotion(store, promotion)
+            applied_profiles.append(profile.profile_id)
+    if delete_skills:
+        if not apply:
+            print("--delete-skills 需要同时传入 --apply。", file=sys.stderr)
+            return 2
+        if verdict is None or not verdict.passed:
+            print(
+                "拒绝删除技能：必须提供 --baseline 与 --eval 且 L2 回归门禁通过。",
+                file=sys.stderr,
+            )
+            return 2
+        for candidate in candidates:
+            deleted_skills.extend(
+                await apply_subtraction_async(
+                    candidate, backend, verdict, human_approved=True
+                )
+            )
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "report": report.to_dict(),
+                    "promotions": [item.to_dict() for item in promotions],
+                    "subtraction_candidates": [
+                        item.to_dict() for item in candidates
+                    ],
+                    "regression": verdict.to_dict() if verdict else None,
+                    "applied_profiles": applied_profiles,
+                    "deleted_skills": deleted_skills,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(render_promotion_report(promotions, candidates, verdict))
+        if applied_profiles:
+            print(f"已写入 Profile: {', '.join(applied_profiles)}")
+        if deleted_skills:
+            print(f"已删除技能: {', '.join(deleted_skills)}")
+        if not apply:
+            print("当前为只读预审；确认后传 --apply 写入 Profile 提案。")
+    return 0
+
+
+async def cmd_worker_profiles(
+    cfg: Any,
+    *,
+    action: str,
+    profile_id: str = "",
+    path: str = "",
+) -> int:
+    from brain.skills.profile_store import WorkerProfileStore
+
+    store = WorkerProfileStore(cfg.tools.worker_profiles)
+    try:
+        if action == "list":
+            for profile in store.list_profiles():
+                print(
+                    f"{profile.profile_id} | {profile.name} | "
+                    f"source={profile.source} | {profile.description}"
+                )
+            return 0
+        if action == "validate":
+            if not profile_id:
+                print("validate 需要 --id。", file=sys.stderr)
+                return 2
+            profile = store.load(profile_id)
+            print(
+                f"OK: {profile.profile_id} version={profile.version} "
+                f"domains={', '.join(sorted(profile.components)) or '无'}"
+            )
+            return 0
+        if action == "export":
+            if not profile_id:
+                print("export 需要 --id。", file=sys.stderr)
+                return 2
+            payload = store.export_profile(profile_id)
+            text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            if path:
+                Path(path).expanduser().write_text(text, encoding="utf-8")
+                print(f"已导出到 {path}")
+            else:
+                print(text, end="")
+            return 0
+        if action == "import":
+            if not path:
+                print("import 需要 --path。", file=sys.stderr)
+                return 2
+            payload = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+            profile = store.import_profile(payload)
+            print(f"已导入 {profile.profile_id}")
+            return 0
+    except Exception as exc:
+        print(f"WorkerProfile 操作失败: {exc}", file=sys.stderr)
+        return 1
+    print(f"未知操作: {action}", file=sys.stderr)
+    return 2
+
+
 async def run_cli(args: argparse.Namespace) -> int:
     if args.command == "eval":
         if args.parity:
@@ -341,6 +500,13 @@ async def run_cli(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     if args.db:
         cfg.memory.sqlite_path = str(args.db)
+    if args.command == "worker-profiles":
+        return await cmd_worker_profiles(
+            cfg,
+            action=str(args.wp_action or "list"),
+            profile_id=str(args.id or ""),
+            path=str(args.path or ""),
+        )
     backend = create_memory_backend(cfg.memory)
     await backend.initialize()
     try:
@@ -483,6 +649,19 @@ async def run_cli(args: argparse.Namespace) -> int:
                 days=int(args.days),
                 similarity=float(args.similarity),
                 limit=int(args.limit),
+            )
+        if args.command == "forensics":
+            return await cmd_forensics(
+                backend,
+                cfg,
+                days=int(args.days),
+                limit=int(args.limit),
+                target_profile_id=str(args.profile or ""),
+                apply=bool(args.apply),
+                delete_skills=bool(args.delete_skills),
+                baseline_path=str(args.baseline or ""),
+                eval_report_path=str(args.eval or ""),
+                as_json=bool(args.json),
             )
         if args.command == "history":
             if args.id:
@@ -669,6 +848,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Jaccard token overlap for merging facts",
     )
     p_consolidate.add_argument("--limit", type=int, default=500)
+
+    p_forensics = sub.add_parser(
+        "forensics",
+        help="Bounded cross-session forensics, promotion proposals and gated subtraction",
+    )
+    p_forensics.add_argument("--days", type=int, default=30)
+    p_forensics.add_argument("--limit", type=int, default=500)
+    p_forensics.add_argument(
+        "--profile", default="", help="Target WorkerProfile id for promotions"
+    )
+    p_forensics.add_argument(
+        "--apply", action="store_true", help="Write promotion proposals to profiles"
+    )
+    p_forensics.add_argument(
+        "--delete-skills",
+        action="store_true",
+        help="Delete promoted-away skills; requires --apply and a passing L2 gate",
+    )
+    p_forensics.add_argument(
+        "--baseline", default="", help="Baseline L2 JSON for the subtraction gate"
+    )
+    p_forensics.add_argument(
+        "--eval", default="", help="Candidate L2 JSON for the subtraction gate"
+    )
+    p_forensics.add_argument("--json", action="store_true")
+
+    p_wp = sub.add_parser(
+        "worker-profiles",
+        help="List, validate, export or import WorkerProfile JSON",
+    )
+    p_wp.add_argument(
+        "wp_action",
+        nargs="?",
+        choices=["list", "validate", "export", "import"],
+        default="list",
+    )
+    p_wp.add_argument("--id", default="")
+    p_wp.add_argument("--path", default="")
 
     p_hist = sub.add_parser("history", help="List or inspect archived multi-step work history")
     p_hist.add_argument("--id", default=None, help="Work ID to inspect full trace JSON")

@@ -315,6 +315,15 @@ class MemoryBackend(ABC):
         """Persist explicit user feedback (thumbs up/down) for later evaluation."""
 
     @abstractmethod
+    async def list_feedback(
+        self,
+        *,
+        since_ts: float = 0.0,
+        limit: int = 500,
+    ) -> List[FeedbackRecord]:
+        """List recent explicit user feedback ordered newest first."""
+
+    @abstractmethod
     async def add_work_history(self, record: WorkHistoryRecord) -> WorkHistoryRecord:
         """Archive a multi-step tool/action execution trace without polluting main chat turns."""
 
@@ -327,6 +336,7 @@ class MemoryBackend(ABC):
         self,
         *,
         session_id: Optional[str] = None,
+        since_ts: float = 0.0,
         limit: int = 20,
     ) -> List[WorkHistoryRecord]:
         """List recent work history records."""

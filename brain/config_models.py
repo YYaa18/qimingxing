@@ -323,6 +323,15 @@ class ExternalSkillsConfig:
 
 
 @dataclass
+class WorkerProfilesConfig:
+    enabled: bool = True
+    root_dir: str = "data/worker_profiles"
+    default_profile_id: str = ""
+    allow_shared_import: bool = False
+    max_profiles: int = 100
+
+
+@dataclass
 class UsageAlertConfig:
     enabled: bool = True
     daily_warn_cny: float = 5.0
@@ -354,6 +363,9 @@ class ToolsConfig:
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     external_skills: ExternalSkillsConfig = field(
         default_factory=ExternalSkillsConfig
+    )
+    worker_profiles: WorkerProfilesConfig = field(
+        default_factory=WorkerProfilesConfig
     )
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)
 

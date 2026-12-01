@@ -269,14 +269,59 @@ async def _load_skills(
     max_tokens: int,
     count: TokenCounter,
     allowed_packs: Optional[Sequence[str]] = None,
+    visibility: str = "inherit",
+    allowed_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
 ) -> tuple[str, int, List[str]]:
     if skill_manager is None:
         return "", 0, []
-    skills: List[MemorySkill] = await skill_manager.recall_skills(
-        goal_prompt[:800],
-        limit=4,
-        allowed_packs=allowed_packs,
-    )
+    vis = str(visibility or "inherit").lower()
+    pinned = [str(item).strip() for item in (pinned_skill_ids or []) if str(item).strip()]
+    skills: List[MemorySkill] = []
+    if vis == "strict":
+        for skill_id in pinned[:4]:
+            if skill_id.startswith("ext_"):
+                # External skills are injected as L0 cards only; the cold
+                # memory row must not duplicate their full text.
+                continue
+            try:
+                skill = await skill_manager.backend.get_skill(skill_id)
+            except Exception:
+                skill = None
+            if skill is not None:
+                skills.append(skill)
+    else:
+        skills = await skill_manager.recall_skills(
+            goal_prompt[:800],
+            limit=4,
+            allowed_packs=allowed_packs,
+        )
+        tags = {
+            str(tag).strip().lower()
+            for tag in (allowed_tags or [])
+            if str(tag).strip()
+        }
+        if vis == "scoped":
+            skills = [
+                skill
+                for skill in skills
+                if skill.skill_id in pinned
+                or (tags and tags & {tag.lower() for tag in skill.pack_tags})
+            ]
+        existing = {skill.skill_id for skill in skills}
+        for skill_id in pinned:
+            if skill_id in existing or skill_id.startswith("ext_"):
+                continue
+            try:
+                skill = await skill_manager.backend.get_skill(skill_id)
+            except Exception:
+                skill = None
+            if skill is not None:
+                skills.append(skill)
+                existing.add(skill_id)
+            if len(skills) >= 4:
+                break
+    skills = skills[:4]
     procedures = [skill for skill in skills if skill.kind != "pitfall"][:2]
     pitfalls = [skill for skill in skills if skill.kind == "pitfall"][:2]
     ids = [skill.skill_id for skill in [*procedures, *pitfalls]]
@@ -322,6 +367,9 @@ async def _load_external_skill_cards(
     *,
     max_tokens: int,
     count: TokenCounter,
+    visibility: str = "inherit",
+    allowed_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
 ) -> tuple[str, int, List[str]]:
     if store is None:
         return "", 0, []
@@ -329,20 +377,48 @@ async def _load_external_skill_cards(
         items = store.list_installed(status="active", limit=50)
     except Exception:
         return "", 0, []
-    scored: List[tuple[float, Dict[str, Any]]] = []
-    for item in items:
-        document = " ".join(
-            [
-                str(item.get("name") or ""),
-                str(item.get("description") or ""),
-                " ".join(str(tag) for tag in (item.get("pack_tags") or [])),
-            ]
-        )
-        score = _lexical_relevance(goal_prompt, document)
-        if score >= 0.12:
-            scored.append((score, item))
-    scored.sort(key=lambda pair: pair[0], reverse=True)
-    selected = [item for _score, item in scored[:3]]
+    vis = str(visibility or "inherit").lower()
+    pinned = [str(item).strip() for item in (pinned_skill_ids or []) if str(item).strip()]
+    by_id = {str(item.get("skill_id")): item for item in items}
+    picked: List[Dict[str, Any]] = []
+    for skill_id in pinned:
+        item = by_id.get(skill_id)
+        if item is not None and item not in picked:
+            picked.append(item)
+    if vis != "strict":
+        tags = {
+            str(tag).strip().lower()
+            for tag in (allowed_tags or [])
+            if str(tag).strip()
+        }
+        scored: List[tuple[float, Dict[str, Any]]] = []
+        for item in items:
+            if item in picked:
+                continue
+            if vis == "scoped" and (
+                not tags
+                or not (
+                    tags
+                    & {str(tag).lower() for tag in (item.get("pack_tags") or [])}
+                )
+            ):
+                continue
+            document = " ".join(
+                [
+                    str(item.get("name") or ""),
+                    str(item.get("description") or ""),
+                    " ".join(str(tag) for tag in (item.get("pack_tags") or [])),
+                ]
+            )
+            score = _lexical_relevance(goal_prompt, document)
+            if score >= 0.12:
+                scored.append((score, item))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        for _score, item in scored:
+            if len(picked) >= 3:
+                break
+            picked.append(item)
+    selected = picked[:3]
     if not selected:
         return "", 0, []
     lines = [
@@ -512,6 +588,9 @@ async def build_worker_context(
     wiki_store: Any = None,
     wiki_min_noul: float = 0.70,
     external_skill_store: Any = None,
+    skill_visibility: str = "inherit",
+    allowed_skill_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -560,6 +639,9 @@ async def build_worker_context(
                 max_tokens=_SKILLS_TOKENS,
                 count=count,
                 allowed_packs=allowed_packs,
+                visibility=skill_visibility,
+                allowed_tags=allowed_skill_tags,
+                pinned_skill_ids=pinned_skill_ids,
             ),
             label="skills",
             fallback=("", 0, []),
@@ -594,6 +676,9 @@ async def build_worker_context(
                 query,
                 max_tokens=320,
                 count=count,
+                visibility=skill_visibility,
+                allowed_tags=allowed_skill_tags,
+                pinned_skill_ids=pinned_skill_ids,
             ),
             label="external_skill_cards",
             fallback=("", 0, []),

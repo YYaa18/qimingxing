@@ -379,6 +379,40 @@ class SkillsUsageMixin:
             record.feedback_id = int(cur.lastrowid)
             return record
 
+    async def list_feedback(
+        self,
+        *,
+        since_ts: float = 0.0,
+        limit: int = 500,
+    ) -> List[FeedbackRecord]:
+        async with self._lock:
+            conn = self._ensure_conn()
+            if since_ts > 0:
+                rows = conn.execute(
+                    "SELECT * FROM message_feedback WHERE created_at >= ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (since_ts, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM message_feedback ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [
+                FeedbackRecord(
+                    feedback_id=int(row["feedback_id"]),
+                    turn_id=row["turn_id"],
+                    session_id=row["session_id"],
+                    rating=row["rating"],
+                    profile=row["profile"],
+                    prompt=row["prompt"],
+                    answer=row["answer"],
+                    source=row["source"],
+                    created_at=float(row["created_at"]),
+                )
+                for row in rows
+            ]
+
     async def add_work_history(self, record: WorkHistoryRecord) -> WorkHistoryRecord:
         async with self._lock:
             conn = self._ensure_conn()
@@ -416,20 +450,26 @@ class SkillsUsageMixin:
         self,
         *,
         session_id: Optional[str] = None,
+        since_ts: float = 0.0,
         limit: int = 20,
     ) -> List[WorkHistoryRecord]:
         async with self._lock:
             conn = self._ensure_conn()
+            clauses: List[str] = []
+            params: List[Any] = []
             if session_id:
-                rows = conn.execute(
-                    "SELECT * FROM work_history WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
-                    (session_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM work_history ORDER BY created_at DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
+                clauses.append("session_id = ?")
+                params.append(session_id)
+            if since_ts > 0:
+                clauses.append("created_at >= ?")
+                params.append(since_ts)
+            where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+            params.append(limit)
+            rows = conn.execute(
+                f"SELECT * FROM work_history {where}"
+                "ORDER BY created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
             return [_row_to_work_history(r) for r in rows]
 
     async def add_usage_record(self, record: UsageLedgerRecord) -> UsageLedgerRecord:

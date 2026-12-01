@@ -281,6 +281,31 @@ class ToolExecutor:
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
                     continue
 
+                narrowing_reason = None
+                if ctx.tool_argument_narrowing:
+                    from brain.skills.profile_merge import check_argument_narrowing
+
+                    narrowing_reason = check_argument_narrowing(
+                        tc.name, args, ctx.tool_argument_narrowing
+                    )
+                if narrowing_reason:
+                    trace_steps.append(
+                        ToolTraceStep(
+                            step=step_idx,
+                            tool_name=tc.name,
+                            arguments=args,
+                            risk_level="blocked",
+                            status="blocked",
+                            summary="超出 WorkerProfile 参数收窄",
+                            output_preview=narrowing_reason,
+                        )
+                    )
+                    working_messages.append(
+                        {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {narrowing_reason}"}
+                    )
+                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    continue
+
                 risk = tool.classify_risk(args)
                 if risk == "blocked":
                     logger.warning("Blocked dangerous tool call: tool=%s turn=%s", tc.name, ctx.turn_id)
@@ -631,6 +656,13 @@ class ToolExecutor:
                 arguments=args,
                 mandate=ctx.worker_mandate,
                 allowed_tools=ctx.allowed_tools,
+            ):
+                return False
+        if ctx.tool_argument_narrowing:
+            from brain.skills.profile_merge import check_argument_narrowing
+
+            if check_argument_narrowing(
+                tc.name, args, ctx.tool_argument_narrowing
             ):
                 return False
         if tool.classify_risk(args) != "safe":

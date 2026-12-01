@@ -25,6 +25,7 @@ from brain.config_models import (
     ImageGenToolConfig,
     PythonSandboxConfig,
     ExternalSkillsConfig,
+    WorkerProfilesConfig,
     DecisionConfig,
     WikiConfig,
     ShellToolConfig,
@@ -291,6 +292,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     external_raw = tools_raw.get("external_skills") or {}
     if not isinstance(external_raw, dict):
         external_raw = {}
+    worker_profiles_raw = tools_raw.get("worker_profiles") or {}
+    if not isinstance(worker_profiles_raw, dict):
+        worker_profiles_raw = {}
     usage_raw = tools_raw.get("usage_alert") or {}
     learn_prof = str(skills_raw.get("learn_profile", ext_profile))
     if learn_prof not in profiles and default_profile:
@@ -425,6 +429,22 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             ),
             max_overlay_items=max(
                 1, min(10, int(external_raw.get("max_overlay_items", 5)))
+            ),
+        ),
+        worker_profiles=WorkerProfilesConfig(
+            enabled=bool(worker_profiles_raw.get("enabled", True)),
+            root_dir=str(
+                worker_profiles_raw.get("root_dir", "data/worker_profiles")
+                or "data/worker_profiles"
+            ),
+            default_profile_id=str(
+                worker_profiles_raw.get("default_profile_id") or ""
+            ).strip(),
+            allow_shared_import=bool(
+                worker_profiles_raw.get("allow_shared_import", False)
+            ),
+            max_profiles=max(
+                1, min(1000, int(worker_profiles_raw.get("max_profiles", 100)))
             ),
         ),
         usage_alert=UsageAlertConfig(
@@ -956,6 +976,13 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "auto_promote_after_uses": cfg.tools.external_skills.auto_promote_after_uses,
             "overlay_update_every": cfg.tools.external_skills.overlay_update_every,
             "max_overlay_items": cfg.tools.external_skills.max_overlay_items,
+        },
+        "worker_profiles": {
+            "enabled": cfg.tools.worker_profiles.enabled,
+            "root_dir": cfg.tools.worker_profiles.root_dir,
+            "default_profile_id": cfg.tools.worker_profiles.default_profile_id,
+            "allow_shared_import": cfg.tools.worker_profiles.allow_shared_import,
+            "max_profiles": cfg.tools.worker_profiles.max_profiles,
         },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
@@ -1518,6 +1545,28 @@ def save_settings_to_yaml(
                         for item in external_up["trusted_sources"]
                         if str(item).strip()
                     ]
+
+    worker_profiles_up = updates.get("worker_profiles")
+    if isinstance(worker_profiles_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            wp_sec = tools_sec.setdefault("worker_profiles", {})
+            if isinstance(wp_sec, dict):
+                for key in ("enabled", "allow_shared_import"):
+                    if key in worker_profiles_up:
+                        wp_sec[key] = bool(worker_profiles_up[key])
+                for key in ("root_dir", "default_profile_id"):
+                    value = str(worker_profiles_up.get(key) or "").strip()
+                    if value or key == "default_profile_id":
+                        wp_sec[key] = value
+                if (
+                    "max_profiles" in worker_profiles_up
+                    and worker_profiles_up["max_profiles"] is not None
+                ):
+                    wp_sec["max_profiles"] = max(
+                        1,
+                        min(1000, int(worker_profiles_up["max_profiles"])),
+                    )
 
     browser_up = updates.get("browser")
     if isinstance(browser_up, dict):

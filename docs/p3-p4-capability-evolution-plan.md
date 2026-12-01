@@ -1,6 +1,7 @@
 # 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
 
-> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）  
+> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；P3/P4 分支 `feat/p4-worker-evolution` 已到 `449 pytest passed / 1 skipped`（P4 新增 26 条回归）
+>
 > 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
 > 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
 
@@ -22,8 +23,8 @@
 | **P2-1 受控 Python 沙箱** | **已完成** | `brain/tools/python_sandbox.py`（AST 预检、macOS Seatbelt、洁净子进程、产物回流）、`brain/worker.py`（归入 `doc_office`/`dev_ops` 与 `_WRITE_TOOLS`）、`tests/test_python_sandbox.py` | 待 P3-2 承接 Tier B 外部脚本执行 |
 | **System One 决策层（`decision` 槽位）** | **已完成** | `brain/decision_router.py`（已接入 `task_runner.py`、`worker_watchdog.py`、`worker_context.py`、`worker_verifier.py`、`worker_runner.py`，原生设置可见 Gemini `gemini-decision-1`）、`tests/test_decision_router.py`、`tests/test_wiki_system_one_loop.py` | 待接入 P3 `security_scanner.py` 作为可选快速风险初筛层 |
 | **知识新陈代谢（§4.3）** | **已完成（P3-1）** | `SkillStatus` 增加 `cold`、`last_used_at` 迁移与 `archive_cold_skills`；`python -m brain.memory.cli consolidate` 支持确定性 L1 合并、`--apply` 与冷技能归档；`skills --status cold` 可查 | 低胜率自动降权目前仍由 `record_skill_outcome` 现有规则负责，后续可按 30/60 天窗口细化 |
-| **P3 外部领域技能自进化闭环** | **P3-1 MVP + P3-2 主路径已完成；P4 未开始** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、Tier B `skill_load(script=...)` + `external_skills` Pack 内置 `python_sandbox`、`/api/skills` external 列表/启停/卸载/重新校验/重置心得、L2 `l2_external_skill_01` 与本地 `browser_01`，`tests/test_external_skills.py` | **未做**：WorkerProfile 三态补丁、宏观取证、Surface Guard、避坑晋升减法、Tier C MCP；Tier B 脚本仍需 Worker 显式选择 `python_sandbox` |
-| **P4 WorkerProfile + 宏观取证 + 防漂移（本次新增）** | **新增规划** | 已有 `WORKER_PACK_TOOLS` / `WorkerMandate`（`brain/worker.py`）、`work_history` / `message_feedback`（`brain/memory/skills_usage.py`）与 `eval_l2_runner.py`（已支持 24 步可核验轨迹 Judge，`e0fb097`）底座 | **全量新增**：Worker 侧三态补丁层、跨会话宏观取证盘点、进化契约 Surface Guard、避坑规则晋升与减法闭环 |
+| **P3 外部领域技能自进化闭环** | **P3-1 MVP + P3-2 主路径已完成** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、Tier B `skill_load(script=...)` + `external_skills` Pack 内置 `python_sandbox`、`/api/skills` external 列表/启停/卸载/重新校验/重置心得、L2 `l2_external_skill_01` 与本地 `browser_01`，`tests/test_external_skills.py` | **未做**：Tier C MCP；Tier B 脚本仍需 Worker 显式选择 `python_sandbox` |
+| **P4 WorkerProfile + 宏观取证 + 防漂移** | **已完成（`feat/p4-worker-evolution`）** | `brain/skills/profile_store.py` / `profile_merge.py`（六域三态补丁、种子哈希、路径/符号链接防护、工具收窄）、`macro_forensics.py` + `list_feedback`、`contracts/*.dev.md` + `contract_loader.py`、`test_surface_guard.py`、`redaction_gate.py`、`promotion.py` + L2 `--gate`/`forensics` CLI、`tests/test_worker_profiles.py`、`tests/test_macro_forensics.py`、`tests/test_promotion.py` | **未做**：P4 提案的原生 UI 审阅页；减法仍要求人工确认 + 外部 L2 回放结果文件 |
 
 ### 1.1 v1.7.0 正式验收基线（后续 P3 / P4 不退化红线）
 
@@ -151,8 +152,21 @@ data/external_skills/<slug>/
 
 1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）— 已完成 2026-12-01**：`ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` external 联调）、`memory_skills` 冷分层与 `cli.py consolidate` 均已落地；423 pytest / 125 XCTest。
 2. **阶段 B（P3-2 Tier B 脚本技能 + L2 用例加固）— 主路径已完成**：`skill_load(script=...)` 读取 `scripts/*.py`，`external_skills` Pack 内置 `python_sandbox`；`browser_01` 已改本地 HTTP fixture 并 3/3 通过；新增 `l2_external_skill_01`（L0 导航 + `skill_load` + 对账 SOP）且 1/1 通过。剩余：Tier C MCP、WorkerProfile 下的更强执行契约。
-3. **阶段 C（P4-1 + P4-3 WorkerProfile 三态补丁与防漂移门禁）**：落地 `WorkerProfile` 加载/三态合并/静态校验、`contracts/*.dev.md` 单源契约、`test_surface_guard.py` 与 `redaction_gate.py`。
-4. **阶段 D（P4-2 + P4-4 跨会话宏观取证与 L2 晋升减法闭环）**：上线基于 `work_history` + `message_feedback` 的宏观盘点提案器，并锚定 v1.7.0 基线接入 `eval_l2_runner.py` 完成「避坑晋升 + 冗余减法」回归验证。
+3. **阶段 C（P4-1 + P4-3 WorkerProfile 三态补丁与防漂移门禁）— 已完成**：WorkerProfile 六域加载/三态合并/静态校验、种子无损更新、任务级工具收窄与状态隔离；`contracts/*.dev.md` 单源契约、`test_surface_guard.py` 与 `redaction_gate.py` 已落地。
+4. **阶段 D（P4-2 + P4-4 跨会话宏观取证与 L2 晋升减法闭环）— 已完成**：`macro_forensics.py` 有界聚合 `work_history` + `message_feedback` + `memory_skills`，`promotion.py` 产出晋升/减法提案，`scripts/run_l2_eval.py --gate` 与 `memory.cli forensics` 接入不退化门禁；减法必须人工确认且回放通过。
+
+### 3.5 P4 实施落地状态（2026-12-01）
+
+| 项 | 已实现 | 验收 |
+| :--- | :--- | :--- |
+| P4-1 三态补丁 | `data/worker_profiles/<slug>/profile.json`；缺省继承、`null` 重置、值覆盖；数组整体替换；六域越界 fail-fast；`.profile-seed.json` 哈希保护用户修改 | `tests/test_worker_profiles.py`（11） |
+| P4-1 运行期接线 | `TaskDispatchTool.profile_id` → `WorkerRunner._run_task` 解析 → 有效 mandate / max_steps / timeout / 子注册表 / 参数收窄 / system prompt / verifier criteria / checkpoint `effective_mandate`；任务结束不残留工具禁用状态 | 运行期用例断言 checkpoint 与提示注入；`tests/test_worker_profiles.py` |
+| P4-1 安全边界 | profile id 正则、根目录逃逸与符号链接拒绝、256KB 上限、`writable_paths` 不可由 Profile 扩大、live 浏览器必须带域名白名单；禁止把 isolated 升级为 live、禁止新增未批准域名/下载/private browser | 单元用例 |
+| P4-1 管理入口 | `python -m brain.memory.cli worker-profiles list/validate/export/import`；导出强制经过脱敏门禁，共享导入由 `allow_shared_import` 开关控制 | `tests/test_worker_profiles.py` |
+| P4-2 宏观取证 | `list_feedback` + `list_work_history(since_ts)`；工具直方图、失败率、输出目录频次、点踩聚类、低效/冷技能、重复触发技能合并；所有证据经脱敏后输出 | `tests/test_macro_forensics.py` |
+| P4-3 契约/防漂移 | 6 份组件契约 + 2 份提炼 Prompt 单源；`contract_loader` 由运行时读取；Surface Guard 校验 `WorkerMandate` 字段、`PROFILE_DOMAINS`、投影 checkpoint、Router 冻结集合、Pack 工具存在性 | `tests/test_surface_guard.py`（6） |
+| P4-3 脱敏门禁 | 绝对家目录/Windows 路径、私网 IP、内网域名、Bearer/API Key/AWS/GitHub/Google/Slack/私钥/凭据参数、可配置业务标识；Profile 导出与共享导入强制扫描 | `tests/test_macro_forensics.py` |
+| P4-4 晋升/减法 | 重复避坑 → verifier 条款提案；减法候选在人工确认 + L2 通过率/均分/步数/成本不退化后才允许删除；`--gate` 与 `forensics --delete-skills` 双重门禁 | `tests/test_promotion.py`（6） |
 
 ### 4.2 待改动与新增文件清单
 

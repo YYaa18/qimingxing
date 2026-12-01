@@ -233,6 +233,12 @@ tools:
     auto_promote_after_uses: 1
     overlay_update_every: 3
     max_overlay_items: 5
+  worker_profiles:
+    enabled: true
+    root_dir: "data/worker_profiles"
+    default_profile_id: ""
+    allow_shared_import: false
+    max_profiles: 100
   usage_alert:
     enabled: true
     daily_warn_cny: 5.0

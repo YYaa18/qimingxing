@@ -207,6 +207,7 @@ class WorkerMandate:
     allow_downloads: bool = False
     allow_private_browser: bool = False
     max_page_actions: int = 40
+    profile_id: str = ""
     require_approval_risks: List[str] = field(default_factory=lambda: ["high", "destructive"])
 
     @classmethod
@@ -233,6 +234,7 @@ class WorkerMandate:
                 data.get("allow_private_browser", False)
             ),
             max_page_actions=max(1, min(200, int(data.get("max_page_actions") or 40))),
+            profile_id=str(data.get("profile_id") or "").strip()[:80],
             require_approval_risks=_strs("require_approval_risks") or ["high", "destructive"],
         )
 
@@ -249,6 +251,7 @@ class WorkerMandate:
             "allow_downloads": self.allow_downloads,
             "allow_private_browser": self.allow_private_browser,
             "max_page_actions": self.max_page_actions,
+            "profile_id": self.profile_id,
             "require_approval_risks": list(self.require_approval_risks),
         }
 
