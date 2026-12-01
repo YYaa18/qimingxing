@@ -311,6 +311,10 @@ class WorkerRunMixin:
                         },
                         "target_topic": {
                             "type": "choice",
+                            "question": (
+                                "Choose the most relevant existing topic, "
+                                "or __new_topic__ if none fits."
+                            ),
                             "options": options,
                         },
                         "append_journal": {

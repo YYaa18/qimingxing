@@ -207,6 +207,10 @@ class WatchdogMixin:
                     questions={
                         "action": {
                             "type": "choice",
+                            "question": (
+                                "Choose the best next action for this "
+                                "stalled background task."
+                            ),
                             "options": [
                                 "continue",
                                 "nudge",

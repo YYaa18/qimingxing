@@ -27,6 +27,86 @@ class DecisionAnswer:
     probabilities: Dict[str, float] = field(default_factory=dict)
 
 
+def _wire_questions(
+    questions: Dict[str, Any],
+) -> Dict[str, Dict[str, Any]]:
+    """Translate internal question records to the System One wire schema.
+
+    Internal callers use `question` and `options` because they are shared by
+    the fast_utility fallback. Both Gemini Decisions and Jev/OpenRouter expect
+    `instructions` plus `criteria`, so normalize once here.
+    """
+    normalized: Dict[str, Dict[str, Any]] = {}
+    for key, raw in (questions or {}).items():
+        if not isinstance(raw, dict):
+            continue
+        qtype = str(raw.get("type") or "noul").strip().lower()
+        instructions = str(
+            raw.get("instructions")
+            or raw.get("question")
+            or raw.get("prompt")
+            or ""
+        ).strip()
+        item: Dict[str, Any] = {"type": qtype, "instructions": instructions}
+        if qtype == "choice":
+            criteria = raw.get("criteria")
+            if not isinstance(criteria, dict) or not criteria:
+                options = raw.get("options") or []
+                criteria = {
+                    str(option): str(option)
+                    for option in options
+                    if str(option).strip()
+                }
+            if not instructions:
+                item["instructions"] = "Select exactly one option."
+            item["criteria"] = criteria
+        elif qtype == "score":
+            criteria = raw.get("criteria")
+            if not isinstance(criteria, list) or len(criteria) < 2:
+                try:
+                    low = int(raw.get("min", 0))
+                    high = int(raw.get("max", 5))
+                except (TypeError, ValueError):
+                    low, high = 0, 5
+                if high < low:
+                    low, high = high, low
+                criteria = [str(index) for index in range(low, high + 1)][:10]
+            if not instructions:
+                item["instructions"] = "Rate the state on this ordered scale."
+            item["criteria"] = criteria
+        elif qtype == "noul":
+            criteria = raw.get("criteria")
+            if criteria is not None:
+                item["criteria"] = criteria
+            if not instructions:
+                item["instructions"] = "Is this statement true?"
+        else:
+            item["instructions"] = instructions or "Answer the question."
+        normalized[str(key)] = item
+    return normalized
+
+
+def _apply_score_offsets(
+    answers: Dict[str, DecisionAnswer],
+    questions: Dict[str, Any],
+) -> None:
+    """Map zero-based provider score indices back onto caller min/max scales."""
+    for key, raw in (questions or {}).items():
+        if not isinstance(raw, dict):
+            continue
+        if str(raw.get("type") or "").strip().lower() != "score":
+            continue
+        if raw.get("criteria") is not None:
+            continue
+        try:
+            low = float(raw.get("min", 0))
+        except (TypeError, ValueError):
+            low = 0.0
+        answer = answers.get(str(key))
+        if answer is not None and answer.score is not None:
+            answer.score += low
+
+
 def _json_payload(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -241,14 +321,20 @@ class DecisionRouter:
                 state_text, questions, timeout=timeout
             )
         backend = self._backend(profile)
+        wire_questions = _wire_questions(questions)
         try:
             answers = await asyncio.wait_for(
-                self._call_backend(profile, backend, state_text, questions, timeout),
+                self._call_backend(
+                    profile, backend, state_text, wire_questions, timeout
+                ),
                 timeout=timeout,
             )
+            _apply_score_offsets(answers, questions)
             return (
                 answers,
-                _usage_for(profile, state_text, questions, backend=backend),
+                _usage_for(
+                    profile, state_text, wire_questions, backend=backend
+                ),
                 backend,
             )
         except Exception as exc:
