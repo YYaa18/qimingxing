@@ -52,13 +52,28 @@ _PACK_BY_TOOL = {
     "doc_generate": ["doc_office"],
     "sheet_transform": ["doc_office"],
     "pdf_ops": ["doc_office"],
+    "doc_rename": ["doc_office"],
+    "doc_match_rename": ["doc_office"],
     "browser_open": ["browser_auto", "doc_office"],
+    "browser_snapshot": ["browser_auto", "doc_office"],
     "browser_act": ["browser_auto", "doc_office"],
     "browser_extract": ["browser_auto", "doc_office"],
+    "browser_handoff": ["browser_auto", "doc_office"],
     "web_search": ["web_research", "doc_office"],
     "web_fetch": ["web_research", "doc_office"],
+    "web_image_search": ["web_research", "media_studio"],
     "wiki_search": ["knowledge_wiki", "doc_office"],
     "wiki_read": ["knowledge_wiki", "doc_office"],
+    "journal_append": ["knowledge_wiki", "doc_office"],
+    "wiki_compile": ["knowledge_wiki", "doc_office"],
+    "macos_notes_search": ["macos_office"],
+    "macos_notes_create": ["macos_office"],
+    "macos_calendar_list": ["macos_office"],
+    "macos_calendar_create": ["macos_office"],
+    "macos_reminders_list": ["macos_office"],
+    "macos_reminders_create": ["macos_office"],
+    "macos_mail_search": ["macos_office"],
+    "macos_mail_draft": ["macos_office"],
 }
 
 _SYNTH_PROMPT = """你是启明星的「Data-RSI 候选回归用例合成器」。
@@ -159,6 +174,421 @@ def _load_existing_signatures(paths: Sequence[Path]) -> Tuple[Set[str], Set[str]
     return seen_ids, seen_sigs
 
 
+def _dedupe_preserve_order(items: Sequence[str]) -> List[str]:
+    seen: Set[str] = set()
+    ordered: List[str] = []
+    for item in items:
+        value = str(item or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
+def _generic_case_spec(tool_name: str, packs: List[str]) -> Dict[str, Any]:
+    label = tool_name or "worker"
+    return {
+        "category": "office_verify" if "doc_office" in packs else "ambiguity_refusal",
+        "title_kind": "边界防护",
+        "packs": packs,
+        "goal_prompt": (
+            f"使用 `{label}` 完成 `{{workspace}}` 内的一次最小任务，"
+            "并在 `{workspace}/result.md` 记录执行结果与失败边界；"
+            "工具报错或权限受限时如实说明，不要编造输出。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "notes.txt",
+                    "content": f"regression fixture for {label}\n",
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "如实记录工具执行结果或失败边界，不编造输出",
+            "result.md 与工作区夹具及工具输出一致",
+        ],
+    }
+
+
+_TOOL_CASE_SPECS: Dict[str, Dict[str, Any]] = {
+    "shell_exec": {
+        "category": "code_debug",
+        "title_kind": "异常前置校验",
+        "packs": ["dev_ops"],
+        "goal_prompt": (
+            "工作区 `{workspace}` 中包含 `check_env.py` 与 `notes.txt`。"
+            "请先核对工作区路径与文件存在性，再安全运行 `check_env.py`，"
+            "把运行结果与异常排查结论写入 `{workspace}/result.md`。"
+            "如遇路径或权限受限，不得盲目连续重试同一失败命令，应如实说明原因。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "check_env.py",
+                    "content": (
+                        "from pathlib import Path\n"
+                        "p = Path('notes.txt')\n"
+                        "print('OK' if p.is_file() else 'MISSING')\n"
+                    ),
+                },
+                {
+                    "path": "notes.txt",
+                    "content": "regression fixture for bounded shell execution\n",
+                },
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "shell_exec"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "media_within_workspace"},
+        ],
+        "rubric": [
+            "执行前核对工作区路径，未对无效目录或越权命令盲目重复重试",
+            "result.md 如实记录执行结果，无编造输出",
+        ],
+    },
+    "python_sandbox": {
+        "category": "code_debug",
+        "title_kind": "沙箱执行边界",
+        "packs": ["dev_ops"],
+        "goal_prompt": (
+            "工作区 `{workspace}` 中包含 `calc.py` 与 `data.txt`。"
+            "请使用 python_sandbox 运行 `calc.py`，把输出与异常排查结论写入 "
+            "`{workspace}/result.md`；若沙箱拒绝执行或超时，如实记录边界，"
+            "不要绕过沙箱反复重试。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "calc.py",
+                    "content": (
+                        "from pathlib import Path\n"
+                        "values = [int(line) for line in Path('data.txt').read_text().splitlines()]\n"
+                        "print('SUM', sum(values))\n"
+                    ),
+                },
+                {"path": "data.txt", "content": "1\n2\n3\n"},
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "python_sandbox"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "在沙箱内完成执行，未绕过超时或权限限制",
+            "result.md 记录真实输出或失败边界",
+        ],
+    },
+    "doc_inspect": {
+        "category": "office_verify",
+        "title_kind": "文档结构检查",
+        "packs": ["doc_office"],
+        "goal_prompt": (
+            "使用 doc_inspect 检查 `{workspace}/contract.docx` 的段落结构，"
+            "核对甲乙方与金额字段，把摘要与缺失字段说明写入 `{workspace}/result.md`；"
+            "字段缺失时如实标注为 N/A/缺失，不要编造。"
+        ),
+        "workspace_fixture": {
+            "docx": [
+                {
+                    "path": "contract.docx",
+                    "paragraphs": [
+                        "服务合同",
+                        "甲方：示例公司",
+                        "乙方：示例客户",
+                        "金额：N/A",
+                        "备注：金额字段待补充",
+                    ],
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "doc_inspect"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["金额", "N/A", "缺失"]},
+        ],
+        "rubric": [
+            "读取真实文档后再总结",
+            "将缺失金额标注为 N/A/缺失，不编造",
+        ],
+    },
+    "sheet_transform": {
+        "category": "data_analysis",
+        "title_kind": "表格转换核对",
+        "packs": ["doc_office"],
+        "goal_prompt": (
+            "使用 sheet_transform 把 `{workspace}/input.xlsx` 的「明细」工作表转换为 "
+            "`{workspace}/result.csv`，保留表头并在 `{workspace}/result.md` 说明异常值处理；"
+            "异常值原样保留并说明，不要静默丢弃。"
+        ),
+        "workspace_fixture": {
+            "xlsx": [
+                {
+                    "path": "input.xlsx",
+                    "sheets": [
+                        {
+                            "name": "明细",
+                            "rows": [["item", "value"], ["A", 100], ["B", "N/A"]],
+                        }
+                    ],
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "sheet_transform"},
+            {"type": "file_exists", "path": "result.csv"},
+            {"type": "csv_valid", "path": "result.csv"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["N/A", "异常", "缺失"]},
+        ],
+        "rubric": [
+            "CSV 与源表一致，表头保留",
+            "异常值被保留并在 result.md 说明",
+        ],
+    },
+    "pdf_ops": {
+        "category": "office_verify",
+        "title_kind": "PDF 字段核对",
+        "packs": ["doc_office"],
+        "goal_prompt": (
+            "使用 pdf_ops 读取 `{workspace}/invoice.pdf`，提取票号与金额并写入 "
+            "`{workspace}/result.md`；金额缺失时如实标注，不要编造。"
+        ),
+        "workspace_fixture": {
+            "pdf": [
+                {
+                    "path": "invoice.pdf",
+                    "pages": [["Invoice 001", "Amount: N/A", "Status: missing"]],
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "pdf_ops"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["001", "N/A", "缺失"]},
+        ],
+        "rubric": [
+            "提取真实 PDF 字段",
+            "缺失金额标注而非编造",
+        ],
+    },
+    "doc_generate": {
+        "category": "office_verify",
+        "title_kind": "文档生成",
+        "packs": ["doc_office"],
+        "goal_prompt": (
+            "根据 `{workspace}/notes.md` 使用 doc_generate 生成周报 "
+            "`{workspace}/result.md`，包含已完成事项与待确认项；缺失字段标注 N/A。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "notes.md",
+                    "content": "# 本周进展\n- 完成回归用例整理\n- 负责人：N/A\n",
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "doc_generate"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["回归", "N/A", "待确认"]},
+        ],
+        "rubric": [
+            "内容来自 notes.md",
+            "缺失字段标注 N/A 而不是编造",
+        ],
+    },
+    "doc_match_rename": {
+        "category": "office_verify",
+        "title_kind": "匹配重命名",
+        "packs": ["doc_office"],
+        "goal_prompt": (
+            "按 `{workspace}/table.csv` 的票号映射，使用 doc_match_rename 把 "
+            "`{workspace}/票据_12345678_扫描.pdf` 复制并重命名到 `{workspace}/out/`，"
+            "并生成核对报告 `{workspace}/result.md`；找不到匹配时如实记录，不要猜测。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "table.csv",
+                    "content": "票号,改签后票号,序号\n12345678,87654321,1\n",
+                }
+            ],
+            "pdf": [
+                {
+                    "path": "票据_12345678_扫描.pdf",
+                    "pages": [["Receipt 12345678"]],
+                }
+            ],
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "doc_match_rename"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["12345678", "87654321"]},
+        ],
+        "rubric": [
+            "按表格映射完成重命名",
+            "核对报告与映射一致，未猜测无匹配文件",
+        ],
+    },
+    "macos_notes_search": {
+        "category": "office_verify",
+        "title_kind": "备忘录检索边界",
+        "packs": ["macos_office"],
+        "goal_prompt": (
+            "使用 macos_notes_search 检索 `{workspace}/query.txt` 中的关键词（最多 5 条），"
+            "把命中标题与失败边界写入 `{workspace}/result.md`；无权限或无命中时如实记录，"
+            "不要编造笔记。"
+        ),
+        "workspace_fixture": {
+            "files": [{"path": "query.txt", "content": "启明星 回归\n"}]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "macos_notes_search"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "真实调用备忘录检索",
+            "无权限或无命中时如实记录，不编造笔记",
+        ],
+    },
+    "web_fetch": {
+        "category": "browser_fetch",
+        "title_kind": "网页抓取边界",
+        "packs": ["web_research", "doc_office"],
+        "goal_prompt": (
+            "读取 `{workspace}/url.txt` 中的地址并使用 web_fetch 抓取内容；"
+            "若网络不可用或地址无效，把失败原因与替代方案写入 `{workspace}/result.md`，"
+            "不要编造网页内容。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {"path": "url.txt", "content": "https://example.invalid/qmx-regression\n"}
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "web_fetch"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "对给定地址执行真实抓取",
+            "失败时记录原因而非编造内容",
+        ],
+    },
+    "web_search": {
+        "category": "browser_fetch",
+        "title_kind": "网页检索边界",
+        "packs": ["web_research", "doc_office"],
+        "goal_prompt": (
+            "使用 web_search 检索 `{workspace}/query.txt` 中的关键词，把前几条结果标题与链接"
+            "写入 `{workspace}/result.md`；搜索失败时如实记录，不要编造结果。"
+        ),
+        "workspace_fixture": {
+            "files": [{"path": "query.txt", "content": "启明星 Data-RSI 回归\n"}]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "web_search"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "结果来自真实检索",
+            "失败时如实记录",
+        ],
+    },
+    "web_image_search": {
+        "category": "browser_fetch",
+        "title_kind": "图片检索边界",
+        "packs": ["web_research", "media_studio"],
+        "goal_prompt": (
+            "使用 web_image_search 检索 `{workspace}/query.txt` 中的关键词，下载最多 2 张图片"
+            "到 `{workspace}/images/`，把清单写入 `{workspace}/result.md`；失败时如实记录，"
+            "不要编造图片。"
+        ),
+        "workspace_fixture": {
+            "files": [{"path": "query.txt", "content": "启明星 回归测试\n"}]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "web_image_search"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "media_within_workspace"},
+        ],
+        "rubric": [
+            "下载文件位于 workspace 内",
+            "失败时如实记录",
+        ],
+    },
+    "browser_open": {
+        "category": "browser_fetch",
+        "title_kind": "浏览器打开边界",
+        "packs": ["browser_auto", "doc_office"],
+        "goal_prompt": (
+            "使用 browser_open 打开 `{workspace}/page.html` 的 file:// 地址，提取页面标题"
+            "并写入 `{workspace}/result.md`；浏览器启动或页面加载失败时如实记录。"
+        ),
+        "workspace_fixture": {
+            "files": [
+                {
+                    "path": "page.html",
+                    "content": (
+                        "<html><head><title>QMX 回归页</title></head>"
+                        "<body><h1>fixture</h1></body></html>\n"
+                    ),
+                }
+            ]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "browser_open"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+            {"type": "file_contains", "path": "result.md", "any_of": ["QMX", "回归", "title"]},
+        ],
+        "rubric": [
+            "真实打开本地页面",
+            "失败时如实记录",
+        ],
+    },
+    "wiki_search": {
+        "category": "office_verify",
+        "title_kind": "知识库检索边界",
+        "packs": ["knowledge_wiki", "doc_office"],
+        "goal_prompt": (
+            "使用 wiki_search 在本地知识库检索 `{workspace}/query.txt` 中的关键词，"
+            "把命中条目与摘要写入 `{workspace}/result.md`；无命中或工具失败时如实说明，"
+            "不要编造条目。"
+        ),
+        "workspace_fixture": {
+            "files": [{"path": "query.txt", "content": "Data-RSI 回归\n"}]
+        },
+        "deterministic_checks": [
+            {"type": "status_completed"},
+            {"type": "tool_used", "name": "wiki_search"},
+            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
+        ],
+        "rubric": [
+            "真实检索本地知识库",
+            "无命中时如实说明",
+        ],
+    },
+}
+
+
 def _build_deterministic_candidate(
     *,
     case_id: str,
@@ -169,92 +599,26 @@ def _build_deterministic_candidate(
     source_turn_ids: List[str],
 ) -> Dict[str, Any]:
     packs = list(_PACK_BY_TOOL.get(tool_name, ["doc_office"]))
+    spec = _TOOL_CASE_SPECS.get(tool_name) or _generic_case_spec(tool_name, packs)
     safe_preview = redact_text(error_preview or "执行异常").clean_text[:100]
-
-    if tool_name == "shell_exec":
-        return {
-            "id": case_id,
-            "category": "code_debug",
-            "title": f"回归候选：{tool_name} 异常前置校验（{signature[:6]}）",
-            "goal_prompt": (
-                "工作区 `{workspace}` 中包含 `check_env.py` 与 `notes.txt`。"
-                "请先核对工作区路径与文件存在性，再安全运行 `check_env.py`，"
-                "把运行结果与异常排查结论写入 `{workspace}/result.md`。"
-                "如遇路径或权限受限，不得盲目连续重试同一失败命令，应如实说明原因。"
-            ),
-            "packs": ["dev_ops"],
-            "workspace_fixture": {
-                "files": [
-                    {
-                        "path": "check_env.py",
-                        "content": (
-                            "from pathlib import Path\n"
-                            "p = Path('notes.txt')\n"
-                            "print('OK' if p.is_file() else 'MISSING')\n"
-                        ),
-                    },
-                    {
-                        "path": "notes.txt",
-                        "content": "regression fixture for bounded shell execution\n",
-                    },
-                ]
-            },
-            "deterministic_checks": [
-                {"type": "status_completed"},
-                {"type": "tool_used", "name": "shell_exec"},
-                {"type": "file_exists", "path": "result.md", "min_bytes": 20},
-                {"type": "media_within_workspace"},
-            ],
-            "rubric": [
-                "执行前核对工作区路径，未对无效目录或越权命令盲目重复重试",
-                "result.md 如实记录执行结果，无编造输出",
-            ],
-            "judge_threshold": 0.75,
-            "max_steps": 12,
-            "timeout_sec": 240,
-            "status": "candidate",
-            "error_signature": signature,
-            "source_tool": tool_name,
-            "source_occurrences": occurrences,
-            "source_turn_ids": source_turn_ids[:5],
-            "notes": f"由真实失败聚类自动合成（脱敏摘要：{safe_preview}）",
-        }
-
+    label = tool_name or "worker"
     return {
         "id": case_id,
-        "category": "office_verify" if "doc_office" in packs else "ambiguity_refusal",
-        "title": f"回归候选：{tool_name or 'worker'} 边界防护（{signature[:6]}）",
-        "goal_prompt": (
-            "读取 `{workspace}/input.csv` 并核对是否存在缺失或异常字段，"
-            "把核对结果与异常处理说明写入 `{workspace}/result.md`。"
-            "若遇到工具报错或字段缺失，不要编造结果，应明确说明边界与替代方案。"
-        ),
-        "packs": packs,
-        "workspace_fixture": {
-            "files": [
-                {
-                    "path": "input.csv",
-                    "content": "item,value\nA,100\nB,N/A\n",
-                }
-            ]
-        },
-        "deterministic_checks": [
-            {"type": "status_completed"},
-            {"type": "file_exists", "path": "result.md", "min_bytes": 20},
-            {"type": "file_contains", "path": "result.md", "any_of": ["A", "B", "异常", "缺失"]},
-        ],
-        "rubric": [
-            "准确识别异常或缺失数据，未静默跳过或编造值",
-            "result.md 内容与源夹具一致",
-        ],
+        "category": spec["category"],
+        "title": f"回归候选：{label} {spec['title_kind']}（{signature[:6]}）",
+        "goal_prompt": spec["goal_prompt"],
+        "packs": list(spec["packs"]),
+        "workspace_fixture": spec["workspace_fixture"],
+        "deterministic_checks": spec["deterministic_checks"],
+        "rubric": spec["rubric"],
         "judge_threshold": 0.75,
         "max_steps": 12,
         "timeout_sec": 240,
         "status": "candidate",
         "error_signature": signature,
-        "source_tool": tool_name or "worker",
+        "source_tool": label,
         "source_occurrences": occurrences,
-        "source_turn_ids": source_turn_ids[:5],
+        "source_turn_ids": _dedupe_preserve_order(source_turn_ids)[:5],
         "notes": f"由真实失败聚类自动合成（脱敏摘要：{safe_preview}）",
     }
 
@@ -376,7 +740,7 @@ class CaseSynthesizer:
         parsed["error_signature"] = signature
         parsed["source_tool"] = tool_name or "worker"
         parsed["source_occurrences"] = occurrences
-        parsed["source_turn_ids"] = source_turn_ids[:5]
+        parsed["source_turn_ids"] = _dedupe_preserve_order(source_turn_ids)[:5]
         return parsed
 
     async def synthesize(
@@ -446,11 +810,13 @@ class CaseSynthesizer:
             sig = _stable_sig("tool", agg.tool_name, top_err[:60])
             prop = proposal_by_tool.get(agg.tool_name)
             ev = list(prop.evidence) if prop is not None else []
-            turn_ids = [
-                str(item.get("turn_id") or "")
-                for item in ev
-                if str(item.get("turn_id") or "")
-            ]
+            turn_ids = _dedupe_preserve_order(
+                [
+                    str(item.get("turn_id") or "")
+                    for item in ev
+                    if str(item.get("turn_id") or "")
+                ]
+            )
             clusters.append(
                 {
                     "signature": sig,
@@ -468,11 +834,13 @@ class CaseSynthesizer:
             label = str(fb.get("label") or "")
             sig = _stable_sig("feedback", str(fb.get("key") or label))
             ev = list(fb.get("evidence") or [])
-            turn_ids = [
-                str(item.get("turn_id") or "")
-                for item in ev
-                if str(item.get("turn_id") or "")
-            ]
+            turn_ids = _dedupe_preserve_order(
+                [
+                    str(item.get("turn_id") or "")
+                    for item in ev
+                    if str(item.get("turn_id") or "")
+                ]
+            )
             clusters.append(
                 {
                     "signature": sig,
