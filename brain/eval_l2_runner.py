@@ -746,10 +746,22 @@ async def judge_case(
     summary: str,
     workspace: Path,
     deterministic_issues: List[str],
+    trace: Optional[List[Dict[str, Any]]] = None,
     judge_profile: str = "",
 ) -> Tuple[Optional[float], List[str], str, LLMUsage]:
     profile_name = judge_profile or _JUDGE_SLOTS[0]
     rubric = "\n".join(f"- {item}" for item in case.rubric) or "- 结果正确、完整、可交付"
+    trace_lines: List[str] = []
+    for step in (trace or [])[-24:]:
+        if not isinstance(step, dict):
+            continue
+        tool = str(step.get("tool") or "?")
+        status = str(step.get("status") or "?")
+        note = str(step.get("summary") or "")[:160]
+        trace_lines.append(
+            f"- step {step.get('step', '?')}: {tool} [{status}] {note}"
+        )
+    trace_text = "\n".join(trace_lines) or "无可用工具轨迹"
     prompt = (
         "你是独立验收评审，不参与执行。请严格按验收标准给本次后台任务的交付打分。\n"
         "只输出 JSON，不要 Markdown 代码围栏：\n"
@@ -759,9 +771,11 @@ async def judge_case(
         f"验收标准：\n{rubric}\n\n"
         f"任务状态：{record.status if record is not None else 'missing'}\n"
         f"最终总结：\n{(summary or '')[:3000]}\n\n"
+        f"可核验工具轨迹（按执行顺序，最多 24 步）：\n{trace_text}\n\n"
         f"确定性检查：{'全部通过' if not deterministic_issues else deterministic_issues}\n\n"
         "产物预览为头尾抽样，长文件中段会省略；不得仅因预览看不到某段就判定缺失，"
-        "除非确定性检查已报错或总结与可见证据矛盾。\n\n"
+        "除非确定性检查已报错或总结与可见证据矛盾。"
+        "判断澄清、写入与工具调用是否真实发生时应结合工具轨迹，而不是只看最终总结。\n\n"
         f"产物预览：\n{_artifact_preview(workspace)}"
     )
     usage = LLMUsage()
@@ -1070,6 +1084,7 @@ async def run_l2_case(
                 summary=summary,
                 workspace=workspace,
                 deterministic_issues=issues,
+                trace=trace,
                 judge_profile=judge_profile,
             )
             result.rubric_score = score
