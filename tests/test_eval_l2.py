@@ -41,17 +41,32 @@ def test_l2_case_suite_shape_and_categories() -> None:
     }
     assert all(case.deterministic_checks for case in cases)
     assert all(case.rubric for case in cases)
-    reuse_cases = [case for case in cases if case.category == "wiki_reuse"]
-    assert len(reuse_cases) == 2
-    for case in reuse_cases:
+    reuse_cases = {
+        case.case_id: case for case in cases if case.category == "wiki_reuse"
+    }
+    assert set(reuse_cases) == {"l2_wiki_reuse_01", "l2_wiki_reuse_02"}
+    for case in reuse_cases.values():
         assert case.prelude_goal_prompt
         assert case.prelude_wiki_outputs
-        assert case.prelude_wiki_topic
+        assert case.prelude_auto_compile or case.prelude_wiki_topic
         assert any(
             check.get("type") == "tool_used"
             and check.get("name") == "wiki_read"
             for check in case.deterministic_checks
         )
+    explicit_case = reuse_cases["l2_wiki_reuse_01"]
+    assert explicit_case.prelude_auto_compile is False
+    assert any(
+        check.get("type") == "tool_used" and check.get("name") == "wiki_search"
+        for check in explicit_case.deterministic_checks
+    )
+    auto_case = reuse_cases["l2_wiki_reuse_02"]
+    assert auto_case.prelude_auto_compile is True
+    assert "wiki_search" not in auto_case.goal_prompt
+    assert not any(
+        check.get("type") == "tool_used" and check.get("name") == "wiki_search"
+        for check in auto_case.deterministic_checks
+    )
 
 
 def test_load_eval_config_prefers_models_db_routing(tmp_path: Path) -> None:

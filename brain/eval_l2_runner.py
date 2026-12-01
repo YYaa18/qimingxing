@@ -91,6 +91,7 @@ class L2Case:
     prelude_packs: List[str] = field(default_factory=list)
     prelude_wiki_outputs: List[str] = field(default_factory=list)
     prelude_wiki_topic: str = ""
+    prelude_auto_compile: bool = False
     prelude_max_steps: int = 12
     prelude_timeout_sec: int = 300
 
@@ -209,6 +210,7 @@ def load_l2_cases(path: Path) -> List[L2Case]:
                     str(item) for item in (prelude.get("wiki_outputs") or [])
                 ],
                 prelude_wiki_topic=str(prelude.get("wiki_topic") or "").strip(),
+                prelude_auto_compile=bool(prelude.get("auto_compile", False)),
                 prelude_max_steps=max(
                     1, min(64, int(prelude.get("max_steps", 12)))
                 ),
@@ -868,7 +870,7 @@ async def run_l2_case(
     # local knowledge base and normal cases never touch the user's real Wiki.
     case_cfg.wiki.enabled = True
     case_cfg.wiki.root_dir = str((case_root / "wiki").resolve())
-    case_cfg.wiki.auto_compile_enabled = False
+    case_cfg.wiki.auto_compile_enabled = bool(case.prelude_auto_compile)
 
     backend = create_memory_backend(case_cfg.memory)
     await backend.initialize()
@@ -957,27 +959,42 @@ async def run_l2_case(
                     f"{prelude_final.status if prelude_final is not None else 'missing'}"
                 )
             prelude_usage = await _task_usage(backend, prelude_rec.task_id)
-            source_texts: List[str] = []
-            for relative in case.prelude_wiki_outputs:
-                path = _safe_target(workspace, relative)
-                if not path.is_file():
+            if case.prelude_auto_compile:
+                checkpoint = dict(prelude_final.checkpoint or {})
+                topic_path = str(checkpoint.get("wiki_topic_path") or "").strip()
+                if not topic_path:
                     raise RuntimeError(
-                        f"Wiki prelude output missing: {relative}"
+                        "Wiki auto-compile prelude did not write checkpoint['wiki_topic_path']"
                     )
-                source_texts.append(_read_text(path, limit=12000))
-            if not source_texts:
-                raise RuntimeError("Wiki prelude has no wiki_outputs")
-            from brain.wiki.compiler import WikiCompiler
+                topic_pages = await wiki_store.list_pages(kind="topic", limit=20)
+                if not any(item.get("path") == topic_path for item in topic_pages):
+                    raise RuntimeError(
+                        f"Wiki auto-compile topic page missing: {topic_path}"
+                    )
+                # Disable auto-compile for the main task so it only tests reuse.
+                case_cfg.wiki.auto_compile_enabled = False
+            else:
+                source_texts: List[str] = []
+                for relative in case.prelude_wiki_outputs:
+                    path = _safe_target(workspace, relative)
+                    if not path.is_file():
+                        raise RuntimeError(
+                            f"Wiki prelude output missing: {relative}"
+                        )
+                    source_texts.append(_read_text(path, limit=12000))
+                if not source_texts:
+                    raise RuntimeError("Wiki prelude has no wiki_outputs")
+                from brain.wiki.compiler import WikiCompiler
 
-            compiled = await WikiCompiler(wiki_store, router).compile_topic(
-                goal=prelude_goal,
-                summary="\n\n".join(source_texts),
-                task_id=prelude_rec.task_id,
-                target_topic=case.prelude_wiki_topic or "__new_topic__",
-                append_journal=True,
-            )
-            if not compiled.get("topic_path"):
-                raise RuntimeError("Wiki prelude compilation produced no page")
+                compiled = await WikiCompiler(wiki_store, router).compile_topic(
+                    goal=prelude_goal,
+                    summary="\n\n".join(source_texts),
+                    task_id=prelude_rec.task_id,
+                    target_topic=case.prelude_wiki_topic or "__new_topic__",
+                    append_journal=True,
+                )
+                if not compiled.get("topic_path"):
+                    raise RuntimeError("Wiki prelude compilation produced no page")
             for relative in case.prelude_wiki_outputs:
                 _safe_target(workspace, relative).unlink(missing_ok=True)
             # Remove the prelude's report/artifact copies too; the main task
@@ -1290,7 +1307,8 @@ def dry_run_report(cases: Sequence[L2Case], output_root: Path) -> str:
         ]
         fixture_count = sum(len(value) for value in (case.workspace_fixture or {}).values() if isinstance(value, list))
         prelude_note = (
-            f" prelude_wiki={case.prelude_wiki_topic}"
+            f" prelude_wiki={case.prelude_wiki_topic or 'auto'}"
+            f" auto_compile={case.prelude_auto_compile}"
             f" outputs={case.prelude_wiki_outputs}"
             if case.prelude_goal_prompt
             else ""

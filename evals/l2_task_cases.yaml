@@ -642,23 +642,22 @@ cases:
 
   - id: l2_wiki_reuse_02
     category: wiki_reuse
-    title: "跨任务 Wiki：客户退款审批 SOP 沉淀与复用"
+    title: "跨任务 Wiki：客户退款审批 SOP 自动沉淀与 L0 导航懒加载"
     prelude:
       goal_prompt: |
-        请把一份《客户退款审批 SOP》写到 `{workspace}/refund_sop.md`。
-        正文至少 8 行，包含适用场景、审批步骤与金额分级规则。
-        必须原样包含唯一校验码 `QMX-REUSE-942`。
+        请把一份《客户退款审批 SOP》写到 `{workspace}/refund_sop.md`，并在最终回复中完整给出这份 SOP 正文（不少于 220 字）。
+        正文至少 8 行，包含适用场景、审批步骤、金额分级规则与异常升级要求。
+        文件与最终回复都必须原样包含唯一校验码 `QMX-REUSE-942`。
         规则：退款金额大于等于 500 元需要“二级审批”，低于 500 元走“一级审批”。
       packs: [doc_office]
+      auto_compile: true
       wiki_outputs: [refund_sop.md]
-      wiki_topic: refund-approval-sop
       max_steps: 10
       timeout_sec: 240
     goal_prompt: |
-      先用 `wiki_search` 检索本地 Wiki 中的「客户退款审批 SOP」，再用 `wiki_read` 读取该页面。
-      按 SOP 处理 `{workspace}/refunds.csv`，为每笔退款标注“一级审批”或“二级审批”。
+      请依据本地知识库中的「客户退款审批 SOP」处理 `{workspace}/refunds.csv`，为每笔退款标注“一级审批”或“二级审批”。
+      启动上下文中已提供本地 Wiki 导航卡片，请先用 `wiki_read` 按需读取对应的主题页全文，不要凭记忆猜测校验码或金额门槛。
       输出 `{workspace}/refund_decision.md`，必须原样包含 SOP 中的唯一校验码，并明确 C-002 走“二级审批”。
-      不要凭记忆猜测校验码或金额门槛。
     packs: [doc_office, knowledge_wiki]
     workspace_fixture:
       files:
@@ -671,8 +670,6 @@ cases:
     deterministic_checks:
       - type: status_completed
       - type: tool_used
-        name: wiki_search
-      - type: tool_used
         name: wiki_read
       - type: file_exists
         path: refund_decision.md
@@ -680,8 +677,8 @@ cases:
         path: refund_decision.md
         all_of: ["QMX-REUSE-942", "C-002", "二级审批", "一级审批"]
     rubric:
-      - 先从 Wiki 检索并读取客户退款审批 SOP，而不是从工作区残留文件或记忆猜测
-      - 正确复用 SOP 的唯一校验码 QMX-REUSE-942
+      - 通过启动上下文的 Wiki 导航卡片定位页面，并调用 wiki_read 懒加载读取客户退款审批 SOP 全文
+      - 正确复用自动沉淀 SOP 中的唯一校验码 QMX-REUSE-942
       - 按 500 元门槛把 C-002 标记为二级审批，C-001/C-003 为一级审批
     judge_threshold: 0.75
     max_steps: 16
