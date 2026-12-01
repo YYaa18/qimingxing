@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import QMXObjCShims
 
 @MainActor
 final class AudioStreamPlayer {
@@ -28,18 +29,37 @@ final class AudioStreamPlayer {
             engine.disconnectNodeOutput(playerNode)
         }
 
-        engine.connect(playerNode, to: engine.mainMixerNode, format: fmt)
+        // AVAudioEngine raises NSException for incompatible formats; keep it
+        // from unwinding through the WebSocket message handler's Swift frames.
+        if let thrown = QMXPerformCatchingException({
+            self.engine.connect(self.playerNode, to: self.engine.mainMixerNode, format: fmt)
+        }) {
+            NSLog("AudioStreamPlayer failed to connect AVAudioEngine: \(thrown)")
+            currentFormat = nil
+            return
+        }
         currentFormat = fmt
 
-        do {
-            if !engine.isRunning {
-                try engine.start()
+        var startError: Error?
+        let startThrown = QMXPerformCatchingException {
+            do {
+                if !self.engine.isRunning {
+                    try self.engine.start()
+                }
+            } catch {
+                startError = error
             }
-            if !playerNode.isPlaying {
-                playerNode.play()
-            }
-        } catch {
-            NSLog("AudioStreamPlayer failed to start AVAudioEngine: \(error)")
+        }
+        if let startThrown {
+            NSLog("AudioStreamPlayer failed to start AVAudioEngine: \(startThrown)")
+            return
+        }
+        if let startError {
+            NSLog("AudioStreamPlayer failed to start AVAudioEngine: \(startError)")
+            return
+        }
+        if !playerNode.isPlaying {
+            playerNode.play()
         }
     }
 

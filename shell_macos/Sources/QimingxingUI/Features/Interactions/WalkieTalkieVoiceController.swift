@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import QMXObjCShims
 import Speech
 import SwiftUI
 
@@ -58,6 +59,7 @@ final class WalkieTalkieVoiceController: ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var submitDelayTask: Task<Void, Never>?
+    private var tapInstalled = false
     private var isClickMode = false
 
     private nonisolated(unsafe) var localEscMonitor: Any?
@@ -174,6 +176,21 @@ final class WalkieTalkieVoiceController: ObservableObject {
             return false
         }
 
+        // A Mac without an input device reports a synthetic output format on
+        // the input node, so check the device itself before touching
+        // AVAudioEngine (its installTap raises NSException on mismatch).
+        guard AVCaptureDevice.default(for: .audio) != nil else {
+            TaskToastController.shared.show(
+                title: "未检测到麦克风",
+                message: "请连接麦克风后重试",
+                style: .warning,
+                actionTitle: nil,
+                route: .none,
+                mirrorToSystem: false
+            ) {}
+            return false
+        }
+
         let speechStatus = SFSpeechRecognizer.authorizationStatus()
         var speechGranted = (speechStatus == .authorized)
         if speechStatus == .notDetermined {
@@ -219,7 +236,9 @@ final class WalkieTalkieVoiceController: ObservableObject {
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
+        // inputFormat is the hardware format; outputFormat on an input node
+        // returns a synthetic 44.1kHz/2ch format when no device exists.
+        let format = inputNode.inputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
             statusText = "未检测到可用麦克风设备"
             return
@@ -231,19 +250,39 @@ final class WalkieTalkieVoiceController: ObservableObject {
                 self.audioLevel = self.audioLevel * 0.45 + CGFloat(level) * 0.55
             }
         }
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            bridge.handleAudioBuffer(buffer)
-        }
-
-        do {
-            engine.prepare()
-            try engine.start()
-            audioEngine = engine
-        } catch {
-            inputNode.removeTap(onBus: 0)
-            statusText = "无法启动音频采集：\(error.localizedDescription)"
+        // AVAudioEngine raises NSException on a format mismatch instead of
+        // returning an error; catch it here so it never unwinds through the
+        // surrounding Swift concurrency task.
+        if let thrown = QMXPerformCatchingException({
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                bridge.handleAudioBuffer(buffer)
+            }
+        }) {
+            statusText = "无法启动音频采集：\(thrown)"
             return
         }
+        tapInstalled = true
+
+        var startError: Error?
+        let startThrown = QMXPerformCatchingException {
+            engine.prepare()
+            do {
+                try engine.start()
+            } catch {
+                startError = error
+            }
+        }
+        if let startThrown {
+            removeInputTap(from: inputNode)
+            statusText = "无法启动音频采集：\(startThrown)"
+            return
+        }
+        if let startError {
+            removeInputTap(from: inputNode)
+            statusText = "无法启动音频采集：\(startError.localizedDescription)"
+            return
+        }
+        audioEngine = engine
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
@@ -261,11 +300,19 @@ final class WalkieTalkieVoiceController: ObservableObject {
         }
     }
 
+    private func removeInputTap(from node: AVAudioInputNode?) {
+        guard tapInstalled else { return }
+        _ = QMXPerformCatchingException { node?.removeTap(onBus: 0) }
+        tapInstalled = false
+    }
+
     private func stopAudioCaptureOnly() {
         audioEngine?.stop()
-        audioEngine?.inputNode.removeTap(onBus: 0)
+        removeInputTap(from: audioEngine?.inputNode)
         audioEngine = nil
-        recognitionRequest?.endAudio()
+        if let recognitionRequest {
+            _ = QMXPerformCatchingException { recognitionRequest.endAudio() }
+        }
     }
 
     private func teardownRecognitionAndPanel() {
