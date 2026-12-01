@@ -7,6 +7,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import signal
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from brain.config_models import PythonSandboxConfig
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from brain.tools.shell_tool import _read_capped
 from protocol.models import RiskLevel
 
 _BLOCKED_IMPORTS = {
@@ -216,7 +218,9 @@ def _seatbelt_profile(
 (allow sysctl-read)
 (allow mach-lookup)
 (allow file-read-metadata)
-(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random")
+  (literal "/etc/apache2/mime.types") (literal "/private/etc/apache2/mime.types")
+  (literal "/etc/mime.types") (literal "/private/etc/mime.types"))
 {read_rules}
 (allow file-write* (subpath "{esc(work_dir)}") (subpath "{esc(output_dir)}"))
 (deny network*)
@@ -294,7 +298,6 @@ class PythonSandboxTool(Tool):
                 raise ValueError(f"输入路径不存在: {path}")
             inputs.append(path)
 
-        work_dir = Path(tempfile.mkdtemp(prefix="qmx_pysandbox_")).resolve()
         raw_out = str(arguments.get("output_dir") or "").strip()
         if raw_out and _has_control_chars(raw_out):
             raise ValueError("输出目录包含控制字符")
@@ -308,7 +311,13 @@ class PythonSandboxTool(Tool):
                 raise ValueError("输出目录超出 mandate.writable_paths")
             if _SENSITIVE_RE.search(str(output_dir)):
                 raise ValueError("输出目录敏感，已拒绝")
+            work_dir = Path(
+                tempfile.mkdtemp(prefix="qmx_pysandbox_")
+            ).resolve()
         else:
+            work_dir = Path(
+                tempfile.mkdtemp(prefix="qmx_pysandbox_")
+            ).resolve()
             output_dir = (work_dir / "out").resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         return inputs, work_dir, output_dir
@@ -381,6 +390,38 @@ class PythonSandboxTool(Tool):
         script.write_text(code, encoding="utf-8")
         before = _snapshot(output_dir)
         links_before = _symlinks(output_dir)
+        stdout_path: Optional[str] = None
+
+        def _cleanup_work_dir() -> None:
+            """Remove the temp script/inputs while preserving real products.
+
+            When the caller did not provide output_dir, products live inside
+            work_dir/out and that directory must survive. A spilled stdout file
+            is also kept because the tool returns its path as a debug pointer.
+            """
+            keep_output = output_dir == work_dir or work_dir in output_dir.parents
+            keep_stdout = Path(stdout_path).resolve() if stdout_path else None
+            try:
+                children = list(work_dir.iterdir())
+            except OSError:
+                return
+            for child in children:
+                try:
+                    resolved = child.resolve()
+                except OSError:
+                    continue
+                if keep_output and (
+                    resolved == output_dir or resolved in output_dir.parents
+                ):
+                    continue
+                if keep_stdout is not None and resolved == keep_stdout:
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+            if not keep_output and keep_stdout is None:
+                shutil.rmtree(work_dir, ignore_errors=True)
 
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
@@ -405,6 +446,15 @@ class PythonSandboxTool(Tool):
             command = [str(_SANDBOX_EXEC), "-p", profile, *command]
 
         proc: Optional[asyncio.subprocess.Process] = None
+        stdout_task: Optional[asyncio.Task[bytes]] = None
+        stderr_task: Optional[asyncio.Task[bytes]] = None
+        read_cap = max(
+            64 * 1024,
+            min(
+                int(self.config.max_output_bytes),
+                int(self.config.max_stdout_chars) * 4 + 8192,
+            ),
+        )
         try:
             proc = await asyncio.create_subprocess_exec(
                 *command,
@@ -415,9 +465,18 @@ class PythonSandboxTool(Tool):
                 start_new_session=True,
                 preexec_fn=self._limits,
             )
-            stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(), timeout=timeout
+            stdout_task = asyncio.create_task(
+                _read_capped(proc.stdout, read_cap)
             )
+            stderr_task = asyncio.create_task(
+                _read_capped(proc.stderr, read_cap)
+            )
+            await asyncio.wait_for(
+                asyncio.gather(stdout_task, stderr_task, proc.wait()),
+                timeout=timeout,
+            )
+            stdout_b = stdout_task.result()
+            stderr_b = stderr_task.result()
         except asyncio.TimeoutError:
             if proc is not None and proc.returncode is None:
                 try:
@@ -430,6 +489,10 @@ class PythonSandboxTool(Tool):
                     await proc.wait()
                 except Exception:
                     pass
+            for task in (stdout_task, stderr_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            _cleanup_work_dir()
             return ToolResult(
                 ok=False,
                 output=f"Python 沙箱执行超时（{timeout} 秒），已终止进程组。",
@@ -442,8 +505,16 @@ class PythonSandboxTool(Tool):
                     os.killpg(proc.pid, signal.SIGKILL)
                 except Exception:
                     pass
+            for task in (stdout_task, stderr_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            _cleanup_work_dir()
             raise
         except Exception as exc:
+            for task in (stdout_task, stderr_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            _cleanup_work_dir()
             return ToolResult(
                 ok=False,
                 output=f"Python 沙箱启动失败: {ctx.config.redact_secrets(str(exc))}",
@@ -457,18 +528,18 @@ class PythonSandboxTool(Tool):
         stderr = ctx.config.redact_secrets(
             stderr_b.decode("utf-8", errors="replace")
         )
-        stdout_path = None
         if len(stdout) > int(self.config.max_stdout_chars):
             stdout_path = str(work_dir / "stdout.txt")
             Path(stdout_path).write_text(stdout, encoding="utf-8")
             stdout = (
                 stdout[: int(self.config.max_stdout_chars)]
-                + f"\n…（完整 stdout 已落盘: {stdout_path}）"
+                + f"\n…（stdout 已落盘: {stdout_path}）"
             )
 
         links_after = _symlinks(output_dir)
         new_links = sorted(links_after - links_before)
         if new_links:
+            _cleanup_work_dir()
             return ToolResult(
                 ok=False,
                 output=(
@@ -487,6 +558,7 @@ class PythonSandboxTool(Tool):
         changed.sort()
         total_bytes = sum(after[path][1] for path in changed)
         if total_bytes > int(self.config.max_output_bytes):
+            _cleanup_work_dir()
             return ToolResult(
                 ok=False,
                 output=(
@@ -515,6 +587,7 @@ class PythonSandboxTool(Tool):
             body += "\n产物文件：\n" + "\n".join(f"- {path}" for path in output_files)
         if not body:
             body = "Python 沙箱执行完成。"
+        _cleanup_work_dir()
         return ToolResult(
             ok=ok,
             output=body[: self.config.max_stdout_chars + 2000],

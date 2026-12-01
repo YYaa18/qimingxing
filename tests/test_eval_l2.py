@@ -28,8 +28,8 @@ CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml
 
 def test_l2_case_suite_shape_and_categories() -> None:
     cases = load_l2_cases(CASES_PATH)
-    assert len(cases) == 17
-    assert len({case.case_id for case in cases}) == 17
+    assert len(cases) == 19
+    assert len({case.case_id for case in cases}) == 19
     assert {case.category for case in cases} == {
         "research_compare",
         "office_verify",
@@ -37,9 +37,21 @@ def test_l2_case_suite_shape_and_categories() -> None:
         "code_debug",
         "ambiguity_refusal",
         "data_analysis",
+        "wiki_reuse",
     }
     assert all(case.deterministic_checks for case in cases)
     assert all(case.rubric for case in cases)
+    reuse_cases = [case for case in cases if case.category == "wiki_reuse"]
+    assert len(reuse_cases) == 2
+    for case in reuse_cases:
+        assert case.prelude_goal_prompt
+        assert case.prelude_wiki_outputs
+        assert case.prelude_wiki_topic
+        assert any(
+            check.get("type") == "tool_used"
+            and check.get("name") == "wiki_read"
+            for check in case.deterministic_checks
+        )
 
 
 def test_load_eval_config_prefers_models_db_routing(tmp_path: Path) -> None:
@@ -249,7 +261,7 @@ def test_judge_json_parser_accepts_fenced_output() -> None:
 def test_dry_run_covers_all_cases(tmp_path: Path) -> None:
     cases = load_l2_cases(CASES_PATH)
     text = dry_run_report(cases, tmp_path)
-    assert "共 17 个用例" in text
+    assert "共 19 个用例" in text
     assert "unknown_checks=无" in text
 
 

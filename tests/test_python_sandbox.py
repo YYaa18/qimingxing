@@ -199,7 +199,7 @@ async def test_sandbox_timeout_clean_env_and_stdout_pointer(
     assert env_result.ok is True
     assert "sk-must-not-leak" not in env_result.output
     assert "KEY= None" in env_result.output
-    assert "完整 stdout 已落盘" in env_result.output
+    assert "stdout 已落盘" in env_result.output
     assert env_result.metadata["stdout_path"]
     full_stdout = Path(env_result.metadata["stdout_path"]).read_text(
         encoding="utf-8"
@@ -319,3 +319,98 @@ def test_python_sandbox_pack_placement() -> None:
     assert "python_sandbox" in WORKER_PACK_TOOLS["doc_office"]
     assert "python_sandbox" in WORKER_PACK_TOOLS["dev_ops"]
     assert "python_sandbox" not in ROUTER_TOOL_NAMES
+
+
+async def test_sandbox_cleans_temp_work_dir_after_success(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tempfile
+
+    captured: dict[str, Path] = {}
+    real_mkdtemp = tempfile.mkdtemp
+
+    def _fake_mkdtemp(*args, **kwargs):
+        path = Path(real_mkdtemp(*args, **kwargs))
+        captured["work_dir"] = path
+        return str(path)
+
+    monkeypatch.setattr(sandbox_module.tempfile, "mkdtemp", _fake_mkdtemp)
+    cfg = AppConfig()
+    out = tmp_path / "out"
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=False))
+    result = await tool.execute(
+        {
+            "code": (
+                "import os\n"
+                "from pathlib import Path\n"
+                "Path(os.environ['QMX_OUT_DIR'], 'result.txt').write_text('ok')\n"
+                "print('done')\n"
+            ),
+            "output_dir": str(out),
+        },
+        _ctx(cfg),
+    )
+    assert result.ok is True
+    assert captured["work_dir"].exists() is False
+    assert (out / "result.txt").read_text(encoding="utf-8") == "ok"
+
+
+async def test_sandbox_default_output_dir_survives_cleanup(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tempfile
+
+    captured: dict[str, Path] = {}
+    real_mkdtemp = tempfile.mkdtemp
+
+    def _fake_mkdtemp(*args, **kwargs):
+        path = Path(real_mkdtemp(*args, **kwargs))
+        captured["work_dir"] = path
+        return str(path)
+
+    monkeypatch.setattr(sandbox_module.tempfile, "mkdtemp", _fake_mkdtemp)
+    cfg = AppConfig()
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=False))
+    result = await tool.execute(
+        {
+            "code": (
+                "import os\n"
+                "from pathlib import Path\n"
+                "Path(os.environ['QMX_OUT_DIR'], 'result.txt').write_text('ok')\n"
+            )
+        },
+        _ctx(cfg),
+    )
+    assert result.ok is True
+    output_dir = Path(result.metadata["output_dir"])
+    assert (output_dir / "result.txt").read_text(encoding="utf-8") == "ok"
+    assert captured["work_dir"].exists() is True
+    assert not (captured["work_dir"] / "analysis.py").exists()
+
+
+@pytest.mark.skipif(
+    platform.system() != "Darwin"
+    or not Path("/usr/bin/sandbox-exec").exists(),
+    reason="macOS sandbox-exec required",
+)
+async def test_sandbox_allows_openpyxl_mimetypes_read(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=True))
+    out = tmp_path / "out"
+    result = await tool.execute(
+        {
+            "code": (
+                "import openpyxl\n"
+                "from openpyxl import Workbook\n"
+                "wb = Workbook()\n"
+                "wb.active.append(['ok'])\n"
+                "print('openpyxl-ok')\n"
+            ),
+            "output_dir": str(out),
+        },
+        _ctx(cfg),
+    )
+    assert result.ok is True, result.output
+    assert "openpyxl-ok" in result.output
