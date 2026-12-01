@@ -85,6 +85,14 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_neighbors",
         "journal_append",
         "wiki_compile",
+        "skill_discover",
+        "skill_load",
+    },
+    "external_skills": {
+        "skill_discover",
+        "skill_load",
+        "skill_install",
+        "skill_manage",
     },
     "browser_auto": {
         "browser_open",

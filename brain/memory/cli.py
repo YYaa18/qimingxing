@@ -6,14 +6,21 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from brain.config import load_config
 from brain.eval_runner import format_eval_report, run_golden_evals
 from brain.parity_runner import format_parity_report, run_parity
-from brain.memory import MemoryCategory, create_memory_backend, normalize_category_key
+from brain.memory import (
+    MemoryCategory,
+    MemoryFact,
+    create_memory_backend,
+    new_fact_id,
+    normalize_category_key,
+)
 from brain.memory.backend import MemoryBackend
 from brain.memory.embeddings import create_embedding_provider, pack_embedding
+from brain.memory.models import tokenize_for_fts
 from brain.memory.retrieval import MemoryRetriever
 from brain.tools.mcp_client import MCPClientManager
 from brain.tools.registry import ToolRegistry
@@ -171,6 +178,96 @@ async def cmd_reindex(backend: MemoryBackend, config_path: Optional[Path]) -> in
                 total += 1
 
     print(f"Reindexed {total} active memory records with model={provider.model_name}")
+    return 0
+
+
+async def cmd_consolidate(
+    backend: MemoryBackend,
+    *,
+    apply: bool,
+    days: int,
+    similarity: float,
+    limit: int,
+) -> int:
+    """Offline L1 dedupe + cold skill archival.
+
+    Deterministic by design: no LLM call, no new facts invented. Only redundant
+    facts whose token overlap is high are merged; every old row is marked
+    superseded and remains auditable.
+    """
+    facts = await backend.list_facts(status="active", limit=max(1, limit))
+    by_category: dict[str, list[Any]] = {}
+    for fact in facts:
+        by_category.setdefault(fact.category, []).append(fact)
+    proposals: list[dict[str, Any]] = []
+    for category, rows in by_category.items():
+        rows.sort(key=lambda item: (-item.importance, -item.updated_at))
+        clusters: list[list[Any]] = []
+        for fact in rows:
+            terms = set(tokenize_for_fts(fact.content).split())
+            placed = False
+            for cluster in clusters:
+                seed_terms = set(tokenize_for_fts(cluster[0].content).split())
+                union = terms | seed_terms
+                overlap = len(terms & seed_terms) / float(len(union) or 1)
+                if overlap >= similarity:
+                    cluster.append(fact)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([fact])
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            merged = cluster[0].content.strip()
+            for fact in cluster[1:]:
+                text = fact.content.strip()
+                if text and text not in merged:
+                    merged = f"{merged} {text}"
+            proposals.append(
+                {
+                    "category": category,
+                    "old_ids": [item.fact_id for item in cluster],
+                    "content": merged[:1200],
+                    "importance": max(item.importance for item in cluster),
+                    "confidence": max(item.confidence for item in cluster),
+                }
+            )
+    skill_rows = await backend.list_skills(status="active", limit=1000)
+    cutoff = time.time() - max(1, days) * 86400
+    cold_candidates = [
+        skill
+        for skill in skill_rows
+        if skill.updated_at < cutoff
+        and float(getattr(skill, "last_used_at", 0.0) or 0.0) < cutoff
+    ]
+    print(
+        f"Active facts: {len(facts)}; proposals: {len(proposals)}; "
+        f"cold skill candidates: {len(cold_candidates)}"
+    )
+    for proposal in proposals:
+        print(
+            f"- [{proposal['category']}] merge "
+            f"{', '.join(proposal['old_ids'])} -> {proposal['content'][:120]}"
+        )
+    if not apply:
+        print("Dry run only; pass --apply to supersede old facts and archive cold skills.")
+        return 0
+    merged_count = 0
+    for proposal in proposals:
+        new_fact = MemoryFact(
+            fact_id=new_fact_id(),
+            category=proposal["category"],
+            content=proposal["content"],
+            importance=proposal["importance"],
+            confidence=proposal["confidence"],
+        )
+        await backend.add_fact(new_fact)
+        for fact_id in proposal["old_ids"]:
+            await backend.update_fact_status(fact_id, "superseded")
+        merged_count += 1
+    cold_count = await backend.archive_cold_skills(days=days)
+    print(f"Applied: merged {merged_count} fact clusters; archived {cold_count} cold skills.")
     return 0
 
 
@@ -379,6 +476,14 @@ async def run_cli(args: argparse.Namespace) -> int:
                 print(f"Deprecated skill {args.id}")
                 return 0
             return 1
+        if args.command == "consolidate":
+            return await cmd_consolidate(
+                backend,
+                apply=bool(args.apply),
+                days=int(args.days),
+                similarity=float(args.similarity),
+                limit=int(args.limit),
+            )
         if args.command == "history":
             if args.id:
                 rec = await backend.get_work_history(args.id)
@@ -548,8 +653,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_skills = sub.add_parser("skills", help="Manage learned procedural skills")
     p_skills.add_argument("skills_action", nargs="?", choices=["list", "inspect", "delete"], default="list")
     p_skills.add_argument("--id", default=None, help="Skill ID for inspect/delete")
-    p_skills.add_argument("--status", choices=["active", "deprecated", "all"], default="active")
+    p_skills.add_argument("--status", choices=["active", "deprecated", "cold", "all"], default="active")
     p_skills.add_argument("--limit", type=int, default=50)
+
+    p_consolidate = sub.add_parser(
+        "consolidate",
+        help="Offline dedupe of L1 facts and cold-tier stale skills",
+    )
+    p_consolidate.add_argument("--apply", action="store_true", help="Persist proposals")
+    p_consolidate.add_argument("--days", type=int, default=60, help="Cold-tier age window")
+    p_consolidate.add_argument(
+        "--similarity",
+        type=float,
+        default=0.70,
+        help="Jaccard token overlap for merging facts",
+    )
+    p_consolidate.add_argument("--limit", type=int, default=500)
 
     p_hist = sub.add_parser("history", help="List or inspect archived multi-step work history")
     p_hist.add_argument("--id", default=None, help="Work ID to inspect full trace JSON")

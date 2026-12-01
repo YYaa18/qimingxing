@@ -302,6 +302,15 @@ class MemoryBackend(ABC):
         """Permanently remove a learned skill and its FTS entry."""
 
     @abstractmethod
+    async def archive_cold_skills(
+        self,
+        *,
+        days: int = 60,
+        limit: int = 500,
+    ) -> int:
+        """Move stale active skills out of the hot FTS index."""
+
+    @abstractmethod
     async def add_feedback(self, record: FeedbackRecord) -> FeedbackRecord:
         """Persist explicit user feedback (thumbs up/down) for later evaluation."""
 

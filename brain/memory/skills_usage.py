@@ -218,8 +218,14 @@ class SkillsUsageMixin:
                 score = coverage * (0.6 + 0.4 * reliability)
                 if score < max(0.0, float(min_score)):
                     continue
+                conn.execute(
+                    "UPDATE memory_skills SET last_used_at = ? WHERE skill_id = ?",
+                    (time.time(), skill.skill_id),
+                )
+                skill.last_used_at = time.time()
                 results.append((score, skill))
             results.sort(key=lambda pair: pair[0], reverse=True)
+            conn.commit()
             return [s for _, s in results[:limit]]
 
     async def record_skill_outcome(
@@ -311,6 +317,43 @@ class SkillsUsageMixin:
             self._sync_fts_entry(conn, skill_id, "skill", None)
             conn.commit()
             return True
+
+    async def archive_cold_skills(
+        self,
+        *,
+        days: int = 60,
+        limit: int = 500,
+    ) -> int:
+        """Move stale active skills out of the hot FTS index.
+
+        Rows stay in memory_skills with status='cold' and can be reactivated
+        explicitly or by a future successful reuse.
+        """
+        cutoff = time.time() - max(1, int(days)) * 86400
+        async with self._lock:
+            conn = self._ensure_conn()
+            rows = conn.execute(
+                """
+                SELECT skill_id, updated_at, last_used_at
+                FROM memory_skills
+                WHERE status = 'active'
+                  AND updated_at < ?
+                  AND COALESCE(last_used_at, 0) < ?
+                ORDER BY updated_at ASC
+                LIMIT ?
+                """,
+                (cutoff, cutoff, max(1, int(limit))),
+            ).fetchall()
+            for row in rows:
+                skill_id = str(row["skill_id"])
+                conn.execute(
+                    "UPDATE memory_skills SET status = 'cold', updated_at = ? "
+                    "WHERE skill_id = ?",
+                    (time.time(), skill_id),
+                )
+                self._sync_fts_entry(conn, skill_id, "skill", None)
+            conn.commit()
+            return len(rows)
 
     async def add_feedback(self, record: FeedbackRecord) -> FeedbackRecord:
         async with self._lock:

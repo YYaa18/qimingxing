@@ -42,6 +42,7 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 class WorkerContextBundle:
     text: str = ""
     injected_skill_ids: List[str] = field(default_factory=list)
+    injected_external_skill_ids: List[str] = field(default_factory=list)
     injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
     decision_usages: List[LLMUsage] = field(default_factory=list)
@@ -315,6 +316,49 @@ async def _load_skills(
     return block, count(block), ids
 
 
+async def _load_external_skill_cards(
+    store: Any,
+    goal_prompt: str,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+) -> tuple[str, int, List[str]]:
+    if store is None:
+        return "", 0, []
+    try:
+        items = store.list_installed(status="active", limit=50)
+    except Exception:
+        return "", 0, []
+    scored: List[tuple[float, Dict[str, Any]]] = []
+    for item in items:
+        document = " ".join(
+            [
+                str(item.get("name") or ""),
+                str(item.get("description") or ""),
+                " ".join(str(tag) for tag in (item.get("pack_tags") or [])),
+            ]
+        )
+        score = _lexical_relevance(goal_prompt, document)
+        if score >= 0.12:
+            scored.append((score, item))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    selected = [item for _score, item in scored[:3]]
+    if not selected:
+        return "", 0, []
+    lines = [
+        "【外部技能目录（L0 卡片；需要正文时用 skill_load 懒加载，"
+        "不要把卡片描述当完整步骤）】"
+    ]
+    for item in selected:
+        description = str(item.get("description") or "").strip()[:140]
+        line = f"- {item.get('skill_id')} | {item.get('name')}"
+        if description:
+            line += f" — {description}"
+        lines.append(line)
+    block = _fit_to_tokens("\n".join(lines), max_tokens, count)
+    return block, count(block), [str(item.get("skill_id")) for item in selected]
+
+
 async def _load_recent_work_history(
     backend: MemoryBackend,
     goal_prompt: str,
@@ -467,6 +511,7 @@ async def build_worker_context(
     recall_min_noul: float = 0.65,
     wiki_store: Any = None,
     wiki_min_noul: float = 0.70,
+    external_skill_store: Any = None,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -480,8 +525,15 @@ async def build_worker_context(
     meter = getattr(context_builder, "meter", None)
     count: TokenCounter = meter.count if meter is not None else estimate_tokens
     decision_usages: List[LLMUsage] = []
+    external_store_for_context = external_skill_store
+    if external_skill_store is not None and allowed_packs is not None:
+        if not (
+            {"external_skills", "knowledge_wiki"}
+            & {str(pack) for pack in allowed_packs}
+        ):
+            external_store_for_context = None
 
-    l1_result, memory_result, skills_result, history_result, wiki_result = await asyncio.gather(
+    l1_result, memory_result, skills_result, history_result, wiki_result, external_result = await asyncio.gather(
         _safe_load(
             _load_l1_profile(backend, max_tokens=_L1_TOKENS, count=count),
             label="l1_profile",
@@ -536,6 +588,16 @@ async def build_worker_context(
             label="wiki_navigation",
             fallback=("", 0, []),
         ),
+        _safe_load(
+            _load_external_skill_cards(
+                external_store_for_context,
+                query,
+                max_tokens=320,
+                count=count,
+            ),
+            label="external_skill_cards",
+            fallback=("", 0, []),
+        ),
     )
 
     l1_block, l1_tokens = l1_result
@@ -543,6 +605,7 @@ async def build_worker_context(
     skills_block, skills_tokens, skill_ids = skills_result
     history_block, history_tokens = history_result
     wiki_block, wiki_tokens, wiki_paths = wiki_result
+    external_block, external_tokens, external_skill_ids = external_result
 
     sections = [
         block
@@ -552,6 +615,7 @@ async def build_worker_context(
             skills_block,
             history_block,
             wiki_block,
+            external_block,
         )
         if block
     ]
@@ -563,6 +627,7 @@ async def build_worker_context(
                 "skills": skills_tokens,
                 "work_history": history_tokens,
                 "wiki_navigation": wiki_tokens,
+                "external_skills": external_tokens,
             },
             decision_usages=decision_usages,
         )
@@ -572,6 +637,7 @@ async def build_worker_context(
     return WorkerContextBundle(
         text=fitted,
         injected_skill_ids=skill_ids,
+        injected_external_skill_ids=external_skill_ids,
         injected_wiki_paths=wiki_paths,
         section_tokens={
             "l1_profile": l1_tokens,
@@ -579,6 +645,7 @@ async def build_worker_context(
             "skills": skills_tokens,
             "work_history": history_tokens,
             "wiki_navigation": wiki_tokens,
+            "external_skills": external_tokens,
         },
         decision_usages=decision_usages,
     )

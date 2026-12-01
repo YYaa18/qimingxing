@@ -92,6 +92,11 @@ def _row_to_skill(row: Any) -> MemorySkill:
         kind=str(row["kind"] or "procedure"),  # type: ignore[arg-type]
         anti_patterns_json=str(row["anti_patterns_json"] or "[]"),
         pack_tags_json=str(row["pack_tags_json"] or "[]"),
+        last_used_at=(
+            float(row["last_used_at"] or 0)
+            if "last_used_at" in row.keys()
+            else 0.0
+        ),
     )
 
 def _row_to_work_history(row: Any) -> WorkHistoryRecord:

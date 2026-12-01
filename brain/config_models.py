@@ -306,6 +306,23 @@ class SkillsConfig:
 
 
 @dataclass
+class ExternalSkillsConfig:
+    enabled: bool = True
+    root_dir: str = "data/external_skills"
+    max_file_bytes: int = 200 * 1024
+    max_total_bytes: int = 2 * 1024 * 1024
+    max_files: int = 200
+    allow_tier_b: bool = True
+    # Optional trusted discovery indexes. Each URL returns
+    # {"skills": [{"skill_id", "name", "description", "tier", "url"}]}.
+    trusted_sources: List[str] = field(default_factory=list)
+    security_critic_enabled: bool = True
+    auto_promote_after_uses: int = 1
+    overlay_update_every: int = 3
+    max_overlay_items: int = 5
+
+
+@dataclass
 class UsageAlertConfig:
     enabled: bool = True
     daily_warn_cny: float = 5.0
@@ -335,6 +352,9 @@ class ToolsConfig:
     shell: ShellToolConfig = field(default_factory=ShellToolConfig)
     python_sandbox: PythonSandboxConfig = field(default_factory=PythonSandboxConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
+    external_skills: ExternalSkillsConfig = field(
+        default_factory=ExternalSkillsConfig
+    )
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)
 
 

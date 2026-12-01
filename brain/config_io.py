@@ -24,6 +24,7 @@ from brain.config_models import (
     ImageSearchToolConfig,
     ImageGenToolConfig,
     PythonSandboxConfig,
+    ExternalSkillsConfig,
     DecisionConfig,
     WikiConfig,
     ShellToolConfig,
@@ -287,6 +288,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     ig_raw = tools_raw.get("image_gen") or {}
     shell_raw = tools_raw.get("shell") or {}
     skills_raw = tools_raw.get("skills") or {}
+    external_raw = tools_raw.get("external_skills") or {}
+    if not isinstance(external_raw, dict):
+        external_raw = {}
     usage_raw = tools_raw.get("usage_alert") or {}
     learn_prof = str(skills_raw.get("learn_profile", ext_profile))
     if learn_prof not in profiles and default_profile:
@@ -388,6 +392,40 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             learn_profile=learn_prof,
             min_score=max(0.0, float(skills_raw.get("min_score", 0.05))),
             pack_filter_enabled=bool(skills_raw.get("pack_filter_enabled", True)),
+        ),
+        external_skills=ExternalSkillsConfig(
+            enabled=bool(external_raw.get("enabled", True)),
+            root_dir=str(
+                external_raw.get("root_dir", "data/external_skills")
+                or "data/external_skills"
+            ),
+            max_file_bytes=max(
+                1024,
+                int(external_raw.get("max_file_bytes", 200 * 1024)),
+            ),
+            max_total_bytes=max(
+                4096,
+                int(external_raw.get("max_total_bytes", 2 * 1024 * 1024)),
+            ),
+            max_files=max(1, int(external_raw.get("max_files", 200))),
+            allow_tier_b=bool(external_raw.get("allow_tier_b", True)),
+            trusted_sources=[
+                str(item).strip().rstrip("/")
+                for item in (external_raw.get("trusted_sources") or [])
+                if str(item).strip()
+            ],
+            security_critic_enabled=bool(
+                external_raw.get("security_critic_enabled", True)
+            ),
+            auto_promote_after_uses=max(
+                1, int(external_raw.get("auto_promote_after_uses", 1))
+            ),
+            overlay_update_every=max(
+                1, int(external_raw.get("overlay_update_every", 3))
+            ),
+            max_overlay_items=max(
+                1, min(10, int(external_raw.get("max_overlay_items", 5)))
+            ),
         ),
         usage_alert=UsageAlertConfig(
             enabled=bool(usage_raw.get("enabled", True)),
@@ -905,6 +943,19 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "learn_profile": cfg.tools.skills.learn_profile,
             "min_score": cfg.tools.skills.min_score,
             "pack_filter_enabled": cfg.tools.skills.pack_filter_enabled,
+        },
+        "external_skills": {
+            "enabled": cfg.tools.external_skills.enabled,
+            "root_dir": cfg.tools.external_skills.root_dir,
+            "max_file_bytes": cfg.tools.external_skills.max_file_bytes,
+            "max_total_bytes": cfg.tools.external_skills.max_total_bytes,
+            "max_files": cfg.tools.external_skills.max_files,
+            "allow_tier_b": cfg.tools.external_skills.allow_tier_b,
+            "trusted_sources": list(cfg.tools.external_skills.trusted_sources),
+            "security_critic_enabled": cfg.tools.external_skills.security_critic_enabled,
+            "auto_promote_after_uses": cfg.tools.external_skills.auto_promote_after_uses,
+            "overlay_update_every": cfg.tools.external_skills.overlay_update_every,
+            "max_overlay_items": cfg.tools.external_skills.max_overlay_items,
         },
         "shortcuts": {
             "ptt_hotkey": cfg.shortcuts.ptt_hotkey,
@@ -1434,6 +1485,39 @@ def save_settings_to_yaml(
                 learn_profile = str(skills_up.get("learn_profile") or "").strip()
                 if learn_profile:
                     sk_sec["learn_profile"] = learn_profile
+
+    external_up = updates.get("external_skills")
+    if isinstance(external_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            ext_sec = tools_sec.setdefault("external_skills", {})
+            if isinstance(ext_sec, dict):
+                for key in ("enabled", "allow_tier_b", "security_critic_enabled"):
+                    if key in external_up:
+                        ext_sec[key] = bool(external_up[key])
+                if "root_dir" in external_up:
+                    root_dir = str(external_up.get("root_dir") or "").strip()
+                    if root_dir:
+                        ext_sec["root_dir"] = root_dir
+                for key, floor in (
+                    ("max_file_bytes", 1024),
+                    ("max_total_bytes", 4096),
+                    ("max_files", 1),
+                    ("auto_promote_after_uses", 1),
+                    ("overlay_update_every", 1),
+                ):
+                    if key in external_up and external_up[key] is not None:
+                        ext_sec[key] = max(floor, int(external_up[key]))
+                if "max_overlay_items" in external_up and external_up["max_overlay_items"] is not None:
+                    ext_sec["max_overlay_items"] = max(
+                        1, min(10, int(external_up["max_overlay_items"]))
+                    )
+                if isinstance(external_up.get("trusted_sources"), list):
+                    ext_sec["trusted_sources"] = [
+                        str(item).strip().rstrip("/")
+                        for item in external_up["trusted_sources"]
+                        if str(item).strip()
+                    ]
 
     browser_up = updates.get("browser")
     if isinstance(browser_up, dict):

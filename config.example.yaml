@@ -220,6 +220,19 @@ tools:
     min_score: 0.05
     # 按 Worker Pack 亲和标签过滤，避免表格任务召回浏览器技能
     pack_filter_enabled: true
+  external_skills:
+    enabled: true
+    root_dir: "data/external_skills"
+    max_file_bytes: 204800
+    max_total_bytes: 2097152
+    max_files: 200
+    allow_tier_b: true
+    # 可信发现索引；每个 URL 返回 {"skills": [...]}。留空时仅支持本地安装。
+    trusted_sources: []
+    security_critic_enabled: true
+    auto_promote_after_uses: 1
+    overlay_update_every: 3
+    max_overlay_items: 5
   usage_alert:
     enabled: true
     daily_warn_cny: 5.0

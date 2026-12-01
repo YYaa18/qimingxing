@@ -197,6 +197,44 @@ class WorkerRunMixin:
                     exc_info=True,
                 )
 
+    async def _record_injected_external_skill_feedback(
+        self,
+        record: BackgroundTaskRecord,
+        *,
+        success: bool,
+        step_count: int = 0,
+    ) -> None:
+        checkpoint = record.checkpoint if isinstance(record.checkpoint, dict) else {}
+        if checkpoint.get("external_skill_feedback_recorded"):
+            return
+        skill_ids = [
+            str(item)
+            for item in (checkpoint.get("injected_external_skill_ids") or [])
+            if str(item).strip()
+        ]
+        if not skill_ids:
+            return
+        checkpoint["external_skill_feedback_recorded"] = True
+        record.checkpoint = checkpoint
+        store = getattr(self, "external_skill_store", None)
+        if store is None:
+            return
+        rework_count = int(checkpoint.get("rework_count") or 0)
+        for skill_id in skill_ids:
+            try:
+                await store.record_outcome(
+                    skill_id,
+                    success=success,
+                    rework_count=rework_count,
+                    step_count=step_count,
+                )
+            except Exception:
+                logger.debug(
+                    "Failed recording external skill outcome for %s",
+                    skill_id,
+                    exc_info=True,
+                )
+
     @staticmethod
     def _record_pack_tags(record: BackgroundTaskRecord) -> List[str]:
         raw = record.mandate if isinstance(record.mandate, dict) else {}
@@ -598,6 +636,9 @@ class WorkerRunMixin:
                     recall_min_noul=self.config.decision.recall_min_noul,
                     wiki_store=getattr(self, "wiki_store", None),
                     wiki_min_noul=self.config.wiki.read_min_noul,
+                    external_skill_store=getattr(
+                        self, "external_skill_store", None
+                    ),
                 )
                 if context_bundle.decision_usages:
                     usages.extend(context_bundle.decision_usages)
@@ -608,9 +649,16 @@ class WorkerRunMixin:
                         slot="decision",
                     )
                 injected_skill_ids = list(context_bundle.injected_skill_ids)
+                injected_external_ids = list(
+                    context_bundle.injected_external_skill_ids
+                )
                 context_checkpoint = dict(record.checkpoint or {})
                 if injected_skill_ids:
                     context_checkpoint["injected_skill_ids"] = injected_skill_ids
+                if injected_external_ids:
+                    context_checkpoint["injected_external_skill_ids"] = (
+                        injected_external_ids
+                    )
                 record.checkpoint = context_checkpoint
 
                 async def _checkpoint_with(patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -1179,6 +1227,11 @@ class WorkerRunMixin:
                 await self._record_injected_skill_feedback(
                     record, success=verify_ok
                 )
+                await self._record_injected_external_skill_feedback(
+                    record,
+                    success=verify_ok,
+                    step_count=len(trace_steps),
+                )
                 if verify_ok:
                     self._schedule_skill_learning(
                         record, trace_steps, summary_text
@@ -1287,6 +1340,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, err_msg, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            await self._record_injected_external_skill_feedback(
+                record, success=False, step_count=len(trace_steps)
+            )
             self._schedule_pitfall_learning(
                 record, trace_steps, err_msg, "task_failure"
             )
@@ -1312,6 +1368,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, safe_err, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            await self._record_injected_external_skill_feedback(
+                record, success=False, step_count=len(trace_steps)
+            )
             self._schedule_pitfall_learning(
                 record, trace_steps, safe_err, "task_failure"
             )

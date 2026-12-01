@@ -157,6 +157,13 @@ def create_app(
     from brain.memory.skills import SkillManager
 
     skill_manager = SkillManager(backend, router, cfg.tools.skills)
+    from brain.skills.external_store import ExternalSkillStore
+
+    external_skill_store = (
+        ExternalSkillStore(cfg.tools.external_skills, backend)
+        if cfg.tools.external_skills.enabled
+        else None
+    )
 
     hub = Hub(
         llm_router=router,
@@ -216,6 +223,7 @@ def create_app(
         skill_manager=skill_manager,
         context_builder=context_builder,
         wiki_store=wiki_store,
+        external_skill_store=external_skill_store,
     )
     hub.task_runner = task_runner
 
@@ -413,6 +421,7 @@ def create_app(
         desktop_command_runner=desktop_command_runner,
         probe_transport=probe_transport,
         wiki_store=wiki_store,
+        external_skill_store=external_skill_store,
     )
     app.include_router(build_memory_router(deps=deps))
 

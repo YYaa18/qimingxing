@@ -119,6 +119,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         context_builder: Optional[Any] = None,
         decision_router: Optional[DecisionRouter] = None,
         wiki_store: Optional[Any] = None,
+        external_skill_store: Optional[Any] = None,
     ) -> None:
         self.backend = backend
         self.llm_router = llm_router
@@ -131,6 +132,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.context_builder = context_builder
         self.decision_router = decision_router or DecisionRouter(config, llm_router)
         self.wiki_store = wiki_store
+        self.external_skill_store = external_skill_store
         self.artifact_dir = Path(
             artifact_dir
             if artifact_dir is not None
