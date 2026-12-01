@@ -45,12 +45,24 @@ struct SkillListItem: Identifiable, Equatable, Sendable {
     let overlay: SkillOverlay
     var path: String = ""
     var integrityOK: Bool = true
+    var detailText: String = ""
+    var sourceURL: String = ""
+    var lastUsedAt: Date? = nil
+    var reworks: Int = 0
+    var avgSteps: Double = 0
+    var securityRiskLevel: String = "low"
+    var securityBlocked: Bool = false
+    var securityFindingsCount: Int = 0
 
     var id: String { skillId }
     var enabled: Bool { status == "active" }
     var isPitfall: Bool { kind == "pitfall" }
     var isExternal: Bool { source == "external" }
     var isQuarantined: Bool { status == "quarantined" }
+    var isIntegrityOK: Bool { integrityOK && !isQuarantined }
+    var hasSecurityRisk: Bool {
+        securityBlocked || securityRiskLevel == "high" || securityRiskLevel == "blocked"
+    }
     var typeLabel: String { isPitfall ? "避坑" : "经验" }
     var statsLabel: String {
         if isExternal {

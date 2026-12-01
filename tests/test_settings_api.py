@@ -201,3 +201,46 @@ def test_feedback_endpoint_appends_jsonl(tmp_path: Path) -> None:
             "SELECT turn_id, rating, answer FROM message_feedback"
         ).fetchone()
     assert row == ("turn_feedback", "up", "我是启明星。")
+
+
+def test_settings_api_hot_reloads_worker_profile_config(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "worker_profiles_config.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "default_profile": "mock_local",
+                "profiles": {
+                    "mock_local": {
+                        "label": "Mock",
+                        "provider": "mock",
+                        "model": "mock-v1",
+                    }
+                },
+            },
+            allow_unicode=True,
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    cfg.memory.sqlite_path = str(tmp_path / "worker_profiles_settings.db")
+    cfg.memory.extraction.enabled = False
+    app = create_app(config=cfg, settings_config_path=cfg_path)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/config/settings",
+            json={
+                "worker_profiles": {
+                    "enabled": False,
+                    "default_profile_id": "doc_office_strict",
+                    "allow_shared_import": True,
+                }
+            },
+        )
+        assert response.status_code == 200
+        runner = app.state.task_runner
+        assert runner.config.tools.worker_profiles.enabled is False
+        assert (
+            runner.config.tools.worker_profiles.default_profile_id
+            == "doc_office_strict"
+        )
+        assert runner.config.tools.worker_profiles.allow_shared_import is True

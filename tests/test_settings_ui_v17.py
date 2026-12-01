@@ -146,3 +146,30 @@ def test_external_skills_settings_roundtrip(tmp_path: Path) -> None:
     sanitized = get_sanitized_settings(cfg)["external_skills"]
     assert sanitized["root_dir"] == str(tmp_path / "external")
     assert sanitized["allow_tier_b"] is False
+
+
+def test_worker_profiles_settings_roundtrip(tmp_path: Path) -> None:
+    cfg_path = _write_minimal_config(tmp_path)
+    save_settings_to_yaml(
+        {
+            "worker_profiles": {
+                "enabled": False,
+                "root_dir": str(tmp_path / "profiles"),
+                "default_profile_id": "doc_office_strict",
+                "allow_shared_import": True,
+                "max_profiles": 42,
+            }
+        },
+        config_path=cfg_path,
+    )
+    cfg = load_config(cfg_path)
+    profiles = cfg.tools.worker_profiles
+    assert profiles.enabled is False
+    assert profiles.root_dir == str(tmp_path / "profiles")
+    assert profiles.default_profile_id == "doc_office_strict"
+    assert profiles.allow_shared_import is True
+    assert profiles.max_profiles == 42
+    sanitized = get_sanitized_settings(cfg)["worker_profiles"]
+    assert sanitized["root_dir"] == str(tmp_path / "profiles")
+    assert sanitized["default_profile_id"] == "doc_office_strict"
+    assert sanitized["allow_shared_import"] is True

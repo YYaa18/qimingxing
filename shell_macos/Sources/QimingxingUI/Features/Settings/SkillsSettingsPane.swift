@@ -93,7 +93,7 @@ struct SkillsSettingsPane: View {
             guard !previewMode else { return }
             Task { await consumeFocusSkill() }
         }
-        .alert("删除这条经验？", isPresented: deleteAlertBinding) {
+        .alert(deleteAlertTitle, isPresented: deleteAlertBinding) {
             Button("删除", role: .destructive) {
                 if let target = deleteTarget {
                     Task { await deleteSkill(target) }
@@ -101,7 +101,7 @@ struct SkillsSettingsPane: View {
             }
             Button("取消", role: .cancel) { deleteTarget = nil }
         } message: {
-            Text("删除后不会再参与自动召回；已沉淀到 Wiki 的内容不受影响。")
+            Text(deleteAlertMessage)
         }
         .confirmationDialog(
             "取消这个定时任务？",
@@ -124,6 +124,16 @@ struct SkillsSettingsPane: View {
             get: { deleteTarget != nil },
             set: { if !$0 { deleteTarget = nil } }
         )
+    }
+
+    private var deleteAlertTitle: String {
+        deleteTarget?.isExternal == true ? "卸载这个外部技能？" : "删除这条经验？"
+    }
+
+    private var deleteAlertMessage: String {
+        deleteTarget?.isExternal == true
+            ? "会删除本地外部技能包及其记忆映射，之后不会再出现在技能目录或召回中。"
+            : "删除后不会再参与自动召回；已沉淀到 Wiki 的内容不受影响。"
     }
 
     private var cancelAlertBinding: Binding<Bool> {
@@ -296,7 +306,7 @@ struct SkillsSettingsPane: View {
                 emptyCard(
                     icon: "shippingbox",
                     title: "尚无外部领域技能",
-                    message: "可在对话中让启明星用 skill_discover 发现候选技能；安装通道与安全扫描将在后续版本开放。"
+                    message: "在对话中让启明星用 skill_discover 发现、skill_install 安装（会弹出安全扫描与审批）；安装后可在这里启停、校验、重置心得或卸载。"
                 )
             } else {
                 ForEach(snapshot.external) { skill in
@@ -323,6 +333,11 @@ struct SkillsSettingsPane: View {
                         .frame(height: 16)
                         .background(Capsule().fill(QMXTheme.surfaceMuted))
                 }
+                Text(skill.isIntegrityOK ? "完整性正常" : "完整性异常")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(
+                        skill.isIntegrityOK ? QMXTheme.success : QMXTheme.danger
+                    )
                 Spacer(minLength: 8)
                 Toggle(
                     "",
@@ -336,11 +351,30 @@ struct SkillsSettingsPane: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .disabled(busyIDs.contains(skill.skillId))
             }
-            Text(skill.statsLabel)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(QMXTheme.textTertiary)
-            if skill.isQuarantined {
+            if !skill.detailText.isEmpty {
+                Text(skill.detailText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Text(skill.statsLabel)
+                if skill.reworks > 0 {
+                    Text("返工 \(skill.reworks) 次")
+                }
+                if skill.avgSteps > 0 {
+                    Text("平均 \(String(format: "%.1f", skill.avgSteps)) 步")
+                }
+                if let lastUsed = skill.lastUsedAt {
+                    Text("最近 \(lastUsed.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(QMXTheme.textTertiary)
+
+            if skill.isQuarantined || !skill.integrityOK {
                 Text("技能文件已被外部改动，已自动隔离")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(QMXTheme.danger)
@@ -351,17 +385,31 @@ struct SkillsSettingsPane: View {
                             .fill(QMXTheme.danger.opacity(0.10))
                     )
             }
+            if skill.hasSecurityRisk {
+                Text(
+                    "安全扫描：\(skill.securityRiskLevel)"
+                    + (skill.securityFindingsCount > 0
+                       ? " · \(skill.securityFindingsCount) 条发现"
+                       : "")
+                )
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(QMXTheme.warning)
+            }
+            if !skill.sourceURL.isEmpty, let url = URL(string: skill.sourceURL) {
+                Button("来源：\(url.host ?? skill.sourceURL)") {
+                    NSWorkspace.shared.open(url)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(QMXTheme.accent)
+            }
             if !skill.overlay.isEmpty {
                 overlayDetails(skill.overlay)
             }
             HStack(spacing: 8) {
                 if !skill.path.isEmpty {
-                    Button("在访达中打开") {
-                        NSWorkspace.shared.open(
-                            URL(fileURLWithPath: skill.path)
-                        )
-                    }
-                    .buttonStyle(.qmxSecondary)
+                    Button("在访达中打开") { revealExternal(skill) }
+                        .buttonStyle(.qmxSecondary)
                 }
                 Button("重置心得") {
                     Task { await resetExternalOverlay(skill) }
@@ -378,10 +426,25 @@ struct SkillsSettingsPane: View {
                     deleteTarget = skill
                 }
                 .buttonStyle(.qmxDestructive)
+                .disabled(busyIDs.contains(skill.skillId))
             }
         }
         .padding(12)
         .qmxCard()
+    }
+
+    private func revealExternal(_ skill: SkillListItem) {
+        let path = skill.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else {
+            statusMessage = "该技能没有可定位的本地目录"
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            statusMessage = "技能目录不存在，请重新校验或卸载"
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func externalStatusColor(_ skill: SkillListItem) -> Color {
@@ -609,34 +672,39 @@ struct SkillsSettingsPane: View {
     private func toggleSkill(_ skill: SkillListItem, enabled: Bool) async {
         busyIDs.insert(skill.skillId)
         defer { busyIDs.remove(skill.skillId) }
-        if await brainClient.toggleSkill(skillId: skill.skillId, enabled: enabled) {
+        let result = await brainClient.toggleSkill(
+            skillId: skill.skillId, enabled: enabled
+        )
+        if result.0 {
             await reloadSkills()
         } else {
-            statusMessage = "更新技能状态失败"
+            statusMessage = result.1
         }
     }
 
     private func revalidateExternalSkill(_ skill: SkillListItem) async {
         busyIDs.insert(skill.skillId)
         defer { busyIDs.remove(skill.skillId) }
-        if let updated = await brainClient.revalidateSkill(skillId: skill.skillId) {
+        let result = await brainClient.revalidateSkill(skillId: skill.skillId)
+        if let updated = result.0 {
             await reloadSkills()
             statusMessage = updated.isQuarantined
                 ? "校验失败，技能仍处于隔离状态"
                 : "校验通过，技能已恢复可用"
         } else {
-            statusMessage = "重新校验失败，请稍后重试"
+            statusMessage = result.1
         }
     }
 
     private func resetExternalOverlay(_ skill: SkillListItem) async {
         busyIDs.insert(skill.skillId)
         defer { busyIDs.remove(skill.skillId) }
-        if await brainClient.resetSkillOverlay(skillId: skill.skillId) != nil {
+        let result = await brainClient.resetSkillOverlay(skillId: skill.skillId)
+        if result.0 != nil {
             await reloadSkills()
             statusMessage = "已重置「\(skill.name)」的伴生心得"
         } else {
-            statusMessage = "重置心得失败，请稍后重试"
+            statusMessage = result.1
         }
     }
 
@@ -646,12 +714,13 @@ struct SkillsSettingsPane: View {
             busyIDs.remove(skill.skillId)
             deleteTarget = nil
         }
-        if await brainClient.deleteSkill(skillId: skill.skillId) {
+        let result = await brainClient.deleteSkill(skillId: skill.skillId)
+        if result.0 {
             expandedSkills.remove(skill.skillId)
             await reloadSkills()
             statusMessage = "已删除「\(skill.name)」"
         } else {
-            statusMessage = "删除失败，请稍后重试"
+            statusMessage = result.1
         }
     }
 

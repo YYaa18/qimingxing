@@ -18,7 +18,7 @@ enum UIPreviewDumper {
         let client = BrainClient(
             httpBase: "http://127.0.0.1:18790",
             wsURLString: "ws://127.0.0.1:18790/ws",
-            appVersion: "1.7.0",
+            appVersion: "1.8.0",
             desktopActions: desktop,
             audioPlayer: audio
         )
@@ -525,7 +525,12 @@ enum UIPreviewDumper {
                         localPitfalls: ["不要把未税金额直接相加"]
                     ),
                     path: "/tmp/qmx_demo_external/ext_supplier_sop",
-                    integrityOK: true
+                    integrityOK: true,
+                    detailText: "处理供应商发票差异；差异绝对值大于 50 元标记复核",
+                    sourceURL: "https://example.com/skills/supplier",
+                    lastUsedAt: now.addingTimeInterval(-3600),
+                    reworks: 2,
+                    avgSteps: 6.4
                 )
             ]
         )
@@ -571,6 +576,85 @@ enum UIPreviewDumper {
                 to: outputDir.appendingPathComponent("settings_skills\(suffix).png")
             )
         }
+
+        let demoProfileComponents: [String: Any] = [
+            "instructions": [
+                "append_worker_prompt": "只修改授权输出目录中的文件；不得覆盖源文件。"
+            ],
+            "packs_and_tools": [
+                "allowed_packs": ["doc_office", "knowledge_wiki"],
+                "disable_tools": ["shell_exec"],
+                "argument_narrowing": [
+                    "doc_generate": [
+                        "output_path": ["deny_patterns": ["/源文件/"]]
+                    ]
+                ],
+            ],
+            "mandate": ["max_steps": 12, "browser_mode": "isolated"],
+            "skills": ["visibility": "scoped", "allowed_tags": ["doc_office"]],
+            "verifier": ["acceptance_criteria": ["所有产物均位于授权目录且可正常打开"]],
+        ]
+        let demoProfileSummary = WorkerProfileSummary(
+            profileId: "doc_office_strict",
+            name: "办公文档严格交付",
+            description: "只使用 doc_office，禁止 shell 兜底，所有产物必须落在授权目录。",
+            version: 1,
+            source: "seed",
+            seed: true,
+            isDefault: true,
+            domains: WorkerProfileDomainSummary(
+                allowedPacks: ["doc_office", "knowledge_wiki"],
+                enabledTools: [],
+                disabledTools: ["shell_exec"],
+                argumentNarrowingTools: ["doc_generate"],
+                skillVisibility: "scoped",
+                pinnedSkills: [],
+                mcpServers: [],
+                verifierCriteria: ["所有产物均位于授权目录且可正常打开"]
+            )
+        )
+        let demoProfileDetail = WorkerProfileDetail(
+            profileId: demoProfileSummary.profileId,
+            name: demoProfileSummary.name,
+            description: demoProfileSummary.description,
+            version: demoProfileSummary.version,
+            source: demoProfileSummary.source,
+            seed: demoProfileSummary.seed,
+            isDefault: demoProfileSummary.isDefault,
+            domains: demoProfileSummary.domains,
+            componentsJSON: WorkerProfileDetail.prettyJSON(demoProfileComponents)
+        )
+        let demoProfileConfig = WorkerProfileConfig(
+            enabled: true,
+            defaultProfileId: "doc_office_strict",
+            allowSharedImport: false,
+            rootDir: "/tmp/qmx_demo_worker_profiles"
+        )
+        let demoProfileOptions = WorkerProfileOptions(
+            packs: [
+                "web_research", "dev_ops", "macos_office", "media_studio",
+                "doc_office", "knowledge_wiki", "external_skills", "browser_auto",
+            ],
+            tools: ["doc_generate", "doc_inspect", "python_sandbox", "shell_exec"],
+            skillVisibilities: ["inherit", "scoped", "strict"],
+            browserModes: ["isolated", "live"]
+        )
+        store.selectedSection = .workerProfiles
+        render(
+            SettingsRootView(
+                store: store,
+                brainClient: client,
+                supervisor: supervisor,
+                desktopActions: desktop,
+                onClose: {},
+                previewWorkerProfiles: [demoProfileSummary],
+                previewWorkerProfileDetail: demoProfileDetail,
+                previewWorkerProfileConfig: demoProfileConfig,
+                previewWorkerProfileOptions: demoProfileOptions
+            ),
+            size: CGSize(width: 860, height: 760),
+            to: outputDir.appendingPathComponent("settings_worker_profiles.png")
+        )
 
         store.selectedSection = .shortcuts
         render(
@@ -1046,7 +1130,7 @@ enum UIPreviewDumper {
         let panelClient = BrainClient(
             httpBase: "http://127.0.0.1:18790",
             wsURLString: "ws://127.0.0.1:18790/ws",
-            appVersion: "1.7.0",
+            appVersion: "1.8.0",
             desktopActions: desktop,
             audioPlayer: audio
         )

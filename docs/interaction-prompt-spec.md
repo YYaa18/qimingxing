@@ -261,9 +261,9 @@ flowchart LR
 
 1. **窗口骨架与导航**
    - `860×580pt`（最小 `760×520pt`）透明标题栏窗口，关闭按钮仅执行 `orderOut(nil)` 隐藏以便瞬时重开；支持从任意地方携带 `tab` 参数直达对应分页（如无模型时点击「配置模型」直达 `routing`）。
-   - 左侧 `210pt` `.sidebar` 材质导航栏分三组共 8 个分页：
+   - 左侧 `210pt` `.sidebar` 材质导航栏分三组共 9 个分页：
      - **核心设置**：「通用与外观」「模型与路由」「语音与隐私」
-     - **知识与能力**：「知识与后台」「技能与经验」
+     - **知识与能力**：「知识与后台」「技能与经验」「Worker 配置」
      - **系统与扩展**：「快捷键」「浏览器自动化」「MCP 服务」
    - 右侧采用 `.grouped` 原生表单风格 + 底部统一保存与状态提示栏；「技能与经验」页为即时生效的卡片式列表。
 
@@ -275,6 +275,7 @@ flowchart LR
      - 厂商专属扩展参数：DeepSeek 思考模式/推理力度/原生联网与安全校验；Gemini 思考深度/Google Search/URL Context；Tavily 联网搜图开关与密钥配置。
    - **知识与后台**：本地 Wiki 开关/自动沉淀/目录选择与阈值、Planner/Critic/只读并行/Watchdog/重启续跑、Python 沙箱与 Seatbelt fail-closed，以及只读「今日用量」指标卡（调用次数、费用、前缀缓存命中率）。
    - **技能与经验**：顶部三段切换「避坑与自学习 / 外部领域技能 / 定时任务」；避坑卡片展示类型、Pack 标签、复用次数、行内启停与展开详情（触发条件、步骤、避坑要点、删除）；外部技能显示 Tier A/B、状态点、战绩与 Overlay 心得，`quarantined` 态显示 danger 警示；定时任务显示类型、调度规则、下次执行、启停与取消。避坑 Popover 的「前往技能管理」可直达并展开对应技能。
+   - **Worker 配置**：启用开关、默认 Profile、共享导入开关与目录定位；左侧 Profile 列表标注内置/本地、版本与默认项，右侧展示六域运行约束。编辑使用结构化表单（继承/重置/覆盖三态、能力包与工具选择、Mandate 边界、技能可见性、MCP、验收条款），并支持高级 JSON、导出脱敏、导入与本地 Profile 删除。
    - **语音与隐私**：三档隐私策略说明与切换、语音总开关、麦克风与辅助功能权限检查。
    - **快捷键 / 浏览器自动化 / MCP 服务**：全局快捷键录制与重置、隔离浏览器与接管模式（live CDP）配置、第三方 MCP Server 列表/启停/OAuth 授权与热重载状态展示。
 ```
@@ -288,6 +289,10 @@ flowchart LR
 | 模型与路由（完整滚动内容） | 模型与路由（760pt 窄窗适配） | 新增自定义中转站弹窗 |
 | --- | --- | --- |
 | ![模型与路由全貌](./assets/interaction-spec/settings_routing_full.png) | ![模型与路由窄屏](./assets/interaction-spec/settings_routing_narrow.png) | ![自定义中转站表单](./assets/interaction-spec/custom_provider_sheet.png) |
+
+| Worker 配置 |
+| --- |
+| ![Worker 配置](./assets/interaction-spec/settings_worker_profiles.png) |
 
 ---
 

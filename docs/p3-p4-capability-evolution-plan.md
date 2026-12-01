@@ -1,6 +1,6 @@
 # 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
 
-> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；本地 `main` 已合入 P3/P4 与真实 L2 门禁，`453 pytest passed / 1 skipped`（P4 新增 30 条回归），`125 XCTest passed`
+> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；本地 `main` 已合入 P3/P4 与真实 L2 门禁，`461 pytest passed / 1 skipped`（P4 新增 38 条回归），`130 XCTest passed`
 >
 > 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
 > 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
@@ -24,7 +24,7 @@
 | **System One 决策层（`decision` 槽位）** | **已完成** | `brain/decision_router.py`（已接入 `task_runner.py`、`worker_watchdog.py`、`worker_context.py`、`worker_verifier.py`、`worker_runner.py`，原生设置可见 Gemini `gemini-decision-1`）、`tests/test_decision_router.py`、`tests/test_wiki_system_one_loop.py` | 待接入 P3 `security_scanner.py` 作为可选快速风险初筛层 |
 | **知识新陈代谢（§4.3）** | **已完成（P3-1）** | `SkillStatus` 增加 `cold`、`last_used_at` 迁移与 `archive_cold_skills`；`python -m brain.memory.cli consolidate` 支持确定性 L1 合并、`--apply` 与冷技能归档；`skills --status cold` 可查 | 低胜率自动降权目前仍由 `record_skill_outcome` 现有规则负责，后续可按 30/60 天窗口细化 |
 | **P3 外部领域技能自进化闭环** | **P3-1 MVP + P3-2 主路径已完成** | `brain/skills/`（`ExternalSkillsConfig`、`security_scanner`、`external_store`、`discovery`、`overlay_learner`）、`brain/tools/skill_tools.py`（discover/load/install/manage）、Tier B `skill_load(script=...)` + `external_skills` Pack 内置 `python_sandbox`、`/api/skills` external 列表/启停/卸载/重新校验/重置心得、L2 `l2_external_skill_01` 与本地 `browser_01`，`tests/test_external_skills.py` | **未做**：Tier C MCP；Tier B 脚本仍需 Worker 显式选择 `python_sandbox` |
-| **P4 WorkerProfile + 宏观取证 + 防漂移** | **已完成并合入 `main`** | `brain/skills/profile_store.py` / `profile_merge.py`（六域三态补丁、种子哈希、路径/符号链接防护、工具收窄）、`macro_forensics.py` + `list_feedback`、`contracts/*.dev.md` + `contract_loader.py`、`test_surface_guard.py`、`redaction_gate.py`、`promotion.py` + L2 `--gate`/`forensics` CLI、`l2_worker_profile_01`、返工落盘守卫、`tests/test_worker_profiles.py`、`tests/test_macro_forensics.py`、`tests/test_promotion.py` | **未做**：P4 提案的原生 UI 审阅页；减法仍要求人工确认 + 外部 L2 回放结果文件 |
+| **P4 WorkerProfile + 宏观取证 + 防漂移** | **已完成并合入 `main`** | `brain/skills/profile_store.py` / `profile_merge.py`（六域三态补丁、种子哈希、路径/符号链接防护、工具收窄）、`macro_forensics.py` + `list_feedback`、`contracts/*.dev.md` + `contract_loader.py`、`test_surface_guard.py`、`redaction_gate.py`、`promotion.py` + L2 `--gate`/`forensics` CLI、`l2_worker_profile_01`、返工落盘守卫、`tests/test_worker_profiles.py`、`tests/test_macro_forensics.py`、`tests/test_promotion.py`；macOS 原生「Worker 配置」页与外部技能管理强化 | **未做**：减法仍要求人工确认 + 外部 L2 回放结果文件 |
 
 ### 1.1 v1.7.0 正式验收基线（后续 P3 / P4 不退化红线）
 
@@ -196,6 +196,7 @@ data/external_skills/<slug>/
 | P4-1 运行期接线 | `TaskDispatchTool.profile_id` → `WorkerRunner._run_task` 解析 → 有效 mandate / max_steps / timeout / 子注册表 / 参数收窄 / system prompt / verifier criteria / checkpoint `effective_mandate`；任务结束不残留工具禁用状态 | 运行期用例断言 checkpoint 与提示注入；`tests/test_worker_profiles.py` |
 | P4-1 安全边界 | profile id 正则、根目录逃逸与符号链接拒绝、256KB 上限、`writable_paths` 不可由 Profile 扩大、live 浏览器必须带域名白名单；禁止把 isolated 升级为 live、禁止新增未批准域名/下载/private browser | 单元用例 |
 | P4-1 管理入口 | `python -m brain.memory.cli worker-profiles list/validate/export/import`；导出强制经过脱敏门禁，共享导入由 `allow_shared_import` 开关控制 | `tests/test_worker_profiles.py` |
+| P4-1 原生 UI | 设置侧栏「Worker 配置」：Profile 列表/六域详情/结构化编辑（三态继承-重置-覆盖）/高级 JSON/新建/导出/导入/删除本地/设默认；外部技能页补齐完整性、来源、返工与安全扫描展示 | `WorkerProfileModelsTests`、`tests/test_worker_profiles_api.py`、`settings_worker_profiles.png` |
 | P4-1 真实 L2 | `l2_worker_profile_01`：前置禁用 `doc_generate` → 主任务切换 Profile 后释放；`forbidden.md` 被参数收窄拦截、`summary.md` 成功生成；checkpoint 校验 profile id / narrowing / max_steps。单跑 1/1，3× 中 3/3 | `evals/l2_task_cases.yaml`、`tests/test_eval_l2.py` |
 | 返工落盘守卫 | `verify_rework_disk_change()`：返工文本声称修正/更新，但交付文件 mtime 与 size 均未变化时直接判不通过；Run 2 的 `l2_code_02` 已实际触发 | `tests/test_worker_plan_critic.py` |
 | P4-2 宏观取证 | `list_feedback` + `list_work_history(since_ts)`；工具直方图、失败率、输出目录频次、点踩聚类、低效/冷技能、重复触发技能合并；所有证据经脱敏后输出 | `tests/test_macro_forensics.py` |

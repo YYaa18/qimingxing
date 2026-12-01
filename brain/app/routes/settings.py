@@ -63,6 +63,12 @@ def build_settings_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail=f"保存配置失败: {safe_err}") from exc
 
         await deps.hub.apply_config_update(fresh_cfg)
+        # Route helpers and the background worker hold references to the
+        # startup config. Keep them on the same fresh snapshot so
+        # WorkerProfile default/root changes take effect on the next task.
+        deps.config = fresh_cfg
+        if getattr(deps, "task_runner", None) is not None:
+            deps.task_runner.config = fresh_cfg
         return JSONResponse(
             {
                 "status": "ok",

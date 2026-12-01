@@ -49,6 +49,8 @@ def _external_payload(item: Dict[str, Any]) -> Dict[str, Any]:
     uses = int(telemetry.get("uses") or 0)
     first_pass = int(telemetry.get("critic_first_pass") or 0)
     status = str(item.get("status") or "staged")
+    scan = item.get("security_scan") if isinstance(item.get("security_scan"), dict) else {}
+    findings = scan.get("findings") if isinstance(scan.get("findings"), list) else []
     return {
         "skill_id": item.get("skill_id"),
         "name": item.get("name"),
@@ -56,6 +58,7 @@ def _external_payload(item: Dict[str, Any]) -> Dict[str, Any]:
         "status": status,
         "enabled": status == "active",
         "trigger_intent": item.get("description") or "",
+        "description": item.get("description") or "",
         "prerequisites": "",
         "steps": [],
         "anti_patterns": [],
@@ -67,8 +70,22 @@ def _external_payload(item: Dict[str, Any]) -> Dict[str, Any]:
         "updated_at": float(item.get("updated_at") or 0.0),
         "source": "external",
         "source_tier": f"Tier {item.get('source_tier') or item.get('tier') or 'A'}",
+        "source_url": str(item.get("source_url") or ""),
         "overlay": item.get("overlay") or {},
         "telemetry": telemetry,
+        "last_used_at": float(telemetry.get("last_used_at") or 0.0),
+        "reworks": int(telemetry.get("reworks") or 0),
+        "avg_steps": float(telemetry.get("avg_steps") or 0.0),
+        "security": {
+            "risk_level": str(scan.get("risk_level") or "low"),
+            "blocked": bool(
+                scan.get("blocked")
+                or str(scan.get("risk_level") or "") == "blocked"
+                or not scan.get("passed", True)
+            ),
+            "findings_count": len(findings),
+            "rule_summary": str(scan.get("rule_summary") or ""),
+        },
         "path": item.get("path") or "",
         "integrity_ok": bool(item.get("integrity_ok")),
     }

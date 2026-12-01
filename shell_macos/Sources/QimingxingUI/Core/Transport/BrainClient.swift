@@ -42,6 +42,7 @@ final class BrainClient: ObservableObject {
     var onApprovalResolved: ((String) -> Void)?
 
     private let httpBase: String
+    var apiBase: String { httpBase }
     private let wsURL: URL
     private let appVersion: String
     private let desktopActions: DesktopActions
@@ -1147,6 +1148,8 @@ final class BrainClient: ObservableObject {
             return nil
         }
         let updated = (raw["updated_at"] as? Double) ?? 0
+        let lastUsed = (raw["last_used_at"] as? Double) ?? 0
+        let security = (raw["security"] as? [String: Any]) ?? [:]
         return SkillListItem(
             skillId: skillId,
             name: (raw["name"] as? String) ?? skillId,
@@ -1166,7 +1169,17 @@ final class BrainClient: ObservableObject {
             sourceTier: (raw["source_tier"] as? String) ?? "",
             overlay: SkillOverlay.parse(raw["overlay"]),
             path: (raw["path"] as? String) ?? "",
-            integrityOK: (raw["integrity_ok"] as? Bool) ?? true
+            integrityOK: (raw["integrity_ok"] as? Bool) ?? true,
+            detailText: (raw["description"] as? String) ?? "",
+            sourceURL: (raw["source_url"] as? String) ?? "",
+            lastUsedAt: lastUsed > 0
+                ? Date(timeIntervalSince1970: lastUsed)
+                : nil,
+            reworks: (raw["reworks"] as? Int) ?? 0,
+            avgSteps: (raw["avg_steps"] as? Double) ?? 0,
+            securityRiskLevel: (security["risk_level"] as? String) ?? "low",
+            securityBlocked: (security["blocked"] as? Bool) ?? false,
+            securityFindingsCount: (security["findings_count"] as? Int) ?? 0
         )
     }
 
@@ -1187,45 +1200,51 @@ final class BrainClient: ObservableObject {
         }
     }
 
-    func toggleSkill(skillId: String, enabled: Bool) async -> Bool {
+    func toggleSkill(skillId: String, enabled: Bool) async -> (Bool, String) {
         guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "\(httpBase)/api/skills/\(encoded)/toggle") else {
-            return false
+            return (false, "技能 id 无效")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
         do {
-            let (_, response) = try await URLSession.shared.data(for: req)
-            return (response as? HTTPURLResponse)?.statusCode == 200
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 { return (true, "") }
+            let detail = JSONHelper.dict(from: data).flatMap { $0["detail"] as? String }
+            return (false, detail ?? "更新技能状态失败（HTTP \(status)）")
         } catch {
-            return false
+            return (false, error.localizedDescription)
         }
     }
 
-    func deleteSkill(skillId: String) async -> Bool {
+    func deleteSkill(skillId: String) async -> (Bool, String) {
         guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "\(httpBase)/api/skills/\(encoded)") else {
-            return false
+            return (false, "技能 id 无效")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "DELETE"
         do {
-            let (_, response) = try await URLSession.shared.data(for: req)
-            return (response as? HTTPURLResponse)?.statusCode == 200
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 { return (true, "") }
+            let detail = JSONHelper.dict(from: data).flatMap { $0["detail"] as? String }
+            return (false, detail ?? "删除技能失败（HTTP \(status)）")
         } catch {
-            return false
+            return (false, error.localizedDescription)
         }
     }
 
     private func skillMutation(
         skillId: String,
         suffix: String
-    ) async -> SkillListItem? {
+    ) async -> (SkillListItem?, String) {
         guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "\(httpBase)/api/skills/\(encoded)/\(suffix)") else {
-            return nil
+            return (nil, "技能 id 无效")
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -1233,20 +1252,24 @@ final class BrainClient: ObservableObject {
         req.httpBody = Data("{}".utf8)
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200,
                   let obj = JSONHelper.dict(from: data),
-                  let raw = obj["item"] as? [String: Any] else { return nil }
-            return Self.skillItem(raw)
+                  let raw = obj["item"] as? [String: Any] else {
+                let detail = JSONHelper.dict(from: data).flatMap { $0["detail"] as? String }
+                return (nil, detail ?? "技能操作失败（HTTP \(status)）")
+            }
+            return (Self.skillItem(raw), "")
         } catch {
-            return nil
+            return (nil, error.localizedDescription)
         }
     }
 
-    func revalidateSkill(skillId: String) async -> SkillListItem? {
+    func revalidateSkill(skillId: String) async -> (SkillListItem?, String) {
         await skillMutation(skillId: skillId, suffix: "revalidate")
     }
 
-    func resetSkillOverlay(skillId: String) async -> SkillListItem? {
+    func resetSkillOverlay(skillId: String) async -> (SkillListItem?, String) {
         await skillMutation(skillId: skillId, suffix: "overlay/reset")
     }
 

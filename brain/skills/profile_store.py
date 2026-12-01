@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -233,16 +234,45 @@ class WorkerProfileStore:
         )
 
     def list_profiles(self) -> List[WorkerProfile]:
+        profiles, _errors = self.list_profiles_with_errors()
+        return profiles
+
+    def list_profiles_with_errors(
+        self,
+    ) -> tuple[List[WorkerProfile], List[Dict[str, str]]]:
+        """List valid profiles and surface broken ones without leaking paths."""
         self.ensure()
         profiles: List[WorkerProfile] = []
+        errors: List[Dict[str, str]] = []
         for path in sorted(self.root.glob(f"*/{_PROFILE_FILENAME}")):
+            profile_id = path.parent.name
             try:
-                profiles.append(self.load(path.parent.name))
-            except ProfileValidationError:
+                profiles.append(self.load(profile_id))
+            except ProfileValidationError as exc:
+                errors.append(
+                    {"profile_id": profile_id, "error": str(exc)[:300]}
+                )
+                continue
+            except OSError:
+                errors.append(
+                    {"profile_id": profile_id, "error": "无法读取配置文件"}
+                )
                 continue
             if len(profiles) >= self.config.max_profiles:
                 break
-        return profiles
+        return profiles, errors
+
+    def delete_profile(self, profile_id: str) -> bool:
+        """Delete a local profile. Built-in seeded profiles stay recoverable."""
+        self.ensure()
+        clean_id = str(profile_id or "").strip()
+        target = self._path(clean_id)
+        if not target.is_file():
+            raise ProfileValidationError(f"WorkerProfile 不存在: {clean_id}")
+        if clean_id in BUILTIN_PROFILES:
+            raise ProfileValidationError("内置 WorkerProfile 不能删除")
+        shutil.rmtree(target.parent)
+        return True
 
     def save_profile(
         self,

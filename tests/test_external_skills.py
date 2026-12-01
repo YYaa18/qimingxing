@@ -188,8 +188,16 @@ async def test_external_skills_api_and_toggle_delete(tmp_path: Path) -> None:
         app.include_router(build_skills_router(deps=deps))
         client = TestClient(app)
         payload = client.get("/api/skills").json()
-        assert payload["external"][0]["skill_id"] == item["skill_id"]
-        assert payload["external"][0]["source"] == "external"
+        ext = payload["external"][0]
+        assert ext["skill_id"] == item["skill_id"]
+        assert ext["source"] == "external"
+        assert ext["description"]
+        assert "source_url" in ext
+        assert "last_used_at" in ext
+        assert "reworks" in ext
+        assert "avg_steps" in ext
+        assert ext["security"]["risk_level"] in ("low", "medium", "high", "blocked")
+        assert "findings" not in ext["security"]
         assert payload["items"] == []
 
         revalidated = client.post(

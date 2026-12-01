@@ -20,6 +20,10 @@ struct SettingsRootView: View {
     var previewSkills: SkillsSnapshot? = nil
     var previewScheduledTasks: [ScheduledTaskListItem] = []
     var previewSkillsTab: Int = 0
+    var previewWorkerProfiles: [WorkerProfileSummary]? = nil
+    var previewWorkerProfileDetail: WorkerProfileDetail? = nil
+    var previewWorkerProfileConfig: WorkerProfileConfig? = nil
+    var previewWorkerProfileOptions: WorkerProfileOptions? = nil
 
     @State private var showingCustomProvider = false
     @State private var providerPendingRemoval: String?
@@ -102,7 +106,7 @@ struct SettingsRootView: View {
             VStack(alignment: .leading, spacing: 0) {
                 brand
                 navSection("核心设置", items: [.general, .routing, .voicePrivacy])
-                navSection("知识与能力", items: [.knowledge, .skills])
+                navSection("知识与能力", items: [.knowledge, .skills, .workerProfiles])
                 navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
                 Spacer(minLength: 0)
             }
@@ -123,6 +127,15 @@ struct SettingsRootView: View {
                         previewTab: previewSkillsTab,
                         focusSkillID: $store.pendingSkillFocus
                     )
+                } else if store.selectedSection == .workerProfiles {
+                    WorkerProfileSettingsPane(
+                        brainClient: brainClient,
+                        desktopActions: desktopActions,
+                        previewProfiles: previewWorkerProfiles,
+                        previewDetail: previewWorkerProfileDetail,
+                        previewConfig: previewWorkerProfileConfig,
+                        previewOptions: previewWorkerProfileOptions
+                    )
                 } else {
                     Form {
                         switch store.selectedSection {
@@ -131,6 +144,7 @@ struct SettingsRootView: View {
                         case .voicePrivacy: voicePrivacyPane
                         case .knowledge: knowledgePane
                         case .skills: EmptyView()
+                        case .workerProfiles: EmptyView()
                         case .shortcuts: shortcutsPane
                         case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                         case .mcp: mcpPane
@@ -237,6 +251,7 @@ struct SettingsRootView: View {
         store.selectedSection != .general
             && store.selectedSection != .mcp
             && store.selectedSection != .skills
+            && store.selectedSection != .workerProfiles
     }
 
     private var footer: some View {
