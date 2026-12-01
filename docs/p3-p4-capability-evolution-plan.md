@@ -1,6 +1,6 @@
 # 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
 
-> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；本地 `main` 已合入 P3/P4 与真实 L2 门禁，`452 pytest passed / 1 skipped`（P4 新增 29 条回归），`125 XCTest passed`
+> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；本地 `main` 已合入 P3/P4 与真实 L2 门禁，`453 pytest passed / 1 skipped`（P4 新增 30 条回归），`125 XCTest passed`
 >
 > 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
 > 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
@@ -64,7 +64,7 @@
   - Run 2：21/21、`.9767`、10.95 步、`¥1.4311`
   - Run 3：20/21、`.9619`、10.86 步、`¥1.4794`（`l2_research_02` 编造未核实数字失败）
 - 中位数基线：**21/21 = 100.0%**、`.9767`、`10.90` 步、`¥1.4311`，落盘为
-  `evals/reports/l2-p4-baseline-median-21.json`（含 21 个 case id）。
+  `evals/baselines/l2-p4-baseline-21.json`（已入库；含 21 个 case id，无本机路径）。
 - 用新基线复核：Run 1/2 门禁 PASS，Run 3 因通过率下降 4.8% FAIL，说明门禁方向正确。
   旧 19 例基线保留作历史对照；后续门禁请使用 21 例基线文件。
 - 已知波动：`l2_research_02` 仍会因实时搜索/模型编造失败；新基线中位数为 100%，

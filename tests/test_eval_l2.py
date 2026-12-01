@@ -29,6 +29,20 @@ from brain.model_config_store import ModelConfigStore
 
 
 CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml"
+BASELINE_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "evals"
+    / "baselines"
+    / "l2-p4-baseline-21.json"
+)
+
+
+def test_tracked_l2_baseline_matches_current_case_set() -> None:
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    cases = load_l2_cases(CASES_PATH)
+    baseline_ids = {item["case_id"] for item in baseline["cases"]}
+    assert baseline_ids == {case.case_id for case in cases}
+    assert int(baseline["summary"]["total"]) == len(cases)
 
 
 def test_l2_case_suite_shape_and_categories() -> None:

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "created_at": "2026-12-01T12:57:39+0800",
+  "commit": "00b5077",
+  "model": "openai_compatible/deepseek-flash",
+  "judge_profile": "@slot:worker_critic",
+  "derived_from": [
+    "l2-20261201-123225.json",
+    "l2-20261201-124351.json",
+    "l2-20261201-125545.json"
+  ],
+  "summary": {
+    "total": 21,
+    "passed": 21,
+    "pass_at_1": 1.0,
+    "avg_score": 0.9766666666666668,
+    "avg_steps": 10.904761904761905,
+    "avg_elapsed_sec": 34.00420266276203,
+    "total_cost_cny": 1.43106368
+  },
+  "cases": [
+    {
+      "case_id": "l2_research_01"
+    },
+    {
+      "case_id": "l2_research_02"
+    },
+    {
+      "case_id": "l2_research_03"
+    },
+    {
+      "case_id": "l2_office_01"
+    },
+    {
+      "case_id": "l2_office_02"
+    },
+    {
+      "case_id": "l2_office_03"
+    },
+    {
+      "case_id": "l2_browser_01"
+    },
+    {
+      "case_id": "l2_browser_02"
+    },
+    {
+      "case_id": "l2_browser_03"
+    },
+    {
+      "case_id": "l2_code_01"
+    },
+    {
+      "case_id": "l2_code_02"
+    },
+    {
+      "case_id": "l2_code_03"
+    },
+    {
+      "case_id": "l2_ambiguous_01"
+    },
+    {
+      "case_id": "l2_boundary_01"
+    },
+    {
+      "case_id": "l2_missing_01"
+    },
+    {
+      "case_id": "l2_sandbox_01"
+    },
+    {
+      "case_id": "l2_sandbox_02"
+    },
+    {
+      "case_id": "l2_wiki_reuse_01"
+    },
+    {
+      "case_id": "l2_wiki_reuse_02"
+    },
+    {
+      "case_id": "l2_external_skill_01"
+    },
+    {
+      "case_id": "l2_worker_profile_01"
+    }
+  ]
+}
