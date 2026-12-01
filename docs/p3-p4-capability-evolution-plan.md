@@ -149,7 +149,7 @@ data/external_skills/<slug>/
 
 ### 4.1 推荐迭代顺序
 
-1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）**：先落地 `ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` 联调）以及 `memory_skills` 冷分层与 `cli.py consolidate`。
+1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）— 已完成 2026-12-01**：`ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` external 联调）、`memory_skills` 冷分层与 `cli.py consolidate` 均已落地；422 pytest / 125 XCTest。
 2. **阶段 B（P3-2 Tier B 脚本技能 + L2 用例加固）**：打通带 `scripts/*.py` 的外部技能接入 `python_sandbox`，将 `browser_01` 改为可控本地页面，并补充 `tests/test_external_skills.py` 与 `evals/l2_task_cases.yaml` 对比用例。
 3. **阶段 C（P4-1 + P4-3 WorkerProfile 三态补丁与防漂移门禁）**：落地 `WorkerProfile` 加载/三态合并/静态校验、`contracts/*.dev.md` 单源契约、`test_surface_guard.py` 与 `redaction_gate.py`。
 4. **阶段 D（P4-2 + P4-4 跨会话宏观取证与 L2 晋升减法闭环）**：上线基于 `work_history` + `message_feedback` 的宏观盘点提案器，并锚定 v1.7.0 基线接入 `eval_l2_runner.py` 完成「避坑晋升 + 冗余减法」回归验证。
