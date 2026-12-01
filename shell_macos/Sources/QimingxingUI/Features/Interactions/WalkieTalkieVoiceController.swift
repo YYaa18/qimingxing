@@ -7,8 +7,10 @@ import SwiftUI
 
 @MainActor
 final class WalkieTalkieCapsulePanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    // AppKit 在鼠标事件里直接调用这两个 getter；常量不依赖主线程状态，
+    // 用 nonisolated 避免 ObjC 边界上的动态执行器检查。
+    nonisolated override var canBecomeKey: Bool { false }
+    nonisolated override var canBecomeMain: Bool { false }
 }
 
 private final class AudioRecognitionBridge: @unchecked Sendable {

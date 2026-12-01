@@ -345,8 +345,8 @@ struct DragShakeDetector {
 
 @MainActor
 final class DropShelfPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
+    nonisolated override var canBecomeKey: Bool { false }
+    nonisolated override var canBecomeMain: Bool { false }
 }
 
 private struct ExtractedDragPayload {
