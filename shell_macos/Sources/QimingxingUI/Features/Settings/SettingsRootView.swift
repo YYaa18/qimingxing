@@ -442,10 +442,12 @@ struct SettingsRootView: View {
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(QMXTheme.surfaceRaised)
+                                .allowsHitTesting(false)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(QMXTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .allowsHitTesting(false)
                         )
 
                     VStack(alignment: .leading, spacing: 3) {

@@ -443,6 +443,15 @@ struct PermissionGuideCardView: View {
 
 // MARK: - Floating Permission Guide Controller
 
+/// Borderless panels refuse key status by default, and AppKit then logs
+/// "makeKeyWindow … returned NO" and routes the first drag to the window
+/// instead of the embedded drag source. Allow key without becoming main so
+/// the icon view receives mouse events while the panel stays nonactivating.
+private final class PermissionGuidePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 final class PermissionGuideController: ObservableObject {
     static let shared = PermissionGuideController()
@@ -489,7 +498,7 @@ final class PermissionGuideController: ObservableObject {
 
     private func ensurePanel() {
         if panel != nil { return }
-        let p = NSPanel(
+        let p = PermissionGuidePanel(
             contentRect: NSRect(origin: .zero, size: Self.cardSize),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
@@ -499,7 +508,11 @@ final class PermissionGuideController: ObservableObject {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        p.isMovableByWindowBackground = true
+        // Window-background dragging takes the mouse-down before the icon view
+        // ever sees a drag, so pressing the icon moved the whole card instead
+        // of starting a TCC drag. The card is still repositioned explicitly by
+        // the controller; background-drag would only fight the drag source.
+        p.isMovableByWindowBackground = false
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
