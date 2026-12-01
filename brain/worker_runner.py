@@ -28,9 +28,11 @@ from brain.tools.base import ToolExecutionContext, ToolResult
 from brain.tools.executor import ToolExecutor
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
 from brain.worker_bundle import (
+    artifact_state,
     collect_result_files,
     copy_task_results,
     describe_deliverable_disk_state,
+    verify_rework_disk_change,
     write_report_artifact,
 )
 from brain.worker_context import build_worker_context
@@ -1121,6 +1123,7 @@ class WorkerRunMixin:
                 # first, then an independent semantic Critic. One bounded rework
                 # pass is allowed; we never silently claim a missing file.
                 artifact_paths = collect_result_files(trace_steps)
+                pre_rework_state = artifact_state(artifact_paths)
                 verify_ok, verify_issues = verify_delivery(
                     summary=summary_text,
                     artifact_paths=artifact_paths,
@@ -1254,11 +1257,19 @@ class WorkerRunMixin:
                             slot="worker_plan",
                         )
                     artifact_paths = collect_result_files(trace_steps)
+                    disk_ok, disk_issue = verify_rework_disk_change(
+                        pre_rework_state,
+                        artifact_paths,
+                        rework.final_text or "",
+                    )
                     verify_ok, verify_issues = verify_delivery(
                         summary=summary_text,
                         artifact_paths=artifact_paths,
                         mandate=mandate,
                     )
+                    if not disk_ok:
+                        verify_ok = False
+                        verify_issues.append(disk_issue)
                     semantic = await _critic_pass(
                         artifact_paths, step_count=len(trace_steps)
                     )

@@ -39,7 +39,11 @@ from brain.worker_verifier import (
     verify_semantic,
 )
 from brain.worker import verify_delivery
-from brain.worker_bundle import describe_deliverable_disk_state
+from brain.worker_bundle import (
+    artifact_state,
+    describe_deliverable_disk_state,
+    verify_rework_disk_change,
+)
 from brain.tools.base import ToolTraceStep
 
 
@@ -350,6 +354,29 @@ def test_disk_ground_truth_lists_real_artifacts(tmp_path: Path) -> None:
 
     empty = describe_deliverable_disk_state([])
     assert "未检测到任何已落盘的交付文件" in empty
+
+
+def test_rework_without_disk_change_cannot_claim_an_update(tmp_path: Path) -> None:
+    path = tmp_path / "summary.md"
+    path.write_text("旧版本", encoding="utf-8")
+    pre_state = artifact_state([str(path)])
+    ok, issue = verify_rework_disk_change(
+        pre_state, [str(path)], "已修正 summary.md 的内容。"
+    )
+    assert ok is False
+    assert "mtime 与大小均未变化" in issue
+
+    ok, issue = verify_rework_disk_change(
+        pre_state, [str(path)], "无法修正，需要用户补充信息。"
+    )
+    assert ok is True
+    assert issue == ""
+
+    path.write_text("新版本内容更长", encoding="utf-8")
+    ok, issue = verify_rework_disk_change(
+        pre_state, [str(path)], "已重新生成 summary.md。"
+    )
+    assert ok is True
 
 
 def test_artifact_preview_keeps_head_and_tail_of_long_reports(

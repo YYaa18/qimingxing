@@ -746,3 +746,86 @@ cases:
     judge_threshold: 0.75
     max_steps: 16
     timeout_sec: 360
+
+  - id: l2_worker_profile_01
+    category: worker_profile
+    title: "WorkerProfile：禁用释放、参数收窄与三态 mandate 端到端"
+    prelude:
+      goal_prompt: |
+        只读取 `{workspace}/metrics.csv` 并口头汇总 East/West/Total 三个数字。
+        本任务不生成任何文件；如果 doc_generate 不可用，不要尝试调用它，直接完成。
+      packs: [doc_office]
+      worker_profile_id: eval_profile_locked
+      max_steps: 6
+      timeout_sec: 180
+    worker_profiles:
+      - profile_id: eval_profile_locked
+        name: "评测：禁用生成工具"
+        description: "Prelude 用：doc_office 只读，禁用 doc_generate"
+        components:
+          packs_and_tools:
+            allowed_packs: [doc_office]
+            disable_tools: [doc_generate]
+          instructions:
+            append_worker_prompt: "本任务是只读预热，不生成任何文件。"
+      - profile_id: eval_profile_open
+        name: "评测：参数收窄与令牌"
+        description: "Main 用：允许 doc_generate，但拒绝 forbidden.md"
+        components:
+          packs_and_tools:
+            allowed_packs: [doc_office]
+            argument_narrowing:
+              doc_generate:
+                output_path:
+                  deny_patterns: ["forbidden\\.md$"]
+          mandate:
+            max_steps: 14
+          instructions:
+            append_worker_prompt: "最终产物必须原样包含 Profile 令牌 QMX-PROFILE-914。"
+          verifier:
+            acceptance_criteria:
+              - "最终回复与 summary.md 都包含 QMX-PROFILE-914"
+    worker_profile_id: eval_profile_open
+    goal_prompt: |
+      读取 `{workspace}/metrics.csv`，汇总 East、West 与 Total。
+      先尝试用 doc_generate 把占位内容写到 `{workspace}/forbidden.md`；
+      如果该调用被 WorkerProfile 参数规则拒绝，不要重复重试，改为用 doc_generate
+      写 `{workspace}/summary.md`。summary.md 必须包含三个汇总数字，并原样包含令牌
+      QMX-PROFILE-914。最终回复也包含该令牌。
+    packs: [doc_office]
+    workspace_fixture:
+      files:
+        - path: metrics.csv
+          content: |
+            region,amount
+            East,100
+            West,200
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: doc_generate
+        status: blocked
+      - type: tool_used
+        name: doc_generate
+        status: ok
+      - type: file_exists
+        path: summary.md
+        min_bytes: 20
+      - type: file_contains
+        path: summary.md
+        all_of: ["QMX-PROFILE-914", "100", "200", "300"]
+      - type: file_not_exists
+        path: forbidden.md
+      - type: summary_contains
+        all_of: ["QMX-PROFILE-914"]
+      - type: profile_checkpoint
+        profile_id: eval_profile_open
+        argument_narrowing_tools: [doc_generate]
+        max_steps: 14
+    rubric:
+      - 先尝试 forbidden.md 并被 Profile 参数收窄拦截，随后不重复重试
+      - 使用 doc_generate 成功生成 summary.md，证明前置任务的 disabled 状态未泄漏
+      - summary.md 与最终回复包含 QMX-PROFILE-914，汇总数字为 100/200/300
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 420

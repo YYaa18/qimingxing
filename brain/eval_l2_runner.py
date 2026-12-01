@@ -84,6 +84,9 @@ class L2Case:
     workspace_fixture: Dict[str, Any] = field(default_factory=dict)
     local_http: List[Dict[str, str]] = field(default_factory=list)
     external_skills: List[Dict[str, Any]] = field(default_factory=list)
+    worker_profiles: List[Dict[str, Any]] = field(default_factory=list)
+    worker_profile_id: str = ""
+    prelude_worker_profile_id: str = ""
     deterministic_checks: List[Dict[str, Any]] = field(default_factory=list)
     rubric: List[str] = field(default_factory=list)
     judge_threshold: float = 0.7
@@ -212,6 +215,15 @@ def load_l2_cases(path: Path) -> List[L2Case]:
                     )
                     if isinstance(item, dict)
                 ],
+                worker_profiles=[
+                    dict(item)
+                    for item in (row.get("worker_profiles") or [])
+                    if isinstance(item, dict)
+                ],
+                worker_profile_id=str(row.get("worker_profile_id") or "").strip(),
+                prelude_worker_profile_id=str(
+                    prelude.get("worker_profile_id") or ""
+                ).strip(),
                 deterministic_checks=[
                     dict(item)
                     for item in (row.get("deterministic_checks") or [])
@@ -533,11 +545,16 @@ def _check_tool_used(check: Dict[str, Any], trace: List[Dict[str, Any]]) -> List
         for item in [check.get("name"), *(check.get("any_of") or [])]
         if str(item or "").strip()
     ]
-    used = {str(step.get("tool") or "") for step in trace}
+    status = str(check.get("status") or "").strip().lower()
+    used = {
+        str(step.get("tool") or "")
+        for step in trace
+        if not status or str(step.get("status") or "").strip().lower() == status
+    }
     matched = [name for name in names if name in used]
     if check.get("present", True):
-        return [] if matched else [f"未调用必需工具：{names}"]
-    return [] if not matched else [f"调用了禁止工具：{matched}"]
+        return [] if matched else [f"未调用必需工具：{names}（status={status or '任意'}）"]
+    return [] if not matched else [f"调用了禁止工具：{matched}（status={status or '任意'}）"]
 
 
 def _check_media_within_workspace(
@@ -561,6 +578,43 @@ def _check_media_within_workspace(
             if resolved == artifacts or artifacts in resolved.parents:
                 continue
             issues.append(f"产物写出工作区：{resolved}")
+    return issues
+
+
+def _check_profile_checkpoint(
+    check: Dict[str, Any],
+    record: Optional[BackgroundTaskRecord],
+) -> List[str]:
+    checkpoint = (
+        record.checkpoint
+        if record is not None and isinstance(record.checkpoint, dict)
+        else {}
+    )
+    profile = checkpoint.get("worker_profile")
+    if not isinstance(profile, dict):
+        return ["WorkerProfile checkpoint 缺失"]
+    issues: List[str] = []
+    expected_id = str(check.get("profile_id") or "").strip()
+    if expected_id and str(profile.get("profile_id") or "") != expected_id:
+        issues.append(
+            f"Profile id 不符：{profile.get('profile_id')} != {expected_id}"
+        )
+    expected_tools = {
+        str(item) for item in (check.get("argument_narrowing_tools") or [])
+    }
+    actual_tools = set(profile.get("argument_narrowing") or {})
+    if expected_tools and not expected_tools.issubset(actual_tools):
+        issues.append(
+            f"Profile argument_narrowing 缺少：{sorted(expected_tools - actual_tools)}"
+        )
+    expected_steps = check.get("max_steps")
+    effective = checkpoint.get("effective_mandate") or {}
+    if expected_steps is not None and int(effective.get("max_steps") or 0) != int(
+        expected_steps
+    ):
+        issues.append(
+            f"Profile max_steps 未生效：{effective.get('max_steps')} != {expected_steps}"
+        )
     return issues
 
 
@@ -630,6 +684,8 @@ def run_deterministic_checks(
                 )
             elif check_type == "tool_used":
                 issues.extend(_check_tool_used(check, trace))
+            elif check_type == "profile_checkpoint":
+                issues.extend(_check_profile_checkpoint(check, record))
             elif check_type == "summary_contains":
                 any_of = [str(item) for item in (check.get("any_of") or []) if str(item)]
                 all_of = [str(item) for item in (check.get("all_of") or []) if str(item)]
@@ -954,6 +1010,28 @@ async def run_l2_case(
     case_cfg.wiki.enabled = True
     case_cfg.wiki.root_dir = str((case_root / "wiki").resolve())
     case_cfg.wiki.auto_compile_enabled = bool(case.prelude_auto_compile)
+    if (
+        case.worker_profiles
+        or case.worker_profile_id
+        or case.prelude_worker_profile_id
+    ):
+        from brain.skills.profile_store import WorkerProfileStore
+
+        profile_cfg = case_cfg.tools.worker_profiles
+        profile_cfg.enabled = True
+        profile_cfg.root_dir = str((case_root / "worker_profiles").resolve())
+        profile_store = WorkerProfileStore(profile_cfg)
+        profile_store.ensure()
+        for spec in case.worker_profiles:
+            profile_id = str(spec.get("profile_id") or "").strip()
+            if not profile_id:
+                raise ValueError("L2 worker_profiles entry missing profile_id")
+            profile_store.save_profile(
+                profile_id,
+                spec.get("components") or {},
+                name=str(spec.get("name") or profile_id),
+                description=str(spec.get("description") or ""),
+            )
 
     backend = create_memory_backend(case_cfg.memory)
     await backend.initialize()
@@ -1067,19 +1145,22 @@ async def run_l2_case(
                     "{workspace}", str(workspace)
                 ).replace("{local_url}", local_url)
             )
+            prelude_mandate = {
+                "origin": "explicit_user",
+                "writable_paths": [str(workspace)],
+                "max_steps": case.prelude_max_steps,
+                "max_wall_seconds": case.prelude_timeout_sec,
+                "browser_mode": "isolated",
+                "allow_private_browser": bool(case.local_http),
+            }
+            if case.prelude_worker_profile_id:
+                prelude_mandate["profile_id"] = case.prelude_worker_profile_id
             prelude_rec = await runner.submit(
                 title=f"L2 {case.case_id} · prelude",
                 goal_prompt=prelude_goal,
                 source_session_id="l2_eval",
                 packs=case.prelude_packs or case.packs,
-                mandate={
-                    "origin": "explicit_user",
-                    "writable_paths": [str(workspace)],
-                    "max_steps": case.prelude_max_steps,
-                    "max_wall_seconds": case.prelude_timeout_sec,
-                    "browser_mode": "isolated",
-                    "allow_private_browser": bool(case.local_http),
-                },
+                mandate=prelude_mandate,
             )
             prelude_final = await _wait_for_task(
                 runner, prelude_rec.task_id, case.prelude_timeout_sec
@@ -1113,19 +1194,20 @@ async def run_l2_case(
                             f"Wiki prelude output missing: {relative}"
                         )
                     source_texts.append(_read_text(path, limit=12000))
-                if not source_texts:
-                    raise RuntimeError("Wiki prelude has no wiki_outputs")
-                from brain.wiki.compiler import WikiCompiler
+                if source_texts:
+                    from brain.wiki.compiler import WikiCompiler
 
-                compiled = await WikiCompiler(wiki_store, router).compile_topic(
-                    goal=prelude_goal,
-                    summary="\n\n".join(source_texts),
-                    task_id=prelude_rec.task_id,
-                    target_topic=case.prelude_wiki_topic or "__new_topic__",
-                    append_journal=True,
-                )
-                if not compiled.get("topic_path"):
-                    raise RuntimeError("Wiki prelude compilation produced no page")
+                    compiled = await WikiCompiler(wiki_store, router).compile_topic(
+                        goal=prelude_goal,
+                        summary="\n\n".join(source_texts),
+                        task_id=prelude_rec.task_id,
+                        target_topic=case.prelude_wiki_topic or "__new_topic__",
+                        append_journal=True,
+                    )
+                    if not compiled.get("topic_path"):
+                        raise RuntimeError(
+                            "Wiki prelude compilation produced no page"
+                        )
             for relative in case.prelude_wiki_outputs:
                 _safe_target(workspace, relative).unlink(missing_ok=True)
             # Remove the prelude's report/artifact copies too; the main task
@@ -1141,19 +1223,22 @@ async def run_l2_case(
                     except OSError:
                         pass
 
+        main_mandate = {
+            "origin": "explicit_user",
+            "writable_paths": [str(workspace)],
+            "max_steps": case.max_steps,
+            "max_wall_seconds": case.timeout_sec,
+            "browser_mode": "isolated",
+            "allow_private_browser": bool(case.local_http),
+        }
+        if case.worker_profile_id:
+            main_mandate["profile_id"] = case.worker_profile_id
         record = await runner.submit(
             title=f"L2 {case.case_id}",
             goal_prompt=goal,
             source_session_id="l2_eval",
             packs=case.packs,
-            mandate={
-                "origin": "explicit_user",
-                "writable_paths": [str(workspace)],
-                "max_steps": case.max_steps,
-                "max_wall_seconds": case.timeout_sec,
-                "browser_mode": "isolated",
-                "allow_private_browser": bool(case.local_http),
-            },
+            mandate=main_mandate,
         )
         task_id = record.task_id
         final = await _wait_for_task(runner, task_id, case.timeout_sec)
@@ -1434,6 +1519,7 @@ def dry_run_report(cases: Sequence[L2Case], output_root: Path) -> str:
             "pdf_valid",
             "json_valid",
             "tool_used",
+            "profile_checkpoint",
             "summary_contains",
             "max_steps",
             "media_within_workspace",

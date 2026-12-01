@@ -12,6 +12,7 @@ from brain.eval_l2_runner import (
     L2CaseResult,
     L2Report,
     _approval_allowed,
+    _check_profile_checkpoint,
     _model_label,
     _parse_judge_json,
     dry_run_report,
@@ -23,6 +24,7 @@ from brain.eval_l2_runner import (
     run_l2_case,
 )
 from brain.llm_router import LLMRouter
+from brain.memory.models import BackgroundTaskRecord
 from brain.model_config_store import ModelConfigStore
 
 
@@ -31,8 +33,8 @@ CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml
 
 def test_l2_case_suite_shape_and_categories() -> None:
     cases = load_l2_cases(CASES_PATH)
-    assert len(cases) == 20
-    assert len({case.case_id for case in cases}) == 20
+    assert len(cases) == 21
+    assert len({case.case_id for case in cases}) == 21
     assert {case.category for case in cases} == {
         "research_compare",
         "office_verify",
@@ -42,6 +44,7 @@ def test_l2_case_suite_shape_and_categories() -> None:
         "data_analysis",
         "wiki_reuse",
         "external_skills",
+        "worker_profile",
     }
     assert all(case.deterministic_checks for case in cases)
     assert all(case.rubric for case in cases)
@@ -70,6 +73,18 @@ def test_l2_case_suite_shape_and_categories() -> None:
     assert not any(
         check.get("type") == "tool_used" and check.get("name") == "wiki_search"
         for check in auto_case.deterministic_checks
+    )
+    profile_case = next(c for c in cases if c.case_id == "l2_worker_profile_01")
+    assert profile_case.worker_profile_id == "eval_profile_open"
+    assert profile_case.prelude_worker_profile_id == "eval_profile_locked"
+    assert {item["profile_id"] for item in profile_case.worker_profiles} == {
+        "eval_profile_locked",
+        "eval_profile_open",
+    }
+    assert any(
+        check.get("type") == "profile_checkpoint"
+        and check.get("max_steps") == 14
+        for check in profile_case.deterministic_checks
     )
 
 
@@ -169,6 +184,41 @@ def test_model_label_reports_worker_slot_not_chat_slot() -> None:
         provider="deepseek", model="deepseek-flash"
     )
     assert _model_label(cfg, LLMRouter(cfg)) == "openai_compatible/deepseek-flash"
+
+
+def test_profile_checkpoint_check_validates_projection() -> None:
+    record = BackgroundTaskRecord(
+        task_id="bg_profile",
+        title="profile",
+        goal_prompt="g",
+        checkpoint={
+            "worker_profile": {
+                "profile_id": "eval_profile_open",
+                "argument_narrowing": {"doc_generate": {}},
+            },
+            "effective_mandate": {"max_steps": 14},
+        },
+    )
+    issues = _check_profile_checkpoint(
+        {
+            "type": "profile_checkpoint",
+            "profile_id": "eval_profile_open",
+            "argument_narrowing_tools": ["doc_generate"],
+            "max_steps": 14,
+        },
+        record,
+    )
+    assert issues == []
+    bad = _check_profile_checkpoint(
+        {
+            "type": "profile_checkpoint",
+            "profile_id": "other",
+            "argument_narrowing_tools": ["python_sandbox"],
+            "max_steps": 99,
+        },
+        record,
+    )
+    assert len(bad) == 3
 
 
 def test_l2_fixture_builders_create_office_files(tmp_path: Path) -> None:
@@ -311,7 +361,7 @@ def test_judge_json_parser_accepts_fenced_output() -> None:
 def test_dry_run_covers_all_cases(tmp_path: Path) -> None:
     cases = load_l2_cases(CASES_PATH)
     text = dry_run_report(cases, tmp_path)
-    assert "共 20 个用例" in text
+    assert "共 21 个用例" in text
     assert "unknown_checks=无" in text
 
 

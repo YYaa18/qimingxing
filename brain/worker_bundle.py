@@ -4,7 +4,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Dict, List
 
 
 def write_report_artifact(
@@ -113,6 +113,48 @@ def describe_deliverable_disk_state(trace_steps: list) -> str:
         "也不要把已覆盖文件说成旧文件。"
     )
     return "\n".join(lines)
+
+
+_UPDATE_CLAIM_RE = re.compile(
+    r"(?:已|成功|完成|重新)\s*(?:修正|更新|重写|覆盖|生成|写入|落盘|改写|修复)"
+    r"|(?:修正|更新|重写|覆盖|生成|写入|落盘|改写|修复)(?:了|完成|完毕)"
+)
+
+
+def artifact_state(paths: List[str]) -> Dict[str, tuple[int, int]]:
+    """Snapshot the fields that prove a file was actually rewritten."""
+    state: Dict[str, tuple[int, int]] = {}
+    for raw in paths:
+        path = Path(raw)
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        state[str(path.resolve())] = (int(stat.st_mtime_ns), int(stat.st_size))
+    return state
+
+
+def verify_rework_disk_change(
+    pre_state: Dict[str, tuple[int, int]],
+    post_paths: List[str],
+    rework_text: str,
+) -> tuple[bool, str]:
+    """Reject a rework turn that claims an update without touching disk."""
+    if not _UPDATE_CLAIM_RE.search(str(rework_text or "")):
+        return True, ""
+    post_state = artifact_state(post_paths)
+    changed = [
+        path
+        for path, state in post_state.items()
+        if pre_state.get(path) != state
+    ]
+    if changed:
+        return True, ""
+    return (
+        False,
+        "返工轮声称已修正/更新，但磁盘产物的 mtime 与大小均未变化；"
+        "不能把旧文件当成新交付。",
+    )
 
 
 def copy_task_results(bundle_dir: Path, paths: List[str]) -> List[str]:
