@@ -873,7 +873,12 @@ def _git_commit() -> str:
 
 def _model_label(cfg: AppConfig, router: LLMRouter) -> str:
     try:
-        profile = router.get_profile()
+        if cfg.has_explicit_routing:
+            profile = cfg.resolve_slot_profile("worker")
+        else:
+            profile = router.get_profile()
+        if profile is None:
+            return cfg.default_profile
         return f"{profile.provider}/{profile.model or profile.name}"
     except Exception:
         return cfg.default_profile

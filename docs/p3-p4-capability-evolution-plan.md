@@ -1,6 +1,6 @@
 # 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
 
-> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；P3/P4 分支 `feat/p4-worker-evolution` 已到 `449 pytest passed / 1 skipped`（P4 新增 26 条回归）
+> 当前代码基线：[`v1.7.0`](https://github.com/YYaa18/qimingxing/releases/tag/v1.7.0) 正式发布版（`main: d64f8d8`，`414 pytest passed / 1 skipped`，`125 XCTest passed`，截至 `2026-12-01`）；P3/P4 分支 `feat/p4-worker-evolution` 已到 `450 pytest passed / 1 skipped`（P4 新增 27 条回归）
 >
 > 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
 > 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
@@ -39,6 +39,21 @@
 - **可核验轨迹 Judge（`e0fb097`）**：Judge 现接收最多 24 步工具轨迹（`ask_user` / `doc_generate` 等），已修复 `ambiguous_01` 因看不到澄清记录产生的误判。
 - **L0 导航懒加载范式已验证**：`l2_wiki_reuse_02` 已走通真实 Worker 自动写门控 + L0 导航懒加载，P3 外部技能的 L0/L1/L2 渐进披露可直接复用同一模式。
 - **已知评测波动**：`browser_01`（3 跑 2 败，受实时网页与模型逐字复制波动影响）与 `research_02`（3 跑 1 败）需在 P4-4 自动回归门禁启用前完成去波动治理。
+
+### 1.2 P4 真实 L2 门禁实跑（2026-12-01）
+
+- 基线：用 v1.7.0 三次 19 例报告的逐项中位数生成
+  `evals/reports/l2-v1.7.0-baseline-median.json`（18/19、`.9711`、`10.79` 步、`¥1.2021`）。
+- 运行：`scripts/run_l2_eval.py --gate`，Worker 实际路由为 `deepseek-flash`，Judge 为
+  `worker_critic`（deepseek-flash），共 21 次 Gemini decision、6 次生成式 Critic。
+- 本次实际跑了 20 例（含 P3 新增 `l2_external_skill_01`），**共同 19 例复算**：
+  18/19 = 94.7%（与基线持平）、`.9763`（+0.01）、`11.21` 步（+3.9%）、
+  `¥1.3383`（+11.3%），均未触发退化阈值，**门禁 PASS**。
+- 唯一失败为 `l2_ambiguous_01`：返工后 `summary.md` 未真正落盘，Judge 判 0.55；
+  该用例在基线上本身有 0.95/1.0/1.0 的波动，本次不进 P4 回归结论。
+- 门禁已加用例集合一致性检查：基线/本次 case id 不同会直接拒绝比较，避免拿
+  19 例基线硬套 20 例结果。
+- 报告：`evals/reports/l2-20261201-120117.json`（被 `.gitignore` 排除，仅本地留存）。
 
 ## 2. 未完成主线：P3 外部领域技能自进化与知识新陈代谢
 

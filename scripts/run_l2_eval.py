@@ -144,6 +144,30 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("--gate 需要同时提供 --baseline。", file=sys.stderr)
             return 2
         candidate = json.loads(Path(json_path).read_text(encoding="utf-8"))
+        baseline_ids = {
+            str(case.get("case_id"))
+            for case in (baseline.get("cases") or [])
+            if isinstance(case, dict) and case.get("case_id")
+        }
+        candidate_ids = {
+            str(case.get("case_id"))
+            for case in (candidate.get("cases") or [])
+            if isinstance(case, dict) and case.get("case_id")
+        }
+        if baseline_ids and candidate_ids and baseline_ids != candidate_ids:
+            print(
+                "L2 门禁拒绝：基线与本次用例集合不一致，不能直接比较。",
+                file=sys.stderr,
+            )
+            print(
+                f"  仅基线有: {sorted(baseline_ids - candidate_ids)}",
+                file=sys.stderr,
+            )
+            print(
+                f"  仅本次有: {sorted(candidate_ids - baseline_ids)}",
+                file=sys.stderr,
+            )
+            return 2
         verdict = compare_regression(baseline, candidate)
         print("\n## L2 回归门禁\n")
         print(f"- 结果: {'PASS' if verdict.passed else 'FAIL'}")
