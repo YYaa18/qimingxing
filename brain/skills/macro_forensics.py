@@ -145,7 +145,10 @@ def _tool_status(step: Dict[str, Any]) -> str:
 
 def _arguments(step: Dict[str, Any]) -> Dict[str, Any]:
     value = step.get("arguments")
-    return value if isinstance(value, dict) else {}
+    if isinstance(value, dict):
+        return value
+    fallback = step.get("args")
+    return fallback if isinstance(fallback, dict) else {}
 
 
 def _output_dir(arguments: Dict[str, Any]) -> str:

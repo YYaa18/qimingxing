@@ -212,3 +212,61 @@ def test_profile_export_and_import_redaction_gate(tmp_path: Path) -> None:
                 },
             }
         )
+
+
+async def test_macro_forensics_reads_legacy_args_field(tmp_path: Path) -> None:
+    backend = await _backend(tmp_path)
+    try:
+        steps = [
+            {
+                "step": 1,
+                "tool": "shell_exec",
+                "status": "blocked",
+                "args": {"command": "rm -rf /Users/alice/tmp"},
+                "summary": "命中安全红线已拦截",
+            },
+            {
+                "step": 2,
+                "tool": "shell_exec",
+                "status": "error",
+                "args": {"command": "pytest", "output_dir": "/tmp/qmx_reports"},
+                "summary": "工作目录无效",
+            },
+            {
+                "step": 3,
+                "tool": "shell_exec",
+                "status": "error",
+                "args": {"command": "pytest", "output_dir": "/tmp/qmx_reports"},
+                "summary": "命令失败 (exit=1)",
+            },
+        ]
+        await backend.add_work_history(
+            WorkHistoryRecord(
+                work_id="w_legacy_args",
+                session_id="s1",
+                turn_id="t_legacy",
+                goal="运行测试",
+                result_summary="失败",
+                trace_json=_trace(steps),
+                step_count=3,
+            )
+        )
+
+        report = await MacroForensics(backend).scan(
+            window_days=30, target_profile_id="evolved_shell"
+        )
+        data = report.to_dict()
+        patch = next(
+            proposal
+            for proposal in data["proposals"]
+            if proposal["kind"] == "profile_patch"
+        )
+        assert patch["evidence"]
+        assert all(item["arguments"] != "{}" for item in patch["evidence"])
+        assert "/Users/alice" not in json.dumps(patch["evidence"], ensure_ascii=False)
+        assert any(
+            entry["directory"] == "/tmp/qmx_reports" and entry["count"] == 2
+            for entry in data["frequent_output_dirs"]
+        )
+    finally:
+        await backend.close()
