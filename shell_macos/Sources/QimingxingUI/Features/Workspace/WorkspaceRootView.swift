@@ -953,6 +953,29 @@ struct WorkspaceRootView: View {
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
+
+            if item.path.hasPrefix("skill:") {
+                Divider().opacity(0.35)
+                HStack {
+                    Spacer()
+                    Button("前往技能管理 →") {
+                        pitfallItem = nil
+                        NotificationCenter.default.post(
+                            name: .qmxOpenSettings,
+                            object: "skills"
+                        )
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            NotificationCenter.default.post(
+                                name: .qmxFocusSkill,
+                                object: item.path
+                            )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.accent)
+                }
+            }
         }
         .padding(14)
         .frame(width: 300, alignment: .leading)
@@ -1043,24 +1066,70 @@ struct WorkspaceRootView: View {
                 }
                 .buttonStyle(.qmxSecondary)
             }
-            HStack(spacing: 10) {
+
+            HStack(spacing: 8) {
                 Text(statusLabel(item.status))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(taskStatusColor(item.status))
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(
+                        Capsule().fill(taskStatusColor(item.status).opacity(0.12))
+                    )
                 Text("\(item.progress)%")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .monospacedDigit()
+                if item.sandboxUsed == true {
+                    Label("沙箱隔离", systemImage: "lock.shield")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(Capsule().fill(QMXTheme.surfaceMuted))
+                }
+                Spacer(minLength: 0)
             }
+
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(QMXTheme.surfaceMuted).frame(height: 2)
                     Capsule()
-                        .fill(QMXTheme.accent)
+                        .fill(taskStatusColor(item.status))
                         .frame(width: max(2, geo.size.width * CGFloat(item.progress) / 100.0), height: 2)
                 }
             }
             .frame(height: 2)
+
+            taskPhaseTrajectory(item)
+
+            if let reason = taskInterceptionReason(item) {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(QMXTheme.warning)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.status == "failed" ? "任务已安全中止" : "已拦截，等待你的下一步")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text(reason)
+                            .font(.system(size: 11))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(QMXTheme.warning.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(QMXTheme.warning.opacity(0.35), lineWidth: 0.5)
+                )
+            }
 
             if !item.body.isEmpty {
                 Text(item.body)
@@ -1205,15 +1274,105 @@ struct WorkspaceRootView: View {
         return formatter.string(from: date)
     }
 
+    private func taskStatusColor(_ status: String) -> Color {
+        switch status {
+        case "completed": return QMXTheme.success
+        case "failed", "stalled", "cancelled": return QMXTheme.danger
+        case "waiting_approval", "waiting_input": return QMXTheme.warning
+        case "verifying": return QMXTheme.accent
+        default: return QMXTheme.accent
+        }
+    }
+
+    private func taskPhaseIndex(_ item: WorkspaceItem) -> Int {
+        switch item.status {
+        case "queued", "planning": return 0
+        case "verifying": return 2
+        case "completed": return 3
+        case "failed", "stalled", "cancelled":
+            return item.progress >= 90 ? 2 : 1
+        default: return 1
+        }
+    }
+
+    private func taskPhaseTrajectory(_ item: WorkspaceItem) -> some View {
+        let current = taskPhaseIndex(item)
+        return HStack(spacing: 7) {
+            taskPhaseNode("规划", index: 0, current: current)
+            taskPhaseConnector(done: current > 0)
+            taskPhaseNode("执行", index: 1, current: current)
+            taskPhaseConnector(done: current > 1)
+            taskPhaseNode(
+                "验收",
+                index: 2,
+                current: current,
+                reworkCount: item.reworkCount ?? 0
+            )
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+    }
+
+    private func taskPhaseNode(
+        _ title: String,
+        index: Int,
+        current: Int,
+        reworkCount: Int = 0
+    ) -> some View {
+        let done = current > index
+        let active = current == index
+        return HStack(spacing: 5) {
+            Circle()
+                .fill(done ? QMXTheme.success : (active ? QMXTheme.accent : QMXTheme.surfaceMuted))
+                .frame(width: 6, height: 6)
+                .overlay(
+                    Circle().strokeBorder(
+                        active ? QMXTheme.accent.opacity(0.35) : .clear,
+                        lineWidth: 2
+                    )
+                )
+            Text(title)
+                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(
+                    done || active ? QMXTheme.textSecondary : QMXTheme.textTertiary
+                )
+            if reworkCount > 0 && index == 2 {
+                Text("返工 ×\(reworkCount)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.warning)
+            }
+        }
+    }
+
+    private func taskPhaseConnector(done: Bool) -> some View {
+        Rectangle()
+            .fill(done ? QMXTheme.success.opacity(0.6) : QMXTheme.hairline)
+            .frame(width: 24, height: 1)
+    }
+
+    private func taskInterceptionReason(_ item: WorkspaceItem) -> String? {
+        guard ["waiting_input", "waiting_approval", "failed", "stalled", "cancelled"]
+            .contains(item.status) else { return nil }
+        let raw = (item.blockReason?.isEmpty == false)
+            ? (item.blockReason ?? "")
+            : (item.watchdogReason ?? "")
+        let cleaned = sanitizedTaskReason(raw)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
     private func statusLabel(_ status: String) -> String {
         switch status {
         case "queued": return "排队中"
+        case "planning": return "规划中"
         case "running": return "运行中"
         case "waiting_approval": return "等待审批"
+        case "waiting_input": return "等待补充"
+        case "verifying": return "验收中"
         case "completed": return "已完成"
         case "failed": return "失败"
         case "cancelled": return "已取消"
         case "interrupted": return "已中断"
+        case "stalled": return "已停滞"
         case "waiting": return "等待回复"
         case "streaming": return "生成中"
         case "ready": return "已就绪"

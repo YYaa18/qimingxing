@@ -1753,6 +1753,21 @@
           "title": "Block Reason",
           "type": "string"
         },
+        "watchdog_reason": {
+          "default": "",
+          "title": "Watchdog Reason",
+          "type": "string"
+        },
+        "rework_count": {
+          "default": 0,
+          "title": "Rework Count",
+          "type": "integer"
+        },
+        "sandbox_used": {
+          "default": false,
+          "title": "Sandbox Used",
+          "type": "boolean"
+        },
         "result_refs": {
           "items": {
             "type": "string"
@@ -1865,6 +1880,16 @@
           "default": "",
           "title": "Wiki Topic Title",
           "type": "string"
+        },
+        "rework_count": {
+          "default": 0,
+          "title": "Rework Count",
+          "type": "integer"
+        },
+        "sandbox_used": {
+          "default": false,
+          "title": "Sandbox Used",
+          "type": "boolean"
         },
         "error_message": {
           "default": "",

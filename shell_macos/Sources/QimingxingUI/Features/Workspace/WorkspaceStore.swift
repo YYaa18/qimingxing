@@ -337,18 +337,16 @@ final class WorkspaceStore: ObservableObject {
             } else if !task.currentStep.isEmpty {
                 parts.append(task.currentStep)
             }
-            if !task.blockReason.isEmpty {
-                parts.append(task.blockReason)
-            }
             if !task.followupAck.isEmpty {
                 parts.append(task.followupAck)
-            }
-            if !task.watchdogReason.isEmpty && task.blockReason != task.watchdogReason {
-                parts.append(task.watchdogReason)
             }
             let body = parts.joined(separator: " · ")
             let media = task.resultMedia.isEmpty ? nil : task.resultMedia
             let bundle = task.bundlePath.isEmpty ? nil : task.bundlePath
+            let blockReason = task.blockReason.isEmpty ? nil : task.blockReason
+            let watchdogReason = task.watchdogReason.isEmpty ? nil : task.watchdogReason
+            let reworkCount = task.reworkCount > 0 ? task.reworkCount : nil
+            let sandboxUsed: Bool? = task.sandboxUsed ? true : nil
             if let existing,
                existing.title == task.title,
                existing.body == body,
@@ -356,7 +354,13 @@ final class WorkspaceStore: ObservableObject {
                existing.progress == task.progressPct,
                existing.path == task.artifactPath,
                existing.media == media,
-               existing.bundlePath == bundle {
+               existing.bundlePath == bundle,
+               existing.wikiTopicPath == (task.wikiTopicPath.isEmpty ? nil : task.wikiTopicPath),
+               existing.wikiTopicTitle == (task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle),
+               existing.blockReason == blockReason,
+               existing.watchdogReason == watchdogReason,
+               existing.reworkCount == reworkCount,
+               existing.sandboxUsed == sandboxUsed {
                 continue
             }
             upsert(WorkspaceItem(
@@ -373,7 +377,11 @@ final class WorkspaceStore: ObservableObject {
                 media: media,
                 bundlePath: bundle,
                 wikiTopicPath: task.wikiTopicPath.isEmpty ? nil : task.wikiTopicPath,
-                wikiTopicTitle: task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle
+                wikiTopicTitle: task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle,
+                reworkCount: reworkCount,
+                sandboxUsed: sandboxUsed,
+                blockReason: blockReason,
+                watchdogReason: watchdogReason
             ))
         }
     }

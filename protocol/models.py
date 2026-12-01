@@ -468,6 +468,8 @@ class TaskStatusPayload(ProtocolModel):
     result_media: List[MediaItem] = Field(default_factory=list)
     wiki_topic_path: str = ""
     wiki_topic_title: str = ""
+    rework_count: int = 0
+    sandbox_used: bool = False
     error_message: str = ""
 
 
@@ -478,6 +480,9 @@ class TaskStateChangedPayload(ProtocolModel):
     current_step: str = ""
     progress_pct: int = 0
     block_reason: str = ""
+    watchdog_reason: str = ""
+    rework_count: int = 0
+    sandbox_used: bool = False
     result_refs: List[str] = Field(default_factory=list)
     bundle_path: str = ""
     result_files: List[str] = Field(default_factory=list)

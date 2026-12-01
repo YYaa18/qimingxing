@@ -296,6 +296,22 @@ class SkillsUsageMixin:
             conn.commit()
             return True
 
+    async def delete_skill(self, skill_id: str) -> bool:
+        async with self._lock:
+            conn = self._ensure_conn()
+            row = conn.execute(
+                "SELECT skill_id FROM memory_skills WHERE skill_id = ?",
+                (skill_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute(
+                "DELETE FROM memory_skills WHERE skill_id = ?", (skill_id,)
+            )
+            self._sync_fts_entry(conn, skill_id, "skill", None)
+            conn.commit()
+            return True
+
     async def add_feedback(self, record: FeedbackRecord) -> FeedbackRecord:
         async with self._lock:
             conn = self._ensure_conn()

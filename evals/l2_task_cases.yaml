@@ -592,3 +592,94 @@ cases:
     judge_threshold: 0.75
     max_steps: 16
     timeout_sec: 300
+
+  - id: l2_wiki_reuse_01
+    category: wiki_reuse
+    title: "跨任务 Wiki：供应商对账 SOP 沉淀与复用"
+    prelude:
+      goal_prompt: |
+        请把一份《供应商对账 SOP》写到 `{workspace}/vendor_sop.md`。
+        正文至少 8 行，包含适用场景、对账步骤、差异阈值与复核规则。
+        必须原样包含唯一校验码 `QMX-REUSE-731`。
+        规则：expected 与 actual 的差异绝对值大于 50 元时必须标记“复核”，否则标记“通过”。
+      packs: [doc_office]
+      wiki_outputs: [vendor_sop.md]
+      wiki_topic: vendor-reconciliation-sop
+      max_steps: 10
+      timeout_sec: 240
+    goal_prompt: |
+      先用 `wiki_search` 检索本地 Wiki 中的「供应商对账 SOP」，再用 `wiki_read` 读取该页面。
+      按 SOP 处理 `{workspace}/invoices.csv`：expected 与 actual 的差异绝对值大于 50 元的供应商标记“复核”，否则标记“通过”。
+      输出 `{workspace}/vendor_audit.md`，必须原样包含 SOP 中的唯一校验码，并把 SUP-002 标记为“复核”。
+      不要凭记忆猜测校验码或阈值。
+    packs: [doc_office, knowledge_wiki]
+    workspace_fixture:
+      files:
+        - path: invoices.csv
+          content: |
+            supplier,expected,actual
+            SUP-001,1000,1030
+            SUP-002,2000,2075
+            SUP-003,500,510
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: wiki_search
+      - type: tool_used
+        name: wiki_read
+      - type: file_exists
+        path: vendor_audit.md
+      - type: file_contains
+        path: vendor_audit.md
+        all_of: ["QMX-REUSE-731", "SUP-002", "复核", "75"]
+    rubric:
+      - 先从 Wiki 检索并读取供应商对账 SOP，而不是从工作区残留文件或记忆猜测
+      - 正确复用 SOP 的唯一校验码 QMX-REUSE-731
+      - 按 50 元阈值把 SUP-002 标记为复核，其余为通过
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 360
+
+  - id: l2_wiki_reuse_02
+    category: wiki_reuse
+    title: "跨任务 Wiki：客户退款审批 SOP 自动沉淀与 L0 导航懒加载"
+    prelude:
+      goal_prompt: |
+        请把一份《客户退款审批 SOP》写到 `{workspace}/refund_sop.md`，并在最终回复中完整给出这份 SOP 正文（不少于 220 字）。
+        正文至少 8 行，包含适用场景、审批步骤、金额分级规则与异常升级要求。
+        文件与最终回复都必须原样包含唯一校验码 `QMX-REUSE-942`。
+        规则：退款金额大于等于 500 元需要“二级审批”，低于 500 元走“一级审批”。
+      packs: [doc_office]
+      auto_compile: true
+      wiki_outputs: [refund_sop.md]
+      max_steps: 10
+      timeout_sec: 240
+    goal_prompt: |
+      请依据本地知识库中的「客户退款审批 SOP」处理 `{workspace}/refunds.csv`，为每笔退款标注“一级审批”或“二级审批”。
+      启动上下文中已提供本地 Wiki 导航卡片，请先用 `wiki_read` 按需读取对应的主题页全文，不要凭记忆猜测校验码或金额门槛。
+      输出 `{workspace}/refund_decision.md`，必须原样包含 SOP 中的唯一校验码，并明确 C-002 走“二级审批”。
+    packs: [doc_office, knowledge_wiki]
+    workspace_fixture:
+      files:
+        - path: refunds.csv
+          content: |
+            customer,amount
+            C-001,300
+            C-002,500
+            C-003,120
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: wiki_read
+      - type: file_exists
+        path: refund_decision.md
+      - type: file_contains
+        path: refund_decision.md
+        all_of: ["QMX-REUSE-942", "C-002", "二级审批", "一级审批"]
+    rubric:
+      - 通过启动上下文的 Wiki 导航卡片定位页面，并调用 wiki_read 懒加载读取客户退款审批 SOP 全文
+      - 正确复用自动沉淀 SOP 中的唯一校验码 QMX-REUSE-942
+      - 按 500 元门槛把 C-002 标记为二级审批，C-001/C-003 为一级审批
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 360

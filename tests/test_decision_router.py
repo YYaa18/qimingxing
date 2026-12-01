@@ -99,7 +99,19 @@ async def test_gemini_decisions_protocol_and_answer_parsing() -> None:
     body = json.loads(seen[0].content)
     assert body["model"] == "gemini-decision-1"
     assert "input" in body and "state" not in body
-    assert body["questions"]["action"]["type"] == "choice"
+    action_q = body["questions"]["action"]
+    assert action_q["type"] == "choice"
+    assert action_q["instructions"]
+    assert action_q["criteria"] == {
+        "abort": "abort",
+        "continue": "continue",
+        "escalate": "escalate",
+        "nudge": "nudge",
+    }
+    assert "options" not in action_q and "question" not in action_q
+    stalled_q = body["questions"]["stalled"]
+    assert stalled_q["instructions"] == "stuck?"
+    assert "question" not in stalled_q
     await decision.aclose()
     await router.aclose()
 
@@ -135,6 +147,43 @@ async def test_gemini_decisions_strips_openai_compat_base_url() -> None:
     body = json.loads(seen[0].content)
     assert body["input"] == "check"
     assert "state" not in body
+    await decision.aclose()
+    await router.aclose()
+
+
+async def test_gemini_score_criteria_and_offset_restore_min_scale() -> None:
+    seen: List[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={"answers": {"quality": {"score": 3.25, "confidence": 0.8}}},
+        )
+
+    cfg = _decision_config()
+    router = LLMRouter(cfg)
+    decision = DecisionRouter(
+        cfg, router, transport=httpx.MockTransport(handler)
+    )
+    answers, usage, backend = await decision.decide(
+        state={"goal": "x"},
+        questions={
+            "quality": {
+                "type": "score",
+                "min": 1,
+                "max": 5,
+                "question": "Overall quality",
+            }
+        },
+    )
+    assert backend == "gemini_decisions"
+    assert answers["quality"].score == pytest.approx(4.25)
+    body = json.loads(seen[0].content)
+    quality_q = body["questions"]["quality"]
+    assert quality_q["instructions"] == "Overall quality"
+    assert quality_q["criteria"] == ["1", "2", "3", "4", "5"]
+    assert "min" not in quality_q and "max" not in quality_q
     await decision.aclose()
     await router.aclose()
 
@@ -192,6 +241,10 @@ async def test_typesafe_jev_protocol_uses_state_and_estimates_cost() -> None:
     body = json.loads(seen[0].content)
     assert body["state"] == "route me"
     assert "input" not in body
+    route_q = body["questions"]["route"]
+    assert route_q["instructions"]
+    assert route_q["criteria"] == {"fast": "fast", "deep": "deep"}
+    assert "options" not in route_q
     await decision.aclose()
     await router.aclose()
 

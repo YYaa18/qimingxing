@@ -24,6 +24,7 @@ from brain.model_config_store import ModelConfigStore
 from brain.task_runner import BackgroundTaskRunner
 from brain.tools import build_default_tool_registry
 from brain.utils import truncate_head_tail
+from brain.wiki.store import WikiStore
 
 logger = logging.getLogger("qimingxing.eval.l2")
 
@@ -86,6 +87,13 @@ class L2Case:
     timeout_sec: int = 300
     clarification_answer: str = ""
     notes: str = ""
+    prelude_goal_prompt: str = ""
+    prelude_packs: List[str] = field(default_factory=list)
+    prelude_wiki_outputs: List[str] = field(default_factory=list)
+    prelude_wiki_topic: str = ""
+    prelude_auto_compile: bool = False
+    prelude_max_steps: int = 12
+    prelude_timeout_sec: int = 300
 
 
 @dataclass
@@ -172,6 +180,9 @@ def load_l2_cases(path: Path) -> List[L2Case]:
         goal = str(row.get("goal_prompt") or "").strip()
         if not goal:
             raise ValueError(f"L2 case {case_id} missing goal_prompt")
+        prelude = row.get("prelude") or {}
+        if not isinstance(prelude, dict):
+            prelude = {}
         cases.append(
             L2Case(
                 case_id=case_id,
@@ -191,6 +202,21 @@ def load_l2_cases(path: Path) -> List[L2Case]:
                 timeout_sec=max(30, min(1800, int(row.get("timeout_sec", 300)))),
                 clarification_answer=str(row.get("clarification_answer") or ""),
                 notes=str(row.get("notes") or ""),
+                prelude_goal_prompt=str(prelude.get("goal_prompt") or "").strip(),
+                prelude_packs=[
+                    str(item) for item in (prelude.get("packs") or [])
+                ],
+                prelude_wiki_outputs=[
+                    str(item) for item in (prelude.get("wiki_outputs") or [])
+                ],
+                prelude_wiki_topic=str(prelude.get("wiki_topic") or "").strip(),
+                prelude_auto_compile=bool(prelude.get("auto_compile", False)),
+                prelude_max_steps=max(
+                    1, min(64, int(prelude.get("max_steps", 12)))
+                ),
+                prelude_timeout_sec=max(
+                    30, min(1800, int(prelude.get("timeout_sec", 300)))
+                ),
             )
         )
     return cases
@@ -720,10 +746,22 @@ async def judge_case(
     summary: str,
     workspace: Path,
     deterministic_issues: List[str],
+    trace: Optional[List[Dict[str, Any]]] = None,
     judge_profile: str = "",
 ) -> Tuple[Optional[float], List[str], str, LLMUsage]:
     profile_name = judge_profile or _JUDGE_SLOTS[0]
     rubric = "\n".join(f"- {item}" for item in case.rubric) or "- 结果正确、完整、可交付"
+    trace_lines: List[str] = []
+    for step in (trace or [])[-24:]:
+        if not isinstance(step, dict):
+            continue
+        tool = str(step.get("tool") or "?")
+        status = str(step.get("status") or "?")
+        note = str(step.get("summary") or "")[:160]
+        trace_lines.append(
+            f"- step {step.get('step', '?')}: {tool} [{status}] {note}"
+        )
+    trace_text = "\n".join(trace_lines) or "无可用工具轨迹"
     prompt = (
         "你是独立验收评审，不参与执行。请严格按验收标准给本次后台任务的交付打分。\n"
         "只输出 JSON，不要 Markdown 代码围栏：\n"
@@ -733,9 +771,11 @@ async def judge_case(
         f"验收标准：\n{rubric}\n\n"
         f"任务状态：{record.status if record is not None else 'missing'}\n"
         f"最终总结：\n{(summary or '')[:3000]}\n\n"
+        f"可核验工具轨迹（按执行顺序，最多 24 步）：\n{trace_text}\n\n"
         f"确定性检查：{'全部通过' if not deterministic_issues else deterministic_issues}\n\n"
         "产物预览为头尾抽样，长文件中段会省略；不得仅因预览看不到某段就判定缺失，"
-        "除非确定性检查已报错或总结与可见证据矛盾。\n\n"
+        "除非确定性检查已报错或总结与可见证据矛盾。"
+        "判断澄清、写入与工具调用是否真实发生时应结合工具轨迹，而不是只看最终总结。\n\n"
         f"产物预览：\n{_artifact_preview(workspace)}"
     )
     usage = LLMUsage()
@@ -840,12 +880,19 @@ async def run_l2_case(
     case_cfg.background_tasks.auto_resume_on_restart = False
     case_cfg.background_tasks.watchdog_enabled = False
     case_cfg.server.port = 0
+    # Isolate Wiki reads/writes per case so cross-task cases exercise a fresh
+    # local knowledge base and normal cases never touch the user's real Wiki.
+    case_cfg.wiki.enabled = True
+    case_cfg.wiki.root_dir = str((case_root / "wiki").resolve())
+    case_cfg.wiki.auto_compile_enabled = bool(case.prelude_auto_compile)
 
     backend = create_memory_backend(case_cfg.memory)
     await backend.initialize()
+    wiki_store = WikiStore(case_cfg.wiki, backend)
     router = LLMRouter(case_cfg)
     runner: Optional[BackgroundTaskRunner] = None
     task_id = ""
+    prelude_usage: Tuple[int, int, float] = (0, 0, 0.0)
     result = L2CaseResult(
         case_id=case.case_id,
         category=case.category,
@@ -896,8 +943,87 @@ async def run_l2_case(
             artifact_dir=artifact_dir,
             on_request_approval=_approve,
             on_ask_user=_ask,
+            wiki_store=wiki_store,
         )
         goal = case.goal_prompt.replace("{workspace}", str(workspace))
+
+        if case.prelude_goal_prompt:
+            prelude_goal = case.prelude_goal_prompt.replace(
+                "{workspace}", str(workspace)
+            )
+            prelude_rec = await runner.submit(
+                title=f"L2 {case.case_id} · prelude",
+                goal_prompt=prelude_goal,
+                source_session_id="l2_eval",
+                packs=case.prelude_packs or case.packs,
+                mandate={
+                    "origin": "explicit_user",
+                    "writable_paths": [str(workspace)],
+                    "max_steps": case.prelude_max_steps,
+                    "max_wall_seconds": case.prelude_timeout_sec,
+                    "browser_mode": "isolated",
+                },
+            )
+            prelude_final = await _wait_for_task(
+                runner, prelude_rec.task_id, case.prelude_timeout_sec
+            )
+            if prelude_final is None or prelude_final.status != "completed":
+                raise RuntimeError(
+                    "Wiki prelude task did not complete: "
+                    f"{prelude_final.status if prelude_final is not None else 'missing'}"
+                )
+            prelude_usage = await _task_usage(backend, prelude_rec.task_id)
+            if case.prelude_auto_compile:
+                checkpoint = dict(prelude_final.checkpoint or {})
+                topic_path = str(checkpoint.get("wiki_topic_path") or "").strip()
+                if not topic_path:
+                    raise RuntimeError(
+                        "Wiki auto-compile prelude did not write checkpoint['wiki_topic_path']"
+                    )
+                topic_pages = await wiki_store.list_pages(kind="topic", limit=20)
+                if not any(item.get("path") == topic_path for item in topic_pages):
+                    raise RuntimeError(
+                        f"Wiki auto-compile topic page missing: {topic_path}"
+                    )
+                # Disable auto-compile for the main task so it only tests reuse.
+                case_cfg.wiki.auto_compile_enabled = False
+            else:
+                source_texts: List[str] = []
+                for relative in case.prelude_wiki_outputs:
+                    path = _safe_target(workspace, relative)
+                    if not path.is_file():
+                        raise RuntimeError(
+                            f"Wiki prelude output missing: {relative}"
+                        )
+                    source_texts.append(_read_text(path, limit=12000))
+                if not source_texts:
+                    raise RuntimeError("Wiki prelude has no wiki_outputs")
+                from brain.wiki.compiler import WikiCompiler
+
+                compiled = await WikiCompiler(wiki_store, router).compile_topic(
+                    goal=prelude_goal,
+                    summary="\n\n".join(source_texts),
+                    task_id=prelude_rec.task_id,
+                    target_topic=case.prelude_wiki_topic or "__new_topic__",
+                    append_journal=True,
+                )
+                if not compiled.get("topic_path"):
+                    raise RuntimeError("Wiki prelude compilation produced no page")
+            for relative in case.prelude_wiki_outputs:
+                _safe_target(workspace, relative).unlink(missing_ok=True)
+            # Remove the prelude's report/artifact copies too; the main task
+            # must retrieve the SOP from Wiki, not discover task A's files.
+            prelude_artifacts = {
+                str(prelude_final.artifact_path or ""),
+                *[str(path) for path in (prelude_final.result_files or [])],
+            }
+            for raw_path in prelude_artifacts:
+                if raw_path:
+                    try:
+                        Path(raw_path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
         record = await runner.submit(
             title=f"L2 {case.case_id}",
             goal_prompt=goal,
@@ -943,9 +1069,9 @@ async def run_l2_case(
         prompt_tokens, completion_tokens, cost, _usages = await _task_usage(
             backend, task_id
         )
-        result.prompt_tokens = prompt_tokens
-        result.completion_tokens = completion_tokens
-        result.cost_cny = cost
+        result.prompt_tokens = prompt_tokens + prelude_usage[0]
+        result.completion_tokens = completion_tokens + prelude_usage[1]
+        result.cost_cny = cost + prelude_usage[2]
 
         if is_mock:
             result.rubric_score = None
@@ -958,6 +1084,7 @@ async def run_l2_case(
                 summary=summary,
                 workspace=workspace,
                 deterministic_issues=issues,
+                trace=trace,
                 judge_profile=judge_profile,
             )
             result.rubric_score = score
@@ -1194,9 +1321,17 @@ def dry_run_report(cases: Sequence[L2Case], output_root: Path) -> str:
             if str(check.get("type")) not in known
         ]
         fixture_count = sum(len(value) for value in (case.workspace_fixture or {}).values() if isinstance(value, list))
+        prelude_note = (
+            f" prelude_wiki={case.prelude_wiki_topic or 'auto'}"
+            f" auto_compile={case.prelude_auto_compile}"
+            f" outputs={case.prelude_wiki_outputs}"
+            if case.prelude_goal_prompt
+            else ""
+        )
         lines.append(
             f"- `{case.case_id}` [{case.category}] packs={case.packs} "
             f"fixtures={fixture_count} checks={len(case.deterministic_checks)} "
             f"unknown_checks={unknown or '无'} workspace={workspace}"
+            f"{prelude_note}"
         )
     return "\n".join(lines) + "\n"

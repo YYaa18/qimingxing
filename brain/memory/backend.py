@@ -298,6 +298,10 @@ class MemoryBackend(ABC):
         """Mark a skill active or deprecated."""
 
     @abstractmethod
+    async def delete_skill(self, skill_id: str) -> bool:
+        """Permanently remove a learned skill and its FTS entry."""
+
+    @abstractmethod
     async def add_feedback(self, record: FeedbackRecord) -> FeedbackRecord:
         """Persist explicit user feedback (thumbs up/down) for later evaluation."""
 

@@ -424,7 +424,9 @@ final class BrainClient: ObservableObject {
                     resultMedia: Self.mediaItems(from: payload["result_media"])
                         ?? existing?.resultMedia ?? [],
                     wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
-                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? ""
+                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? "",
+                    reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
+                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false
                 )
                 upsertBackgroundTask(item)
                 synthesizeTaskResultIfNeeded(taskId: taskId)
@@ -443,14 +445,17 @@ final class BrainClient: ObservableObject {
                     artifactPath: existing?.artifactPath ?? "",
                     errorMessage: existing?.errorMessage ?? "",
                     blockReason: (payload["block_reason"] as? String) ?? "",
-                    watchdogReason: existing?.watchdogReason ?? "",
+                    watchdogReason: (payload["watchdog_reason"] as? String)
+                        ?? existing?.watchdogReason ?? "",
                     followupAck: existing?.followupAck ?? "",
                     resultRefs: (payload["result_refs"] as? [String]) ?? existing?.resultRefs ?? [],
                     bundlePath: (payload["bundle_path"] as? String) ?? existing?.bundlePath ?? "",
                     resultMedia: Self.mediaItems(from: payload["result_media"])
                         ?? existing?.resultMedia ?? [],
                     wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
-                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? ""
+                    wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? "",
+                    reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
+                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false
                 )
                 upsertBackgroundTask(item)
                 let previous = terminalTaskStatuses[taskId]
@@ -888,10 +893,14 @@ final class BrainClient: ObservableObject {
                         resultSummary: (t["result_summary"] as? String) ?? "",
                         artifactPath: (t["artifact_path"] as? String) ?? "",
                         errorMessage: (t["error_message"] as? String) ?? "",
+                        blockReason: (t["block_reason"] as? String) ?? "",
+                        watchdogReason: (t["watchdog_reason"] as? String) ?? "",
                         bundlePath: (t["bundle_path"] as? String) ?? "",
                         resultMedia: Self.mediaItems(from: t["result_media"]) ?? [],
                         wikiTopicPath: (t["wiki_topic_path"] as? String) ?? "",
-                        wikiTopicTitle: (t["wiki_topic_title"] as? String) ?? ""
+                        wikiTopicTitle: (t["wiki_topic_title"] as? String) ?? "",
+                        reworkCount: (t["rework_count"] as? Int) ?? 0,
+                        sandboxUsed: (t["sandbox_used"] as? Bool) ?? false
                     )
                 }
             }
@@ -1131,6 +1140,152 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    // MARK: - Skills & scheduled tasks
+
+    private static func skillItem(_ raw: [String: Any]) -> SkillListItem? {
+        guard let skillId = raw["skill_id"] as? String, !skillId.isEmpty else {
+            return nil
+        }
+        let updated = (raw["updated_at"] as? Double) ?? 0
+        return SkillListItem(
+            skillId: skillId,
+            name: (raw["name"] as? String) ?? skillId,
+            kind: (raw["kind"] as? String) ?? "procedure",
+            status: (raw["status"] as? String) ?? "active",
+            triggerIntent: (raw["trigger_intent"] as? String) ?? "",
+            prerequisites: (raw["prerequisites"] as? String) ?? "",
+            steps: (raw["steps"] as? [String]) ?? [],
+            antiPatterns: (raw["anti_patterns"] as? [String]) ?? [],
+            packTags: (raw["pack_tags"] as? [String]) ?? [],
+            successCount: (raw["success_count"] as? Int) ?? 0,
+            failureCount: (raw["failure_count"] as? Int) ?? 0,
+            useCount: (raw["use_count"] as? Int) ?? 0,
+            successRate: (raw["success_rate"] as? Double) ?? 1,
+            updatedAt: Date(timeIntervalSince1970: updated),
+            source: (raw["source"] as? String) ?? "learned",
+            sourceTier: (raw["source_tier"] as? String) ?? "",
+            overlay: SkillOverlay.parse(raw["overlay"])
+        )
+    }
+
+    func fetchSkills() async -> SkillsSnapshot? {
+        guard let url = URL(string: "\(httpBase)/api/skills") else { return nil }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data) else { return nil }
+            let items = (obj["items"] as? [[String: Any]] ?? []).compactMap(Self.skillItem)
+            let external = (obj["external"] as? [[String: Any]] ?? []).compactMap(Self.skillItem)
+            return SkillsSnapshot(
+                autoLearn: (obj["auto_learn"] as? Bool) ?? true,
+                items: items,
+                external: external
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func toggleSkill(skillId: String, enabled: Bool) async -> Bool {
+        guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(httpBase)/api/skills/\(encoded)/toggle") else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    func deleteSkill(skillId: String) async -> Bool {
+        guard let encoded = skillId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(httpBase)/api/skills/\(encoded)") else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    func saveSkillAutoLearn(_ enabled: Bool) async -> Bool {
+        let (ok, _) = await saveSettings(["skills": ["auto_learn": enabled]])
+        return ok
+    }
+
+    private static func scheduledTaskItem(_ raw: [String: Any]) -> ScheduledTaskListItem? {
+        guard let taskId = raw["task_id"] as? String, !taskId.isEmpty else {
+            return nil
+        }
+        let next = (raw["next_run_at"] as? Double) ?? 0
+        let last = (raw["last_run_at"] as? Double) ?? 0
+        let created = (raw["created_at"] as? Double) ?? 0
+        return ScheduledTaskListItem(
+            taskId: taskId,
+            title: (raw["title"] as? String) ?? taskId,
+            taskType: (raw["task_type"] as? String) ?? "reminder",
+            scheduleKind: (raw["schedule_kind"] as? String) ?? "once",
+            scheduleExpr: (raw["schedule_expr"] as? String) ?? "",
+            nextRunAt: next > 0 ? Date(timeIntervalSince1970: next) : nil,
+            lastRunAt: last > 0 ? Date(timeIntervalSince1970: last) : nil,
+            status: (raw["status"] as? String) ?? "active",
+            createdAt: Date(timeIntervalSince1970: created)
+        )
+    }
+
+    func fetchScheduledTasks() async -> [ScheduledTaskListItem] {
+        guard let url = URL(string: "\(httpBase)/api/scheduled_tasks") else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["tasks"] as? [[String: Any]] else { return [] }
+            return items.compactMap(Self.scheduledTaskItem)
+        } catch {
+            return []
+        }
+    }
+
+    func toggleScheduledTask(taskId: String, enabled: Bool) async -> Bool {
+        guard let encoded = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(httpBase)/api/scheduled_tasks/\(encoded)/toggle") else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["enabled": enabled])
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
+    func cancelScheduledTask(taskId: String) async -> Bool {
+        guard let encoded = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(httpBase)/api/scheduled_tasks/\(encoded)") else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        do {
+            let (_, response) = try await URLSession.shared.data(for: req)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            return false
+        }
+    }
+
     func fetchSettings() async -> [String: Any]? {
         guard let url = URL(string: "\(httpBase)/api/config/settings") else { return nil }
         do {
@@ -1344,4 +1499,5 @@ final class BrainClient: ObservableObject {
 extension Notification.Name {
     static let qmxOpenQuickEntry = Notification.Name("com.qimingxing.openQuickEntry")
     static let qmxOpenSettings = Notification.Name("com.qimingxing.openSettings")
+    static let qmxFocusSkill = Notification.Name("com.qimingxing.focusSkill")
 }

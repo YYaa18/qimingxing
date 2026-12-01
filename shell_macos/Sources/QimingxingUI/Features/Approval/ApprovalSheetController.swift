@@ -154,9 +154,26 @@ enum ApprovalDetailOrder {
         }
     }
 
-    static func requiresHold(riskLevel: String, toolName: String) -> Bool {
+    static func requiresHold(
+        riskLevel: String,
+        toolName: String,
+        details: [String: String] = [:]
+    ) -> Bool {
         let risk = riskLevel.lowercased()
         let tool = toolName.lowercased()
+        if tool == "skill_install" {
+            let scanText = [
+                details["risk_flags"] ?? "",
+                details["scan_summary"] ?? "",
+                details["scan_risk"] ?? "",
+            ]
+            .joined(separator: " ")
+            .lowercased()
+            let risky = ["warning", "high", "danger", "critical", "高危", "风险", "需人工复核"]
+            if risky.contains(where: { scanText.contains($0) }) {
+                return true
+            }
+        }
         return risk == "high" || risk == "danger" || tool == "browser_act"
     }
 }
@@ -328,7 +345,8 @@ final class ApprovalSheetController {
                 let hasCommand = event.modifierFlags.contains(.command)
                 let needsHold = ApprovalDetailOrder.requiresHold(
                     riskLevel: item.riskLevel,
-                    toolName: item.toolName
+                    toolName: item.toolName,
+                    details: item.details
                 )
                 if event.type == .keyDown {
                     if hasCommand {
@@ -530,7 +548,17 @@ struct ApprovalModalView: View {
                                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                         )
                 }
-                ForEach(ApprovalDetailOrder.sortedKeys(Array(item.details.keys)), id: \.self) { key in
+                if item.toolName == "skill_install" {
+                    skillInstallScanCard
+                }
+                ForEach(
+                    ApprovalDetailOrder.sortedKeys(Array(item.details.keys)).filter {
+                        item.toolName != "skill_install"
+                            || !["scan_summary", "risk_flags", "source_tier", "writable_paths"]
+                                .contains($0)
+                    },
+                    id: \.self
+                ) { key in
                     HStack(alignment: .top, spacing: 10) {
                         Text(humanKey(key))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -557,6 +585,70 @@ struct ApprovalModalView: View {
         )
     }
 
+    private var scanStatus: (color: Color, label: String) {
+        let text = [
+            item.details["risk_flags"] ?? "",
+            item.details["scan_summary"] ?? "",
+            item.details["scan_risk"] ?? "",
+        ]
+        .joined(separator: " ")
+        .lowercased()
+        let blocking = ["danger", "critical", "blocked", "高危", "高风险", "拦截", "禁止"]
+        let review = ["warning", "high", "风险", "需人工复核", "复核"]
+        if blocking.contains(where: { text.contains($0) }) {
+            return (QMXTheme.danger, "高危拦截")
+        }
+        if review.contains(where: { text.contains($0) }) {
+            return (QMXTheme.warning, "需人工复核")
+        }
+        return (QMXTheme.success, "双层扫描通过")
+    }
+
+    private var skillInstallScanCard: some View {
+        let status = scanStatus
+        let summary = item.details["scan_summary"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tier = item.details["source_tier"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let writable = item.details["writable_paths"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(status.color)
+                    .frame(width: 7, height: 7)
+                Text("双层安全扫描")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer(minLength: 0)
+                Text(status.label)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(status.color)
+            }
+            Text(
+                summary?.isEmpty == false
+                    ? summary!
+                    : "规则扫描与语义扫描已完成；安装前请确认来源与权限范围。"
+            )
+            .font(.system(size: 10.5))
+            .foregroundStyle(QMXTheme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Text("来源 \(tier.isEmpty ? "未声明" : tier)")
+                Text("权限 \(writable.isEmpty ? "未声明额外写权限" : writable)")
+            }
+            .font(.system(size: 9.5, design: .monospaced))
+            .foregroundStyle(QMXTheme.textTertiary)
+            .lineLimit(1)
+        }
+        .padding(9)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(status.color.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(status.color.opacity(0.28), lineWidth: 0.5)
+        )
+    }
+
     @ViewBuilder
     private var rememberRow: some View {
         if item.allowRemember {
@@ -571,7 +663,8 @@ struct ApprovalModalView: View {
     private var actionButtons: some View {
         let needsHold = ApprovalDetailOrder.requiresHold(
             riskLevel: item.riskLevel,
-            toolName: item.toolName
+            toolName: item.toolName,
+            details: item.details
         )
         return HStack(spacing: 10) {
             ApprovalButton(title: "拒绝 (Esc)", isPrimary: false, haptic: .generic) {
