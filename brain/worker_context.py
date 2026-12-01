@@ -42,6 +42,7 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 class WorkerContextBundle:
     text: str = ""
     injected_skill_ids: List[str] = field(default_factory=list)
+    injected_external_skill_ids: List[str] = field(default_factory=list)
     injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
     decision_usages: List[LLMUsage] = field(default_factory=list)
@@ -268,14 +269,59 @@ async def _load_skills(
     max_tokens: int,
     count: TokenCounter,
     allowed_packs: Optional[Sequence[str]] = None,
+    visibility: str = "inherit",
+    allowed_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
 ) -> tuple[str, int, List[str]]:
     if skill_manager is None:
         return "", 0, []
-    skills: List[MemorySkill] = await skill_manager.recall_skills(
-        goal_prompt[:800],
-        limit=4,
-        allowed_packs=allowed_packs,
-    )
+    vis = str(visibility or "inherit").lower()
+    pinned = [str(item).strip() for item in (pinned_skill_ids or []) if str(item).strip()]
+    skills: List[MemorySkill] = []
+    if vis == "strict":
+        for skill_id in pinned[:4]:
+            if skill_id.startswith("ext_"):
+                # External skills are injected as L0 cards only; the cold
+                # memory row must not duplicate their full text.
+                continue
+            try:
+                skill = await skill_manager.backend.get_skill(skill_id)
+            except Exception:
+                skill = None
+            if skill is not None:
+                skills.append(skill)
+    else:
+        skills = await skill_manager.recall_skills(
+            goal_prompt[:800],
+            limit=4,
+            allowed_packs=allowed_packs,
+        )
+        tags = {
+            str(tag).strip().lower()
+            for tag in (allowed_tags or [])
+            if str(tag).strip()
+        }
+        if vis == "scoped":
+            skills = [
+                skill
+                for skill in skills
+                if skill.skill_id in pinned
+                or (tags and tags & {tag.lower() for tag in skill.pack_tags})
+            ]
+        existing = {skill.skill_id for skill in skills}
+        for skill_id in pinned:
+            if skill_id in existing or skill_id.startswith("ext_"):
+                continue
+            try:
+                skill = await skill_manager.backend.get_skill(skill_id)
+            except Exception:
+                skill = None
+            if skill is not None:
+                skills.append(skill)
+                existing.add(skill_id)
+            if len(skills) >= 4:
+                break
+    skills = skills[:4]
     procedures = [skill for skill in skills if skill.kind != "pitfall"][:2]
     pitfalls = [skill for skill in skills if skill.kind == "pitfall"][:2]
     ids = [skill.skill_id for skill in [*procedures, *pitfalls]]
@@ -313,6 +359,80 @@ async def _load_skills(
         return "", 0, []
     block = _fit_to_tokens("\n\n".join(sections), max_tokens, count)
     return block, count(block), ids
+
+
+async def _load_external_skill_cards(
+    store: Any,
+    goal_prompt: str,
+    *,
+    max_tokens: int,
+    count: TokenCounter,
+    visibility: str = "inherit",
+    allowed_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
+) -> tuple[str, int, List[str]]:
+    if store is None:
+        return "", 0, []
+    try:
+        items = store.list_installed(status="active", limit=50)
+    except Exception:
+        return "", 0, []
+    vis = str(visibility or "inherit").lower()
+    pinned = [str(item).strip() for item in (pinned_skill_ids or []) if str(item).strip()]
+    by_id = {str(item.get("skill_id")): item for item in items}
+    picked: List[Dict[str, Any]] = []
+    for skill_id in pinned:
+        item = by_id.get(skill_id)
+        if item is not None and item not in picked:
+            picked.append(item)
+    if vis != "strict":
+        tags = {
+            str(tag).strip().lower()
+            for tag in (allowed_tags or [])
+            if str(tag).strip()
+        }
+        scored: List[tuple[float, Dict[str, Any]]] = []
+        for item in items:
+            if item in picked:
+                continue
+            if vis == "scoped" and (
+                not tags
+                or not (
+                    tags
+                    & {str(tag).lower() for tag in (item.get("pack_tags") or [])}
+                )
+            ):
+                continue
+            document = " ".join(
+                [
+                    str(item.get("name") or ""),
+                    str(item.get("description") or ""),
+                    " ".join(str(tag) for tag in (item.get("pack_tags") or [])),
+                ]
+            )
+            score = _lexical_relevance(goal_prompt, document)
+            if score >= 0.12:
+                scored.append((score, item))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        for _score, item in scored:
+            if len(picked) >= 3:
+                break
+            picked.append(item)
+    selected = picked[:3]
+    if not selected:
+        return "", 0, []
+    lines = [
+        "【外部技能目录（L0 卡片；需要正文时用 skill_load 懒加载，"
+        "不要把卡片描述当完整步骤）】"
+    ]
+    for item in selected:
+        description = str(item.get("description") or "").strip()[:140]
+        line = f"- {item.get('skill_id')} | {item.get('name')}"
+        if description:
+            line += f" — {description}"
+        lines.append(line)
+    block = _fit_to_tokens("\n".join(lines), max_tokens, count)
+    return block, count(block), [str(item.get("skill_id")) for item in selected]
 
 
 async def _load_recent_work_history(
@@ -467,6 +587,10 @@ async def build_worker_context(
     recall_min_noul: float = 0.65,
     wiki_store: Any = None,
     wiki_min_noul: float = 0.70,
+    external_skill_store: Any = None,
+    skill_visibility: str = "inherit",
+    allowed_skill_tags: Optional[Sequence[str]] = None,
+    pinned_skill_ids: Optional[Sequence[str]] = None,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -480,8 +604,15 @@ async def build_worker_context(
     meter = getattr(context_builder, "meter", None)
     count: TokenCounter = meter.count if meter is not None else estimate_tokens
     decision_usages: List[LLMUsage] = []
+    external_store_for_context = external_skill_store
+    if external_skill_store is not None and allowed_packs is not None:
+        if not (
+            {"external_skills", "knowledge_wiki"}
+            & {str(pack) for pack in allowed_packs}
+        ):
+            external_store_for_context = None
 
-    l1_result, memory_result, skills_result, history_result, wiki_result = await asyncio.gather(
+    l1_result, memory_result, skills_result, history_result, wiki_result, external_result = await asyncio.gather(
         _safe_load(
             _load_l1_profile(backend, max_tokens=_L1_TOKENS, count=count),
             label="l1_profile",
@@ -508,6 +639,9 @@ async def build_worker_context(
                 max_tokens=_SKILLS_TOKENS,
                 count=count,
                 allowed_packs=allowed_packs,
+                visibility=skill_visibility,
+                allowed_tags=allowed_skill_tags,
+                pinned_skill_ids=pinned_skill_ids,
             ),
             label="skills",
             fallback=("", 0, []),
@@ -536,6 +670,19 @@ async def build_worker_context(
             label="wiki_navigation",
             fallback=("", 0, []),
         ),
+        _safe_load(
+            _load_external_skill_cards(
+                external_store_for_context,
+                query,
+                max_tokens=320,
+                count=count,
+                visibility=skill_visibility,
+                allowed_tags=allowed_skill_tags,
+                pinned_skill_ids=pinned_skill_ids,
+            ),
+            label="external_skill_cards",
+            fallback=("", 0, []),
+        ),
     )
 
     l1_block, l1_tokens = l1_result
@@ -543,6 +690,7 @@ async def build_worker_context(
     skills_block, skills_tokens, skill_ids = skills_result
     history_block, history_tokens = history_result
     wiki_block, wiki_tokens, wiki_paths = wiki_result
+    external_block, external_tokens, external_skill_ids = external_result
 
     sections = [
         block
@@ -552,6 +700,7 @@ async def build_worker_context(
             skills_block,
             history_block,
             wiki_block,
+            external_block,
         )
         if block
     ]
@@ -563,6 +712,7 @@ async def build_worker_context(
                 "skills": skills_tokens,
                 "work_history": history_tokens,
                 "wiki_navigation": wiki_tokens,
+                "external_skills": external_tokens,
             },
             decision_usages=decision_usages,
         )
@@ -572,6 +722,7 @@ async def build_worker_context(
     return WorkerContextBundle(
         text=fitted,
         injected_skill_ids=skill_ids,
+        injected_external_skill_ids=external_skill_ids,
         injected_wiki_paths=wiki_paths,
         section_tokens={
             "l1_profile": l1_tokens,
@@ -579,6 +730,7 @@ async def build_worker_context(
             "skills": skills_tokens,
             "work_history": history_tokens,
             "wiki_navigation": wiki_tokens,
+            "external_skills": external_tokens,
         },
         decision_usages=decision_usages,
     )

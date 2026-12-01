@@ -10,6 +10,9 @@ final class SettingsViewStore: ObservableObject {
     @Published var selectedSection: SettingsSection = .general
     @Published var statusMessage: String = ""
     @Published var isSaving: Bool = false
+    /// Cross-window deep link: Workspace posts a skill id before opening
+    /// Settings; SkillsSettingsPane consumes it after its first list load.
+    @Published var pendingSkillFocus: String?
 
     @Published var earconsEnabled: Bool = true
     @Published var roamEnabled: Bool = true

@@ -6,11 +6,13 @@ from pathlib import Path
 import yaml
 
 from brain.config import AppConfig, ProfileConfig, load_config
+from brain.config_models import ProviderConfig, SlotRouteConfig
 from brain.eval_l2_runner import (
     L2Case,
     L2CaseResult,
     L2Report,
     _approval_allowed,
+    _model_label,
     _parse_judge_json,
     dry_run_report,
     load_eval_config,
@@ -20,6 +22,7 @@ from brain.eval_l2_runner import (
     run_deterministic_checks,
     run_l2_case,
 )
+from brain.llm_router import LLMRouter
 from brain.model_config_store import ModelConfigStore
 
 
@@ -28,8 +31,8 @@ CASES_PATH = Path(__file__).resolve().parents[1] / "evals" / "l2_task_cases.yaml
 
 def test_l2_case_suite_shape_and_categories() -> None:
     cases = load_l2_cases(CASES_PATH)
-    assert len(cases) == 19
-    assert len({case.case_id for case in cases}) == 19
+    assert len(cases) == 20
+    assert len({case.case_id for case in cases}) == 20
     assert {case.category for case in cases} == {
         "research_compare",
         "office_verify",
@@ -38,6 +41,7 @@ def test_l2_case_suite_shape_and_categories() -> None:
         "ambiguity_refusal",
         "data_analysis",
         "wiki_reuse",
+        "external_skills",
     }
     assert all(case.deterministic_checks for case in cases)
     assert all(case.rubric for case in cases)
@@ -134,6 +138,37 @@ def test_load_eval_config_prefers_models_db_routing(tmp_path: Path) -> None:
         models_db_path=tmp_path / "missing.db",
     )
     assert missing_source == "yaml"
+
+
+def test_model_label_reports_worker_slot_not_chat_slot() -> None:
+    cfg = AppConfig(
+        default_profile="main",
+        profiles={
+            "main": ProfileConfig(
+                name="main",
+                label="Main",
+                provider="openai_compatible",
+                model="main-model",
+            )
+        },
+        providers={
+            "deepseek": ProviderConfig(
+                name="deepseek",
+                label="DeepSeek",
+                base_url="https://api.deepseek.com",
+                auth_required=False,
+                models=["deepseek-chat", "deepseek-flash"],
+            )
+        },
+        has_explicit_routing=True,
+    )
+    cfg.model_routing.chat = SlotRouteConfig(
+        provider="deepseek", model="deepseek-chat"
+    )
+    cfg.model_routing.worker = SlotRouteConfig(
+        provider="deepseek", model="deepseek-flash"
+    )
+    assert _model_label(cfg, LLMRouter(cfg)) == "openai_compatible/deepseek-flash"
 
 
 def test_l2_fixture_builders_create_office_files(tmp_path: Path) -> None:
@@ -276,7 +311,7 @@ def test_judge_json_parser_accepts_fenced_output() -> None:
 def test_dry_run_covers_all_cases(tmp_path: Path) -> None:
     cases = load_l2_cases(CASES_PATH)
     text = dry_run_report(cases, tmp_path)
-    assert "共 19 个用例" in text
+    assert "共 20 个用例" in text
     assert "unknown_checks=无" in text
 
 

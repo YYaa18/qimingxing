@@ -500,7 +500,34 @@ enum UIPreviewDumper {
                     overlay: SkillOverlay()
                 )
             ],
-            external: []
+            external: [
+                SkillListItem(
+                    skillId: "ext_supplier_sop",
+                    name: "供应商对账外部技能",
+                    kind: "procedure",
+                    status: "active",
+                    triggerIntent: "供应商发票 expected/actual 差异核对；差异 > 50 元复核。",
+                    prerequisites: "",
+                    steps: [],
+                    antiPatterns: [],
+                    packTags: ["doc_office"],
+                    successCount: 5,
+                    failureCount: 1,
+                    useCount: 6,
+                    successRate: 0.8333,
+                    updatedAt: now,
+                    source: "external",
+                    sourceTier: "Tier A",
+                    overlay: SkillOverlay(
+                        whenToUse: ["供应商发票存在 expected/actual 两列"],
+                        whenNotToUse: ["只有一张汇总表"],
+                        bestPractices: ["先确认列含义，再用合计行交叉校验"],
+                        localPitfalls: ["不要把未税金额直接相加"]
+                    ),
+                    path: "/tmp/qmx_demo_external/ext_supplier_sop",
+                    integrityOK: true
+                )
+            ]
         )
         let demoScheduledTasks = [
             ScheduledTaskListItem(

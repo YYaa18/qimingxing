@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS memory_skills (
     updated_at REAL NOT NULL,
     kind TEXT NOT NULL DEFAULT 'procedure',
     anti_patterns_json TEXT NOT NULL DEFAULT '[]',
-    pack_tags_json TEXT NOT NULL DEFAULT '[]'
+    pack_tags_json TEXT NOT NULL DEFAULT '[]',
+    last_used_at REAL NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_skills_status_score

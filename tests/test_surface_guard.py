@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from dataclasses import fields
+
+from brain.config import AppConfig
+from brain.memory.skills import _PITFALL_DISTILL_PROMPT, _SKILL_DISTILL_PROMPT
+from brain.skills.contract_loader import load_contract, load_prompt
+from brain.skills.profile_merge import PROFILE_DOMAINS, ProfileProjection
+from brain.tools import build_default_tool_registry
+from brain.worker import ROUTER_TOOL_NAMES, WORKER_PACK_TOOLS, WorkerMandate
+
+# Mandate fields that deliberately cannot be patched by a WorkerProfile.
+_MANDATE_EXEMPT = {
+    "origin",  # provenance, not a capability switch
+    "allowed_packs",  # projected by packs_and_tools
+    "writable_paths",  # only an explicit user dispatch may grant writes
+    "profile_id",  # selection input, not a boundary value
+}
+
+# Router surface is a static KV prefix contract. Adding a tool here is a
+# deliberate product decision and must update this frozen list.
+_EXPECTED_ROUTER_TOOLS = {
+    "ask_user",
+    "cancel_task",
+    "clipboard_read",
+    "doc_inspect",
+    "finder_get_selection",
+    "generate_image",
+    "list_tasks",
+    "macos_calendar_create",
+    "macos_calendar_list",
+    "macos_notes_create",
+    "macos_notes_search",
+    "macos_reminders_create",
+    "macos_reminders_list",
+    "open_qimingxing_ui",
+    "schedule_task",
+    "task_cancel",
+    "task_dispatch",
+    "task_followup",
+    "task_inspect",
+    "web_image_search",
+    "web_search",
+    "wiki_read",
+    "wiki_search",
+}
+
+
+def test_profile_contracts_match_runtime_domains() -> None:
+    contract_domains = {}
+    for name in PROFILE_DOMAINS:
+        contract = load_contract(name)
+        assert contract.metadata.get("domain") == name
+        contract_domains[name] = set(contract.metadata.get("fields") or [])
+    assert contract_domains == PROFILE_DOMAINS
+
+
+def test_every_mandate_field_is_projected_or_explicitly_exempt() -> None:
+    mandate_fields = {field.name for field in fields(WorkerMandate)}
+    covered = set(PROFILE_DOMAINS["mandate"]) | _MANDATE_EXEMPT
+    assert mandate_fields == covered
+
+
+def test_projection_checkpoint_covers_every_projection_field() -> None:
+    projection_fields = set(ProfileProjection.__dataclass_fields__)
+    checkpoint = ProfileProjection(
+        profile_id="p", mandate=WorkerMandate()
+    ).to_checkpoint()
+    # `mandate` is serialized separately as checkpoint["effective_mandate"];
+    # instruction text is represented by its length to keep checkpoints small.
+    assert projection_fields - {"mandate", "instructions"} == set(checkpoint) - {
+        "instructions_chars"
+    }
+
+
+def test_router_surface_is_frozen_and_excludes_worker_capabilities() -> None:
+    assert ROUTER_TOOL_NAMES == _EXPECTED_ROUTER_TOOLS
+    for forbidden in (
+        "shell_exec",
+        "python_sandbox",
+        "skill_discover",
+        "skill_load",
+        "skill_install",
+        "skill_manage",
+        "browser_act",
+    ):
+        assert forbidden not in ROUTER_TOOL_NAMES
+
+
+def test_all_declared_pack_tools_exist_and_worker_registry_isolated() -> None:
+    names = {tool.name for tool in build_default_tool_registry(AppConfig()).list_tools()}
+    declared = {tool for tools in WORKER_PACK_TOOLS.values() for tool in tools}
+    assert declared - names == set()
+    assert ROUTER_TOOL_NAMES - names == set()
+    # Control-plane tools must never be granted through a pack.
+    assert "task_dispatch" not in declared
+    assert "bg_task_submit" not in declared
+
+
+def test_distillation_prompts_are_single_sourced() -> None:
+    assert _SKILL_DISTILL_PROMPT == load_prompt("skill_distill")
+    assert _PITFALL_DISTILL_PROMPT == load_prompt("pitfall_distill")
+    assert "合法 JSON" in _SKILL_DISTILL_PROMPT
+    assert "避免下一次重复踩坑" in _PITFALL_DISTILL_PROMPT

@@ -13,7 +13,7 @@ EpisodeStatus = Literal["active", "deleted"]
 SessionStatus = Literal["active", "archived"]
 MutationOp = Literal["ADD", "UPDATE", "DELETE", "NONE"]
 CategoryTier = Literal["core", "episodic", "chitchat"]
-SkillStatus = Literal["active", "deprecated"]
+SkillStatus = Literal["active", "deprecated", "cold"]
 SkillKind = Literal["procedure", "pitfall"]
 FeedbackRating = Literal["up", "down"]
 TaskType = Literal["reminder", "llm_summary"]
@@ -350,6 +350,7 @@ class MemorySkill:
     kind: SkillKind = "procedure"
     anti_patterns_json: str = "[]"
     pack_tags_json: str = "[]"
+    last_used_at: float = 0.0
 
     @property
     def anti_patterns(self) -> List[str]:

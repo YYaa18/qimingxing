@@ -150,6 +150,7 @@ class SQLiteMemoryStore(
                 "kind": "TEXT NOT NULL DEFAULT 'procedure'",
                 "anti_patterns_json": "TEXT NOT NULL DEFAULT '[]'",
                 "pack_tags_json": "TEXT NOT NULL DEFAULT '[]'",
+                "last_used_at": "REAL NOT NULL DEFAULT 0",
             }
             for col, decl in skill_additions.items():
                 if col not in skill_cols:

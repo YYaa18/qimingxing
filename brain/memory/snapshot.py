@@ -307,8 +307,8 @@ class SnapshotMixin:
                             INSERT OR REPLACE INTO memory_skills (
                                 skill_id, name, trigger_intent, tool_preference, prerequisites,
                                 steps_json, success_count, failure_count, status, updated_at,
-                                kind, anti_patterns_json, pack_tags_json
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                kind, anti_patterns_json, pack_tags_json, last_used_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 rec["skill_id"],
@@ -324,6 +324,7 @@ class SnapshotMixin:
                                 rec.get("kind") or "procedure",
                                 rec.get("anti_patterns_json") or "[]",
                                 rec.get("pack_tags_json") or "[]",
+                                float(rec.get("last_used_at") or 0),
                             ),
                         )
                         if rec.get("status", "active") == "active":

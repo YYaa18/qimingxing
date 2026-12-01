@@ -302,8 +302,26 @@ class MemoryBackend(ABC):
         """Permanently remove a learned skill and its FTS entry."""
 
     @abstractmethod
+    async def archive_cold_skills(
+        self,
+        *,
+        days: int = 60,
+        limit: int = 500,
+    ) -> int:
+        """Move stale active skills out of the hot FTS index."""
+
+    @abstractmethod
     async def add_feedback(self, record: FeedbackRecord) -> FeedbackRecord:
         """Persist explicit user feedback (thumbs up/down) for later evaluation."""
+
+    @abstractmethod
+    async def list_feedback(
+        self,
+        *,
+        since_ts: float = 0.0,
+        limit: int = 500,
+    ) -> List[FeedbackRecord]:
+        """List recent explicit user feedback ordered newest first."""
 
     @abstractmethod
     async def add_work_history(self, record: WorkHistoryRecord) -> WorkHistoryRecord:
@@ -318,6 +336,7 @@ class MemoryBackend(ABC):
         self,
         *,
         session_id: Optional[str] = None,
+        since_ts: float = 0.0,
         limit: int = 20,
     ) -> List[WorkHistoryRecord]:
         """List recent work history records."""

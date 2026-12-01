@@ -85,6 +85,15 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_neighbors",
         "journal_append",
         "wiki_compile",
+        "skill_discover",
+        "skill_load",
+    },
+    "external_skills": {
+        "skill_discover",
+        "skill_load",
+        "skill_install",
+        "skill_manage",
+        "python_sandbox",
     },
     "browser_auto": {
         "browser_open",
@@ -196,7 +205,9 @@ class WorkerMandate:
     browser_mode: str = "isolated"
     allowed_domains: List[str] = field(default_factory=list)
     allow_downloads: bool = False
+    allow_private_browser: bool = False
     max_page_actions: int = 40
+    profile_id: str = ""
     require_approval_risks: List[str] = field(default_factory=lambda: ["high", "destructive"])
 
     @classmethod
@@ -219,7 +230,11 @@ class WorkerMandate:
             ),
             allowed_domains=_strs("allowed_domains"),
             allow_downloads=bool(data.get("allow_downloads", False)),
+            allow_private_browser=bool(
+                data.get("allow_private_browser", False)
+            ),
             max_page_actions=max(1, min(200, int(data.get("max_page_actions") or 40))),
+            profile_id=str(data.get("profile_id") or "").strip()[:80],
             require_approval_risks=_strs("require_approval_risks") or ["high", "destructive"],
         )
 
@@ -234,7 +249,9 @@ class WorkerMandate:
             "browser_mode": self.browser_mode,
             "allowed_domains": list(self.allowed_domains),
             "allow_downloads": self.allow_downloads,
+            "allow_private_browser": self.allow_private_browser,
             "max_page_actions": self.max_page_actions,
+            "profile_id": self.profile_id,
             "require_approval_risks": list(self.require_approval_risks),
         }
 

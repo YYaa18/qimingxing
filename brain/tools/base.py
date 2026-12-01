@@ -73,6 +73,7 @@ class ToolExecutionContext:
         allowed_tools: Optional[Set[str]] = None,
         worker_mandate: Any = None,
         worker_record: Any = None,
+        tool_argument_narrowing: Optional[Dict[str, Any]] = None,
         on_step_start: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
         on_step_complete: Optional[Callable[[int, ToolTraceStep], Awaitable[None]]] = None,
     ) -> None:
@@ -97,6 +98,7 @@ class ToolExecutionContext:
         self.allowed_tools = allowed_tools
         self.worker_mandate = worker_mandate
         self.worker_record = worker_record
+        self.tool_argument_narrowing = tool_argument_narrowing or {}
         self.on_step_start = on_step_start
         self.on_step_complete = on_step_complete
 

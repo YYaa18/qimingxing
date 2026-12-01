@@ -18,6 +18,12 @@ from protocol.models import (
 from brain.browser_runtime import shutdown_runtime
 from brain.llm_router import LLMUsage, parse_dsml_tool_calls
 from brain.memory.models import BackgroundTaskRecord
+from brain.skills.profile_merge import (
+    ProfileProjection,
+    ProfileValidationError,
+    apply_tool_policy,
+)
+from brain.skills.profile_store import WorkerProfileStore
 from brain.tools.base import ToolExecutionContext, ToolResult
 from brain.tools.executor import ToolExecutor
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
@@ -193,6 +199,44 @@ class WorkerRunMixin:
             except Exception:
                 logger.debug(
                     "Failed recording skill feedback for %s",
+                    skill_id,
+                    exc_info=True,
+                )
+
+    async def _record_injected_external_skill_feedback(
+        self,
+        record: BackgroundTaskRecord,
+        *,
+        success: bool,
+        step_count: int = 0,
+    ) -> None:
+        checkpoint = record.checkpoint if isinstance(record.checkpoint, dict) else {}
+        if checkpoint.get("external_skill_feedback_recorded"):
+            return
+        skill_ids = [
+            str(item)
+            for item in (checkpoint.get("injected_external_skill_ids") or [])
+            if str(item).strip()
+        ]
+        if not skill_ids:
+            return
+        checkpoint["external_skill_feedback_recorded"] = True
+        record.checkpoint = checkpoint
+        store = getattr(self, "external_skill_store", None)
+        if store is None:
+            return
+        rework_count = int(checkpoint.get("rework_count") or 0)
+        for skill_id in skill_ids:
+            try:
+                await store.record_outcome(
+                    skill_id,
+                    success=success,
+                    rework_count=rework_count,
+                    step_count=step_count,
+                )
+            except Exception:
+                logger.debug(
+                    "Failed recording external skill outcome for %s",
                     skill_id,
                     exc_info=True,
                 )
@@ -516,7 +560,27 @@ class WorkerRunMixin:
         cancel_ev: asyncio.Event,
     ) -> None:
         task_id = record.task_id
-        mandate = WorkerMandate.from_dict(record.mandate)
+        base_mandate = WorkerMandate.from_dict(record.mandate)
+        profile_projection: Optional[ProfileProjection] = None
+        profile_config = getattr(self.config.tools, "worker_profiles", None)
+        if profile_config is not None and getattr(profile_config, "enabled", False):
+            try:
+                profile_projection = WorkerProfileStore(profile_config).resolve(
+                    base_mandate
+                )
+            except (ProfileValidationError, OSError) as exc:
+                failed = await self.backend.update_background_task(
+                    task_id,
+                    status="failed",
+                    current_step="WorkerProfile 校验失败，任务已安全中止",
+                    error_message=f"WorkerProfile 加载失败: {exc}",
+                )
+                if failed is not None:
+                    await self._emit_status(failed)
+                return
+        mandate = (
+            profile_projection.mandate if profile_projection is not None else base_mandate
+        )
         max_steps = max(
             1, min(int(self.config.background_tasks.max_steps), mandate.max_steps)
         )
@@ -598,6 +662,24 @@ class WorkerRunMixin:
                     recall_min_noul=self.config.decision.recall_min_noul,
                     wiki_store=getattr(self, "wiki_store", None),
                     wiki_min_noul=self.config.wiki.read_min_noul,
+                    external_skill_store=getattr(
+                        self, "external_skill_store", None
+                    ),
+                    skill_visibility=(
+                        profile_projection.skill_visibility
+                        if profile_projection is not None
+                        else "inherit"
+                    ),
+                    allowed_skill_tags=(
+                        profile_projection.allowed_skill_tags
+                        if profile_projection is not None
+                        else None
+                    ),
+                    pinned_skill_ids=(
+                        profile_projection.pinned_skill_ids
+                        if profile_projection is not None
+                        else None
+                    ),
                 )
                 if context_bundle.decision_usages:
                     usages.extend(context_bundle.decision_usages)
@@ -608,9 +690,24 @@ class WorkerRunMixin:
                         slot="decision",
                     )
                 injected_skill_ids = list(context_bundle.injected_skill_ids)
+                injected_external_ids = list(
+                    context_bundle.injected_external_skill_ids
+                )
                 context_checkpoint = dict(record.checkpoint or {})
+                if profile_projection is not None:
+                    context_checkpoint["worker_profile"] = (
+                        profile_projection.to_checkpoint()
+                    )
+                    context_checkpoint["effective_mandate"] = mandate.to_dict()
+                else:
+                    context_checkpoint.pop("worker_profile", None)
+                    context_checkpoint.pop("effective_mandate", None)
                 if injected_skill_ids:
                     context_checkpoint["injected_skill_ids"] = injected_skill_ids
+                if injected_external_ids:
+                    context_checkpoint["injected_external_skill_ids"] = (
+                        injected_external_ids
+                    )
                 record.checkpoint = context_checkpoint
 
                 async def _checkpoint_with(patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -685,9 +782,17 @@ class WorkerRunMixin:
                 if started_rec is not None:
                     await self._emit_status(started_rec)
 
-                sub_registry = self._build_sub_registry(record)
+                sub_registry = self._build_sub_registry(
+                    record,
+                    mandate=mandate,
+                    strict_packs=profile_projection is not None,
+                )
                 if self.config.background_tasks.plan_enabled:
                     sub_registry.register(PlanUpdateTool())
+                if profile_projection is not None:
+                    apply_tool_policy(
+                        sub_registry, profile_projection, self.tool_registry
+                    )
                 profile_name = self._resolve_bg_profile_name()
 
                 def _profile_for_step(step_idx: int) -> Optional[str]:
@@ -958,6 +1063,11 @@ class WorkerRunMixin:
                     allowed_tools={tool.name for tool in sub_registry.list_tools()},
                     worker_mandate=mandate,
                     worker_record=record,
+                    tool_argument_narrowing=(
+                        profile_projection.argument_narrowing
+                        if profile_projection is not None
+                        else None
+                    ),
                     on_step_start=_on_step_start,
                     on_step_complete=_on_step_complete,
                 )
@@ -968,6 +1078,16 @@ class WorkerRunMixin:
                 if context_bundle.text:
                     messages.append(
                         {"role": "system", "content": context_bundle.text}
+                    )
+                if profile_projection is not None and profile_projection.instructions:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"[WorkerProfile:{profile_projection.profile_id} 执行约束]\n"
+                                + profile_projection.instructions
+                            ),
+                        }
                     )
                 if plan is not None:
                     messages.append(
@@ -1009,6 +1129,10 @@ class WorkerRunMixin:
                 acceptance_criteria = (
                     list(plan.acceptance_criteria) if plan is not None else []
                 )
+                if profile_projection is not None:
+                    for criterion in profile_projection.verifier_criteria:
+                        if criterion not in acceptance_criteria:
+                            acceptance_criteria.append(criterion)
 
                 async def _critic_pass(
                     paths: List[str],
@@ -1179,6 +1303,11 @@ class WorkerRunMixin:
                 await self._record_injected_skill_feedback(
                     record, success=verify_ok
                 )
+                await self._record_injected_external_skill_feedback(
+                    record,
+                    success=verify_ok,
+                    step_count=len(trace_steps),
+                )
                 if verify_ok:
                     self._schedule_skill_learning(
                         record, trace_steps, summary_text
@@ -1287,6 +1416,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, err_msg, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            await self._record_injected_external_skill_feedback(
+                record, success=False, step_count=len(trace_steps)
+            )
             self._schedule_pitfall_learning(
                 record, trace_steps, err_msg, "task_failure"
             )
@@ -1312,6 +1444,9 @@ class WorkerRunMixin:
             )
             await self._archive_work_history(record, safe_err, trace_steps, status="error")
             await self._record_injected_skill_feedback(record, success=False)
+            await self._record_injected_external_skill_feedback(
+                record, success=False, step_count=len(trace_steps)
+            )
             self._schedule_pitfall_learning(
                 record, trace_steps, safe_err, "task_failure"
             )

@@ -40,6 +40,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["protocol*", "brain*", "senses*", "mock_senses*"]
 
+[tool.setuptools.package-data]
+"brain.skills" = ["contracts/*.dev.md"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

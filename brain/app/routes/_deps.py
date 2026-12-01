@@ -23,3 +23,4 @@ class RouteDeps:
     desktop_command_runner: Any
     probe_transport: Any
     wiki_store: Any = None
+    external_skill_store: Any = None

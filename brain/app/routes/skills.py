@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -44,6 +44,40 @@ def _skill_payload(skill: MemorySkill) -> Dict[str, Any]:
     }
 
 
+def _external_payload(item: Dict[str, Any]) -> Dict[str, Any]:
+    telemetry = item.get("telemetry") or {}
+    uses = int(telemetry.get("uses") or 0)
+    first_pass = int(telemetry.get("critic_first_pass") or 0)
+    status = str(item.get("status") or "staged")
+    return {
+        "skill_id": item.get("skill_id"),
+        "name": item.get("name"),
+        "kind": "procedure",
+        "status": status,
+        "enabled": status == "active",
+        "trigger_intent": item.get("description") or "",
+        "prerequisites": "",
+        "steps": [],
+        "anti_patterns": [],
+        "pack_tags": list(item.get("pack_tags") or []),
+        "success_count": first_pass,
+        "failure_count": int(telemetry.get("failures") or 0),
+        "use_count": uses,
+        "success_rate": round(first_pass / uses, 4) if uses else 1.0,
+        "updated_at": float(item.get("updated_at") or 0.0),
+        "source": "external",
+        "source_tier": f"Tier {item.get('source_tier') or item.get('tier') or 'A'}",
+        "overlay": item.get("overlay") or {},
+        "telemetry": telemetry,
+        "path": item.get("path") or "",
+        "integrity_ok": bool(item.get("integrity_ok")),
+    }
+
+
+def _external_store(deps: RouteDeps) -> Any:
+    return getattr(deps, "external_skill_store", None)
+
+
 def build_skills_router(*, deps: RouteDeps) -> APIRouter:
     router = APIRouter()
 
@@ -68,8 +102,21 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
         _check_loopback(request)
         kind = str(request.query_params.get("kind") or "").strip()
         skills = await deps.backend.list_skills(status=None, limit=200)
+        skills = [
+            skill for skill in skills if not skill.skill_id.startswith("ext_")
+        ]
         if kind in ("pitfall", "procedure"):
             skills = [skill for skill in skills if skill.kind == kind]
+        store = _external_store(deps)
+        external: List[Dict[str, Any]] = []
+        if store is not None:
+            try:
+                external = [
+                    _external_payload(item)
+                    for item in store.list_installed(limit=200)
+                ]
+            except Exception:
+                external = []
         return JSONResponse(
             {
                 "status": "ok",
@@ -77,23 +124,47 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
                     getattr(deps.config.tools.skills, "auto_learn", True)
                 ),
                 "items": [_skill_payload(skill) for skill in skills],
-                # External skills are a P3 capability; keep the UI contract
-                # stable so the empty state can explain how they arrive.
-                "external": [],
+                "external": external,
             }
         )
 
     @router.post("/api/skills/{skill_id}/toggle")
     async def toggle_skill(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
-        skill = await _get_skill(skill_id)
-        enabled = not (skill.status == "active")
         try:
             body = await request.json()
         except Exception:
             body = None
+        enabled: Optional[bool] = None
         if isinstance(body, dict) and "enabled" in body:
             enabled = bool(body.get("enabled"))
+        store = _external_store(deps)
+        if store is not None and skill_id.startswith("ext_"):
+            current = None
+            for item in store.list_installed(limit=200):
+                if item.get("skill_id") == skill_id:
+                    current = item
+                    break
+            if current is None:
+                raise HTTPException(status_code=404, detail="Skill not found.")
+            target = (
+                enabled
+                if enabled is not None
+                else current.get("status") != "active"
+            )
+            item = await store.set_status(
+                skill_id, "active" if target else "disabled"
+            )
+            return JSONResponse(
+                {
+                    "status": "ok",
+                    "enabled": target,
+                    "item": _external_payload(item),
+                }
+            )
+        skill = await _get_skill(skill_id)
+        if enabled is None:
+            enabled = not (skill.status == "active")
         ok = await deps.backend.update_skill_status(
             skill_id, "active" if enabled else "deprecated"
         )
@@ -107,9 +178,44 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
     @router.delete("/api/skills/{skill_id}")
     async def delete_skill(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
+        store = _external_store(deps)
+        if store is not None and skill_id.startswith("ext_"):
+            try:
+                await store.uninstall(skill_id)
+            except Exception as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            return JSONResponse({"status": "ok", "deleted": skill_id})
         ok = await deps.backend.delete_skill(skill_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Skill not found.")
         return JSONResponse({"status": "ok", "deleted": skill_id})
+
+    @router.post("/api/skills/{skill_id}/revalidate")
+    async def revalidate_skill(skill_id: str, request: Request) -> JSONResponse:
+        _check_loopback(request)
+        store = _external_store(deps)
+        if store is None or not skill_id.startswith("ext_"):
+            raise HTTPException(status_code=404, detail="External skill not found.")
+        try:
+            item = await store.revalidate(skill_id)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse(
+            {"status": "ok", "item": _external_payload(item)}
+        )
+
+    @router.post("/api/skills/{skill_id}/overlay/reset")
+    async def reset_skill_overlay(skill_id: str, request: Request) -> JSONResponse:
+        _check_loopback(request)
+        store = _external_store(deps)
+        if store is None or not skill_id.startswith("ext_"):
+            raise HTTPException(status_code=404, detail="External skill not found.")
+        try:
+            item = await store.reset_overlay(skill_id)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse(
+            {"status": "ok", "item": _external_payload(item)}
+        )
 
     return router

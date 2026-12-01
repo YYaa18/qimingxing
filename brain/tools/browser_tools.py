@@ -41,12 +41,18 @@ def _allow_downloads(ctx: ToolExecutionContext) -> bool:
     return bool(getattr(mandate, "allow_downloads", False))
 
 
+def _allow_private(ctx: ToolExecutionContext) -> bool:
+    mandate = _mandate(ctx)
+    return bool(getattr(mandate, "allow_private_browser", False))
+
+
 def _runtime(ctx: ToolExecutionContext) -> BrowserRuntime:
     return runtime_for(
         turn_id=ctx.turn_id,
         mode=_mode(ctx),
         allowed_domains=_allowed_domains(ctx),
         allow_downloads=_allow_downloads(ctx),
+        allow_private=_allow_private(ctx),
         config=ctx.config,
     )
 
@@ -76,7 +82,8 @@ class BrowserOpenTool(Tool):
     description = (
         "打开网页并进入受控浏览器。默认使用隔离浏览器（isolated）；"
         "复用用户主浏览器（live）必须在 mandate 中获批并绑定 allowed_domains。"
-        "只允许 http/https，禁止 file/javascript/data/chrome 协议与私网地址。"
+        "只允许 http/https，禁止 file/javascript/data/chrome 协议与私网地址；"
+        "私网页面仅在任务 mandate 显式 allow_private_browser 时放行。"
     )
     default_risk: RiskLevel = "safe"
     parameters_schema = {
@@ -114,6 +121,7 @@ class BrowserOpenTool(Tool):
             validate_browser_url(
                 url,
                 allowed_domains=_allowed_domains(ctx) if requested_mode == "live" else (),
+                allow_private=_allow_private(ctx),
             )
         except ValueError as exc:
             return ToolResult(ok=False, output=f"BLOCKED: {exc}", summary="URL 被安全策略拒绝", status="blocked")

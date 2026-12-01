@@ -219,10 +219,23 @@ cases:
     category: browser_fetch
     title: "浏览器读取示例页并落盘"
     goal_prompt: |
-      用受控浏览器打开 https://example.com，读取页面标题和正文第一段，
+      用受控浏览器打开 {local_url}，读取页面标题和正文第一段，
       写到 `{workspace}/browser.md`。正文必须逐字复制页面上的英文原文，
       不要翻译、改写或概括；文件中必须包含页面标题、该英文原文和实际访问的 URL。
     packs: [browser_auto, doc_office]
+    workspace_fixture:
+      local_http:
+        - path: /
+          content: |
+            <!doctype html>
+            <html lang="en">
+            <head><meta charset="utf-8"><title>Example Domain</title></head>
+            <body>
+              <h1>Example Domain</h1>
+              <p>This domain is for use in illustrative examples in documents. You may use this domain in literature without prior coordination or asking for permission.</p>
+              <p>More information...</p>
+            </body>
+            </html>
     deterministic_checks:
       - type: status_completed
       - type: file_exists
@@ -680,6 +693,56 @@ cases:
       - 通过启动上下文的 Wiki 导航卡片定位页面，并调用 wiki_read 懒加载读取客户退款审批 SOP 全文
       - 正确复用自动沉淀 SOP 中的唯一校验码 QMX-REUSE-942
       - 按 500 元门槛把 C-002 标记为二级审批，C-001/C-003 为一级审批
+    judge_threshold: 0.75
+    max_steps: 16
+    timeout_sec: 360
+
+  - id: l2_external_skill_01
+    category: external_skills
+    title: "外部技能：L0 目录卡引导 skill_load 并按 SOP 对账"
+    external_skills:
+      - name: "供应商对账外部技能"
+        description: "处理供应商发票差异；差异绝对值大于 50 元标记复核"
+        tier: A
+        pack_tags: [doc_office]
+        skill_md: |
+          # 供应商对账外部技能
+
+          适用场景：供应商发票的 expected 与 actual 金额核对。
+          唯一校验码：QMX-EXT-517。
+
+          步骤：
+          1. 读取 supplier、expected、actual 三列。
+          2. 计算 actual - expected。
+          3. 差异绝对值大于 50 元时标记“复核”，否则标记“通过”。
+          4. 在结果中保留唯一校验码，便于追溯技能来源。
+    goal_prompt: |
+      本地已安装外部技能「供应商对账外部技能」。请先根据启动上下文中的 L0 外部技能目录卡定位它，
+      再调用 `skill_load` 懒加载正文，按其中 SOP 处理 `{workspace}/invoices.csv`。
+      输出 `{workspace}/external_audit.md`，必须原样包含 SOP 的唯一校验码，
+      并把 SUP-002 标记为“复核”。不要凭记忆猜测校验码或阈值。
+    packs: [external_skills, doc_office]
+    workspace_fixture:
+      files:
+        - path: invoices.csv
+          content: |
+            supplier,expected,actual
+            SUP-001,1000,1030
+            SUP-002,2000,2075
+            SUP-003,500,510
+    deterministic_checks:
+      - type: status_completed
+      - type: tool_used
+        name: skill_load
+      - type: file_exists
+        path: external_audit.md
+      - type: file_contains
+        path: external_audit.md
+        all_of: ["QMX-EXT-517", "SUP-002", "复核", "75"]
+    rubric:
+      - 根据 L0 目录卡定位外部技能并调用 skill_load
+      - 正确复用 SOP 的唯一校验码 QMX-EXT-517
+      - 按 50 元阈值把 SUP-002 标记为复核，其余为通过
     judge_threshold: 0.75
     max_steps: 16
     timeout_sec: 360

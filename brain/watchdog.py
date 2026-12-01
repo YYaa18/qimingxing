@@ -71,7 +71,10 @@ class SemanticWatchdog:
         current = now if now is not None else time.time()
         state = record.watchdog_state if isinstance(record.watchdog_state, dict) else {}
         checkpoint = record.checkpoint if isinstance(record.checkpoint, dict) else {}
-        mandate = WorkerMandate.from_dict(record.mandate)
+        effective = checkpoint.get("effective_mandate")
+        mandate = WorkerMandate.from_dict(
+            effective if isinstance(effective, dict) else record.mandate
+        )
         last_progress = _as_float(
             state.get("last_progress_at")
             or checkpoint.get("last_progress_at")

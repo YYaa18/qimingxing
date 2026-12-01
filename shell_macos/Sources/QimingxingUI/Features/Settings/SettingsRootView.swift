@@ -120,7 +120,8 @@ struct SettingsRootView: View {
                         brainClient: brainClient,
                         previewSnapshot: previewSkills,
                         previewTasks: previewScheduledTasks,
-                        previewTab: previewSkillsTab
+                        previewTab: previewSkillsTab,
+                        focusSkillID: $store.pendingSkillFocus
                     )
                 } else {
                     Form {

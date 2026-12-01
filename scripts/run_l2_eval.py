@@ -28,6 +28,7 @@ from brain.eval_l2_runner import (  # noqa: E402
     run_l2_suite,
     save_report,
 )
+from brain.skills.promotion import compare_regression  # noqa: E402
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -57,6 +58,14 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--judge-profile", default="", help="Judge profile / slot, e.g. @slot:worker_critic")
     parser.add_argument("--baseline", default="", help="Previous L2 JSON snapshot")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help=(
+            "Use --baseline as a no-regression gate: fail the run if pass rate "
+            "drops, or steps/cost increase beyond tolerance"
+        ),
+    )
     parser.add_argument(
         "--no-auto-approve",
         action="store_true",
@@ -128,7 +137,46 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(render_markdown(report, baseline))
     print(f"\nJSON: {json_path}")
     print(f"Markdown: {md_path}")
-    return 0 if report.passed == report.total else 1
+
+    gate_failed = False
+    if args.gate:
+        if baseline is None:
+            print("--gate 需要同时提供 --baseline。", file=sys.stderr)
+            return 2
+        candidate = json.loads(Path(json_path).read_text(encoding="utf-8"))
+        baseline_ids = {
+            str(case.get("case_id"))
+            for case in (baseline.get("cases") or [])
+            if isinstance(case, dict) and case.get("case_id")
+        }
+        candidate_ids = {
+            str(case.get("case_id"))
+            for case in (candidate.get("cases") or [])
+            if isinstance(case, dict) and case.get("case_id")
+        }
+        if baseline_ids and candidate_ids and baseline_ids != candidate_ids:
+            print(
+                "L2 门禁拒绝：基线与本次用例集合不一致，不能直接比较。",
+                file=sys.stderr,
+            )
+            print(
+                f"  仅基线有: {sorted(baseline_ids - candidate_ids)}",
+                file=sys.stderr,
+            )
+            print(
+                f"  仅本次有: {sorted(candidate_ids - baseline_ids)}",
+                file=sys.stderr,
+            )
+            return 2
+        verdict = compare_regression(baseline, candidate)
+        print("\n## L2 回归门禁\n")
+        print(f"- 结果: {'PASS' if verdict.passed else 'FAIL'}")
+        for item in verdict.regressions:
+            print(f"- 退化: {item}")
+        for item in verdict.improvements:
+            print(f"- 改善: {item}")
+        gate_failed = not verdict.passed
+    return 0 if report.passed == report.total and not gate_failed else 1
 
 
 if __name__ == "__main__":

@@ -114,3 +114,35 @@ def test_empty_decision_slot_clears_override(tmp_path: Path) -> None:
     raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     assert "decision" not in (raw.get("model_routing") or {})
     assert load_config(cfg_path).model_routing.decision.model == ""
+
+
+def test_external_skills_settings_roundtrip(tmp_path: Path) -> None:
+    cfg_path = _write_minimal_config(tmp_path)
+    save_settings_to_yaml(
+        {
+            "external_skills": {
+                "enabled": True,
+                "root_dir": str(tmp_path / "external"),
+                "max_file_bytes": 100000,
+                "max_total_bytes": 500000,
+                "max_files": 50,
+                "allow_tier_b": False,
+                "trusted_sources": ["https://skills.example.invalid"],
+                "security_critic_enabled": False,
+                "auto_promote_after_uses": 2,
+                "overlay_update_every": 4,
+                "max_overlay_items": 3,
+            }
+        },
+        config_path=cfg_path,
+    )
+    cfg = load_config(cfg_path)
+    ext = cfg.tools.external_skills
+    assert ext.root_dir == str(tmp_path / "external")
+    assert ext.allow_tier_b is False
+    assert ext.trusted_sources == ["https://skills.example.invalid"]
+    assert ext.security_critic_enabled is False
+    assert ext.max_overlay_items == 3
+    sanitized = get_sanitized_settings(cfg)["external_skills"]
+    assert sanitized["root_dir"] == str(tmp_path / "external")
+    assert sanitized["allow_tier_b"] is False

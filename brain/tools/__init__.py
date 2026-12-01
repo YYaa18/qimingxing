@@ -68,6 +68,12 @@ from brain.tools.orchestration_tools import (
 from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
 from brain.tools.shell_tool import ShellTool
+from brain.tools.skill_tools import (
+    SkillDiscoverTool,
+    SkillInstallTool,
+    SkillLoadTool,
+    SkillManageTool,
+)
 from brain.tools.ui_control import OpenQimingxingUITool
 from brain.tools.wiki_tools import (
     JournalAppendTool,
@@ -118,6 +124,12 @@ def build_default_tool_registry(
         registry.register(WikiNeighborsTool())
         registry.register(JournalAppendTool())
         registry.register(WikiCompileTool())
+
+    if config.tools.external_skills.enabled:
+        registry.register(SkillDiscoverTool())
+        registry.register(SkillLoadTool())
+        registry.register(SkillInstallTool())
+        registry.register(SkillManageTool())
 
     registry.register(ClipboardTool())
     registry.register(FinderGetSelectionTool(
@@ -211,6 +223,10 @@ __all__ = [
     "SheetTransformTool",
     "ShellTool",
     "PythonSandboxTool",
+    "SkillDiscoverTool",
+    "SkillLoadTool",
+    "SkillInstallTool",
+    "SkillManageTool",
     "WikiSearchTool",
     "WikiReadTool",
     "WikiNeighborsTool",
