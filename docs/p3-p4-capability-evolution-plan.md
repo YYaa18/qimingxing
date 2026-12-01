@@ -1,0 +1,146 @@
+# 启明星（Qimingxing）能力进化进度盘点与 P3–P4 实施方案
+
+> 当前代码基线：`v1.7.0`（截至 `2026-12-01`）  
+> 前置文档：`docs/p2-p3-task-capability-evolution-plan.md`  
+> 参考架构：[CosmosMind-ai/RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness)（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)、[harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)
+
+## 0. 全局工程红线（延续并强化）
+
+1. **SQLite 唯一入口**：全仓仅允许 `brain/memory/sqlite_store.py` 与 `brain/model_config_store.py` 导入 `sqlite3`。
+2. **JSONL 快照 v6.0 向后兼容**：`SNAPSHOT_SCHEMA_VERSION` 保持 `"6.0"`；任何 `memory_skills` 新增字段必须带默认值并走幂等 `ALTER TABLE`。
+3. **Router / Worker 物理隔离与 KV Prefix-Cache 守护**：`ROUTER_TOOL_NAMES` 保持静态锁定，**任何外部技能执行工具与新增的 WorkerProfile（Genome 层）严禁触碰 Router 表面**。
+4. **密钥与隐私零泄漏**：沙箱子进程、外部技能扫描器、宏观取证报告与可分享 Profile 导出均须经过 `config.redact_secrets()` 及发布前脱敏门禁。
+5. **配置双源同步**：新增配置项同步更新 `brain/config_models.py`、`brain/config_io.py`、`config.example.yaml`（涉及模型槽位时同步 `brain/model_config_store.py`）。
+
+## 1. 当前项目进度盘点（代码实测对齐）
+
+基于 `v1.7.0` 仓库现状，原 `docs/p2-p3-task-capability-evolution-plan.md` 中 **Sprint 1–3 已完成落地，Sprint 4–5（P3 外部技能）与部分知识新陈代谢项尚未实施**：
+
+| 模块 | 状态 | 已落地代码 / 验收测试 | 剩余缺口 |
+| :--- | :--- | :--- | :--- |
+| **P2-2 失败避坑经验 + 精准门控召回** | **已完成** | `brain/memory/skills.py`（`learn_from_trace`、`learn_pitfall_from_trace`、`infer_pack_tags`）、`brain/memory/skills_usage.py`（`search_skills` 含 `allowed_packs` 与 `min_score`、`record_skill_outcome` 豁免 `pitfall` 误杀）、`brain/app/routes/skills.py`、`tests/test_skill_antipatterns.py`、`tests/test_skills_api.py`、`shell_macos/Tests/QimingxingTests/SkillsP1Tests.swift` | 无核心阻塞；`/api/skills` 中 `"external": []` 待 P3 填充 |
+| **P2-1 受控 Python 沙箱** | **已完成** | `brain/tools/python_sandbox.py`（AST 预检、macOS Seatbelt、洁净子进程、产物回流）、`brain/worker.py`（归入 `doc_office`/`dev_ops` 与 `_WRITE_TOOLS`）、`tests/test_python_sandbox.py` | 待 P3-2 承接 Tier B 外部脚本执行 |
+| **System One 决策层（`decision` 槽位）** | **已完成** | `brain/decision_router.py`（已接入 `task_runner.py`、`worker_watchdog.py`、`worker_context.py`、`worker_verifier.py`、`worker_runner.py`）、`tests/test_decision_router.py`、`tests/test_wiki_system_one_loop.py` | 待接入 P3 `security_scanner.py` 作为可选快速风险初筛层 |
+| **知识新陈代谢（§4.3）** | **部分完成** | `messages_archive` 消息冷热归档已落地（`brain/memory/messages.py`、`cli.py`） | **未做**：`memory_skills` 60 天未命中/低胜率 `cold` 冷分层、`brain/memory/cli.py` L1 画像离线压缩 `consolidate` |
+| **P3 外部领域技能自进化闭环** | **未开始** | 仅在 `brain/app/routes/skills.py` 预留 `"external": []` 接口契约 | **全量未做**：`ExternalSkillsConfig`、`brain/skills/*`、`brain/tools/skill_tools.py`、`data/external_skills/`、L0/L1/L2 渐进披露、`tests/test_external_skills.py` |
+| **P4 WorkerProfile + 宏观取证 + 防漂移（本次新增）** | **新增规划** | 已有 `WORKER_PACK_TOOLS` / `WorkerMandate`（`brain/worker.py`）、`work_history` / `message_feedback`（`brain/memory/skills_usage.py`）与 `eval_l2_runner.py` 底座 | **全量新增**：Worker 侧三态补丁层、跨会话宏观取证盘点、进化契约 Surface Guard、避坑规则晋升与减法闭环 |
+
+## 2. 未完成主线：P3 外部领域技能自进化与知识新陈代谢
+
+> 设计原则：**保留启明星在「在线双向技能学习 + 只读原件/可写 Overlay 分离 + 三道安全防线 + 渐进披露」上的既有优势**，不照搬 [RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness) 的静态整包打包方式。
+
+### 2.1 外部技能分级与目录规范（`data/external_skills/<slug>/`）
+
+| 级别 | 形态 | 阶段 | 安全与执行约束 |
+| :--- | :--- | :--- | :--- |
+| **Tier A** | 纯方法论包（`SKILL.md` + `references/*.md`） | P3-1（MVP） | 无可执行代码；双层安全扫描 + 人工审批落盘 + `<untrusted_external_skill>` 边界隔离 |
+| **Tier B** | 带 Python 脚本技能包（`SKILL.md` + `scripts/*.py`） | P3-2 | 复用 `brain/tools/python_sandbox.py` AST 扫描规则，脚本强制仅在 `python_sandbox` 内运行 |
+| **Tier C** | 外部开源 MCP Server | 远期 | 校验启动命令与仓库元数据 → 生成受限 `mcp_servers` 配置 → 全量 CONFIRM 挂载 |
+
+目录结构严格分离**只读上游原件**与**本地可演化心得**：
+
+```text
+data/external_skills/<slug>/
+├── SKILL.md          # 上游原件（只读，启动与加载前校验 SHA-256）
+├── references/       # 可选参考文档（只读，L2 按需单文件加载）
+├── scripts/          # 可选 Python 脚本（Tier B，只读）
+├── manifest.json     # skill_id、slug、tier、source_url、commit_sha、files_sha256、status、security_scan
+└── overlay.json      # 伴生心得（when_to_use / when_not_to_use / best_practices / local_pitfalls，每类上限 5 条 + telemetry）
+```
+
+### 2.2 三道安全防线与核心模块（新增 `brain/skills/` 与 `brain/tools/skill_tools.py`）
+
+1. **`brain/skills/security_scanner.py`**：
+   - 第一道锁（确定性规则）：白名单后缀（`.md/.txt/.json/.yaml/.yml/.py`）、禁止 symlink 逃逸与超限大文件（单文件 ≤ 200 KB，总包 ≤ 2 MB）、拦截零宽字符/超长 Base64/越权注入模式，Tier B 复用 `python_sandbox` AST 红线。
+   - 可选快速初筛：若 `DecisionRouter.available`，先执行 `Noul` 注入检测 + `Score` 风险定级。
+   - 第二道锁（独立安全 Critic）：包裹 `<skill_candidate_payload>` 以空工具列表 `[]` 调用 `@slot:worker_critic` 核对声明意图与实际行为，`high`/`blocked` 硬拦截，`low`/`medium` 送原生审批弹窗确认。
+   - 第三道锁（运行时完整性）：每次 `skill_load` 前校验 `files_sha256`，被篡改立即置为 `quarantined`。
+2. **`brain/skills/external_store.py` & `discovery.py` & `overlay_learner.py`**：
+   - 管理 `data/external_skills/` 生命周期、可信源白名单检索、同步元数据到 `memory_skills` / `memory_fts`，并打通 `brain/app/routes/skills.py` 的 `"external"` 返回列表与启停/卸载操作。
+   - 任务结束后根据 `checkpoint["injected_external_skills"]` 更新 `overlay.json` 的 `telemetry`，满足首次使用 / 发生返工 / 每累计 3 次使用时异步增量更新伴生心得；`staged` 首次通过 Critic 验收自动转正为 `active`；`uses >= 4` 且 `(failures + reworks) / uses >= 0.6` 自动降权。
+3. **`brain/tools/skill_tools.py`（4 个受控工具，严禁进入 `ROUTER_TOOL_NAMES`）**：
+   - `skill_discover`（`safe`）：搜索候选技能并对比返回。
+   - `skill_load`（`safe`）：L1 加载 `SKILL.md` + `overlay.json`，L2 按需加载 `references/` 单文件。
+   - `skill_install`（`confirm`，永不缓存审批）：暂存下载 → 双层扫描 → 审批落盘。
+   - `skill_manage`（`confirm`）：查看战绩、启停、隔离或卸载。
+4. **三级渐进披露接入（`brain/worker_context.py`）**：
+   - 初始上下文仅注入 L0 目录卡（~35–50 tokens/条），不预加载完整 `SKILL.md`；Worker 显式调用 `skill_load` 后再进入 L1/L2。
+
+### 2.3 知识新陈代谢收尾（`brain/memory/`）
+
+- **技能冷热分层（`skills_usage.py` + `cli.py`）**：在 `SkillStatus` 扩展 `"cold"`；连续 60 天未命中或低胜率触发降权的技能从 `memory_fts` 热索引移出，仍保留在 `memory_skills` 表中供显式检索与恢复。
+- **L1 画像离线压缩（`brain/memory/cli.py`）**：新增 `python -m brain.memory.cli consolidate`，合并冗余 L1 `memory_facts` 并将旧条目标记为 `superseded`，长期锁死 L1 Token 预算与 Prefix-Cache 命中率。
+
+## 3. P4 新增补充：融合 RSI-Harness 的四项进化架构升级
+
+> 核心定位：启明星已经解决了「技能文本层在线自进化」；P4 借鉴 [RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness) 与 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)，把进化面从「单条 Skill 文本」扩展到**「Worker 运行配置壳 + 跨会话宏观取证 + 防漂移契约 + 规则晋升与减法」**。
+
+### 3.1 P4-1：Worker 侧 `WorkerProfile`（轻量 Genome 三态补丁层）
+
+在不改动 `ROUTER_TOOL_NAMES` 的前提下，将目前写死在 `brain/worker.py` 中的 `WORKER_PACK_TOOLS` 组合与 `WorkerMandate` 边界抽象为可版本化、可分享的 **WorkerProfile 补丁包**（存放在 `data/worker_profiles/<slug>/`）：
+
+- **三态补丁合并语义**（参考 [Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)）：
+  - **字段缺省** → 继承 `WorkerMandate` 与 `WORKER_PACK_TOOLS` 底座默认值；
+  - **字段为 `null`** → 显式重置回底座默认；
+  - **字段有值** → 覆盖（对象递归合并，数组整体替换）；无充分证据的字段一律留空。
+- **6 个互斥组件域**（加载期越界字段 fail-fast）：
+  1. `instructions`：仅追加 Worker 领域执行约束（`append_worker_prompt`），不覆写核心安全红线。
+  2. `packs_and_tools`：`allowed_packs` 预设、内置工具 `enable`/`disable` 补丁、`argument_narrowing`（如限制 `shell_exec` 参数模式或写路径模板）。
+  3. `mandate`：`max_steps`、`max_prompt_tokens_total`、`max_wall_seconds`、`browser_mode`、`allowed_domains`、`require_approval_risks` 补丁。
+  4. `skills`：与启明星自进化技能层无缝衔接——声明 `visibility`（`strict` / `scoped` / `inherit`）、`allowed_tags`、固定挂载的 `skill_id`（`evolution_mode: "evolve" | "pinned"`），**绝不把自进化技能静态锁死在 Profile 目录内**。
+  5. `integrations`：场景关联的 `mcp:<server>` 挂载声明。
+  6. `verifier`：场景级额外验收条款模板（供 `worker_verifier.py` 追加，不可削弱底座 Layer 1 硬校验）。
+- **状态清理约束**：会话/任务切换 `WorkerProfile` 时，禁止闭包捕获旧 Profile 常量，且必须显式释放上一个 Profile 禁用的工具收窄状态，避免泄漏到下一个任务（参考 [Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)）。
+- **内置种子无损更新**：系统预置 Profile 首次复制到 `data/worker_profiles/` 时记录 `.profile-seed.json` 内容哈希与 `profile_id`；上游更新仅刷新未改动且 ID 一致的副本，绝不覆盖用户本地修改。
+
+### 3.2 P4-2：基于 `work_history` + `message_feedback` 的跨会话宏观取证盘点
+
+启明星现有的 `SkillManager` 是**单次任务结束后的微观实时学习**；P4 新增离线/按需触发的宏观取证器（`brain/skills/macro_forensics.py`），弥补跨会话模式盲区（参考 [harness-rsi 文档](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/harness-rsi.md)）：
+
+1. **有界采样与先聚合（绝不把整份长 `trace_json` 灌入上下文）**：
+   - 从 SQLite 的 `work_history`、`message_feedback` 与 `memory_skills` 按时间窗/工作目录/Pack 分组抽样，先用纯 Python 计算确定性统计：工具调用直方图、高频失败/返工工具与错误类型、高频 `writable_paths` 目录、用户点踩聚类、长期零命中或高失败率 Skill 列表。
+2. **场景标尺过滤与选择性精读**：
+   - 仅对高信号聚类（如同类任务出现 ≥ 3 次或返工率 ≥ 40%）按需抽读关键 `trace_json` 片段；区分「强证据但与目标场景无关（丢弃）」与「契合场景但证据薄（向用户追问）」。
+3. **落盘前全案预审 + 人工确认协议**：
+   - 产出结构化进化提案（新建/更新 `WorkerProfile` 补丁、合并碎片化 `memory_skills`、淘汰低效 Skill），完整展示每条改动的**原话、参数与证据链**；用户未确认前绝不落盘，确认后自动跑静态 `validate` 校验。
+4. **自指扩展边界**：
+   - 遵循「除了 Agent 自己拿不到的东西，什么都不写成代码」原则：Python 只提供有界 SQL 聚合与交互确认原语，归类判据与提案写作方法论放在可迭代的内部契约/Skill 文档中。
+
+### 3.3 P4-3：进化契约化、防漂移测试（Surface Guard）与发布前脱敏门禁
+
+1. **进化 Prompt 与组件契约单源化**：
+   - 将 `brain/memory/skills.py` 中硬编码的 `_SKILL_DISTILL_PROMPT`、`_PITFALL_DISTILL_PROMPT` 与 `WorkerProfile` 6 份组件契约抽离到 `brain/skills/contracts/*.dev.md`；契约明确列出「作用域、允许字段、三态语义、运行时投影函数、红线与校验方式」，防止「文档承诺、运行时不读」的幽灵优化（[Genome 组件开发协议](https://github.com/CosmosMind-ai/RSI-Harness/blob/main/docs/genome/README.md)）。
+2. **自动化 Surface Guard 测试（`tests/test_surface_guard.py`）**：
+   - 借鉴 [RSI-Harness](https://github.com/CosmosMind-ai/RSI-Harness) 的 `test/pi-surface.test.ts`，在 CI 自动扫描 `WorkerMandate` 字段、`WORKER_PACK_TOOLS` 工具注册表与 `WorkerProfile` 投影层及契约文档：新增底座开关或工具若未在投影层接线或未显式标记豁免，测试直接变红。
+3. **发布前隐私脱敏门禁（`brain/skills/redaction_gate.py`）**：
+   - 补齐 [RSI-Harness README](https://github.com/CosmosMind-ai/RSI-Harness) 明确标注尚未实现的发布前脱敏检查：导出或分享任何 `WorkerProfile` / 技能包前，强制扫描并拦截本机绝对路径（如 `/Users/...`）、内网域名/IP、API Key/Token 特征及私有业务标识。
+
+### 3.4 P4-4：基于 `eval_l2_runner.py` 的「避坑规则晋升 + 做减法」闭环
+
+结合 [MetaRSI-v1](https://finance.sina.com.cn/roll/2026-09-09/doc-inirense5729757.shtml)「验证决定自我改进前沿」「能力与载体无关，成本与载体有关」以及启明星现成的 `eval_l2_runner.py`（只读不可写评测集，天然防止放宽标准刷分）：
+
+1. **正向晋升（Skill 文本 → 确定性约束）**：当某条 `pitfall`、`anti_patterns_json` 或 `overlay.json` 中的 `local_pitfalls` 在 `work_history` 中被反复触发（例如 ≥ 3 次），宏观取证器提出将其晋升为 `WorkerProfile` 的 `argument_narrowing` 或 `verifier` 确定性校验规则。
+2. **回放验证与安全做减法**：在 `eval_l2_runner.py` 上对比「晋升前 vs 晋升并删除原 Skill 冗余文本后」的通过率、步数与 Token 消耗；确认无退化后移除冗余 Prompt/Skill 条目，实现**能力固化在低成本载体、上下文持续瘦身**。
+
+## 4. 实施排期与文件改动总表
+
+### 4.1 推荐迭代顺序
+
+1. **阶段 A（P3-1 MVP + 知识新陈代谢收尾）**：先落地 `ExternalSkillsConfig`、Tier A 外部技能（安全扫描 + `SKILL.md`/`overlay.json` 分离 + L0/L1/L2 渐进披露 + `/api/skills` 联调）以及 `memory_skills` 冷分层与 `cli.py consolidate`。
+2. **阶段 B（P3-2 Tier B 脚本技能）**：打通带 `scripts/*.py` 的外部技能接入 `python_sandbox`，补充 `tests/test_external_skills.py` 与 `evals/l2_task_cases.yaml` 对比用例。
+3. **阶段 C（P4-1 + P4-3 WorkerProfile 三态补丁与防漂移门禁）**：落地 `WorkerProfile` 加载/三态合并/静态校验、`contracts/*.dev.md` 单源契约、`test_surface_guard.py` 与 `redaction_gate.py`。
+4. **阶段 D（P4-2 + P4-4 跨会话宏观取证与 L2 晋升减法闭环）**：上线基于 `work_history` + `message_feedback` 的宏观盘点提案器，并接入 `eval_l2_runner.py` 完成「避坑晋升 + 冗余减法」回归验证。
+
+### 4.2 待改动与新增文件清单
+
+| 阶段 | 文件路径 | 操作 | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| **P3-1** | `brain/config_models.py`、`config_io.py`、`config.example.yaml` | 修改 | 新增 `ExternalSkillsConfig`、`WorkerProfilesConfig` 及冷热分层阈值 |
+| **P3-1** | `brain/skills/__init__.py`、`security_scanner.py` | 新增 | 确定性规则/AST 扫描 + 可选 `DecisionRouter` 初筛 + 零工具安全 Critic |
+| **P3-1** | `brain/skills/external_store.py`、`discovery.py`、`overlay_learner.py` | 新增 | `data/external_skills/` 生命周期、SHA-256 校验、可信源发现与 `overlay.json` 伴生演化 |
+| **P3-1** | `brain/tools/skill_tools.py`、`brain/worker_context.py`、`worker_runner.py`、`brain/app/routes/skills.py` | 新增/修改 | `skill_discover/load/install/manage`、L0/L1/L2 渐进披露、战绩回写与 `/api/skills` 外部技能列表 |
+| **P3-1** | `brain/memory/models.py`、`skills_usage.py`、`cli.py` | 修改 | `SkillStatus` 增加 `"cold"` 技能冷热分层、`cli.py` 新增 `consolidate` 压缩 L1 画像 |
+| **P4-1/3** | `brain/skills/profile_store.py`、`profile_merge.py`、`redaction_gate.py` | 新增 | `WorkerProfile` 目录加载、三态补丁合并、种子哈希无损更新、静态 `validate` 与发布前脱敏门禁 |
+| **P4-1/3** | `brain/skills/contracts/*.dev.md`、`brain/worker.py`、`brain/memory/skills.py` | 新增/修改 | 6 份单源组件契约、抽离硬编码进化 Prompt、Worker 侧挂载 `WorkerProfile` 与切换状态释放 |
+| **P4-2/4** | `brain/skills/macro_forensics.py`、`brain/eval_l2_runner.py` | 新增/修改 | 跨会话 `work_history` 有界聚合取证、人工预审提案、L2 回放验证「避坑晋升 + 做减法」 |
+| **测试** | `tests/test_external_skills.py`、`tests/test_worker_profiles.py`、`tests/test_surface_guard.py`、`tests/test_macro_forensics.py` | 新增 | 覆盖外部技能安全与渐进披露、三态补丁与热切换释放、Surface Guard 防漂移、脱敏门禁与宏观取证 |
