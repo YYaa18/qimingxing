@@ -990,7 +990,8 @@ enum UIPreviewDumper {
         // 6. Workspace
         let workspaceView = WorkspaceRootView(store: workspaceStore, brainClient: client)
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))
-        render(workspaceView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
+        let workspaceRichView = WorkspaceRootView(store: workspaceStore, brainClient: client, initialFilter: .conversations)
+        render(workspaceRichView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
 
         let wikiPages = [
             WikiPageSummary(

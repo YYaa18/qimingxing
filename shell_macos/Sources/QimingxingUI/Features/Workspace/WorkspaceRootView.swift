@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import EventKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -95,11 +96,24 @@ struct WorkspaceRootView: View {
     @State private var pendingDeleteDoc: PendingDeleteDoc? = nil
     @State private var showUserWorkspaceGroup = true
     @State private var showAISedimentGroup = true
+    private static let todayHubID = "__today_hub__"
+
     @State private var showQuickJump = false
     @State private var quickJumpQuery = ""
     @State private var quickJumpWikiPages: [WikiPageSummary] = []
+    @State private var todayEvents: [TodayCalendarEvent] = []
+    @State private var calendarAuthorized = false
+    @State private var recentDocs: [WikiPageSummary] = []
     @FocusState private var isSearchFocused: Bool
     @FocusState private var isQuickJumpFocused: Bool
+
+    private struct TodayCalendarEvent: Identifiable {
+        let id: String
+        let title: String
+        let startDate: Date
+        let endDate: Date
+        let isAllDay: Bool
+    }
 
     private struct PendingDeleteDoc: Identifiable, Equatable {
         let path: String
@@ -143,10 +157,12 @@ struct WorkspaceRootView: View {
                 await store.loadWikiCounts()
                 if filter.isDocumentBacked {
                     await store.loadWiki(kind: filter.wikiKind)
+                } else if filter == .today {
+                    await loadTodayHubData()
                 }
             }
             if selectedID == nil && !filter.isDocumentBacked && !filter.isPlaceholder {
-                selectedID = filteredEntries.first?.id
+                selectedID = filter == .today ? Self.todayHubID : filteredEntries.first?.id
             }
         }
         .onChange(of: filter) { _ in
@@ -160,7 +176,12 @@ struct WorkspaceRootView: View {
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
                 brainClient.liveDocBridge.sendClearContext()
-                selectedID = filter.isPlaceholder ? nil : filteredEntries.first?.id
+                if filter == .today {
+                    selectedID = Self.todayHubID
+                    Task { await loadTodayHubData() }
+                } else {
+                    selectedID = filter.isPlaceholder ? nil : filteredEntries.first?.id
+                }
             }
         }
         .onChange(of: search) { _ in
@@ -748,19 +769,35 @@ struct WorkspaceRootView: View {
         )
     }
 
+    private var wikiSearchPlaceholder: String {
+        switch filter {
+        case .docs: return "搜索文档"
+        case .journal: return "搜索日记与每日手记"
+        case .topics: return "搜索主题与双链节点"
+        case .sources: return "搜索来源与本地文件"
+        default: return "搜索知识库"
+        }
+    }
+
     private var wikiTimeline: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                quietSearchField(filter == .docs ? "搜索文档" : "搜索知识库")
+                quietSearchField(wikiSearchPlaceholder)
                 Button {
-                    Task { await createNewWikiDocument() }
+                    Task {
+                        if filter == .journal {
+                            await createOrOpenTodayJournal()
+                        } else {
+                            await createNewWikiDocument()
+                        }
+                    }
                 } label: {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 12, weight: .regular))
                 }
                 .buttonStyle(.qmxIcon)
-                .help("新建文档")
-                .accessibilityLabel("新建文档")
+                .help(filter == .journal ? "写今日日记" : "新建文档")
+                .accessibilityLabel(filter == .journal ? "写今日日记" : "新建文档")
 
                 Button {
                     Task {
@@ -790,6 +827,8 @@ struct WorkspaceRootView: View {
                     .padding(.top, 8)
                     Divider().opacity(0.6)
                 }
+            } else if filter == .sources {
+                librarySwitchTabs
             }
 
             if !availableWikiTags.isEmpty {
@@ -965,18 +1004,72 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private var librarySwitchTabs: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 18) {
+                libraryTabButton("产物库", count: countFor(.artifacts), target: .artifacts)
+                libraryTabButton("来源库", count: countFor(.sources), target: .sources)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            Divider().opacity(0.6)
+        }
+    }
+
+    private func libraryTabButton(_ label: String, count: Int, target: WorkspaceFilter) -> some View {
+        let selected = filter == target
+        return Button {
+            filter = target
+        } label: {
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Text(label)
+                        .font(.system(size: 12, weight: selected ? .medium : .regular))
+                        .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .monospacedDigit()
+                    }
+                }
+                Rectangle()
+                    .fill(selected ? QMXTheme.accent : .clear)
+                    .frame(height: 1.5)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var timeline: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                quietSearchField(filter == .today ? "搜索今日事项" : "搜索工作区")
+                quietSearchField(
+                    filter == .today
+                        ? "搜索今日事项"
+                        : (filter == .artifacts ? "搜索产物或本地文件" : "搜索工作区")
+                )
             }
             .padding(.horizontal, 10)
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
 
+            if filter == .artifacts {
+                librarySwitchTabs
+            }
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if filter == .today && search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        todayHubRow
+                            .padding(.top, 6)
+                            .padding(.bottom, 4)
+                    }
+
                     ForEach(groupedEntries, id: \.day) { group in
                         Text(dayLabel(group.day))
                             .font(.system(size: 12, weight: .medium))
@@ -997,6 +1090,57 @@ struct WorkspaceRootView: View {
         }
         .frame(width: QMXTheme.listColumnWidth)
         .background(QMXTheme.listSurface)
+    }
+
+    private var todayHubRow: some View {
+        let selected = selectedID == nil || selectedID == Self.todayHubID
+        let todayEntries = entries(for: .today)
+        let taskCount = todayEntries.filter {
+            if case .item(let item) = $0 { return item.kind == .task }
+            return false
+        }.count
+        let threadCount = todayEntries.filter {
+            if case .thread = $0 { return true }
+            return false
+        }.count
+        let subtitle: String = {
+            if taskCount > 0 || threadCount > 0 {
+                return "\(taskCount) 项任务 · \(threadCount) 场对话"
+            }
+            if !todayEvents.isEmpty {
+                return "今日 \(todayEvents.count) 项日程 · 工作台概览"
+            }
+            return "今日日程、任务与最近文档"
+        }()
+
+        return Button {
+            selectedID = Self.todayHubID
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("今日简报")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
+                    Spacer(minLength: 4)
+                    Text(shortTodayMonthDay)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                }
+                Text(subtitle)
+                    .font(.system(size: 13.5, weight: selected ? .medium : .regular))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func timelineRow(_ entry: WorkspaceEntry) -> some View {
@@ -1116,31 +1260,10 @@ struct WorkspaceRootView: View {
             if let page = store.wikiPage {
                 wikiDetail(page)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(filter == .docs ? "用户文档" : "AI 沉淀知识")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                    Text(
-                        filter == .docs
-                            ? "在这里新建或深度编辑你的文档，随时在正文内键入 /ai 或 ⌘J 展开行内协作。"
-                            : "任务与对话完成后，启明星会自动沉淀主题页、来源胶囊与每日日记。"
-                    )
-                    .font(.system(size: 14))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    if filter == .docs {
-                        Button {
-                            Task { await createNewWikiDocument() }
-                        } label: {
-                            Label("新建文档", systemImage: "square.and.pencil")
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .buttonStyle(.qmxProminent)
-                        .padding(.top, 4)
-                    }
-                }
-                .padding(36)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                wikiEmptyView
             }
+        } else if filter == .today && (selectedID == nil || selectedID == Self.todayHubID) {
+            todayHubView
         } else if let entry = filteredEntries.first(where: { $0.id == selectedID }) ?? filteredEntries.first {
             switch entry {
             case .thread(let thread):
@@ -1148,21 +1271,474 @@ struct WorkspaceRootView: View {
             case .item(let item):
                 itemDetail(item)
             }
+        } else if filter == .artifacts {
+            artifactsEmptyView
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text(filter == .artifacts ? "工作区产物" : "工作区")
+                Text("工作区")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text(
-                    filter == .artifacts
-                        ? "任务产出的报告、代码与文件会统一归档在这里，并标注「AI 产出」或「人工创建」。"
-                        : "对话、后台任务与产物会自动出现在这里。"
-                )
-                .font(.system(size: 13))
-                .foregroundStyle(QMXTheme.textSecondary)
+                Text("对话、后台任务与产物会自动出现在这里。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(QMXTheme.textSecondary)
             }
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    // MARK: Stitch Screen 05 · Today Hub
+
+    private var todayHubView: some View {
+        let allTasks = store.items
+            .filter { $0.kind == .task }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        let allThreadsToday = allThreads.filter { Calendar.current.isDateInToday($0.updatedAt) }
+        let latestDoc = recentDocs.first
+
+        return VStack(spacing: 0) {
+            // Quiet 44pt Single Top Toolbar
+            HStack(spacing: 10) {
+                focusModeToggleButton
+                Text("今天 · \(todayFullDateLabel)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+                Spacer()
+                Button {
+                    filter = .docs
+                    Task { await createNewWikiDocument() }
+                } label: {
+                    Text("新建文档")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .buttonStyle(.qmxSecondary)
+
+                Button {
+                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("快速提问")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("⌥Space")
+                            .font(.system(size: 11, design: .monospaced))
+                            .opacity(0.72)
+                    }
+                }
+                .buttonStyle(.qmxProminent)
+            }
+            .padding(.horizontal, 20)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    // Header & Editorial Daily Callout
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("今日工作台概览")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+
+                        HStack(alignment: .center, spacing: 12) {
+                            if let doc = latestDoc {
+                                Text("最近编辑的活文档：「\(doc.title)」")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button("继续编辑 →") {
+                                    filter = .docs
+                                    selectedID = doc.path
+                                    Task { await store.openWikiPage(doc.path) }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            } else if let latestThread = allThreadsToday.first {
+                                Text("今天已进行 \(latestThread.turnCount) 轮对话，随时可将结论沉淀为活文档。")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button("查看对话 →") {
+                                    selectedID = WorkspaceEntry.thread(latestThread).id
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            } else {
+                                Text("记录今天的工作脉络与手记，随时键入 /ai 协同整理。")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Button("写今日日记 →") {
+                                    Task { await createOrOpenTodayJournal() }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                        }
+                        .padding(.leading, 14)
+                        .padding(.vertical, 3)
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(QMXTheme.accent.opacity(0.55))
+                                .frame(width: 2)
+                        }
+                    }
+
+                    // Section 1: EventKit Schedule
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("今日日程")
+                                .font(.system(size: 18.5, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                            Spacer()
+                            Text(calendarAuthorized ? "EventKit 已同步" : "未授权日历")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .padding(.bottom, 8)
+                        Divider().opacity(0.7)
+
+                        if !calendarAuthorized {
+                            HStack(spacing: 12) {
+                                Text("开启系统日历权限后，可在此自动同步今日会议与会前简报入口。")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                Spacer(minLength: 8)
+                                Button("前往设置授权 →") {
+                                    NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                            .padding(.vertical, 12)
+                            Divider().opacity(0.55)
+                        } else if todayEvents.isEmpty {
+                            Text("今天暂无日程安排")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .padding(.vertical, 12)
+                            Divider().opacity(0.55)
+                        } else {
+                            ForEach(todayEvents) { event in
+                                let ended = !event.isAllDay && event.endDate < Date()
+                                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                                    Text(eventTimeRange(event))
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .fontWeight(ended ? .regular : .medium)
+                                        .foregroundStyle(ended ? QMXTheme.textTertiary : QMXTheme.accent)
+                                        .monospacedDigit()
+                                        .frame(width: 96, alignment: .leading)
+                                    Text(event.title)
+                                        .font(.system(size: 14.5, weight: ended ? .regular : .medium))
+                                        .foregroundStyle(ended ? QMXTheme.textSecondary : QMXTheme.textPrimary)
+                                        .strikethrough(ended, color: QMXTheme.textTertiary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if ended {
+                                        Text("已结束")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(QMXTheme.textTertiary)
+                                    } else {
+                                        Button("准备简报 →") {
+                                            Task {
+                                                if let created = await store.createWikiPage(
+                                                    title: "\(event.title) · 会前简报",
+                                                    kind: "doc",
+                                                    markdown: "# \(event.title) · 会前简报\n\n- 时间：\(eventTimeRange(event))\n\n## 议程与背景\n\n## 待确认事项\n\n",
+                                                    origin: "user"
+                                                ) {
+                                                    filter = .docs
+                                                    selectedID = created.path
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(QMXTheme.accent)
+                                    }
+                                }
+                                .padding(.vertical, 11)
+                                Divider().opacity(0.55)
+                            }
+                        }
+                    }
+
+                    // Section 2: Active & Completed Tasks
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("后台任务与产物")
+                                .font(.system(size: 18.5, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                            Spacer()
+                            if !allTasks.isEmpty {
+                                Button("全部 \(allTasks.count) 项 →") {
+                                    filter = .tasks
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                        Divider().opacity(0.7)
+
+                        if allTasks.isEmpty {
+                            Text("暂无后台任务 · 可在快速入口发起长任务研究或整理")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .padding(.vertical, 12)
+                            Divider().opacity(0.55)
+                        } else {
+                            ForEach(Array(allTasks.prefix(4))) { task in
+                                let isRunning = task.status != "completed" && task.status != "failed" && task.status != "cancelled"
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                        Text(task.title)
+                                            .font(.system(size: 14.5, weight: isRunning ? .medium : .regular))
+                                            .foregroundStyle(QMXTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        if isRunning {
+                                            Text("\(statusLabel(task.status)) · \(task.progress)%")
+                                                .font(.system(size: 12, design: .monospaced))
+                                                .foregroundStyle(QMXTheme.accent)
+                                                .monospacedDigit()
+                                        } else {
+                                            Text(dateLabel(task.updatedAt))
+                                                .font(.system(size: 12, design: .monospaced))
+                                                .foregroundStyle(QMXTheme.textTertiary)
+                                                .monospacedDigit()
+                                            Button("查看详情 →") {
+                                                filter = .tasks
+                                                selectedID = WorkspaceEntry.item(task).id
+                                            }
+                                            .buttonStyle(.plain)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(QMXTheme.accent)
+                                        }
+                                    }
+                                    if isRunning {
+                                        let phase = taskPhaseIndex(task)
+                                        HStack(spacing: 6) {
+                                            Capsule()
+                                                .fill(phase >= 0 ? QMXTheme.accent.opacity(0.38) : QMXTheme.surfaceMuted)
+                                                .frame(height: 2)
+                                            Capsule()
+                                                .fill(phase >= 1 ? QMXTheme.accent.opacity(0.78) : QMXTheme.surfaceMuted)
+                                                .frame(height: 2)
+                                            Capsule()
+                                                .fill(phase >= 2 ? QMXTheme.accent : QMXTheme.surfaceMuted)
+                                                .frame(height: 2)
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    filter = .tasks
+                                    selectedID = WorkspaceEntry.item(task).id
+                                }
+                                Divider().opacity(0.55)
+                            }
+                        }
+                    }
+
+                    // Section 3: Recent Docs & Daily Journal Shortcut
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("最近活文档")
+                                .font(.system(size: 18.5, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                            Spacer()
+                            Button("全部 \(store.wikiCounts["doc", default: recentDocs.count]) 篇 →") {
+                                filter = .docs
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.accent)
+                        }
+                        .padding(.bottom, 8)
+                        Divider().opacity(0.7)
+
+                        if recentDocs.isEmpty {
+                            HStack(spacing: 12) {
+                                Text("还没有文档，点击右侧新建一篇或直接写今日日记。")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                Spacer(minLength: 8)
+                                Button("写今日日记 →") {
+                                    Task { await createOrOpenTodayJournal() }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                            .padding(.vertical, 12)
+                            Divider().opacity(0.55)
+                        } else {
+                            ForEach(Array(recentDocs.prefix(4))) { doc in
+                                HStack(alignment: .center, spacing: 10) {
+                                    Text(doc.title)
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(QMXTheme.textPrimary)
+                                        .lineLimit(1)
+                                    originBadge(doc.originLabel, isAI: doc.isAIOrigin)
+                                    Spacer(minLength: 8)
+                                    Button("打开 →") {
+                                        filter = .docs
+                                        selectedID = doc.path
+                                        Task { await store.openWikiPage(doc.path) }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(QMXTheme.accent)
+                                }
+                                .padding(.vertical, 11)
+                                Divider().opacity(0.55)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 36)
+                .padding(.top, 28)
+                .padding(.bottom, 48)
+                .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    // MARK: Stitch Screens 06 / 07 / 08 Empty States
+
+    private var wikiEmptyView: some View {
+        let heading: String = {
+            switch filter {
+            case .docs: return "用户文档"
+            case .journal: return "每日日记"
+            case .topics: return "主题库"
+            case .sources: return "来源库"
+            default: return "AI 沉淀知识"
+            }
+        }()
+        let subtitle: String = {
+            switch filter {
+            case .docs:
+                return "在这里新建或深度编辑你的文档，随时在正文内键入 /ai 或 ⌘J 展开行内协作。"
+            case .journal:
+                return "按天串联对话脉络、后台任务与个人手记，支持 [[双链]] 与 /ai 整理。"
+            case .topics:
+                return "对话与任务完成后，启明星会自动提炼并关联结构化主题页与双链图谱。"
+            case .sources:
+                return "已授权索引的本地文件、网页快照与引用来源将归档在此，支持一键回溯出处。"
+            default:
+                return "任务与对话完成后，启明星会自动沉淀主题页、来源胶囊与每日日记。"
+            }
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(heading)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(QMXTheme.textPrimary)
+            Text(subtitle)
+                .font(.system(size: 14.5))
+                .lineSpacing(4)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if filter == .docs {
+                Button {
+                    Task { await createNewWikiDocument() }
+                } label: {
+                    Label("新建文档", systemImage: "square.and.pencil")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.qmxProminent)
+                .padding(.top, 6)
+            } else if filter == .journal {
+                Button {
+                    Task { await createOrOpenTodayJournal() }
+                } label: {
+                    Label("写今日日记", systemImage: "square.and.pencil")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.qmxProminent)
+                .padding(.top, 6)
+            } else if filter == .sources {
+                Button("查看产物库 →") {
+                    filter = .artifacts
+                }
+                .buttonStyle(.qmxSecondary)
+                .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 40)
+        .padding(.top, 36)
+        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var artifactsEmptyView: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                focusModeToggleButton
+                Text("产物库 · 全部 \(countFor(.artifacts)) 项")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Spacer()
+                Button {
+                    filter = .sources
+                } label: {
+                    Text("切换至来源库 →")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
+
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("产物与来源库")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("由对话与后台任务沉淀的本地产物，以及已授权索引的文件夹、源码与网页快照，全部存储于本地磁盘。")
+                        .font(.system(size: 14.5))
+                        .lineSpacing(4)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+
+                HStack(spacing: 20) {
+                    libraryTabButton("产物库", count: countFor(.artifacts), target: .artifacts)
+                    libraryTabButton("来源库", count: countFor(.sources), target: .sources)
+                    Spacer()
+                    Text("全部存储于本地磁盘")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .overlay(alignment: .bottom) {
+                    Divider().opacity(0.6)
+                }
+
+                Text("当前暂无产物记录。通过快速入口发起后台任务或生成研报、表格、代码文件后，将自动归档在此。")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.top, 8)
+            }
+            .padding(.horizontal, 40)
+            .padding(.top, 32)
+            .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -2176,13 +2752,17 @@ struct WorkspaceRootView: View {
                     .help("返回上一页")
                 }
 
-                Text(page.path)
+                Text(displayWikiPath(page, compact: compact))
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                    .help(page.path)
 
-                originBadge(page.originLabel, isAI: page.isAIOrigin)
+                if !compact {
+                    originBadge(page.originLabel, isAI: page.isAIOrigin)
+                        .fixedSize()
+                }
 
                 if page.isPrivate {
                     Text("私密")
@@ -2513,6 +3093,98 @@ struct WorkspaceRootView: View {
                 .frame(height: 22)
                 .background(Capsule().fill(QMXTheme.dangerSoft))
                 .help(message)
+        }
+    }
+
+    private func displayWikiPath(_ page: WikiPageDetail, compact: Bool) -> String {
+        var path = page.path
+        if path.hasSuffix(".md") {
+            path.removeLast(3)
+        }
+        if compact {
+            return (path as NSString).lastPathComponent
+        }
+        if path.hasPrefix("docs/") {
+            return "文档 / " + path.dropFirst(5)
+        } else if path.hasPrefix("topics/") {
+            return "主题 / " + path.dropFirst(7)
+        } else if path.hasPrefix("Journal/") {
+            return "日记 / " + path.dropFirst(8)
+        } else if path.hasPrefix("sources/") {
+            return "来源 / " + path.dropFirst(8)
+        }
+        return path
+    }
+
+    private func loadTodayHubData() async {
+        calendarAuthorized = PermissionGuideHelper.isGranted(.calendars)
+        if !QMXTheme.isHeadlessDump && calendarAuthorized {
+            let ekStore = EKEventStore()
+            let cal = Calendar.current
+            let startOfDay = cal.startOfDay(for: Date())
+            if let endOfDay = cal.date(byAdding: .day, value: 1, to: startOfDay) {
+                let predicate = ekStore.predicateForEvents(withStart: startOfDay, end: endOfDay, calendars: nil)
+                let fetched = ekStore.events(matching: predicate)
+                    .sorted { $0.startDate < $1.startDate }
+                    .prefix(6)
+                    .map { ev in
+                        TodayCalendarEvent(
+                            id: ev.eventIdentifier ?? UUID().uuidString,
+                            title: ev.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? ev.title! : "未命名日程",
+                            startDate: ev.startDate,
+                            endDate: ev.endDate,
+                            isAllDay: ev.isAllDay
+                        )
+                    }
+                todayEvents = Array(fetched)
+            }
+        } else {
+            todayEvents = []
+        }
+        recentDocs = await brainClient.fetchWikiIndex(kind: "doc")
+    }
+
+    private var shortTodayMonthDay: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日"
+        return formatter.string(from: Date())
+    }
+
+    private var todayFullDateLabel: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 EEE"
+        return formatter.string(from: Date())
+    }
+
+    private var todayJournalHeading: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 EEE"
+        return formatter.string(from: Date())
+    }
+
+    private func eventTimeRange(_ event: TodayCalendarEvent) -> String {
+        if event.isAllDay { return "全天" }
+        return "\(timeLabel(event.startDate)) – \(timeLabel(event.endDate))"
+    }
+
+    private func createOrOpenTodayJournal() async {
+        selectedWikiTag = ""
+        selectedOriginFilter = ""
+        search = ""
+        wikiSourceMode = false
+        filter = .journal
+        let heading = todayJournalHeading
+        let starter = "# \(heading)\n\n## 今日脉络\n\n## 手记与思考\n\n"
+        if let created = await store.createWikiPage(
+            title: heading,
+            kind: "journal",
+            markdown: starter,
+            origin: "user"
+        ) {
+            selectedID = created.path
         }
     }
 
@@ -3151,7 +3823,12 @@ struct WorkspaceRootView: View {
         let current = taskPhaseIndex(item)
         let isCompleted = item.status == "completed"
         let rework = item.reworkCount ?? 0
-        var metaParts = [statusLabel(item.status), "\(item.progress)%"]
+        let hasInterceptionNotice = taskInterceptionReason(item) != nil
+        var metaParts: [String] = []
+        if !hasInterceptionNotice {
+            metaParts.append(statusLabel(item.status))
+        }
+        metaParts.append("\(item.progress)%")
         if item.sandboxUsed == true {
             metaParts.append("沙箱隔离")
         }
