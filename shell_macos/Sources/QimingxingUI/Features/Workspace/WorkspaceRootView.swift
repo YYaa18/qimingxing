@@ -89,6 +89,9 @@ struct WorkspaceRootView: View {
     @State private var promotingTurnID: String? = nil
     @State private var hoveredWikiPath: String? = nil
     @State private var pendingDeleteDoc: PendingDeleteDoc? = nil
+    @State private var showUserWorkspaceGroup = true
+    @State private var showAISedimentGroup = true
+    @FocusState private var isSearchFocused: Bool
 
     private struct PendingDeleteDoc: Identifiable, Equatable {
         let path: String
@@ -229,55 +232,145 @@ struct WorkspaceRootView: View {
         }
     }
 
-    // MARK: Sidebar
+    // MARK: Sidebar (Stitch Option B · 204pt Warm Morning Paper / Charcoal)
 
     private var filterSidebar: some View {
-        ZStack {
-            VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    MorningStarMark(size: 15, color: QMXTheme.textPrimary)
-                    Text("工作区")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                    Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            // Top Brand Header (aligned with 44pt toolbar height + traffic light clearance)
+            HStack(spacing: 8) {
+                MorningStarMark(size: 14, color: QMXTheme.textPrimary)
+                Text("工作区")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+                Button {
+                    isListCollapsed.toggle()
+                } label: {
+                    Image(systemName: isListCollapsed ? "sidebar.left" : "sidebar.leading")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textTertiary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 38)
-                .padding(.bottom, 16)
-
-                Text("用户工作区")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 4)
-                ForEach(WorkspaceFilter.userWorkspaceFilters) { item in
-                    filterRow(item)
-                }
-
-                Text("AI 沉淀")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
-                ForEach(WorkspaceFilter.aiActivityFilters) { item in
-                    filterRow(item)
-                }
-
-                Divider()
-                    .opacity(0.45)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-
-                ForEach(WorkspaceFilter.knowledgeFilters) { item in
-                    filterRow(item)
-                }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .help(isListCollapsed ? "展开列表 (⌘\\)" : "收起列表 (⌘\\)")
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 34)
+            .padding(.bottom, 10)
+
+            // Quick Jump / Search Trigger (Stitch Option B)
+            Button {
+                if isListCollapsed {
+                    isListCollapsed = false
+                }
+                if filter.isPlaceholder {
+                    filter = .docs
+                }
+                isSearchFocused = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text("跳转或搜索…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Spacer()
+                    Text("⌘K")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(QMXTheme.surface.opacity(0.82))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                )
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("k", modifiers: .command)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    sidebarGroupHeader(
+                        title: "用户工作区",
+                        isExpanded: showUserWorkspaceGroup
+                    ) {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showUserWorkspaceGroup.toggle()
+                        }
+                    }
+
+                    if showUserWorkspaceGroup {
+                        VStack(spacing: 2) {
+                            ForEach(WorkspaceFilter.userWorkspaceFilters) { item in
+                                filterRow(item)
+                            }
+                        }
+                    }
+
+                    sidebarGroupHeader(
+                        title: "AI 沉淀",
+                        isExpanded: showAISedimentGroup
+                    ) {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showAISedimentGroup.toggle()
+                        }
+                    }
+                    .padding(.top, 14)
+
+                    if showAISedimentGroup {
+                        VStack(spacing: 2) {
+                            ForEach(WorkspaceFilter.aiActivityFilters) { item in
+                                filterRow(item)
+                            }
+
+                            Divider()
+                                .opacity(0.55)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+
+                            ForEach(WorkspaceFilter.knowledgeFilters) { item in
+                                filterRow(item)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 16)
+            }
+            .scrollIndicators(.hidden)
         }
         .frame(width: QMXTheme.sidebarWidth)
         .background(QMXTheme.window)
+    }
+
+    private func sidebarGroupHeader(
+        title: String,
+        isExpanded: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Spacer()
+                Text(isExpanded ? "▾" : "▸")
+                    .font(.system(size: 11))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func countFor(_ item: WorkspaceFilter) -> Int {
@@ -293,7 +386,7 @@ struct WorkspaceRootView: View {
         return Button {
             filter = item
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: item.icon)
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(
@@ -301,7 +394,7 @@ struct WorkspaceRootView: View {
                             ? QMXTheme.accent
                             : (item.isPlaceholder ? QMXTheme.textTertiary : QMXTheme.textSecondary)
                     )
-                    .frame(width: 18)
+                    .frame(width: 17)
                 Text(item.rawValue)
                     .font(.system(size: 13, weight: selected ? .medium : .regular))
                     .foregroundStyle(
@@ -312,41 +405,47 @@ struct WorkspaceRootView: View {
                 Spacer()
                 if item.isPlaceholder {
                     Text("待开发")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .padding(.horizontal, 6)
-                        .frame(height: 18)
+                        .frame(height: 19)
                         .background(
-                            Capsule().fill(QMXTheme.surfaceMuted.opacity(0.75))
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(QMXTheme.surfaceRaised)
                         )
                 } else {
                     Text("\(count)")
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
+                        .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
                         .monospacedDigit()
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
+                    .fill(selected ? QMXTheme.surface : .clear)
+                    .shadow(color: selected ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
     }
 
     private func originBadge(_ label: String, isAI: Bool) -> some View {
         Text(label)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: 12, weight: .regular))
             .foregroundStyle(isAI ? QMXTheme.accent : QMXTheme.textSecondary)
             .padding(.horizontal, 6)
-            .frame(height: 19)
+            .frame(height: 20)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(isAI ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isAI ? QMXTheme.accentSoft : QMXTheme.surfaceRaised)
             )
     }
 
@@ -373,17 +472,48 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private func quietSearchField(_ placeholder: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(QMXTheme.textTertiary)
+            TextField(placeholder, text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(QMXTheme.textPrimary)
+                .focused($isSearchFocused)
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .fill(isSearchFocused ? QMXTheme.surface : QMXTheme.surfaceRaised.opacity(0.75))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .strokeBorder(isSearchFocused ? QMXTheme.accent.opacity(0.45) : .clear, lineWidth: 0.75)
+        )
+    }
+
     private var wikiTimeline: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                TextField(filter == .docs ? "搜索文档" : "搜索知识库", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+            HStack(spacing: 6) {
+                quietSearchField(filter == .docs ? "搜索文档" : "搜索知识库")
                 Button {
                     Task { await createNewWikiDocument() }
                 } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .regular))
                 }
                 .buttonStyle(.qmxIcon)
                 .help("新建文档")
@@ -395,48 +525,50 @@ struct WorkspaceRootView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .regular))
                 }
                 .buttonStyle(.qmxIcon)
                 .help("刷新列表与计数（外部编辑 .md 后使用）")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 10)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
 
             if filter == .docs {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        originFilterChip("全部", value: "")
-                        originFilterChip("人工创建", value: "user")
-                        originFilterChip("AI 产出", value: "ai")
+                VStack(spacing: 0) {
+                    HStack(spacing: 16) {
+                        originFilterTab("全部", value: "")
+                        originFilterTab("人工创建", value: "user")
+                        originFilterTab("AI 产出", value: "ai")
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                    Divider().opacity(0.6)
                 }
-                .scrollIndicators(.hidden)
-                .frame(height: 26)
-                .padding(.bottom, availableWikiTags.isEmpty ? 8 : 4)
             }
 
             if !availableWikiTags.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        wikiTagChip("全部", tag: "")
+                    HStack(spacing: 12) {
+                        wikiTagTab("全部", tag: "")
                         ForEach(availableWikiTags, id: \.self) { tag in
-                            wikiTagChip(tag, tag: tag)
+                            wikiTagTab(tag, tag: tag)
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
                 }
                 .scrollIndicators(.hidden)
-                .frame(height: 26)
-                .padding(.bottom, 8)
+                Divider().opacity(0.55)
             }
 
             if store.wikiLoading {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.top, 18)
+                Spacer(minLength: 0)
             } else if visibleWikiPages.isEmpty {
                 Text(
                     store.wikiPages.isEmpty
@@ -449,15 +581,16 @@ struct WorkspaceRootView: View {
                     .foregroundStyle(QMXTheme.textTertiary)
                     .multilineTextAlignment(.center)
                     .padding(24)
+                Spacer(minLength: 0)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
                         ForEach(visibleWikiPages) { page in
                             wikiRow(page)
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.bottom, 12)
+                    .padding(.vertical, 8)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -466,56 +599,40 @@ struct WorkspaceRootView: View {
         .background(QMXTheme.listSurface)
     }
 
-    private func originFilterChip(_ label: String, value: String) -> some View {
+    private func originFilterTab(_ label: String, value: String) -> some View {
         let selected = selectedOriginFilter == value
         return Button {
             selectedOriginFilter = value
         } label: {
-            Text(label)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(
-                    Capsule()
-                        .fill(selected ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            selected ? QMXTheme.accent.opacity(0.35) : QMXTheme.hairline,
-                            lineWidth: 0.5
-                        )
-                )
-                .contentShape(Capsule())
+            VStack(spacing: 6) {
+                Text(label)
+                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                Rectangle()
+                    .fill(selected ? QMXTheme.textPrimary : .clear)
+                    .frame(height: 1.5)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private func wikiTagChip(_ label: String, tag: String) -> some View {
+    private func wikiTagTab(_ label: String, tag: String) -> some View {
         let selected = selectedWikiTag == tag
         return Button {
             selectedWikiTag = tag
         } label: {
-            Text(label)
-                .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(
-                    Capsule()
-                        .fill(selected ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            selected ? QMXTheme.accent.opacity(0.35) : QMXTheme.hairline,
-                            lineWidth: 0.5
-                        )
-                )
-                .contentShape(Capsule())
+            VStack(spacing: 5) {
+                Text(label)
+                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                Rectangle()
+                    .fill(selected ? QMXTheme.accent : .clear)
+                    .frame(height: 1.5)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -607,16 +724,19 @@ struct WorkspaceRootView: View {
 
     private var timeline: some View {
         VStack(spacing: 0) {
-            TextField("搜索工作区", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .padding(12)
+            HStack(spacing: 6) {
+                quietSearchField(filter == .today ? "搜索今日事项" : "搜索工作区")
+            }
+            .padding(.horizontal, 10)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(groupedEntries, id: \.day) { group in
                         Text(dayLabel(group.day))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .padding(.horizontal, 12)
                             .padding(.top, 10)
@@ -778,77 +898,92 @@ struct WorkspaceRootView: View {
     private var sheetsPlaceholderView: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "tablecells")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
                 Text("用户工作区 · 表格")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
                 Spacer()
                 Text("等待开发")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(QMXTheme.textSecondary)
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(Capsule().fill(QMXTheme.surfaceMuted))
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(QMXTheme.surfaceRaised)
+                    )
             }
             .padding(.horizontal, 20)
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: "tablecells")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(QMXTheme.accent)
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(QMXTheme.textSecondary)
                         .frame(width: 40, height: 40)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(QMXTheme.accentSoft)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(QMXTheme.listSurface)
                         )
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("表格工作台 · 等待开发")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                        Text("下一阶段用户工作区核心能力")
-                            .font(.system(size: 13))
-                            .foregroundStyle(QMXTheme.textTertiary)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                        )
+
+                    Text("表格工作台 · 等待开发")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+
+                    Text("作为用户工作区的下一阶段核心能力，表格工作台将直接读写本地结构化数据，并与活文档和对话产物保持双向引用。")
+                        .font(.system(size: 15))
+                        .lineSpacing(6)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("规划能力")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+
+                    VStack(spacing: 0) {
+                        tableRoadmapRow("本地 CSV / Excel 多 Sheet 原生编辑", badge: "Local-First")
+                        Divider().opacity(0.6)
+                        tableRoadmapRow("表内行内 AI 协作与公式生成", badge: "⌘J / /ai")
+                        Divider().opacity(0.6)
+                        tableRoadmapRow("与活文档、后台研报产物双向引用", badge: "[[Wikilink]]")
                     }
                 }
-
-                Text("这里将作为启明星原生数据表与电子表格的深度编辑阵地，与文档工作台共享同一套本地优先存储、来源标签（AI 产出 / 人工创建）以及行内 AI 协作协议。")
-                    .font(.system(size: 15))
-                    .lineSpacing(6)
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("规划中的核心能力")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    Label("本地 CSV / Excel 导入导出与多 Sheet 视图", systemImage: "arrow.up.arrow.down.square")
-                    Label("表内行内 AI 协作：公式生成、数据清洗与异常核对", systemImage: "wand.and.stars.inverse")
-                    Label("与活文档双向引用，支持一键同步统计表格", systemImage: "link")
-                }
-                .font(.system(size: 13.5))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .padding(18)
+                .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
-                        .fill(QMXTheme.surfaceRaised.opacity(0.65))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(QMXTheme.listSurface)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
-                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                 )
             }
             .padding(.horizontal, 40)
-            .padding(.top, 48)
             .frame(maxWidth: 640, alignment: .leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
+    }
+
+    private func tableRoadmapRow(_ title: String, badge: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(QMXTheme.textPrimary)
+            Spacer(minLength: 8)
+            Text(badge)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(QMXTheme.textTertiary)
+        }
+        .padding(.vertical, 10)
     }
 
     private func scrollThreadToBottom(_ proxy: ScrollViewProxy) {

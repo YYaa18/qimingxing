@@ -104,17 +104,19 @@ struct SettingsRootView: View {
     }
 
     private var sidebar: some View {
-        ZStack {
-            VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
-            VStack(alignment: .leading, spacing: 0) {
-                brand
-                navSection("核心设置", items: [.general, .routing, .voicePrivacy])
-                navSection("知识与能力", items: [.knowledge, .skills, .workerProfiles])
-                navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            brand
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    navSection("核心设置", items: [.general, .routing, .voicePrivacy])
+                    navSection("知识与能力", items: [.knowledge, .skills, .workerProfiles])
+                    navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
+                }
+                .padding(.bottom, 16)
             }
+            .scrollIndicators(.hidden)
         }
-        .frame(width: 210)
+        .frame(width: QMXTheme.sidebarWidth)
         .background(QMXTheme.window)
     }
 
@@ -123,6 +125,7 @@ struct SettingsRootView: View {
             QMXTheme.surface
             VStack(spacing: 0) {
                 detailHeader
+                Divider().opacity(0.55)
                 if store.selectedSection == .skills {
                     SkillsSettingsPane(
                         brainClient: brainClient,
@@ -156,30 +159,31 @@ struct SettingsRootView: View {
                     }
                     .formStyle(.grouped)
                     .scrollContentBackground(.hidden)
-                    .environment(\.defaultMinListRowHeight, 38)
+                    .environment(\.defaultMinListRowHeight, 40)
                 }
 
-                Divider().opacity(0.55)
+                Divider().opacity(0.6)
                 footer
                     .background(QMXTheme.listSurface)
             }
         }
+        .tint(QMXTheme.accent)
     }
 
     private var brand: some View {
         HStack(spacing: 8) {
-            MorningStarMark(size: 16, color: QMXTheme.textPrimary)
-            Text("启明星")
-                .font(.system(size: 15, weight: .semibold))
+            MorningStarMark(size: 14, color: QMXTheme.textPrimary)
+            Text("启明星设置")
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(QMXTheme.textPrimary)
-            Text("设置")
-                .font(.system(size: 12))
-                .foregroundStyle(QMXTheme.textTertiary)
             Spacer()
+            Text("⌘ ,")
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(QMXTheme.textTertiary)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 38)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 14)
+        .padding(.top, 34)
+        .padding(.bottom, 12)
         .help("启明星 v\(supervisor.appVersion)")
     }
 
@@ -188,7 +192,7 @@ struct SettingsRootView: View {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textTertiary)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
                 .padding(.top, 14)
                 .padding(.bottom, 4)
 
@@ -196,7 +200,6 @@ struct SettingsRootView: View {
                 navButton(item)
             }
         }
-        .padding(.horizontal, 8)
     }
 
     private func navButton(_ item: SettingsSection) -> some View {
@@ -204,9 +207,9 @@ struct SettingsRootView: View {
         return Button {
             store.selectedSection = item
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: item.iconName)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
                     .frame(width: 18, alignment: .center)
                 Text(item.title)
@@ -215,21 +218,27 @@ struct SettingsRootView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 38)
+            .frame(height: 34)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
+                    .fill(selected ? QMXTheme.surface : .clear)
+                    .shadow(color: selected ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 10)
     }
 
     private var detailHeader: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(store.selectedSection.title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Text(store.selectedSection.subtitle)
                     .font(.system(size: 12))
@@ -245,7 +254,7 @@ struct SettingsRootView: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 18)
-        .padding(.bottom, 10)
+        .padding(.bottom, 14)
     }
 
     private var showsSaveFooterButton: Bool {
@@ -256,25 +265,27 @@ struct SettingsRootView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock")
-                .font(.system(size: 11))
+        HStack(spacing: 12) {
+            Text("启明星 macOS v\(supervisor.appVersion) · 本地优先")
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(QMXTheme.textTertiary)
+                .lineLimit(1)
+
+            Spacer()
+
             Text(
                 store.statusMessage.isEmpty
-                    ? (showsSaveFooterButton ? "仅本机私密存储（密钥已脱敏）" : "当前页更改即时生效，无需手动保存")
+                    ? (showsSaveFooterButton ? "密钥仅本机私密存储" : "所有配置实时写入本地磁盘")
                     : store.statusMessage
             )
-            .font(.system(size: 11))
+            .font(.system(size: 12))
             .foregroundStyle(
                 store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
                     ? QMXTheme.danger
-                    : QMXTheme.textSecondary
+                    : QMXTheme.textTertiary
             )
-            .lineLimit(2)
-            Spacer()
-            Button("关闭", action: onClose)
-                .buttonStyle(showsSaveFooterButton ? .qmxSecondary : .qmxProminent)
+            .lineLimit(1)
+
             if showsSaveFooterButton {
                 Button {
                     Task { await saveAll() }
@@ -283,7 +294,7 @@ struct SettingsRootView: View {
                         if store.isSaving {
                             ProgressView().scaleEffect(0.55)
                         }
-                        Text(store.isSaving ? "保存中" : "保存")
+                        Text(store.isSaving ? "保存中" : "保存更改")
                     }
                 }
                 .buttonStyle(.qmxProminent)
@@ -291,7 +302,7 @@ struct SettingsRootView: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 12)
+        .frame(height: 40)
     }
 
     // MARK: - Panes

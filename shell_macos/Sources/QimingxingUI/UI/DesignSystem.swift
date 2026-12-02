@@ -76,17 +76,17 @@ enum QMXTheme {
         dark: hex(0xE07A6B, alpha: 0.14)
     )
 
-    // MARK: Radii & Layout constants (design-tokens.json v2.1.0)
+    // MARK: Radii & Layout constants (design-tokens.json v2.1.0 + 18-screen Stitch)
 
-    static let commandRadius: CGFloat = 24
-    static let settingsRadius: CGFloat = 22
-    static let approvalRadius: CGFloat = 20
-    static let popoverRadius: CGFloat = 14
+    static let commandRadius: CGFloat = 12
+    static let settingsRadius: CGFloat = 12
+    static let approvalRadius: CGFloat = 12
+    static let popoverRadius: CGFloat = 10
     static let cardRadius: CGFloat = 10
     static let controlRadius: CGFloat = 7
     static let keycapRadius: CGFloat = 4
 
-    static let sidebarWidth: CGFloat = 176
+    static let sidebarWidth: CGFloat = 204
     static let listColumnWidth: CGFloat = 256
     static let topbarHeight: CGFloat = 44
     static let footerStripHeight: CGFloat = 36
