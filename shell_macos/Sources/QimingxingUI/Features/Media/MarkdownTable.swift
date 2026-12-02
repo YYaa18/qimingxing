@@ -469,6 +469,18 @@ struct InlineMarkdownTableView: View {
         max(12.5, min(13.5, fontSize - 1.5))
     }
 
+    private func inlineMarkdownText(_ raw: String) -> Text {
+        if raw.contains("*") || raw.contains("`") || raw.contains("_") || raw.contains("[") {
+            let options = AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+            if let attr = try? AttributedString(markdown: raw, options: options) {
+                return Text(attr)
+            }
+        }
+        return Text(raw)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             headerBar
@@ -477,7 +489,7 @@ struct InlineMarkdownTableView: View {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
                     GridRow {
                         ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                            Text(header)
+                            inlineMarkdownText(header)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.textTertiary)
                                 .lineLimit(2)
@@ -495,7 +507,7 @@ struct InlineMarkdownTableView: View {
                         GridRow {
                             ForEach(Array(headers.indices), id: \.self) { colIndex in
                                 let value = colIndex < row.count ? row[colIndex] : ""
-                                Text(value)
+                                inlineMarkdownText(value)
                                     .font(.system(size: cellFontSize))
                                     .foregroundStyle(colIndex == 0 ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                                     .lineLimit(3)

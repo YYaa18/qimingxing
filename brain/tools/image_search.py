@@ -373,6 +373,26 @@ class CompositeImageSearchProvider:
         return hits[: max(1, max_results)]
 
 
+_INVALID_IMAGE_QUERIES = {
+    "ignore",
+    "none",
+    "null",
+    "nil",
+    "n/a",
+    "na",
+    "skip",
+    "empty",
+    "false",
+    "no",
+    "无",
+    "没有",
+    "不需要",
+    "不用",
+    "忽略",
+    "跳过",
+}
+
+
 class ImageSearchTool(Tool):
     # `image_search` is reserved by DeepSeek when server-side web tools are
     # enabled. The local function tool must use a non-reserved name so it can
@@ -380,7 +400,8 @@ class ImageSearchTool(Tool):
     name = "web_image_search"
     description = (
         "联网搜索真实照片与配图并下载到本地媒体条（已配置 Tavily 时优先 Tavily，未配置 Key 时自动走 Wikimedia / Openverse 公开图库）。"
-        "当用户询问地点、地标、动植物、人物、实物外观、设计参考，或明确要求“找图/搜图/看照片/配图”时优先调用，不要声称没有图片搜索能力。"
+        "仅当用户明确要求“找图/搜图/看照片/配图/壁纸”，或询问纯视觉外观（如景点实拍、动植物长相、实物/设计参考图）时才调用；"
+        "禁止在天气、新闻、股价/价格、数据统计、概念问答或未要求配图的研究任务中主动调用。"
     )
     default_risk: RiskLevel = "safe"
     concurrency_safe = True
@@ -449,16 +470,22 @@ class ImageSearchTool(Tool):
         ctx: ToolExecutionContext,
     ) -> ToolResult:
         query = str(arguments.get("query") or "").strip()
-        if not query:
+        en_query = str(arguments.get("en_query") or "").strip()
+        if not query or query.lower() in _INVALID_IMAGE_QUERIES:
             return ToolResult(
-                ok=False, output="query 不能为空", summary="缺少图片搜索词", status="error"
+                ok=False,
+                output="query 必须是具体有效的图片检索词，不能是空值或占位词（如 ignore/none）。如当前任务不需要配图，请勿调用 web_image_search。",
+                summary="无效的图片搜索词",
+                status="error",
             )
+        if en_query and en_query.lower() in _INVALID_IMAGE_QUERIES:
+            en_query = ""
         count = min(
             8,
             max(1, int(arguments.get("count") or self.config.max_results or 4)),
         )
         candidate_limit = min(16, count * 2 + 2)
-        effective_query = str(arguments.get("en_query") or "").strip() or query
+        effective_query = en_query or query
         try:
             hits = await self.provider.search(
                 effective_query,
