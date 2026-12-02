@@ -89,9 +89,14 @@ class WikiReadTool(Tool):
         body = str(page.get("markdown") or "")
         revision = str(page.get("revision") or "")
         rev_header = f"[path: {page.get('path')} | revision: {revision}]\n\n" if revision else ""
+        # Avoid duplicating H1 when the Markdown body already starts with a top-level heading.
+        if body.lstrip().startswith("# "):
+            rendered = f"{rev_header}{body}"
+        else:
+            rendered = f"{rev_header}# {page.get('title')}\n\n{body}"
         return ToolResult(
             ok=True,
-            output=f"{rev_header}# {page.get('title')}\n\n{body}",
+            output=rendered,
             summary=f"已读取 Wiki 页面 {page.get('path')}",
             metadata={
                 "path": page.get("path"),

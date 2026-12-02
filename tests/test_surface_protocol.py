@@ -187,6 +187,22 @@ async def test_wiki_store_update_page_preserves_frontmatter_and_checks_revision(
             base_revision=rev1,
         )
     assert exc_info.value.current_revision == updated["revision"]
+
+    # WikiReadTool must not duplicate H1 when body already starts with "# "
+    from brain.tools.wiki_tools import WikiReadTool
+
+    cfg_read = AppConfig()
+    cfg_read.wiki = cfg
+    read_ctx = ToolExecutionContext(
+        turn_id="t_read",
+        session_id="s_read",
+        config=cfg_read,
+        memory_backend=backend,
+    )
+    read_res = await WikiReadTool().execute({"path": "topics/arch.md"}, read_ctx)
+    assert read_res.ok is True
+    assert read_res.output.count("# 架构") == 1
+    assert updated["revision"] in read_res.output
     await backend.close()
 
 

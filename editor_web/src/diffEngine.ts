@@ -69,13 +69,23 @@ export function buildDocTextIndex(doc: PMNode): DocTextIndex {
   const parts: string[] = [];
   const segments: TextSegment[] = [];
   let charCursor = 0;
-  let lastBlockEnd = -1;
+  let seenFirstBlock = false;
+  let needsBlockSep = false;
 
   doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      if (seenFirstBlock) {
+        needsBlockSep = true;
+      } else {
+        seenFirstBlock = true;
+      }
+      return true;
+    }
     if (node.isText && node.text) {
-      if (lastBlockEnd !== -1 && pos > lastBlockEnd) {
+      if (needsBlockSep && charCursor > 0) {
         parts.push("\n");
         charCursor += 1;
+        needsBlockSep = false;
       }
       const len = node.text.length;
       segments.push({
@@ -86,13 +96,13 @@ export function buildDocTextIndex(doc: PMNode): DocTextIndex {
       });
       parts.push(node.text);
       charCursor += len;
-      lastBlockEnd = pos + len;
       return false;
     }
     if (node.type.name === "wikiLink") {
-      if (lastBlockEnd !== -1 && pos > lastBlockEnd) {
+      if (needsBlockSep && charCursor > 0) {
         parts.push("\n");
         charCursor += 1;
+        needsBlockSep = false;
       }
       const target = String(node.attrs?.target || "");
       const label = String(node.attrs?.label || "");
@@ -106,18 +116,39 @@ export function buildDocTextIndex(doc: PMNode): DocTextIndex {
       });
       parts.push(raw);
       charCursor += raw.length;
-      lastBlockEnd = pos + node.nodeSize;
       return false;
-    }
-    if (node.isTextblock && lastBlockEnd !== -1 && pos > lastBlockEnd) {
-      parts.push("\n");
-      charCursor += 1;
-      lastBlockEnd = pos;
     }
     return true;
   });
 
   return { text: parts.join(""), segments };
+}
+
+/**
+ * Strip common Markdown syntax from an LLM-provided anchor so anchors copied
+ * from `wiki_read` (e.g. `# Title\n\n**Bold**`) still match ProseMirror's
+ * rendered text deterministically.
+ */
+export function normalizeMarkdownAnchor(raw: string): string {
+  const lines = raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => {
+      let s = line;
+      s = s.replace(/^\s*#{1,6}\s+/, "");
+      s = s.replace(/^\s*>\s*(?:\[![A-Z]+\]\s*)?/, "");
+      s = s.replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/, "");
+      s = s.replace(/^\s*\d+\.\s+/, "");
+      s = s.replace(/\*\*([^*]+)\*\*/g, "$1");
+      s = s.replace(/__([^_]+)__/g, "$1");
+      s = s.replace(/~~([^~]+)~~/g, "$1");
+      s = s.replace(/`([^`]+)`/g, "$1");
+      s = s.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "$1");
+      return s.trimEnd();
+    })
+    .filter((line) => line.trim().length > 0);
+  return lines.join("\n").trim();
 }
 
 function charOffsetToPmPos(
@@ -230,7 +261,15 @@ export function validateAndLocateProposal(
       };
     }
 
-    const allHits = findAllOccurrences(index.text, oldText);
+    let needle = oldText;
+    let allHits = findAllOccurrences(index.text, needle);
+    if (allHits.length === 0) {
+      const normalizedNeedle = normalizeMarkdownAnchor(oldText);
+      if (normalizedNeedle && normalizedNeedle !== oldText) {
+        needle = normalizedNeedle;
+        allHits = findAllOccurrences(index.text, needle);
+      }
+    }
     if (allHits.length === 0) {
       return {
         ok: false,
@@ -245,7 +284,7 @@ export function validateAndLocateProposal(
     const pmCandidates: Array<{ from: number; to: number }> = [];
     for (const startIdx of allHits) {
       const pmFrom = charOffsetToPmPos(index, startIdx, "start");
-      const pmTo = charOffsetToPmPos(index, startIdx + oldText.length, "end");
+      const pmTo = charOffsetToPmPos(index, startIdx + needle.length, "end");
       if (pmFrom !== null && pmTo !== null && pmTo >= pmFrom) {
         pmCandidates.push({ from: pmFrom, to: pmTo });
       }

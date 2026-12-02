@@ -280,4 +280,44 @@ describe("Inline Diff validation & ProseMirror transactions", () => {
     expect(finalMd).toContain("批量追加成功。");
     editor.destroy();
   });
+
+  it("matches Markdown-formatted multi-line old_text copied from wiki_read", () => {
+    const md = "# 这是一个测试的新建文档\n\n测试文本\n";
+    const editor = createTestEditor(md);
+    const rev = computeBodyRevision(docToMarkdown(editor.getJSON()));
+
+    const res = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/test.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r_md",
+        proposal_id: "p_md",
+        doc_path: "topics/test.md",
+        base_revision: rev,
+        summary: "用草稿骨架替换测试段落",
+        hunks: [
+          {
+            hunk_id: "h1",
+            mode: "replace",
+            old_text: "# 这是一个测试的新建文档\n\n测试文本",
+            new_text: "# 这是一个测试的新建文档\n\n## 1. 文档概述\n\n已成功替换。",
+          },
+        ],
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.staged?.hunks).toHaveLength(1);
+    setStagedProposal(editor, res.staged!);
+    expect(acceptHunkInEditor(editor, "h1")).toBe(true);
+
+    const out = docToMarkdown(editor.getJSON());
+    expect(out).toContain("# 这是一个测试的新建文档");
+    expect(out).toContain("## 1. 文档概述");
+    expect(out).toContain("已成功替换。");
+    expect(out).not.toContain("测试文本");
+    editor.destroy();
+  });
 });

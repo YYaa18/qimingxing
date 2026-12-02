@@ -50,7 +50,7 @@ class DocProposeDiffTool(Tool):
                         },
                         "old_text": {
                             "type": "string",
-                            "description": "原文精确锚点（mode 为 replace 或 insert_after 时必填，且须在文档或选区内唯一匹配）。",
+                            "description": "原文精确锚点（mode 为 replace 或 insert_after 时必填，且须在文档或选区内唯一匹配；优先使用不含 Markdown 标记的纯文本行，文末补充请直接用 mode=append）。",
                         },
                         "new_text": {
                             "type": "string",
