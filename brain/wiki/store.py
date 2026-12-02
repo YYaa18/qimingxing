@@ -15,7 +15,24 @@ from brain.memory.models import tokenize_query_for_fts
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
-_SAFE_PAGE_ROOTS = ("topics", "Journal", "sources")
+_SAFE_PAGE_ROOTS = ("docs", "topics", "Journal", "sources")
+
+
+def _kind_for_path(rel: str) -> str:
+    if rel.startswith("docs/"):
+        return "doc"
+    if rel.startswith("topics/"):
+        return "topic"
+    if rel.startswith("Journal/"):
+        return "journal"
+    return "source"
+
+
+def _origin(meta: Dict[str, Any], rel: str) -> str:
+    raw = str((meta or {}).get("origin") or "").strip().lower()
+    if raw in ("user", "ai"):
+        return raw
+    return "user" if rel.startswith("docs/") else "ai"
 
 
 def _now() -> float:
@@ -160,6 +177,7 @@ class WikiStore:
     ) -> List[Dict[str, Any]]:
         self.ensure()
         base = {
+            "doc": self.root / "docs",
             "topic": self.root / "topics",
             "journal": self.root / "Journal",
             "source": self.root / "sources",
@@ -188,6 +206,7 @@ class WikiStore:
                     "path": rel,
                     "title": _title(meta, body, path.stem),
                     "kind": str(kind).lower(),
+                    "origin": _origin(meta, rel),
                     "summary": _summary(meta, body),
                     "tags": tags,
                     "updated_at": updated,
@@ -261,7 +280,7 @@ class WikiStore:
                     "weight": link["weight"],
                 }
                 await self._enrich_neighbor(entry, other)
-                if other.startswith("topics/"):
+                if other.startswith(("topics/", "docs/")):
                     neighbors["topics"].append(entry)
                 elif other.startswith("sources/"):
                     neighbors["sources"].append(entry)
@@ -270,13 +289,8 @@ class WikiStore:
         return {
             "path": rel,
             "title": _title(meta, body, target.stem),
-            "kind": (
-                "topic"
-                if rel.startswith("topics/")
-                else "journal"
-                if rel.startswith("Journal/")
-                else "source"
-            ),
+            "kind": _kind_for_path(rel),
+            "origin": _origin(meta, rel),
             "markdown": body,
             "revision": compute_body_revision(body),
             "raw": text,
@@ -304,7 +318,7 @@ class WikiStore:
                 scores[path] = score
         if not paths:
             lowered = query.lower()
-            for base in (self.root / "topics", self.root / "Journal", self.root / "sources"):
+            for base in (self.root / "docs", self.root / "topics", self.root / "Journal", self.root / "sources"):
                 if not base.exists():
                     continue
                 for path in base.rglob("*.md"):
@@ -334,6 +348,7 @@ class WikiStore:
                     "path": rel,
                     "title": page["title"],
                     "kind": page["kind"],
+                    "origin": page.get("origin", _origin({}, rel)),
                     "summary": " ".join(snippet.split())[:240],
                     "score": scores.get(rel, 0.0),
                 }
@@ -458,15 +473,19 @@ class WikiStore:
         self,
         title: str = "",
         *,
-        kind: str = "topic",
+        kind: str = "doc",
         markdown: str = "",
         tags: Optional[Sequence[str]] = None,
+        origin: str = "",
     ) -> Dict[str, Any]:
-        """Create a new local Markdown Wiki page without overwriting existing files."""
+        """Create a new local Markdown page without overwriting existing files."""
         self.ensure()
-        clean_kind = str(kind or "topic").strip().lower()
-        if clean_kind not in ("topic", "journal", "source"):
+        clean_kind = str(kind or "doc").strip().lower()
+        if clean_kind not in ("doc", "topic", "journal", "source"):
             raise ValueError(f"Unsupported wiki kind: {clean_kind}")
+        clean_origin = str(origin or "").strip().lower()
+        if clean_origin not in ("user", "ai"):
+            clean_origin = "user" if clean_kind == "doc" else "ai"
 
         clean_title = str(title or "").strip()
         date_str = time.strftime("%Y-%m-%d", time.localtime(_now()))
@@ -480,7 +499,10 @@ class WikiStore:
                 return await self.read_page(rel)
             heading = clean_title or date_str
             body = str(markdown or "").strip() or f"# {heading}\n\n"
-            meta: Dict[str, Any] = {"tags": list(tags) if tags else ["journal"]}
+            meta: Dict[str, Any] = {
+                "tags": list(tags) if tags else ["journal"],
+                "origin": clean_origin,
+            }
             await self.write_page(rel, body, frontmatter=meta)
             return await self.read_page(rel)
 
@@ -490,7 +512,12 @@ class WikiStore:
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(_now()))
             slug_base = f"doc-{stamp}"
 
-        prefix = f"sources/{year}/{month}" if clean_kind == "source" else "topics"
+        if clean_kind == "doc":
+            prefix = "docs"
+        elif clean_kind == "source":
+            prefix = f"sources/{year}/{month}"
+        else:
+            prefix = "topics"
         candidate = f"{prefix}/{slug_base}.md"
         if self._path(candidate).exists():
             suffix = hashlib.sha1(f"{slug_base}-{time.time_ns()}".encode("utf-8")).hexdigest()[:6]
@@ -498,7 +525,7 @@ class WikiStore:
 
         heading = clean_title or "未命名文档"
         body = str(markdown or "").strip() or f"# {heading}\n\n"
-        meta = {}
+        meta = {"origin": clean_origin}
         clean_tags = [str(t).strip() for t in (tags or ()) if str(t).strip()]
         if clean_tags:
             meta["tags"] = clean_tags
@@ -580,6 +607,7 @@ class WikiStore:
     def _rebuild_index(self) -> None:
         lines = ["# Wiki", ""]
         for title, folder, kind in (
+            ("Docs", "docs", "doc"),
             ("Topics", "topics", "topic"),
             ("Journal", "Journal", "journal"),
             ("Sources", "sources", "source"),

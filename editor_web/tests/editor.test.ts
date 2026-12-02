@@ -12,6 +12,7 @@ import Link from "@tiptap/extension-link";
 import { Callout, WikiLink } from "../src/extensions";
 import { docToMarkdown, markdownToHtml } from "../src/markdownCodec";
 import { computeBodyRevision } from "../src/revision";
+import { InlineAIController, type InlineAIRequestPayload } from "../src/inlineAI";
 import {
   acceptAllHunksInEditor,
   acceptHunkInEditor,
@@ -318,6 +319,73 @@ describe("Inline Diff validation & ProseMirror transactions", () => {
     expect(out).toContain("## 1. 文档概述");
     expect(out).toContain("已成功替换。");
     expect(out).not.toContain("测试文本");
+    editor.destroy();
+  });
+});
+
+describe("InlineAIController in-document popover", () => {
+  it("streams draft, inserts into cursor or replaces selection, and supports undo", () => {
+    const editor = createTestEditor("# 路线图\n\n第一段旧表述。\n");
+    const shell = document.createElement("div");
+    const popover = document.createElement("div");
+    popover.className = "hidden";
+    shell.appendChild(popover);
+
+    const requests: InlineAIRequestPayload[] = [];
+    let appliedCount = 0;
+
+    const controller = new InlineAIController(
+      popover,
+      shell,
+      () => editor,
+      (payload) => requests.push(payload),
+      () => {},
+      () => {
+        appliedCount += 1;
+      }
+    );
+    controller.setLinkedCounts(4, 3);
+
+    // Select "第一段旧表述。" inside the second paragraph
+    const fullText = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n");
+    const targetStart = fullText.indexOf("第一段旧表述。");
+    expect(targetStart).toBeGreaterThan(0);
+    // Find exact ProseMirror range for the second paragraph text
+    let selFrom = 0;
+    let selTo = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text?.includes("第一段旧表述。")) {
+        selFrom = pos;
+        selTo = pos + node.text.length;
+        return false;
+      }
+      return true;
+    });
+    editor.commands.setTextSelection({ from: selFrom, to: selTo });
+
+    controller.open({ preset: "polish", autoRun: true });
+    expect(controller.isOpen()).toBe(true);
+    expect(popover.textContent).toContain("已关联 4 个主题与 3 个来源");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].selected_text).toBe("第一段旧表述。");
+
+    const reqId = requests[0].request_id;
+    controller.handleChunk(reqId, "第一段");
+    controller.handleChunk(reqId, "**精炼新表述**。");
+    controller.handleDone(reqId, "第一段**精炼新表述**。");
+
+    const applyBtn = popover.querySelector(".inline-ai-btn-primary") as HTMLButtonElement;
+    expect(applyBtn).not.toBeNull();
+    expect(applyBtn.textContent).toBe("替换选区");
+    applyBtn.click();
+
+    expect(appliedCount).toBe(1);
+    expect(controller.isOpen()).toBe(false);
+    expect(docToMarkdown(editor.getJSON())).toContain("第一段**精炼新表述**。");
+    expect(docToMarkdown(editor.getJSON())).not.toContain("第一段旧表述。");
+
+    editor.commands.undo();
+    expect(docToMarkdown(editor.getJSON())).toContain("第一段旧表述。");
     editor.destroy();
   });
 });

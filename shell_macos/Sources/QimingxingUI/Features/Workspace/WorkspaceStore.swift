@@ -167,11 +167,17 @@ final class WorkspaceStore: ObservableObject {
 
     func loadWikiCounts() async {
         guard let brainClient else { return }
+        async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
         async let journal = brainClient.fetchWikiIndex(kind: "journal")
         async let sources = brainClient.fetchWikiIndex(kind: "source")
-        let (t, j, s) = await (topics, journal, sources)
-        wikiCounts = ["topic": t.count, "journal": j.count, "source": s.count]
+        let (d, t, j, s) = await (docs, topics, journal, sources)
+        wikiCounts = [
+            "doc": d.count,
+            "topic": t.count,
+            "journal": j.count,
+            "source": s.count,
+        ]
     }
 
     func loadWiki(kind: String) async {
@@ -259,6 +265,7 @@ final class WorkspaceStore: ObservableObject {
                     path: existing.path,
                     title: updated.title,
                     kind: existing.kind,
+                    origin: updated.origin,
                     summary: existing.summary,
                     tags: existing.tags,
                     updatedAt: Date(),
@@ -275,8 +282,9 @@ final class WorkspaceStore: ObservableObject {
 
     func createWikiPage(
         title: String = "",
-        kind: String = "topic",
-        markdown: String = ""
+        kind: String = "doc",
+        markdown: String = "",
+        origin: String = ""
     ) async -> WikiPageDetail? {
         guard let brainClient else { return nil }
         wikiLoading = true
@@ -284,7 +292,8 @@ final class WorkspaceStore: ObservableObject {
         guard let created = await brainClient.createWikiPage(
             title: title,
             kind: kind,
-            markdown: markdown
+            markdown: markdown,
+            origin: origin
         ) else {
             wikiError = "新建文档失败，请确认 Brain 服务在线。"
             return nil

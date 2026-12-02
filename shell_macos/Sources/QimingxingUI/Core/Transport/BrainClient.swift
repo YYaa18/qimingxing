@@ -1126,6 +1126,7 @@ final class BrainClient: ObservableObject {
             path: path,
             title: (item["title"] as? String) ?? path,
             kind: (item["kind"] as? String) ?? "topic",
+            origin: item["origin"] as? String,
             summary: (item["summary"] as? String) ?? "",
             tags: (item["tags"] as? [String]) ?? [],
             updatedAt: Date(timeIntervalSince1970: updated),
@@ -1197,6 +1198,7 @@ final class BrainClient: ObservableObject {
             path: pagePath,
             title: (obj["title"] as? String) ?? pagePath,
             kind: (obj["kind"] as? String) ?? "topic",
+            origin: obj["origin"] as? String,
             markdown: (obj["markdown"] as? String) ?? "",
             revision: (obj["revision"] as? String) ?? "",
             isPrivate: (obj["private"] as? Bool) ?? false,
@@ -1269,9 +1271,10 @@ final class BrainClient: ObservableObject {
 
     func createWikiPage(
         title: String = "",
-        kind: String = "topic",
+        kind: String = "doc",
         markdown: String = "",
-        tags: [String]? = nil
+        tags: [String]? = nil,
+        origin: String = ""
     ) async -> WikiPageDetail? {
         guard let url = URL(string: "\(httpBase)/api/wiki/page") else { return nil }
         var body: [String: Any] = [
@@ -1279,6 +1282,9 @@ final class BrainClient: ObservableObject {
             "kind": kind,
             "markdown": markdown,
         ]
+        if !origin.isEmpty {
+            body["origin"] = origin
+        }
         if let tags {
             body["tags"] = tags
         }
@@ -1295,6 +1301,90 @@ final class BrainClient: ObservableObject {
             return Self.parseWikiPageDetail(from: obj)
         } catch {
             return nil
+        }
+    }
+
+    /// Streams an ephemeral in-document AI assist response via SSE without
+    /// polluting the main conversation thread history.
+    func streamInlineAssist(
+        docPath: String,
+        docTitle: String,
+        markdown: String,
+        selectedText: String,
+        instruction: String,
+        preset: String,
+        history: [[String: String]],
+        onChunk: @escaping @MainActor (String) -> Void,
+        onDone: @escaping @MainActor (String) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) async {
+        guard let url = URL(string: "\(httpBase)/api/wiki/inline-assist") else {
+            onError("行内协作服务地址无效。")
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let payload: [String: Any] = [
+            "doc_path": docPath,
+            "doc_title": docTitle,
+            "markdown": markdown,
+            "selected_text": selectedText,
+            "instruction": instruction,
+            "preset": preset,
+            "history": history,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                onError("行内协作服务返回 HTTP \(status)")
+                return
+            }
+            var accumulated = ""
+            var finished = false
+            for try await rawLine in bytes.lines {
+                if Task.isCancelled { return }
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let data = jsonStr.data(using: .utf8),
+                      let obj = JSONHelper.dict(from: data),
+                      let type = obj["type"] as? String
+                else { continue }
+
+                switch type {
+                case "delta":
+                    if let chunk = obj["text"] as? String, !chunk.isEmpty {
+                        accumulated += chunk
+                        onChunk(chunk)
+                    }
+                case "done":
+                    finished = true
+                    let finalText = (obj["text"] as? String) ?? accumulated
+                    onDone(finalText)
+                    return
+                case "error":
+                    finished = true
+                    let msg = (obj["message"] as? String) ?? "行内协作生成失败。"
+                    onError(msg)
+                    return
+                default:
+                    break
+                }
+            }
+            if !finished && !Task.isCancelled {
+                onDone(accumulated)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled {
+                onError(error.localizedDescription)
+            }
         }
     }
 

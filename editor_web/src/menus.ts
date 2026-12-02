@@ -118,12 +118,29 @@ export class SlashMenuController {
   private open = false;
   private slashStartPos = -1;
   private activeIdx = 0;
-  private filtered: SlashItem[] = SLASH_ITEMS;
+  private readonly items: SlashItem[];
+  private filtered: SlashItem[];
 
   constructor(
     private readonly el: HTMLElement,
-    private readonly getEditor: () => Editor | null
-  ) {}
+    private readonly getEditor: () => Editor | null,
+    onOpenInlineAI?: () => void
+  ) {
+    const aiItem: SlashItem[] = onOpenInlineAI
+      ? [
+          {
+            id: "ai",
+            label: "AI 协作",
+            desc: "在光标处展开行内协同对话（⌘J）",
+            icon: "✦",
+            keywords: "ai 协作 ask assist write 续写 润色 改写",
+            run: () => onOpenInlineAI(),
+          },
+        ]
+      : [];
+    this.items = [...aiItem, ...SLASH_ITEMS];
+    this.filtered = this.items;
+  }
 
   isOpen(): boolean {
     return this.open;
@@ -166,7 +183,7 @@ export class SlashMenuController {
     const slashOffsetInParent = $from.parentOffset - query.length - 1;
     this.slashStartPos = $from.start() + slashOffsetInParent;
 
-    this.filtered = SLASH_ITEMS.filter(
+    this.filtered = this.items.filter(
       (item) =>
         !query ||
         item.label.toLowerCase().includes(query) ||
@@ -279,7 +296,7 @@ export class SlashMenuController {
   }
 }
 
-export type AskAIPreset = "rewrite" | "polish" | "summarize";
+export type AskAIPreset = "polish" | "condense" | "rewrite";
 
 export class BubbleMenuController {
   constructor(
@@ -372,9 +389,9 @@ export class BubbleMenuController {
     aiGroup.className = "bubble-group bubble-ai-group";
 
     const aiActions: Array<{ preset: AskAIPreset; label: string }> = [
-      { preset: "rewrite", label: "✨ 改写" },
       { preset: "polish", label: "润色" },
-      { preset: "summarize", label: "总结" },
+      { preset: "condense", label: "精简" },
+      { preset: "rewrite", label: "改写" },
     ];
 
     for (const a of aiActions) {
@@ -390,9 +407,9 @@ export class BubbleMenuController {
       aiGroup.appendChild(btn);
     }
 
-    this.el.appendChild(fmtGroup);
-    this.el.appendChild(divider);
     this.el.appendChild(aiGroup);
+    this.el.appendChild(divider);
+    this.el.appendChild(fmtGroup);
     this.el.classList.remove("hidden");
   }
 

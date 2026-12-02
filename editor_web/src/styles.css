@@ -8,7 +8,11 @@
   --border: rgba(28, 27, 24, 0.08);
   --border-subtle: #e5e2dc;
   --surface: #efece6;
+  --surface-list: #faf9f6;
   --surface-hover: #e5e2dc;
+  --action-primary-bg: #1c1b18;
+  --action-primary-hover: #2e2c27;
+  --action-primary-fg: #fffdf9;
   --accent: #2f4f7f;
   --accent-soft: #eaeff5;
   --selection-bg: rgba(47, 79, 127, 0.14);
@@ -38,7 +42,11 @@ html[data-theme="dark"] {
   --border: rgba(244, 242, 236, 0.08);
   --border-subtle: rgba(244, 242, 236, 0.11);
   --surface: #242420;
+  --surface-list: #161614;
   --surface-hover: #2e2e29;
+  --action-primary-bg: #f4f2ec;
+  --action-primary-hover: #e5e2dc;
+  --action-primary-fg: #111110;
   --accent: #7ba0d0;
   --accent-soft: rgba(123, 160, 208, 0.14);
   --selection-bg: rgba(123, 160, 208, 0.22);
@@ -144,8 +152,326 @@ body {
   width: 100%;
   max-width: 780px;
   margin: 0 auto;
-  padding: 18px 36px 96px;
+  padding: 20px 36px 120px;
   flex: 1;
+}
+
+.editor-column {
+  position: relative;
+  min-width: 0;
+}
+
+.editor-shell.has-revision-margin {
+  max-width: 980px;
+  display: grid;
+  grid-template-columns: minmax(0, 680px) 240px;
+  column-gap: 32px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .diff-banner {
+    display: none !important;
+  }
+}
+
+@media (max-width: 899px) {
+  .editor-shell.has-revision-margin {
+    display: block;
+    max-width: 780px;
+  }
+  .revision-margin {
+    display: none !important;
+  }
+}
+
+/* Right-Margin Horizontally Aligned Revision Sidebar (Stitch v2.1 01-live-doc) */
+.revision-margin {
+  position: sticky;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 8px;
+}
+
+.revision-card {
+  padding-left: 20px;
+  border-left: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.revision-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.revision-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.revision-card-time {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+}
+
+.revision-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
+.revision-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.revision-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 20px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* Notion-style Inline AI Dialogue Popover (Stitch v2.1 03-focus-mode) */
+.inline-ai-popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 55;
+  width: 100%;
+  max-width: 600px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.inline-ai-header {
+  padding: 8px 14px;
+  background: var(--surface-list);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inline-ai-anchor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inline-ai-star {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.inline-ai-anchor-text {
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inline-ai-esc {
+  border: none;
+  background: transparent;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.inline-ai-esc:hover {
+  color: var(--fg);
+  background: var(--surface);
+}
+
+.inline-ai-preview {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inline-ai-draft {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--fg);
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.inline-ai-draft.is-streaming::after {
+  content: "▍";
+  color: var(--accent);
+  margin-left: 2px;
+}
+
+.inline-ai-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--diff-del-fg);
+}
+
+.inline-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.inline-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.inline-ai-btn-primary {
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
+}
+
+.inline-ai-btn-primary:hover {
+  background: var(--action-primary-hover);
+}
+
+.inline-ai-btn-secondary {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.inline-ai-btn-secondary:hover {
+  background: var(--surface-hover);
+}
+
+.inline-ai-btn-ghost {
+  background: transparent;
+  color: var(--fg-muted);
+  padding: 0 8px;
+}
+
+.inline-ai-btn-ghost:hover {
+  color: var(--fg);
+  background: var(--surface);
+}
+
+.inline-ai-composer {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inline-ai-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-ai-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  padding: 2px 0;
+  outline: none;
+}
+
+.inline-ai-input::placeholder {
+  color: var(--fg-subtle);
+}
+
+.inline-ai-send {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.inline-ai-send:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--action-primary-fg);
+}
+
+.inline-ai-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.inline-ai-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.inline-ai-chip {
+  border: none;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 12px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.inline-ai-chip:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.inline-ai-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .editor-mount {
@@ -466,17 +792,18 @@ body {
   border: 1px solid var(--border);
 }
 
-/* Selection Bubble Menu */
+/* Selection Bubble Menu (Stitch v2.1 Dark Ink Floating Bar) */
 .bubble-menu {
   position: fixed;
   z-index: 60;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 7px;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  height: 32px;
+  gap: 2px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
   box-shadow: var(--shadow-float);
 }
 
@@ -486,43 +813,31 @@ body {
   gap: 2px;
 }
 
-.bubble-btn {
+.bubble-btn,
+.bubble-ai-btn {
   border: none;
   background: transparent;
-  color: var(--fg);
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 4px 7px;
-  border-radius: 6px;
+  color: var(--action-primary-fg);
+  font-size: 12px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
   cursor: pointer;
+  transition: background 0.12s ease;
 }
 
 .bubble-btn:hover,
-.bubble-btn.is-active {
-  background: var(--surface-hover);
-  color: var(--accent);
+.bubble-btn.is-active,
+.bubble-ai-btn:hover {
+  background: rgba(128, 128, 128, 0.24);
 }
 
 .bubble-divider {
   width: 1px;
-  height: 16px;
-  background: var(--border);
+  height: 14px;
+  background: rgba(128, 128, 128, 0.35);
   margin: 0 3px;
-}
-
-.bubble-ai-btn {
-  border: none;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.bubble-ai-btn:hover {
-  filter: brightness(0.95);
 }
 
 /* Slash Command Menu */

@@ -32,7 +32,7 @@ struct LiveDocEditorView: View {
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
     let onOpenWikiLink: (String) -> Void
-    let onAskAI: (String, String, String, String, String) -> Void
+    let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
     let onOpenTable: (QMXMarkdownTable) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -58,7 +58,7 @@ struct LiveDocEditorView: View {
                 onSaveRequested: onSaveRequested,
                 onDirtyChanged: onDirtyChanged,
                 onOpenWikiLink: onOpenWikiLink,
-                onAskAI: onAskAI
+                onInlineAIRequest: onInlineAIRequest
             )
         }
     }
@@ -87,7 +87,7 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
     let onOpenWikiLink: (String) -> Void
-    let onAskAI: (String, String, String, String, String) -> Void
+    let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -155,7 +155,9 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
                     title: page.title,
                     markdown: page.markdown,
                     revision: page.revision,
-                    theme: theme
+                    theme: theme,
+                    linkedTopicsCount: page.topics.count,
+                    linkedSourcesCount: page.sources.count
                 )
             } else if theme != appliedTheme {
                 appliedTheme = theme
@@ -204,13 +206,29 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
                 guard !target.isEmpty else { return }
                 parent.onOpenWikiLink(target)
 
-            case "editor.ask_ai":
+            case "editor.inline_ai_request":
+                let reqId = (dict["request_id"] as? String) ?? ""
+                guard !reqId.isEmpty else { return }
                 let docPath = (dict["doc_path"] as? String) ?? parent.page.path
                 let docTitle = (dict["doc_title"] as? String) ?? parent.page.title
-                let docRev = (dict["doc_revision"] as? String) ?? parent.page.revision
+                let markdown = (dict["markdown"] as? String) ?? parent.page.markdown
                 let selectedText = (dict["selected_text"] as? String) ?? ""
-                let preset = (dict["prompt_preset"] as? String) ?? "rewrite"
-                parent.onAskAI(docPath, docTitle, docRev, selectedText, preset)
+                let instruction = (dict["instruction"] as? String) ?? ""
+                let preset = (dict["preset"] as? String) ?? "custom"
+                let rawHistory = (dict["history"] as? [[String: Any]]) ?? []
+                let history: [[String: String]] = rawHistory.compactMap { entry in
+                    guard let role = entry["role"] as? String,
+                          let content = entry["content"] as? String else { return nil }
+                    return ["role": role, "content": content]
+                }
+                parent.onInlineAIRequest(
+                    reqId, docPath, docTitle, markdown, selectedText, instruction, preset, history
+                )
+
+            case "editor.inline_ai_cancel":
+                if let reqId = dict["request_id"] as? String, !reqId.isEmpty {
+                    parent.bridge.cancelInlineAI(requestId: reqId)
+                }
 
             default:
                 break

@@ -299,6 +299,99 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
     assert j1.status_code == 201
     assert j1.json()["path"] == j2.json()["path"]
 
+    # User Workspace doc kind (`docs/`) + explicit origin tagging (`user` vs `ai`)
+    u_doc = client.post("/api/wiki/page", json={"title": "季度规划", "kind": "doc", "origin": "user"})
+    assert u_doc.status_code == 201
+    u_payload = u_doc.json()
+    assert u_payload["path"].startswith("docs/")
+    assert u_payload["kind"] == "doc"
+    assert u_payload["origin"] == "user"
+
+    ai_doc = client.post(
+        "/api/wiki/page",
+        json={"title": "调研摘要", "kind": "doc", "origin": "ai", "markdown": "# 调研摘要\n\n要点一"},
+    )
+    assert ai_doc.status_code == 201
+    assert ai_doc.json()["origin"] == "ai"
+
+    docs_index = client.get("/api/wiki/index", params={"kind": "doc"})
+    assert docs_index.status_code == 200
+    origins_by_path = {item["path"]: item["origin"] for item in docs_index.json()["items"]}
+    assert origins_by_path[u_payload["path"]] == "user"
+    assert origins_by_path[ai_doc.json()["path"]] == "ai"
+
+
+def test_wiki_inline_assist_sse_streams_deltas(tmp_path: Path) -> None:
+    store = WikiStore(WikiConfig(enabled=True, root_dir=str(tmp_path)))
+    store.ensure()
+    asyncio.run(
+        store.write_page(
+            "docs/roadmap.md",
+            "# 路线图\n\n第一阶段先落地文档内 AI 协同。",
+            frontmatter={"title": "路线图", "origin": "user"},
+        )
+    )
+
+    class _FakeProfile:
+        name = "test_profile"
+
+    class _FakeRouter:
+        def get_profile(self):
+            return _FakeProfile()
+
+        async def stream_chat(self, messages, *, profile_name=None):
+            assert profile_name == "test_profile"
+            assert any("路线图" in m["content"] for m in messages)
+            yield "建议补充："
+            yield "本地离线优先架构。"
+
+    class _FakeHub:
+        llm_router = _FakeRouter()
+
+    app = FastAPI()
+    deps = RouteDeps(
+        hub=_FakeHub(),
+        config=AppConfig(wiki=WikiConfig(enabled=True, root_dir=str(tmp_path))),
+        model_store=None,
+        mcp=None,
+        oauth=None,
+        backend=None,
+        task_runner=None,
+        loopback_hosts={"127.0.0.1", "localhost", "::1", "testclient"},
+        settings_config_path=None,
+        config_injected=True,
+        desktop_command_runner=None,
+        probe_transport=None,
+        wiki_store=store,
+    )
+    app.include_router(build_wiki_router(deps=deps))
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/wiki/inline-assist",
+        json={
+            "doc_path": "docs/roadmap.md",
+            "doc_title": "路线图",
+            "markdown": "# 路线图\n\n第一阶段先落地文档内 AI 协同。",
+            "selected_text": "",
+            "instruction": "续写一段",
+            "preset": "continue",
+            "history": [],
+        },
+    )
+    assert res.status_code == 200
+    assert "text/event-stream" in res.headers.get("content-type", "")
+    events = [
+        json.loads(line[len("data: ") :])
+        for line in res.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    deltas = [ev["text"] for ev in events if ev.get("type") == "delta"]
+    done = [ev for ev in events if ev.get("type") == "done"]
+    assert "".join(deltas) == "建议补充：本地离线优先架构。"
+    assert len(done) == 1
+    assert done[0]["text"] == "建议补充：本地离线优先架构。"
+
 
 @pytest.mark.asyncio
 async def test_surface_broker_rpc_sender_validation_outbox_and_disconnect() -> None:

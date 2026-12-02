@@ -29,8 +29,8 @@ import {
 import {
   BubbleMenuController,
   SlashMenuController,
-  type AskAIPreset,
 } from "./menus";
+import { InlineAIController, type InlineAIPreset } from "./inlineAI";
 import { computeBodyRevision, normalizeLineEndings } from "./revision";
 
 declare global {
@@ -57,13 +57,19 @@ type IncomingBridgeMessage =
       revision?: string;
       theme?: "light" | "dark";
       read_only?: boolean;
+      linked_topics_count?: number;
+      linked_sources_count?: number;
     }
   | ({ type: "editor.stage_diff" } & IncomingDiffProposal)
   | { type: "editor.clear_diff"; proposal_id?: string }
   | { type: "editor.focus_heading"; heading: string }
   | { type: "editor.set_theme"; theme: "light" | "dark" }
   | { type: "editor.set_source_mode"; enabled: boolean }
-  | { type: "editor.mark_saved"; revision: string };
+  | { type: "editor.mark_saved"; revision: string }
+  | { type: "editor.open_inline_ai"; preset?: InlineAIPreset; auto_run?: boolean }
+  | { type: "editor.inline_ai_chunk"; request_id: string; text: string }
+  | { type: "editor.inline_ai_done"; request_id: string; text: string }
+  | { type: "editor.inline_ai_error"; request_id: string; message: string };
 
 const lowlight = createLowlight(common);
 
@@ -87,7 +93,11 @@ class LiveDocApp {
   private saveTimer: number | null = null;
 
   private readonly diffBannerEl = document.getElementById("diff-banner")!;
+  private readonly editorShellEl = document.getElementById("editor-shell")!;
+  private readonly editorColumnEl = document.getElementById("editor-column")!;
   private readonly editorMountEl = document.getElementById("editor-mount")!;
+  private readonly revisionMarginEl = document.getElementById("revision-margin")!;
+  private readonly inlineAIPopoverEl = document.getElementById("inline-ai-popover")!;
   private readonly sourceEditorEl = document.getElementById(
     "source-editor"
   ) as HTMLTextAreaElement;
@@ -96,16 +106,46 @@ class LiveDocApp {
 
   private readonly slashMenu: SlashMenuController;
   private readonly bubbleMenu: BubbleMenuController;
+  private readonly inlineAI: InlineAIController;
 
   constructor() {
+    this.inlineAI = new InlineAIController(
+      this.inlineAIPopoverEl,
+      this.editorColumnEl,
+      () => this.editor,
+      (payload) => {
+        postToHost({
+          type: "editor.inline_ai_request",
+          request_id: payload.request_id,
+          doc_path: this.docPath,
+          doc_title: this.docTitle,
+          markdown: this.getCurrentMarkdown(),
+          selected_text: payload.selected_text,
+          instruction: payload.instruction,
+          preset: payload.preset,
+          history: payload.history,
+        });
+      },
+      (requestId) => {
+        postToHost({
+          type: "editor.inline_ai_cancel",
+          request_id: requestId,
+        });
+      },
+      () => {
+        this.refreshRevisionAndScheduleSave(true);
+        this.scheduleContextPush(50);
+      }
+    );
     this.slashMenu = new SlashMenuController(
       this.slashMenuEl,
-      () => this.editor
+      () => this.editor,
+      () => this.inlineAI.open()
     );
     this.bubbleMenu = new BubbleMenuController(
       this.bubbleMenuEl,
       () => this.editor,
-      (preset, selectedText) => this.emitAskAI(preset, selectedText)
+      (preset) => this.inlineAI.open({ preset, autoRun: true })
     );
 
     this.mountEditor();
@@ -143,7 +183,7 @@ class LiveDocApp {
         }),
         CodeBlockLowlight.configure({ lowlight }),
         Placeholder.configure({
-          placeholder: "输入正文，或键入 / 插入块元素…",
+          placeholder: "输入正文，键入 /ai 唤起行内协作，或 / 插入块元素…",
         }),
         TaskList,
         TaskItem.configure({ nested: true }),
@@ -206,6 +246,21 @@ class LiveDocApp {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         this.emitSaveRequested();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        if (this.sourceMode) {
+          this.setSourceMode(false);
+        }
+        this.bubbleMenu.hide();
+        this.slashMenu.hide();
+        this.inlineAI.open();
+        return;
+      }
+      if (event.key === "Escape" && this.inlineAI.isOpen()) {
+        event.preventDefault();
+        this.inlineAI.close();
       }
     });
   }
@@ -245,6 +300,30 @@ class LiveDocApp {
           this.scheduleContextPush(50);
         }
         return;
+
+      case "editor.open_inline_ai":
+        if (this.sourceMode) {
+          this.setSourceMode(false);
+        }
+        this.bubbleMenu.hide();
+        this.slashMenu.hide();
+        this.inlineAI.open({
+          preset: msg.preset,
+          autoRun: Boolean(msg.auto_run && msg.preset),
+        });
+        return;
+
+      case "editor.inline_ai_chunk":
+        this.inlineAI.handleChunk(msg.request_id, msg.text || "");
+        return;
+
+      case "editor.inline_ai_done":
+        this.inlineAI.handleDone(msg.request_id, msg.text || "");
+        return;
+
+      case "editor.inline_ai_error":
+        this.inlineAI.handleError(msg.request_id, msg.message || "");
+        return;
     }
   }
 
@@ -279,6 +358,11 @@ class LiveDocApp {
     this.sourceEditorEl.value = rawMd;
     this.savedRevision = msg.revision || computeBodyRevision(rawMd);
     this.currentRevision = this.savedRevision;
+    this.inlineAI.setLinkedCounts(
+      Number(msg.linked_topics_count || 0),
+      Number(msg.linked_sources_count || 0)
+    );
+    this.inlineAI.close();
     this.slashMenu.hide();
     this.bubbleMenu.hide();
     this.scheduleContextPush(50);
@@ -292,6 +376,7 @@ class LiveDocApp {
       this.sourceEditorEl.value = md;
       this.editorMountEl.classList.add("hidden");
       this.sourceEditorEl.classList.remove("hidden");
+      this.inlineAI.close();
       this.bubbleMenu.hide();
       this.slashMenu.hide();
       this.sourceEditorEl.focus();
@@ -415,16 +500,19 @@ class LiveDocApp {
     if (!staged || staged.hunks.length === 0) {
       this.diffBannerEl.classList.add("hidden");
       this.diffBannerEl.innerHTML = "";
+      this.revisionMarginEl.classList.add("hidden");
+      this.revisionMarginEl.innerHTML = "";
+      this.editorShellEl.classList.remove("has-revision-margin");
       return;
     }
 
+    // 1. Narrow-viewport sticky summary fallback (CSS hides on >=900px where right margin is shown)
     this.diffBannerEl.innerHTML = "";
-
     const info = document.createElement("div");
     info.className = "diff-banner-info";
     const badge = document.createElement("span");
     badge.className = "diff-banner-badge";
-    badge.textContent = `✨ 待审阅 ${staged.hunks.length} 处修改`;
+    badge.textContent = `修订建议 · ${staged.hunks.length} 处`;
     const summary = document.createElement("span");
     summary.className = "diff-banner-summary";
     summary.textContent = staged.summary;
@@ -448,7 +536,7 @@ class LiveDocApp {
     const rejectAll = document.createElement("button");
     rejectAll.type = "button";
     rejectAll.className = "qmx-diff-btn qmx-diff-reject";
-    rejectAll.textContent = "全部拒绝";
+    rejectAll.textContent = "全部忽略";
     rejectAll.addEventListener("click", () => {
       if (!this.editor) return;
       rejectAllHunksInEditor(this.editor);
@@ -459,6 +547,103 @@ class LiveDocApp {
     this.diffBannerEl.appendChild(info);
     this.diffBannerEl.appendChild(actions);
     this.diffBannerEl.classList.remove("hidden");
+
+    // 2. Stitch v2.1 Right-Margin Horizontally Aligned Revision Sidebar (01-live-doc-workbench)
+    this.revisionMarginEl.innerHTML = "";
+    this.editorShellEl.classList.add("has-revision-margin");
+    this.revisionMarginEl.classList.remove("hidden");
+
+    const nowLabel = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+
+    staged.hunks.forEach((hunk, idx) => {
+      const card = document.createElement("div");
+      card.className = "revision-card";
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "revision-card-meta";
+
+      const title = document.createElement("span");
+      title.className = "revision-card-title";
+      title.textContent = `修订建议 · ${idx + 1}/${staged.hunks.length}`;
+
+      const time = document.createElement("span");
+      time.className = "revision-card-time";
+      time.textContent = nowLabel;
+
+      metaRow.appendChild(title);
+      metaRow.appendChild(time);
+      card.appendChild(metaRow);
+
+      const desc = document.createElement("p");
+      desc.className = "revision-card-desc";
+      desc.textContent =
+        hunk.reason ||
+        staged.summary ||
+        "建议更新该处表述以保持上下文清晰与克制。";
+      card.appendChild(desc);
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "revision-card-actions";
+
+      const acceptBtn = document.createElement("button");
+      acceptBtn.type = "button";
+      acceptBtn.className = "inline-ai-btn inline-ai-btn-primary";
+      acceptBtn.textContent = "接受";
+      acceptBtn.addEventListener("click", () => {
+        if (!this.editor) return;
+        if (acceptHunkInEditor(this.editor, hunk.hunkId)) {
+          this.refreshRevisionAndScheduleSave(true);
+        }
+      });
+
+      const rejectBtn = document.createElement("button");
+      rejectBtn.type = "button";
+      rejectBtn.className = "inline-ai-btn inline-ai-btn-secondary";
+      rejectBtn.textContent = "忽略";
+      rejectBtn.addEventListener("click", () => {
+        if (!this.editor) return;
+        rejectHunkInEditor(this.editor, hunk.hunkId);
+      });
+
+      btnRow.appendChild(acceptBtn);
+      btnRow.appendChild(rejectBtn);
+      card.appendChild(btnRow);
+
+      this.revisionMarginEl.appendChild(card);
+    });
+
+    if (staged.hunks.length > 1) {
+      const bulkRow = document.createElement("div");
+      bulkRow.className = "revision-bulk-actions";
+
+      const bulkAccept = document.createElement("button");
+      bulkAccept.type = "button";
+      bulkAccept.className = "inline-ai-btn inline-ai-btn-ghost";
+      bulkAccept.textContent = "全部接受";
+      bulkAccept.addEventListener("click", () => {
+        if (!this.editor) return;
+        if (acceptAllHunksInEditor(this.editor)) {
+          this.refreshRevisionAndScheduleSave(true);
+        }
+      });
+
+      const bulkReject = document.createElement("button");
+      bulkReject.type = "button";
+      bulkReject.className = "inline-ai-btn inline-ai-btn-ghost";
+      bulkReject.textContent = "全部忽略";
+      bulkReject.addEventListener("click", () => {
+        if (!this.editor) return;
+        rejectAllHunksInEditor(this.editor);
+      });
+
+      bulkRow.appendChild(bulkAccept);
+      bulkRow.appendChild(bulkReject);
+      this.revisionMarginEl.appendChild(bulkRow);
+    }
   }
 
   private focusHeading(heading: string): void {
@@ -489,17 +674,6 @@ class LiveDocApp {
         // Ignore
       }
     }
-  }
-
-  private emitAskAI(preset: AskAIPreset, selectedText: string): void {
-    postToHost({
-      type: "editor.ask_ai",
-      doc_path: this.docPath,
-      doc_title: this.docTitle,
-      doc_revision: this.currentRevision,
-      selected_text: selectedText,
-      prompt_preset: preset,
-    });
   }
 
   private scheduleContextPush(delayMs = 280): void {

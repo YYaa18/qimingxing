@@ -5,11 +5,14 @@ import SwiftUI
 // MARK: - View
 
 enum WorkspaceFilter: String, CaseIterable, Identifiable {
+    // 用户工作区
+    case docs = "文档"
+    case sheets = "表格"
+    case artifacts = "产物"
+    // AI 沉淀
     case today = "今天"
-    case all = "全部"
     case conversations = "对话"
     case tasks = "任务"
-    case artifacts = "产物"
     case journal = "日记"
     case topics = "主题库"
     case sources = "来源库"
@@ -20,16 +23,28 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         self == .journal || self == .topics || self == .sources
     }
 
+    var isDocumentBacked: Bool {
+        self == .docs || isKnowledge
+    }
+
+    var isPlaceholder: Bool {
+        self == .sheets
+    }
+
     var wikiKind: String {
         switch self {
+        case .docs: return "doc"
         case .journal: return "journal"
         case .sources: return "source"
         default: return "topic"
         }
     }
 
-    static let dynamicFilters: [WorkspaceFilter] = [
-        .today, .all, .conversations, .tasks, .artifacts
+    static let userWorkspaceFilters: [WorkspaceFilter] = [
+        .docs, .sheets, .artifacts
+    ]
+    static let aiActivityFilters: [WorkspaceFilter] = [
+        .today, .conversations, .tasks
     ]
     static let knowledgeFilters: [WorkspaceFilter] = [
         .journal, .topics, .sources
@@ -37,11 +52,12 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .docs: return "doc.text"
+        case .sheets: return "tablecells"
+        case .artifacts: return "doc.richtext"
         case .today: return "sun.max"
-        case .all: return "tray.full"
         case .conversations: return "bubble.left.and.bubble.right"
         case .tasks: return "clock"
-        case .artifacts: return "doc.richtext"
         case .journal: return "calendar"
         case .topics: return "books.vertical"
         case .sources: return "link"
@@ -58,6 +74,7 @@ struct WorkspaceRootView: View {
     @State private var selectedID: String?
     @State private var copiedThreadID: String?
     @State private var selectedWikiTag = ""
+    @State private var selectedOriginFilter = ""
     @State private var expandedNeighborSections: Set<String> = []
     @State private var pitfallItem: WikiNeighborItem?
     @State private var wikiSourceMode = false
@@ -82,7 +99,7 @@ struct WorkspaceRootView: View {
         HStack(spacing: 0) {
             filterSidebar
             Divider().opacity(0.6)
-            if !isListCollapsed {
+            if !isListCollapsed && !filter.isPlaceholder {
                 timelineColumn
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider().opacity(0.6)
@@ -94,13 +111,19 @@ struct WorkspaceRootView: View {
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
         .onAppear {
-            Task { await store.loadWikiCounts() }
-            if selectedID == nil {
+            Task {
+                await store.loadWikiCounts()
+                if filter.isDocumentBacked {
+                    await store.loadWiki(kind: filter.wikiKind)
+                }
+            }
+            if selectedID == nil && !filter.isDocumentBacked && !filter.isPlaceholder {
                 selectedID = filteredEntries.first?.id
             }
         }
         .onChange(of: filter) { _ in
-            if filter.isKnowledge {
+            selectedOriginFilter = ""
+            if filter.isDocumentBacked {
                 selectedID = nil
                 selectedWikiTag = ""
                 expandedNeighborSections.removeAll()
@@ -109,11 +132,11 @@ struct WorkspaceRootView: View {
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
                 brainClient.liveDocBridge.sendClearContext()
-                selectedID = filteredEntries.first?.id
+                selectedID = filter.isPlaceholder ? nil : filteredEntries.first?.id
             }
         }
         .onChange(of: search) { _ in
-            if filter.isKnowledge {
+            if filter.isDocumentBacked {
                 let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
                 Task {
                     if query.isEmpty {
@@ -143,7 +166,9 @@ struct WorkspaceRootView: View {
     private func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
         brainClient.liveDocBridge.pendingOpenRequest = nil
         let targetFilter: WorkspaceFilter
-        if req.docPath.hasPrefix("Journal/") {
+        if req.docPath.hasPrefix("docs/") {
+            targetFilter = .docs
+        } else if req.docPath.hasPrefix("Journal/") {
             targetFilter = .journal
         } else if req.docPath.hasPrefix("sources/") {
             targetFilter = .sources
@@ -180,20 +205,30 @@ struct WorkspaceRootView: View {
                 .padding(.top, 38)
                 .padding(.bottom, 16)
 
-                Text("动态")
+                Text("用户工作区")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
-                ForEach(WorkspaceFilter.dynamicFilters) { item in
+                ForEach(WorkspaceFilter.userWorkspaceFilters) { item in
                     filterRow(item)
                 }
-                Text("知识")
+
+                Text("AI 沉淀")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(.horizontal, 16)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
                     .padding(.bottom, 4)
+                ForEach(WorkspaceFilter.aiActivityFilters) { item in
+                    filterRow(item)
+                }
+
+                Divider()
+                    .opacity(0.45)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+
                 ForEach(WorkspaceFilter.knowledgeFilters) { item in
                     filterRow(item)
                 }
@@ -205,7 +240,7 @@ struct WorkspaceRootView: View {
     }
 
     private func countFor(_ item: WorkspaceFilter) -> Int {
-        if item.isKnowledge {
+        if item.isDocumentBacked {
             return store.wikiCounts[item.wikiKind] ?? 0
         }
         return entries(for: item).count
@@ -220,19 +255,38 @@ struct WorkspaceRootView: View {
             HStack(spacing: 9) {
                 Image(systemName: item.icon)
                     .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .foregroundStyle(
+                        selected
+                            ? QMXTheme.accent
+                            : (item.isPlaceholder ? QMXTheme.textTertiary : QMXTheme.textSecondary)
+                    )
                     .frame(width: 18)
                 Text(item.rawValue)
-                    .font(.system(size: 13))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .foregroundStyle(
+                        selected
+                            ? QMXTheme.textPrimary
+                            : (item.isPlaceholder ? QMXTheme.textTertiary : QMXTheme.textSecondary)
+                    )
                 Spacer()
-                Text("\(count)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
+                if item.isPlaceholder {
+                    Text("待开发")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(
+                            Capsule().fill(QMXTheme.surfaceMuted.opacity(0.75))
+                        )
+                } else {
+                    Text("\(count)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(height: 34)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                     .fill(selected ? QMXTheme.surfaceRaised : .clear)
@@ -243,11 +297,23 @@ struct WorkspaceRootView: View {
         .padding(.horizontal, 8)
     }
 
+    private func originBadge(_ label: String, isAI: Bool) -> some View {
+        Text(label)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(isAI ? QMXTheme.accent : QMXTheme.textSecondary)
+            .padding(.horizontal, 6)
+            .frame(height: 19)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isAI ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
+            )
+    }
+
     // MARK: Timeline
 
     @ViewBuilder
     private var timelineColumn: some View {
-        if filter.isKnowledge {
+        if filter.isDocumentBacked {
             wikiTimeline
         } else {
             timeline
@@ -259,14 +325,17 @@ struct WorkspaceRootView: View {
     }
 
     private var visibleWikiPages: [WikiPageSummary] {
-        guard !selectedWikiTag.isEmpty else { return store.wikiPages }
-        return store.wikiPages.filter { $0.tags.contains(selectedWikiTag) }
+        store.wikiPages.filter { page in
+            let tagMatch = selectedWikiTag.isEmpty || page.tags.contains(selectedWikiTag)
+            let originMatch = selectedOriginFilter.isEmpty || page.origin == selectedOriginFilter
+            return tagMatch && originMatch
+        }
     }
 
     private var wikiTimeline: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                TextField("搜索知识库", text: $search)
+                TextField(filter == .docs ? "搜索文档" : "搜索知识库", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                 Button {
@@ -288,34 +357,25 @@ struct WorkspaceRootView: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.qmxIcon)
-                .help("刷新知识库列表与计数（外部编辑 .md 后使用）")
+                .help("刷新列表与计数（外部编辑 .md 后使用）")
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
             .padding(.bottom, 8)
 
-            Button {
-                Task { await createNewWikiDocument() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(filter == .journal ? "打开 / 新建今日日记" : "新建文档")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer()
+            if filter == .docs {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        originFilterChip("全部", value: "")
+                        originFilterChip("人工创建", value: "user")
+                        originFilterChip("AI 产出", value: "ai")
+                    }
+                    .padding(.horizontal, 12)
                 }
-                .foregroundStyle(QMXTheme.accent)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(QMXTheme.accentSoft)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .scrollIndicators(.hidden)
+                .frame(height: 26)
+                .padding(.bottom, availableWikiTags.isEmpty ? 8 : 4)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.bottom, availableWikiTags.isEmpty ? 10 : 6)
 
             if !availableWikiTags.isEmpty {
                 ScrollView(.horizontal) {
@@ -339,8 +399,10 @@ struct WorkspaceRootView: View {
             } else if visibleWikiPages.isEmpty {
                 Text(
                     store.wikiPages.isEmpty
-                        ? (store.wikiError.isEmpty ? "暂无知识页" : store.wikiError)
-                        : "当前标签下暂无知识页"
+                        ? (filter == .docs
+                            ? "还没有文档，点右上角新建一篇，或从对话中沉淀。"
+                            : (store.wikiError.isEmpty ? "暂无知识页" : store.wikiError))
+                        : "当前筛选下暂无文档"
                 )
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
@@ -361,6 +423,33 @@ struct WorkspaceRootView: View {
         }
         .frame(width: QMXTheme.listColumnWidth)
         .background(QMXTheme.listSurface)
+    }
+
+    private func originFilterChip(_ label: String, value: String) -> some View {
+        let selected = selectedOriginFilter == value
+        return Button {
+            selectedOriginFilter = value
+        } label: {
+            Text(label)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(
+                    Capsule()
+                        .fill(selected ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            selected ? QMXTheme.accent.opacity(0.35) : QMXTheme.hairline,
+                            lineWidth: 0.5
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func wikiTagChip(_ label: String, tag: String) -> some View {
@@ -402,28 +491,34 @@ struct WorkspaceRootView: View {
                     .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
                     .frame(width: 18)
                     .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(page.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(page.title)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if page.isPrivate {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                    }
                     Text(page.summary.isEmpty ? page.path : page.summary)
                         .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .lineLimit(2)
-                    if !page.tags.isEmpty {
-                        Text(page.tags.prefix(2).joined(separator: " · "))
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .lineLimit(1)
+                    HStack(spacing: 6) {
+                        originBadge(page.originLabel, isAI: page.isAIOrigin)
+                        if !page.tags.isEmpty {
+                            Text(page.tags.prefix(2).joined(separator: " · "))
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
-                if page.isPrivate {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
@@ -486,12 +581,18 @@ struct WorkspaceRootView: View {
                     .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entryTitle(entry))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(entryTitle(entry))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                        if case .item(let item) = entry, item.kind == .artifact {
+                            Spacer(minLength: 4)
+                            originBadge(item.originLabel, isAI: item.isAIOrigin)
+                        }
+                    }
                     Text(entrySubtitle(entry))
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .lineLimit(1)
                 }
@@ -544,19 +645,35 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if filter.isKnowledge {
+        if filter == .sheets {
+            sheetsPlaceholderView
+        } else if filter.isDocumentBacked {
             if let page = store.wikiPage {
                 wikiDetail(page)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("知识库")
-                        .font(.system(size: 20, weight: .semibold))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(filter == .docs ? "用户文档" : "AI 沉淀知识")
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(QMXTheme.textPrimary)
-                    Text("任务完成后会自动沉淀主题页、来源胶囊与日记。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                    Text(
+                        filter == .docs
+                            ? "在这里新建或深度编辑你的文档，随时在正文内键入 /ai 或 ⌘J 展开行内协作。"
+                            : "任务与对话完成后，启明星会自动沉淀主题页、来源胶囊与每日日记。"
+                    )
+                    .font(.system(size: 14))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    if filter == .docs {
+                        Button {
+                            Task { await createNewWikiDocument() }
+                        } label: {
+                            Label("新建文档", systemImage: "square.and.pencil")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .buttonStyle(.qmxProminent)
+                        .padding(.top, 4)
+                    }
                 }
-                .padding(24)
+                .padding(36)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         } else if let entry = filteredEntries.first(where: { $0.id == selectedID }) ?? filteredEntries.first {
@@ -568,15 +685,95 @@ struct WorkspaceRootView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("工作区")
+                Text(filter == .artifacts ? "工作区产物" : "工作区")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("对话、后台任务和产物会自动出现在这里。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                Text(
+                    filter == .artifacts
+                        ? "任务产出的报告、代码与文件会统一归档在这里，并标注「AI 产出」或「人工创建」。"
+                        : "对话、后台任务与产物会自动出现在这里。"
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(QMXTheme.textSecondary)
             }
-            .padding(24)
+            .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var sheetsPlaceholderView: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "tablecells")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Text("用户工作区 · 表格")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                Spacer()
+                Text("等待开发")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(QMXTheme.surfaceMuted))
+            }
+            .padding(.horizontal, 20)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "tablecells")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(QMXTheme.accent)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(QMXTheme.accentSoft)
+                        )
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("表格工作台 · 等待开发")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text("下一阶段用户工作区核心能力")
+                            .font(.system(size: 13))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                }
+
+                Text("这里将作为启明星原生数据表与电子表格的深度编辑阵地，与文档工作台共享同一套本地优先存储、来源标签（AI 产出 / 人工创建）以及行内 AI 协作协议。")
+                    .font(.system(size: 15))
+                    .lineSpacing(6)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("规划中的核心能力")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Label("本地 CSV / Excel 导入导出与多 Sheet 视图", systemImage: "arrow.up.arrow.down.square")
+                    Label("表内行内 AI 协作：公式生成、数据清洗与异常核对", systemImage: "wand.and.stars.inverse")
+                    Label("与活文档双向引用，支持一键同步统计表格", systemImage: "link")
+                }
+                .font(.system(size: 13.5))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .fill(QMXTheme.surfaceRaised.opacity(0.65))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                )
+            }
+            .padding(.horizontal, 40)
+            .padding(.top, 48)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -1008,9 +1205,15 @@ struct WorkspaceRootView: View {
             markdown = "# \(title)\n\n\(cleanBody)\n"
         }
 
-        if let created = await store.createWikiPage(title: title, kind: "topic", markdown: markdown) {
-            filter = .topics
+        if let created = await store.createWikiPage(
+            title: title,
+            kind: "doc",
+            markdown: markdown,
+            origin: "ai"
+        ) {
+            filter = .docs
             selectedWikiTag = ""
+            selectedOriginFilter = ""
             search = ""
             wikiSourceMode = false
             selectedID = created.path
@@ -1049,6 +1252,8 @@ struct WorkspaceRootView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
+                originBadge(page.originLabel, isAI: page.isAIOrigin)
+
                 if page.isPrivate {
                     Text("私密")
                         .font(.system(size: 12, weight: .medium))
@@ -1083,40 +1288,40 @@ struct WorkspaceRootView: View {
                 .help(page.isPrivate ? "恢复自动召回" : "设为私密（不参与自动召回）")
 
                 Button {
-                    brainClient.liveDocBridge.sendContextChanged([
-                        "doc_path": page.path,
-                        "doc_title": page.title,
-                        "doc_revision": page.revision,
-                        "dirty": store.wikiSaveState == .dirty,
-                    ])
-                    let linked = LinkedLiveDocContext(
-                        path: page.path,
-                        title: page.title,
-                        revision: page.revision,
-                        selectedText: ""
-                    )
-                    let payload = QuickEntryLaunchPayload(
-                        prefillText: "请帮我完善《\(page.title)》的内容，并用 doc_propose_diff 直接把修改建议推送到当前文档中。",
-                        linkedLiveDoc: linked
-                    )
-                    NotificationCenter.default.post(
-                        name: .qmxOpenQuickEntry,
-                        object: payload
-                    )
+                    if wikiSourceMode {
+                        wikiSourceMode = false
+                    }
+                    brainClient.liveDocBridge.openInlineAI()
                 } label: {
                     if compact {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 12, weight: .semibold))
+                        MorningStarMark(size: 13, color: QMXTheme.textPrimary)
                     } else {
-                        Label("AI 协作", systemImage: "sparkles")
+                        Text("协作")
                             .font(.system(size: 12.5, weight: .medium))
                     }
                 }
                 .buttonStyle(compact ? .qmxIcon : .qmxProminent)
-                .help("带着当前文档上下文唤起启明星，直接以 Inline Diff 协作改写")
-                .accessibilityLabel("AI 协作更新这页")
+                .keyboardShortcut("j", modifiers: .command)
+                .help("在文档光标处展开行内 AI 协同对话 (⌘J / 键入 /ai)")
+                .accessibilityLabel("文档内 AI 协作")
 
                 Menu {
+                    if page.kind != "doc" {
+                        Button("复制到用户工作区（文档）") {
+                            Task {
+                                if let copied = await store.createWikiPage(
+                                    title: page.title,
+                                    kind: "doc",
+                                    markdown: page.markdown,
+                                    origin: page.origin
+                                ) {
+                                    filter = .docs
+                                    selectedID = copied.path
+                                }
+                            }
+                        }
+                        Divider()
+                    }
                     if let fileURL {
                         Button("在 Finder 显示") {
                             NSWorkspace.shared.activateFileViewerSelecting([fileURL])
@@ -1160,27 +1365,30 @@ struct WorkspaceRootView: View {
                 onOpenWikiLink: { target in
                     openLinkedWikiTarget(target)
                 },
-                onAskAI: { docPath, docTitle, docRev, selectedText, preset in
-                    let actionVerb: String
-                    switch preset {
-                    case "polish": actionVerb = "润色"
-                    case "summarize": actionVerb = "精简总结"
-                    default: actionVerb = "改写"
+                onInlineAIRequest: { reqId, docPath, docTitle, markdown, selectedText, instruction, preset, history in
+                    let bridge = brainClient.liveDocBridge
+                    let client = brainClient
+                    let task = Task { @MainActor in
+                        await client.streamInlineAssist(
+                            docPath: docPath,
+                            docTitle: docTitle,
+                            markdown: markdown,
+                            selectedText: selectedText,
+                            instruction: instruction,
+                            preset: preset,
+                            history: history,
+                            onChunk: { chunk in
+                                bridge.sendInlineAIChunk(requestId: reqId, text: chunk)
+                            },
+                            onDone: { fullText in
+                                bridge.sendInlineAIDone(requestId: reqId, text: fullText)
+                            },
+                            onError: { message in
+                                bridge.sendInlineAIError(requestId: reqId, message: message)
+                            }
+                        )
                     }
-                    let linked = LinkedLiveDocContext(
-                        path: docPath,
-                        title: docTitle,
-                        revision: docRev,
-                        selectedText: selectedText
-                    )
-                    let payload = QuickEntryLaunchPayload(
-                        prefillText: "请用 doc_propose_diff 帮我\(actionVerb)选中的这段内容。",
-                        linkedLiveDoc: linked
-                    )
-                    NotificationCenter.default.post(
-                        name: .qmxOpenQuickEntry,
-                        object: payload
-                    )
+                    bridge.registerInlineAITask(requestId: reqId, task: task)
                 },
                 onOpenTable: { table in
                     store.openCardTable(
@@ -1309,9 +1517,15 @@ struct WorkspaceRootView: View {
 
     private func createNewWikiDocument() async {
         selectedWikiTag = ""
+        selectedOriginFilter = ""
         search = ""
         wikiSourceMode = false
-        if let created = await store.createWikiPage(title: "", kind: filter.wikiKind) {
+        let targetKind = filter.isDocumentBacked ? filter.wikiKind : "doc"
+        if let created = await store.createWikiPage(
+            title: "",
+            kind: targetKind,
+            origin: "user"
+        ) {
             selectedID = created.path
         }
     }
@@ -1330,7 +1544,9 @@ struct WorkspaceRootView: View {
         } else if !normalized.hasSuffix(".md") {
             normalized += ".md"
         }
-        if normalized.hasPrefix("Journal/") {
+        if normalized.hasPrefix("docs/") {
+            filter = .docs
+        } else if normalized.hasPrefix("Journal/") {
             filter = .journal
         } else if normalized.hasPrefix("sources/") {
             filter = .sources
@@ -1536,6 +1752,9 @@ struct WorkspaceRootView: View {
                 Text(dateLabel(item.updatedAt))
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
+                if item.kind == .artifact {
+                    originBadge(item.originLabel, isAI: item.isAIOrigin)
+                }
                 Spacer()
             }
             .padding(.horizontal, 20)
@@ -1747,8 +1966,6 @@ struct WorkspaceRootView: View {
         switch filter {
         case .today:
             return allEntries.filter { Calendar.current.isDateInToday($0.updatedAt) }
-        case .all:
-            return allEntries
         case .conversations:
             return allThreads.map(WorkspaceEntry.thread)
         case .tasks:
@@ -1761,7 +1978,7 @@ struct WorkspaceRootView: View {
                 .filter { $0.kind == .artifact }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map(WorkspaceEntry.item)
-        case .journal, .topics, .sources:
+        case .docs, .sheets, .journal, .topics, .sources:
             return []
         }
     }

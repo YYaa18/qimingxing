@@ -78,6 +78,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
     private var selfSavedRevisions: Set<String> = []
     private var pendingDiffContinuations: [String: CheckedContinuation<SurfaceActionOutcome, Never>] = [:]
     private var pendingDiffTimeouts: [String: Task<Void, Never>] = [:]
+    private var inlineAITasks: [String: Task<Void, Never>] = [:]
 
     var onSendSurfaceContext: (([String: Any]) -> Void)?
 
@@ -92,6 +93,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
         if self.webView === webView {
             self.webView = nil
             self.editorReady = false
+            cancelAllInlineAI()
             failAllPendingDiffs(
                 errorCode: "not_open",
                 message: "活文档编辑器已关闭。"
@@ -114,8 +116,11 @@ final class LiveDocSurfaceBridge: ObservableObject {
         markdown: String,
         revision: String,
         theme: String,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        linkedTopicsCount: Int = 0,
+        linkedSourcesCount: Int = 0
     ) {
+        cancelAllInlineAI()
         activeDocPath = docPath
         sendToEditor([
             "type": "editor.load",
@@ -125,6 +130,61 @@ final class LiveDocSurfaceBridge: ObservableObject {
             "revision": revision,
             "theme": theme,
             "read_only": readOnly,
+            "linked_topics_count": linkedTopicsCount,
+            "linked_sources_count": linkedSourcesCount,
+        ])
+    }
+
+    func openInlineAI(preset: String? = nil, autoRun: Bool = false) {
+        var payload: [String: Any] = [
+            "type": "editor.open_inline_ai",
+            "auto_run": autoRun,
+        ]
+        if let preset, !preset.isEmpty {
+            payload["preset"] = preset
+        }
+        sendToEditor(payload)
+    }
+
+    func registerInlineAITask(requestId: String, task: Task<Void, Never>) {
+        inlineAITasks[requestId]?.cancel()
+        inlineAITasks[requestId] = task
+    }
+
+    func cancelInlineAI(requestId: String) {
+        inlineAITasks.removeValue(forKey: requestId)?.cancel()
+    }
+
+    func cancelAllInlineAI() {
+        for (_, task) in inlineAITasks {
+            task.cancel()
+        }
+        inlineAITasks.removeAll()
+    }
+
+    func sendInlineAIChunk(requestId: String, text: String) {
+        dispatchToWebView([
+            "type": "editor.inline_ai_chunk",
+            "request_id": requestId,
+            "text": text,
+        ])
+    }
+
+    func sendInlineAIDone(requestId: String, text: String) {
+        inlineAITasks.removeValue(forKey: requestId)
+        dispatchToWebView([
+            "type": "editor.inline_ai_done",
+            "request_id": requestId,
+            "text": text,
+        ])
+    }
+
+    func sendInlineAIError(requestId: String, message: String) {
+        inlineAITasks.removeValue(forKey: requestId)
+        dispatchToWebView([
+            "type": "editor.inline_ai_error",
+            "request_id": requestId,
+            "message": message,
         ])
     }
 

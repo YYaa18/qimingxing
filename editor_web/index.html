@@ -9,13 +9,26 @@
     <div id="app">
       <div id="diff-banner" class="diff-banner hidden"></div>
       <div id="editor-shell" class="editor-shell">
-        <div id="editor-mount" class="editor-mount"></div>
-        <textarea
-          id="source-editor"
-          class="source-editor hidden"
-          spellcheck="false"
-          placeholder="Markdown 源码…"
-        ></textarea>
+        <div id="editor-column" class="editor-column">
+          <div id="editor-mount" class="editor-mount"></div>
+          <textarea
+            id="source-editor"
+            class="source-editor hidden"
+            spellcheck="false"
+            placeholder="Markdown 源码…"
+          ></textarea>
+          <div
+            id="inline-ai-popover"
+            class="inline-ai-popover hidden"
+            role="dialog"
+            aria-label="行内 AI 协同对话窗口"
+          ></div>
+        </div>
+        <aside
+          id="revision-margin"
+          class="revision-margin hidden"
+          aria-label="修订建议"
+        ></aside>
       </div>
       <div id="bubble-menu" class="bubble-menu hidden" role="toolbar" aria-label="选区工具栏"></div>
       <div id="slash-menu" class="slash-menu hidden" role="listbox" aria-label="斜杠命令"></div>
