@@ -1,0 +1,236 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Resolves the bundled offline TipTap v2 single-file editor HTML.
+enum LiveDocEditorResources {
+    static func indexHTMLURL() -> URL? {
+        if let mainURL = Bundle.main.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "LiveDocEditor"
+        ) {
+            return mainURL
+        }
+        if let modURL = Bundle.module.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "LiveDocEditor"
+        ) {
+            return modURL
+        }
+        return nil
+    }
+}
+
+/// Notion-grade offline TipTap editor embedded in WorkspaceRootView, with a
+/// deterministic static Markdown fallback for `--dump-ui` headless snapshots.
+struct LiveDocEditorView: View {
+    let page: WikiPageDetail
+    let sourceMode: Bool
+    let bridge: LiveDocSurfaceBridge
+    let onSaveRequested: (String, String) -> Void
+    let onDirtyChanged: (Bool) -> Void
+    let onOpenWikiLink: (String) -> Void
+    let onAskAI: (String, String, String, String, String) -> Void
+    let onOpenTable: (QMXMarkdownTable) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if QMXTheme.isHeadlessDump || LiveDocEditorResources.indexHTMLURL() == nil {
+            ScrollView {
+                MarkdownMessageView(
+                    text: page.markdown,
+                    inlineMaxColumns: 4,
+                    onOpenTable: onOpenTable
+                )
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+        } else {
+            LiveDocWebViewRepresentable(
+                page: page,
+                sourceMode: sourceMode,
+                theme: colorScheme == .dark ? "dark" : "light",
+                bridge: bridge,
+                onSaveRequested: onSaveRequested,
+                onDirtyChanged: onDirtyChanged,
+                onOpenWikiLink: onOpenWikiLink,
+                onAskAI: onAskAI
+            )
+        }
+    }
+}
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+private struct LiveDocWebViewRepresentable: NSViewRepresentable {
+    let page: WikiPageDetail
+    let sourceMode: Bool
+    let theme: String
+    let bridge: LiveDocSurfaceBridge
+    let onSaveRequested: (String, String) -> Void
+    let onDirtyChanged: (Bool) -> Void
+    let onOpenWikiLink: (String) -> Void
+    let onAskAI: (String, String, String, String, String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let controller = WKUserContentController()
+        controller.add(WeakScriptMessageHandler(target: context.coordinator), name: "qmxEditor")
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.navigationDelegate = context.coordinator
+        context.coordinator.webView = webView
+
+        bridge.attach(webView: webView)
+
+        if let htmlURL = LiveDocEditorResources.indexHTMLURL() {
+            webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
+        }
+        context.coordinator.syncDocumentIfNeeded(page: page, theme: theme, sourceMode: sourceMode)
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        bridge.attach(webView: webView)
+        context.coordinator.syncDocumentIfNeeded(page: page, theme: theme, sourceMode: sourceMode)
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "qmxEditor")
+        coordinator.parent.bridge.detach(webView: webView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var parent: LiveDocWebViewRepresentable
+        weak var webView: WKWebView?
+
+        private var loadedPath: String = ""
+        private var loadedRevision: String = ""
+        private var appliedTheme: String = ""
+        private var appliedSourceMode: Bool = false
+
+        init(parent: LiveDocWebViewRepresentable) {
+            self.parent = parent
+        }
+
+        func syncDocumentIfNeeded(page: WikiPageDetail, theme: String, sourceMode: Bool) {
+            if page.path == loadedPath && page.revision != loadedRevision
+                && parent.bridge.consumeSelfSavedRevision(page.revision) {
+                loadedRevision = page.revision
+            }
+            let needsLoad = (page.path != loadedPath) || (page.revision != loadedRevision)
+            if needsLoad {
+                loadedPath = page.path
+                loadedRevision = page.revision
+                appliedTheme = theme
+                parent.bridge.loadDocument(
+                    docPath: page.path,
+                    title: page.title,
+                    markdown: page.markdown,
+                    revision: page.revision,
+                    theme: theme
+                )
+            } else if theme != appliedTheme {
+                appliedTheme = theme
+                parent.bridge.setTheme(theme)
+            }
+
+            if sourceMode != appliedSourceMode {
+                appliedSourceMode = sourceMode
+                parent.bridge.setSourceMode(sourceMode)
+            }
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard message.name == "qmxEditor",
+                  let dict = message.body as? [String: Any],
+                  let type = dict["type"] as? String
+            else { return }
+            handleJSMessage(type: type, dict: dict)
+        }
+
+        private func handleJSMessage(type: String, dict: [String: Any]) {
+            switch type {
+            case "editor.ready":
+                parent.bridge.markEditorReady()
+
+            case "editor.context_changed":
+                let dirty = (dict["dirty"] as? Bool) ?? false
+                parent.onDirtyChanged(dirty)
+                parent.bridge.sendContextChanged(dict)
+
+            case "editor.save_requested":
+                let docPath = (dict["doc_path"] as? String) ?? ""
+                let markdown = (dict["markdown"] as? String) ?? ""
+                guard !docPath.isEmpty else { return }
+                parent.onSaveRequested(docPath, markdown)
+
+            case "editor.diff_result":
+                parent.bridge.resolveDiffResult(from: dict)
+
+            case "editor.open_wikilink":
+                let target = ((dict["target"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !target.isEmpty else { return }
+                parent.onOpenWikiLink(target)
+
+            case "editor.ask_ai":
+                let docPath = (dict["doc_path"] as? String) ?? parent.page.path
+                let docTitle = (dict["doc_title"] as? String) ?? parent.page.title
+                let docRev = (dict["doc_revision"] as? String) ?? parent.page.revision
+                let selectedText = (dict["selected_text"] as? String) ?? ""
+                let preset = (dict["prompt_preset"] as? String) ?? "rewrite"
+                parent.onAskAI(docPath, docTitle, docRev, selectedText, preset)
+
+            default:
+                break
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+        ) {
+            // Allow initial offline file:// bundle load; open external http(s) links in default browser.
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}

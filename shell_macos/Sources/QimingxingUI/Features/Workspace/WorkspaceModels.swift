@@ -96,16 +96,50 @@ struct WikiNeighborItem: Identifiable, Equatable, Sendable {
     }
 }
 
+enum WikiSaveState: Equatable, Sendable {
+    case idle
+    case dirty
+    case saving
+    case saved
+    case conflict(currentRevision: String)
+    case failed(String)
+}
+
 struct WikiPageDetail: Equatable, Sendable {
     let path: String
     let title: String
     let kind: String
     let markdown: String
+    let revision: String
     let isPrivate: Bool
     let fileURL: String
     let topics: [WikiNeighborItem]
     let sources: [WikiNeighborItem]
     let pitfalls: [WikiNeighborItem]
+
+    init(
+        path: String,
+        title: String,
+        kind: String,
+        markdown: String,
+        revision: String = "",
+        isPrivate: Bool,
+        fileURL: String,
+        topics: [WikiNeighborItem],
+        sources: [WikiNeighborItem],
+        pitfalls: [WikiNeighborItem]
+    ) {
+        self.path = path
+        self.title = title
+        self.kind = kind
+        self.markdown = markdown
+        self.revision = revision
+        self.isPrivate = isPrivate
+        self.fileURL = fileURL
+        self.topics = topics
+        self.sources = sources
+        self.pitfalls = pitfalls
+    }
 }
 
 /// Drops a tag selection when the current result set no longer contains it.

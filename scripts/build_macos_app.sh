@@ -98,7 +98,18 @@ rm -rf "${APP_BUNDLE}"
 mkdir -p \
   "${APP_BUNDLE}/Contents/MacOS" \
   "${APP_BUNDLE}/Contents/Resources/app" \
+  "${APP_BUNDLE}/Contents/Resources/LiveDocEditor" \
   "${APP_BUNDLE}/Contents/Resources/zh-Hans.lproj"
+
+if [[ -f "${ROOT_DIR}/shell_macos/Sources/QimingxingUI/Resources/LiveDocEditor/index.html" ]]; then
+  cp "${ROOT_DIR}/shell_macos/Sources/QimingxingUI/Resources/LiveDocEditor/index.html" \
+    "${APP_BUNDLE}/Contents/Resources/LiveDocEditor/index.html"
+fi
+SWIFT_BIN_DIR="$(dirname "${SWIFT_BIN}")"
+if [[ -d "${SWIFT_BIN_DIR}/Qimingxing_QimingxingUI.bundle" ]]; then
+  cp -R "${SWIFT_BIN_DIR}/Qimingxing_QimingxingUI.bundle" \
+    "${APP_BUNDLE}/Contents/Resources/Qimingxing_QimingxingUI.bundle"
+fi
 
 TMP_WORK="$(mktemp -d)"
 trap 'rm -rf "${TMP_WORK}"' EXIT

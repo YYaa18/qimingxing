@@ -29,10 +29,14 @@ let package = Package(
             name: "QimingxingUI",
             dependencies: ["QMXObjCShims"],
             path: "Sources/QimingxingUI",
+            resources: [
+                .copy("Resources/LiveDocEditor")
+            ],
             swiftSettings: qmxSwiftSettings,
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
+                .linkedFramework("WebKit"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("QuickLookUI"),
                 .linkedFramework("QuickLookThumbnailing"),

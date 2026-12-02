@@ -13,6 +13,7 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var wikiLoading = false
     @Published private(set) var wikiError = ""
     @Published private(set) var wikiHistory: [String] = []
+    @Published private(set) var wikiSaveState: WikiSaveState = .idle
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
@@ -223,9 +224,45 @@ final class WorkspaceStore: ObservableObject {
         if let page = await brainClient.fetchWikiPage(path: path) {
             wikiPage = page
             wikiError = ""
+            wikiSaveState = .idle
         } else {
             wikiError = "无法读取 Wiki 页面：\(path)"
         }
+    }
+
+    func setWikiDirty(_ dirty: Bool) {
+        if dirty {
+            if case .saving = wikiSaveState { return }
+            if case .conflict = wikiSaveState { return }
+            wikiSaveState = .dirty
+        } else if wikiSaveState == .dirty {
+            wikiSaveState = .saved
+        }
+    }
+
+    func saveWikiPage(path: String, markdown: String) async {
+        guard let brainClient, let current = wikiPage, current.path == path else { return }
+        wikiSaveState = .saving
+        let result = await brainClient.saveWikiPage(
+            path: path,
+            markdown: markdown,
+            baseRevision: current.revision
+        )
+        switch result {
+        case .saved(let updated):
+            brainClient.liveDocBridge.markSaved(revision: updated.revision)
+            wikiPage = updated
+            wikiSaveState = .saved
+        case .conflict(let currentRevision):
+            wikiSaveState = .conflict(currentRevision: currentRevision)
+        case .failed(let message):
+            wikiSaveState = .failed(message)
+        }
+    }
+
+    func reloadCurrentWikiPage() async {
+        guard let path = wikiPage?.path, !path.isEmpty else { return }
+        await openWikiPage(path)
     }
 
     func wikiBack() async {
@@ -245,6 +282,7 @@ final class WorkspaceStore: ObservableObject {
                 title: page.title,
                 kind: page.kind,
                 markdown: page.markdown,
+                revision: page.revision,
                 isPrivate: value,
                 fileURL: page.fileURL,
                 topics: page.topics,

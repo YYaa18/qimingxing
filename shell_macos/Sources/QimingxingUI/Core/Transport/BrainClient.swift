@@ -48,6 +48,7 @@ final class BrainClient: ObservableObject {
     private let desktopActions: DesktopActions
     private let audioPlayer: AudioStreamPlayer
     private let hostCapabilityDispatcher: HostCapabilityDispatcher
+    let liveDocBridge: LiveDocSurfaceBridge
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -65,7 +66,8 @@ final class BrainClient: ObservableObject {
         appVersion: String,
         desktopActions: DesktopActions,
         audioPlayer: AudioStreamPlayer,
-        hostCapabilityDispatcher: HostCapabilityDispatcher? = nil
+        hostCapabilityDispatcher: HostCapabilityDispatcher? = nil,
+        liveDocBridge: LiveDocSurfaceBridge? = nil
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
@@ -78,6 +80,7 @@ final class BrainClient: ObservableObject {
                 DesktopHostCapabilityProvider(desktopActions: desktopActions)
             ]
         )
+        self.liveDocBridge = liveDocBridge ?? LiveDocSurfaceBridge()
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing
@@ -85,6 +88,9 @@ final class BrainClient: ObservableObject {
             let generated = UUID().uuidString
             UserDefaults.standard.set(generated, forKey: key)
             self.clientInstanceId = generated
+        }
+        self.liveDocBridge.onSendSurfaceContext = { [weak self] payload in
+            self?.sendSurfaceContextChanged(payload)
         }
     }
 
@@ -124,7 +130,8 @@ final class BrainClient: ObservableObject {
                 "native_approvals": true,
                 "native_desktop": true,
                 "audio_output": true,
-                "host_capabilities": hostCapabilityDispatcher.declaredCapabilities
+                "host_capabilities": hostCapabilityDispatcher.declaredCapabilities,
+                "surfaces": ["live_doc"]
             ]
         ]
     }
@@ -671,6 +678,9 @@ final class BrainClient: ObservableObject {
         case "host.capability_invoke":
             handleHostCapabilityInvoke(payload, turnId: turnId)
 
+        case "surface.action":
+            handleSurfaceAction(payload, turnId: turnId)
+
         case "system.error":
             let msg = (payload["message"] as? String) ?? "发生未知错误"
             errorBannerText = msg
@@ -769,6 +779,48 @@ final class BrainClient: ObservableObject {
                     turnId: optionalTurnId
                 )
             }
+        }
+    }
+
+    func sendSurfaceContextChanged(_ payload: [String: Any]) {
+        sendEnvelope(type: "surface.context_changed", payload: payload)
+    }
+
+    private func handleSurfaceAction(_ payload: [String: Any], turnId: String) {
+        let requestId = (payload["request_id"] as? String) ?? ""
+        let surfaceType = (payload["surface_type"] as? String) ?? "live_doc"
+        let action = (payload["action"] as? String) ?? ""
+        guard !requestId.isEmpty, !action.isEmpty else { return }
+        let args = (payload["args"] as? [String: Any]) ?? [:]
+        let timeoutMs = (payload["timeout_ms"] as? Int) ?? 8000
+        let activeSocket = webSocketTask
+        let optionalTurnId: String? = turnId.isEmpty ? nil : turnId
+        let bridge = liveDocBridge
+
+        Task { @MainActor [weak self] in
+            let outcome: SurfaceActionOutcome
+            if surfaceType == "live_doc" {
+                outcome = await bridge.handleSurfaceAction(
+                    action: action,
+                    args: args,
+                    timeoutMs: timeoutMs
+                )
+            } else {
+                outcome = .failure(
+                    errorCode: "not_supported",
+                    message: "不支持的协同表面：\(surfaceType)"
+                )
+            }
+            guard let self, self.webSocketTask === activeSocket else { return }
+            self.sendEnvelope(
+                type: "surface.action_result",
+                payload: outcome.toResultPayload(
+                    requestId: requestId,
+                    surfaceType: surfaceType,
+                    action: action
+                ),
+                turnId: optionalTurnId
+            )
         }
     }
 
@@ -1132,28 +1184,86 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    enum WikiSaveResult: Sendable {
+        case saved(WikiPageDetail)
+        case conflict(currentRevision: String)
+        case failed(String)
+    }
+
+    static func parseWikiPageDetail(from obj: [String: Any]) -> WikiPageDetail? {
+        guard let pagePath = obj["path"] as? String else { return nil }
+        let neighbors = obj["neighbors"] as? [String: Any] ?? [:]
+        return WikiPageDetail(
+            path: pagePath,
+            title: (obj["title"] as? String) ?? pagePath,
+            kind: (obj["kind"] as? String) ?? "topic",
+            markdown: (obj["markdown"] as? String) ?? "",
+            revision: (obj["revision"] as? String) ?? "",
+            isPrivate: (obj["private"] as? Bool) ?? false,
+            fileURL: (obj["file_url"] as? String) ?? "",
+            topics: Self.wikiNeighbors(neighbors["topics"]),
+            sources: Self.wikiNeighbors(neighbors["sources"]),
+            pitfalls: Self.wikiNeighbors(neighbors["pitfalls"])
+        )
+    }
+
     func fetchWikiPage(path: String) async -> WikiPageDetail? {
         var components = URLComponents(string: "\(httpBase)/api/wiki/page")
         components?.queryItems = [URLQueryItem(name: "path", value: path)]
         guard let url = components?.url else { return nil }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
-            guard let obj = JSONHelper.dict(from: data),
-                  let pagePath = obj["path"] as? String else { return nil }
-            let neighbors = obj["neighbors"] as? [String: Any] ?? [:]
-            return WikiPageDetail(
-                path: pagePath,
-                title: (obj["title"] as? String) ?? pagePath,
-                kind: (obj["kind"] as? String) ?? "topic",
-                markdown: (obj["markdown"] as? String) ?? "",
-                isPrivate: (obj["private"] as? Bool) ?? false,
-                fileURL: (obj["file_url"] as? String) ?? "",
-                topics: Self.wikiNeighbors(neighbors["topics"]),
-                sources: Self.wikiNeighbors(neighbors["sources"]),
-                pitfalls: Self.wikiNeighbors(neighbors["pitfalls"])
-            )
+            guard let obj = JSONHelper.dict(from: data) else { return nil }
+            return Self.parseWikiPageDetail(from: obj)
         } catch {
             return nil
+        }
+    }
+
+    func saveWikiPage(
+        path: String,
+        markdown: String,
+        baseRevision: String,
+        title: String? = nil,
+        tags: [String]? = nil
+    ) async -> WikiSaveResult {
+        guard let url = URL(string: "\(httpBase)/api/wiki/page") else {
+            return .failed("保存地址无效")
+        }
+        var body: [String: Any] = [
+            "path": path,
+            "markdown": markdown,
+            "base_revision": baseRevision,
+        ]
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["title"] = title
+        }
+        if let tags {
+            body["tags"] = tags
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 409 {
+                let obj = JSONHelper.dict(from: data) ?? [:]
+                let currentRev = (obj["current_revision"] as? String) ?? ""
+                return .conflict(currentRevision: currentRev)
+            }
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data),
+                  let updated = Self.parseWikiPageDetail(from: obj)
+            else {
+                let obj = JSONHelper.dict(from: data) ?? [:]
+                let detail = (obj["detail"] as? String) ?? "HTTP \(status)"
+                return .failed(detail)
+            }
+            return .saved(updated)
+        } catch {
+            return .failed(error.localizedDescription)
         }
     }
 

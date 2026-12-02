@@ -60,6 +60,7 @@ struct WorkspaceRootView: View {
     @State private var selectedWikiTag = ""
     @State private var expandedNeighborSections: Set<String> = []
     @State private var pitfallItem: WikiNeighborItem?
+    @State private var wikiSourceMode = false
 
     init(
         store: WorkspaceStore,
@@ -93,8 +94,10 @@ struct WorkspaceRootView: View {
                 selectedWikiTag = ""
                 expandedNeighborSections.removeAll()
                 pitfallItem = nil
+                wikiSourceMode = false
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
+                brainClient.liveDocBridge.sendClearContext()
                 selectedID = filteredEntries.first?.id
             }
         }
@@ -116,6 +119,35 @@ struct WorkspaceRootView: View {
             let reconciled = reconciledWikiTag(selectedWikiTag, pages: pages)
             if reconciled != selectedWikiTag {
                 selectedWikiTag = reconciled
+            }
+        }
+        .onReceive(brainClient.liveDocBridge.$pendingOpenRequest.compactMap { $0 }) { req in
+            handleLiveDocOpenRequest(req)
+        }
+        .onDisappear {
+            brainClient.liveDocBridge.sendClearContext()
+        }
+    }
+
+    private func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
+        brainClient.liveDocBridge.pendingOpenRequest = nil
+        let targetFilter: WorkspaceFilter
+        if req.docPath.hasPrefix("Journal/") {
+            targetFilter = .journal
+        } else if req.docPath.hasPrefix("sources/") {
+            targetFilter = .sources
+        } else {
+            targetFilter = .topics
+        }
+        if filter != targetFilter {
+            filter = targetFilter
+        }
+        selectedID = req.docPath
+        Task {
+            await store.openWikiPage(req.docPath)
+            if !req.focusHeading.isEmpty {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                brainClient.liveDocBridge.focusHeading(req.focusHeading)
             }
         }
     }
@@ -710,10 +742,21 @@ struct WorkspaceRootView: View {
                                 .frame(height: 16)
                                 .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
                         }
+                        wikiSaveBadge
                     }
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 6)
+
+                Button {
+                    wikiSourceMode.toggle()
+                } label: {
+                    Image(systemName: wikiSourceMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(wikiSourceMode ? QMXTheme.accent : QMXTheme.textSecondary)
+                }
+                .buttonStyle(.qmxIcon)
+                .help(wikiSourceMode ? "切回富文本活文档模式" : "切换 Markdown 源码模式")
 
                 Button {
                     Task { await store.setWikiPrivate(!page.isPrivate) }
@@ -773,32 +816,137 @@ struct WorkspaceRootView: View {
 
             Divider().opacity(0.45)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    MarkdownMessageView(
-                        text: page.markdown,
-                        inlineMaxColumns: 4,
-                        onOpenTable: { table in
-                            store.openCardTable(
-                                table,
-                                media: nil,
-                                contextTitle: page.title
-                            )
-                        }
+            LiveDocEditorView(
+                page: page,
+                sourceMode: wikiSourceMode,
+                bridge: brainClient.liveDocBridge,
+                onSaveRequested: { docPath, markdown in
+                    Task { await store.saveWikiPage(path: docPath, markdown: markdown) }
+                },
+                onDirtyChanged: { dirty in
+                    store.setWikiDirty(dirty)
+                },
+                onOpenWikiLink: { target in
+                    openLinkedWikiTarget(target)
+                },
+                onAskAI: { docPath, docTitle, docRev, selectedText, preset in
+                    let actionVerb: String
+                    switch preset {
+                    case "polish": actionVerb = "润色"
+                    case "summarize": actionVerb = "精简总结"
+                    default: actionVerb = "改写"
+                    }
+                    let quoted = selectedText
+                        .split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { "> \($0)" }
+                        .joined(separator: "\n")
+                    let prompt = "请使用 doc_propose_diff 帮我\(actionVerb)《\(docTitle)》（\(docPath)，rev:\(docRev)）中选中的这段内容：\n\n\(quoted)"
+                    NotificationCenter.default.post(
+                        name: .qmxOpenQuickEntry,
+                        object: prompt
                     )
+                },
+                onOpenTable: { table in
+                    store.openCardTable(
+                        table,
+                        media: nil,
+                        contextTitle: page.title
+                    )
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty {
-                        Divider().opacity(0.3)
+            if !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty {
+                Divider().opacity(0.35)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
                         wikiNeighborSection("关联主题", items: page.topics, icon: "books.vertical")
                         wikiNeighborSection("引用来源", items: page.sources, icon: "link")
                         wikiNeighborSection("关联避坑", items: page.pitfalls, icon: "exclamationmark.triangle")
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxHeight: 136)
+                .scrollIndicators(.hidden)
+                .background(QMXTheme.surfaceRaised.opacity(0.45))
             }
-            .scrollIndicators(.hidden)
         }
+    }
+
+    @ViewBuilder
+    private var wikiSaveBadge: some View {
+        switch store.wikiSaveState {
+        case .idle:
+            EmptyView()
+        case .dirty:
+            Text("未保存")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Capsule().fill(QMXTheme.surfaceMuted))
+        case .saving:
+            Text("保存中…")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(QMXTheme.accent)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Capsule().fill(QMXTheme.accent.opacity(0.12)))
+        case .saved:
+            Text("已保存")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Color.green.opacity(0.85))
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Capsule().fill(Color.green.opacity(0.12)))
+        case .conflict:
+            Button {
+                Task { await store.reloadCurrentWikiPage() }
+            } label: {
+                Text("磁盘已更新 · 点此重载")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.warning)
+                    .padding(.horizontal, 6)
+                    .frame(height: 16)
+                    .background(Capsule().fill(QMXTheme.warning.opacity(0.16)))
+            }
+            .buttonStyle(.plain)
+        case .failed(let message):
+            Text("保存失败")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(QMXTheme.danger)
+                .padding(.horizontal, 6)
+                .frame(height: 16)
+                .background(Capsule().fill(QMXTheme.danger.opacity(0.12)))
+                .help(message)
+        }
+    }
+
+    private func openLinkedWikiTarget(_ rawTarget: String) {
+        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.hasPrefix("skill:") {
+            NotificationCenter.default.post(name: .qmxFocusSkill, object: trimmed)
+            NotificationCenter.default.post(name: .qmxOpenSettings, object: "skills")
+            return
+        }
+        var normalized = trimmed
+        if !normalized.hasSuffix(".md") && !normalized.contains("/") {
+            normalized = "topics/\(normalized).md"
+        } else if !normalized.hasSuffix(".md") {
+            normalized += ".md"
+        }
+        if normalized.hasPrefix("Journal/") {
+            filter = .journal
+        } else if normalized.hasPrefix("sources/") {
+            filter = .sources
+        } else {
+            filter = .topics
+        }
+        selectedID = normalized
+        Task { await store.openWikiPage(normalized) }
     }
 
     private func copyToPasteboard(_ value: String) {
