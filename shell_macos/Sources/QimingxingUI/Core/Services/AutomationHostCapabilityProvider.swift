@@ -226,13 +226,21 @@ public final class ProcessOSAScriptBacking: AutomationScriptBacking {
 /// Native macOS Automation provider hosted inside signed `Qimingxing.app` so TCC
 /// automation grants belong cleanly to `Qimingxing.app` instead of Python/Terminal.
 ///
-/// Batch 1: `desktop.get_selection`, `browser.tabs`.
+/// Covers the 6 macOS automation Host Capabilities:
+/// - Batch 1 (read-only): `desktop.get_selection`, `browser.tabs`
+/// - Batch 2 (office): `notes.search`, `notes.create`, `mail.search`, `mail.draft`
+///
 /// Note: Brain-side security/privacy guards (`is_sensitive_path`, `filter_browser_tabs`,
-/// `redact_secrets`) remain enforced in `brain/` regardless of Host execution.
+/// `redact_secrets`, approval gates & per-app exclusive locks) remain enforced in `brain/`
+/// regardless of Host execution.
 public final class AutomationHostCapabilityProvider: HostCapabilityProvider {
     public let supportedCapabilities: [String] = [
         "desktop.get_selection",
-        "browser.tabs"
+        "browser.tabs",
+        "notes.search",
+        "notes.create",
+        "mail.search",
+        "mail.draft"
     ]
 
     private static let allowedBrowsers: Set<String> = ["all", "safari", "chrome", "arc"]
@@ -320,6 +328,99 @@ public final class AutomationHostCapabilityProvider: HostCapabilityProvider {
     }
     """
 
+    static let notesSearchJXA = """
+    function run(argv) {
+      var query = (argv[0] || "").toLowerCase();
+      var limit = parseInt(argv[1] || "10", 10) || 10;
+      var Notes = Application("Notes");
+      var allNotes = Notes.notes();
+      var out = [];
+      for (var i = 0; i < allNotes.length; i++) {
+        var n = allNotes[i];
+        var name = String(n.name() || "");
+        var body = String(n.plaintext() || "");
+        if (!query || name.toLowerCase().indexOf(query) >= 0 || body.toLowerCase().indexOf(query) >= 0) {
+          out.push({name: name, body: body.slice(0, 1200)});
+          if (out.length >= limit) break;
+        }
+      }
+      return JSON.stringify(out);
+    }
+    """
+
+    static let notesCreateJXA = """
+    function run(argv) {
+      var title = argv[0] || "启明星笔记";
+      var body = argv[1] || "";
+      var folderName = argv[2] || "";
+      var Notes = Application("Notes");
+      var htmlBody = "<h1>" + title.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") + "</h1>"
+        + "<p>" + body.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\\n/g,"<br>") + "</p>";
+      var note = Notes.Note({body: htmlBody});
+      if (folderName) {
+        var matches = Notes.folders.whose({name: folderName})();
+        if (matches.length > 0) {
+          matches[0].notes.push(note);
+          return JSON.stringify({ok: true, title: title, folder: folderName});
+        }
+      }
+      Notes.defaultAccount().defaultFolder().notes.push(note);
+      return JSON.stringify({ok: true, title: title, folder: "default"});
+    }
+    """
+
+    static let mailSearchJXA = """
+    function run(argv) {
+      var query = (argv[0] || "").toLowerCase();
+      var limit = parseInt(argv[1] || "10", 10) || 10;
+      var Mail = Application("Mail");
+      var msgs = Mail.inbox.messages();
+      var out = [];
+      var scanLimit = Math.min(msgs.length, 60);
+      for (var i = 0; i < scanLimit; i++) {
+        var m = msgs[i];
+        var subj = String(m.subject() || "");
+        var sender = String(m.sender() || "");
+        var content = String(m.content() || "").slice(0, 400);
+        if (!query || subj.toLowerCase().indexOf(query) >= 0 || sender.toLowerCase().indexOf(query) >= 0 || content.toLowerCase().indexOf(query) >= 0) {
+          out.push({
+            subject: subj,
+            sender: sender,
+            date: m.dateReceived() ? m.dateReceived().toISOString() : "",
+            snippet: content
+          });
+          if (out.length >= limit) break;
+        }
+      }
+      return JSON.stringify(out);
+    }
+    """
+
+    // Draft-only JXA: opens a visible compose window for human review; strictly NO transmit/deliver call.
+    static let mailDraftJXA = """
+    function run(argv) {
+      var toAddr = argv[0] || "";
+      var subject = argv[1] || "";
+      var body = argv[2] || "";
+      var ccAddr = argv[3] || "";
+      var Mail = Application("Mail");
+      var msg = Mail.OutgoingMessage({
+        subject: subject,
+        content: body,
+        visible: true
+      });
+      Mail.outgoingMessages.push(msg);
+      if (toAddr) {
+        msg.toRecipients.push(Mail.Recipient({address: toAddr}));
+      }
+      if (ccAddr) {
+        msg.ccRecipients.push(Mail.Recipient({address: ccAddr}));
+      }
+      Mail.activate();
+      return JSON.stringify({ok: true, draft_created: true, to: toAddr, subject: subject});
+    }
+    """
+
     private let backing: any AutomationScriptBacking
     private let defaultTimeoutSeconds: TimeInterval
 
@@ -340,6 +441,14 @@ public final class AutomationHostCapabilityProvider: HostCapabilityProvider {
             return await handleDesktopGetSelection()
         case "browser.tabs":
             return await handleBrowserTabs(args)
+        case "notes.search":
+            return await handleNotesSearch(args)
+        case "notes.create":
+            return await handleNotesCreate(args)
+        case "mail.search":
+            return await handleMailSearch(args)
+        case "mail.draft":
+            return await handleMailDraft(args)
         default:
             return .failure(
                 code: .notSupported,
@@ -393,6 +502,76 @@ public final class AutomationHostCapabilityProvider: HostCapabilityProvider {
         )
     }
 
+    private func handleNotesSearch(_ args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome {
+        let query = (args["query"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLimit = args["limit"]?.intValue ?? 10
+        let limit = max(1, min(30, rawLimit))
+        return await runJXAList(
+            script: Self.notesSearchJXA,
+            arguments: [query, String(limit)],
+            appHint: "备忘录 (Notes)"
+        )
+    }
+
+    private func handleNotesCreate(_ args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome {
+        let title = (args["title"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = args["body"]?.stringValue ?? ""
+        let folder = (args["folder"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else {
+            return .failure(
+                code: .invalidArgs,
+                message: "新建备忘录缺少必填参数 title。"
+            )
+        }
+        let outcome = await runJXAObject(
+            script: Self.notesCreateJXA,
+            arguments: [title, body, folder],
+            appHint: "备忘录 (Notes)"
+        )
+        guard outcome.ok else { return outcome }
+        let resolvedTitle = outcome.data["title"]?.stringValue ?? title
+        let resolvedFolder = outcome.data["folder"]?.stringValue ?? (folder.isEmpty ? "default" : folder)
+        return .success([
+            "title": .string(resolvedTitle),
+            "folder": .string(resolvedFolder)
+        ])
+    }
+
+    private func handleMailSearch(_ args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome {
+        let query = (args["query"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLimit = args["limit"]?.intValue ?? 10
+        let limit = max(1, min(20, rawLimit))
+        return await runJXAList(
+            script: Self.mailSearchJXA,
+            arguments: [query, String(limit)],
+            appHint: "邮件 (Mail)"
+        )
+    }
+
+    private func handleMailDraft(_ args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome {
+        let toAddr = (args["to"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let subject = (args["subject"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = args["body"]?.stringValue ?? ""
+        let ccAddr = (args["cc"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !subject.isEmpty else {
+            return .failure(
+                code: .invalidArgs,
+                message: "创建邮件草稿缺少必填参数 subject。"
+            )
+        }
+        let outcome = await runJXAObject(
+            script: Self.mailDraftJXA,
+            arguments: [toAddr, subject, body, ccAddr],
+            appHint: "邮件 (Mail)"
+        )
+        guard outcome.ok else { return outcome }
+        return .success([
+            "draft_created": .bool(true),
+            "to": .string(outcome.data["to"]?.stringValue ?? toAddr),
+            "subject": .string(outcome.data["subject"]?.stringValue ?? subject)
+        ])
+    }
+
     func runJXAList(
         script: String,
         arguments: [String],
@@ -414,6 +593,34 @@ public final class AutomationHostCapabilityProvider: HostCapabilityProvider {
             return .success(["items": .array([])])
         }
         return .success(["items": .array(parsed.map(HostCapabilityJSON.init(any:)))])
+    }
+
+    func runJXAObject(
+        script: String,
+        arguments: [String],
+        appHint: String
+    ) async -> HostCapabilityOutcome {
+        let res = await backing.run(
+            language: .jxa,
+            script: script,
+            arguments: arguments,
+            timeoutSeconds: defaultTimeoutSeconds
+        )
+        if let failure = Self.mapFailureIfNeeded(res, appHint: appHint) {
+            return failure
+        }
+        let trimmed = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .success([:])
+        }
+        let mapped = HostCapabilityJSON.fromDictionary(parsed)
+        if case .bool(false) = mapped["ok"] {
+            let errText = mapped["error"]?.stringValue ?? "调用「\(appHint)」失败。"
+            return .failure(code: .executionFailed, message: errText, data: mapped)
+        }
+        return .success(mapped)
     }
 
     static func isAutomationPermissionDenied(_ text: String) -> Bool {

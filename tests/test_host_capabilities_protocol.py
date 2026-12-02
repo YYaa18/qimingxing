@@ -1779,3 +1779,46 @@ def test_host_capability_result_rejects_mismatched_client_id_without_popping(
             assert "GENUINE_HOST_TEXT" in router.tool_outputs[-1]
             assert "SPOOFED_CONTENT" not in router.tool_outputs[-1]
             assert app.state.hub.host_broker.pending_count() == 0
+
+
+@pytest.mark.asyncio
+async def test_all_twelve_capabilities_noop_platform_adapter_zero_osascript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cross-platform acceptance: all 12 canonical capabilities degrade cleanly
+    under NoopPlatformAdapter with zero implicit osascript / subprocess calls."""
+    import subprocess as _subprocess
+
+    async def _forbid_async_subprocess(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError(f"Unexpected asyncio subprocess call under NoopPlatformAdapter: {args}")
+
+    def _forbid_popen(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError(f"Unexpected subprocess.Popen call under NoopPlatformAdapter: {args}")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _forbid_async_subprocess)
+    monkeypatch.setattr(_subprocess, "Popen", _forbid_popen)
+
+    canonical_12 = [
+        ("clipboard.read", {}),
+        ("desktop.get_selection", {}),
+        ("desktop.action", {"action": "reveal", "path": "/tmp/demo.md"}),
+        ("notes.search", {"query": "周会", "limit": 5}),
+        ("notes.create", {"title": "测试", "body": "正文", "folder": ""}),
+        ("calendar.list", {"days": 7, "calendar_name": ""}),
+        ("calendar.create", {"title": "例会", "start_iso": "2026-12-03T10:00:00Z"}),
+        ("reminders.list", {"list_name": "", "limit": 10}),
+        ("reminders.mutate", {"action": "create", "title": "买牛奶"}),
+        ("browser.tabs", {"browser": "all"}),
+        ("mail.search", {"query": "发票", "limit": 5}),
+        ("mail.draft", {"to": "a@example.com", "subject": "周报", "body": "正文", "cc": ""}),
+    ]
+    broker = HostCapabilityBroker(
+        local_adapter=NoopPlatformAdapter(platform_name="linux"),
+    )
+    assert len(canonical_12) == 12
+    for cap, args in canonical_12:
+        res = await broker.invoke(cap, args)
+        assert res.ok is False, f"{cap} unexpectedly succeeded under NoopPlatformAdapter"
+        assert res.error_code == "not_supported"
+        assert res.source == "local"
+        assert "linux" in res.error_message

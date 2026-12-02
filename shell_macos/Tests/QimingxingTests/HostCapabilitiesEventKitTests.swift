@@ -322,7 +322,11 @@ final class HostCapabilitiesEventKitTests: XCTestCase {
                 "clipboard.read",
                 "desktop.action",
                 "desktop.get_selection",
-                "browser.tabs"
+                "browser.tabs",
+                "notes.search",
+                "notes.create",
+                "mail.search",
+                "mail.draft"
             ]
         )
     }
