@@ -1,0 +1,51 @@
+{
+  "projectId": "12669618342539363563",
+  "title": "Qimingxing Desktop Workbench (Warm Morning Paper v2.1)",
+  "tokensFile": "design-tokens.json",
+  "designSystem": {
+    "assetId": "assets/canvas_node_node_mcp-ds-node-assets1102733204978141809",
+    "displayName": "Qimingxing (启明星) — Warm Morning Paper",
+    "version": "2.1.0",
+    "colorMode": "LIGHT_AND_DARK",
+    "headlineFont": "SF_PRO_PINGFANG",
+    "bodyFont": "SF_PRO_PINGFANG",
+    "primaryColor": "#1C1B18",
+    "accentColor": "#2F4F7F",
+    "warningColor": "#B87333",
+    "roundness": "ROUND_SEVEN"
+  },
+  "screens": [
+    {
+      "id": "node_12222238834528172674",
+      "slug": "01-live-doc-workbench-v2.1",
+      "title": "活文档工作台 · Live Document Workbench",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_11203123917726494245",
+      "slug": "02-long-thread-conversation-v2.1",
+      "title": "长对话工作台 · Long-Thread Conversation",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_12145402412110562187",
+      "slug": "03-focus-mode-v2.1",
+      "title": "专注写作与协同模式 · Focus Mode",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_3964534131471626188",
+      "slug": "04-task-artifact-detail-v2.1",
+      "title": "后台任务与产物详情 · Background Task & Artifact Detail",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

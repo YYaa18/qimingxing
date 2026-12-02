@@ -61,6 +61,12 @@ struct WorkspaceRootView: View {
     @State private var expandedNeighborSections: Set<String> = []
     @State private var pitfallItem: WikiNeighborItem?
     @State private var wikiSourceMode = false
+    @State private var isListCollapsed = false
+    @State private var showNeighborsDrawer = false
+    @State private var expandedTurnIDs: Set<String> = []
+    @State private var showAllEarlierTurnsThreadID: String? = nil
+    @State private var copiedTurnID: String? = nil
+    @State private var promotingTurnID: String? = nil
 
     init(
         store: WorkspaceStore,
@@ -75,11 +81,16 @@ struct WorkspaceRootView: View {
     var body: some View {
         HStack(spacing: 0) {
             filterSidebar
-            Divider().opacity(0.5)
-            timelineColumn
-            Divider().opacity(0.5)
+            Divider().opacity(0.6)
+            if !isListCollapsed {
+                timelineColumn
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Divider().opacity(0.6)
+            }
             detail
+                .background(QMXTheme.surface)
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isListCollapsed)
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
         .onAppear {
@@ -170,18 +181,18 @@ struct WorkspaceRootView: View {
                 .padding(.bottom, 16)
 
                 Text("动态")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 4)
                 ForEach(WorkspaceFilter.dynamicFilters) { item in
                     filterRow(item)
                 }
                 Text("知识")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
                     .padding(.bottom, 4)
                 ForEach(WorkspaceFilter.knowledgeFilters) { item in
                     filterRow(item)
@@ -189,7 +200,8 @@ struct WorkspaceRootView: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(width: 190)
+        .frame(width: QMXTheme.sidebarWidth)
+        .background(QMXTheme.window)
     }
 
     private func countFor(_ item: WorkspaceFilter) -> Int {
@@ -215,7 +227,7 @@ struct WorkspaceRootView: View {
                     .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                 Spacer()
                 Text("\(count)")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .monospacedDigit()
             }
@@ -347,8 +359,8 @@ struct WorkspaceRootView: View {
                 .scrollIndicators(.hidden)
             }
         }
-        .frame(width: 300)
-        .background(QMXTheme.surface.opacity(0.25))
+        .frame(width: QMXTheme.listColumnWidth)
+        .background(QMXTheme.listSurface)
     }
 
     private func wikiTagChip(_ label: String, tag: String) -> some View {
@@ -396,12 +408,12 @@ struct WorkspaceRootView: View {
                         .foregroundStyle(QMXTheme.textPrimary)
                         .lineLimit(1)
                     Text(page.summary.isEmpty ? page.path : page.summary)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .lineLimit(2)
                     if !page.tags.isEmpty {
                         Text(page.tags.prefix(2).joined(separator: " · "))
-                            .font(.system(size: 10))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
                     }
@@ -451,8 +463,8 @@ struct WorkspaceRootView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: 300)
-        .background(QMXTheme.surface.opacity(0.25))
+        .frame(width: QMXTheme.listColumnWidth)
+        .background(QMXTheme.listSurface)
     }
 
     private func timelineRow(_ entry: WorkspaceEntry) -> some View {
@@ -577,70 +589,156 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private var focusModeToggleButton: some View {
+        Button {
+            isListCollapsed.toggle()
+        } label: {
+            Image(systemName: isListCollapsed ? "sidebar.left" : "sidebar.leading")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
+        }
+        .buttonStyle(.qmxIcon)
+        .keyboardShortcut("\\", modifiers: .command)
+        .help(isListCollapsed ? "显示列表 (⌘\\)" : "专注模式：收起列表 (⌘\\)")
+        .accessibilityLabel(isListCollapsed ? "显示列表" : "专注模式")
+    }
+
     private func threadDetail(_ thread: WorkspaceThread) -> some View {
-        let lastAnswer = thread.turns.last(where: { !$0.body.isEmpty })?.body ?? ""
-        let isCopied = copiedThreadID == thread.id
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                        Text("对话 · \(dayLabel(thread.day)) · \(thread.turnCount) 轮")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-                    Text("\(dayLabel(thread.day))的对话")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textPrimary)
+        let shouldFoldEarlier = thread.turns.count >= 4
+        let splitIndex = shouldFoldEarlier ? max(0, thread.turns.count - 3) : 0
+        let earlierTurns = shouldFoldEarlier ? Array(thread.turns[0..<splitIndex]) : []
+        let recentTurns = shouldFoldEarlier ? Array(thread.turns[splitIndex...]) : thread.turns
+        let allEarlierExpanded = showAllEarlierTurnsThreadID == thread.id
+        let displayTitle = threadDisplayTitle(thread)
+
+        return ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    focusModeToggleButton
+
+                    Text("\(dayLabel(thread.day)) · 共 \(thread.turnCount) 轮对话")
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
                         .lineLimit(1)
-                }
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
-                if !lastAnswer.isEmpty {
-                    Button {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(QMXCardMarkers.strip(lastAnswer), forType: .string)
-                        copiedThreadID = thread.id
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                            if copiedThreadID == thread.id {
-                                copiedThreadID = nil
+                    if thread.turnCount > 1 {
+                        Menu {
+                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                                let label = turnSummaryTitle(turn, index: idx + 1)
+                                Button("\(idx + 1). \(timeLabel(turn.createdAt))  \(label)") {
+                                    expandedTurnIDs.insert(turn.id)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            proxy.scrollTo(turn.id, anchor: .top)
+                                        }
+                                    }
+                                }
                             }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "list.bullet.indent")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text("本线程目录 (\(thread.turnCount) 轮)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(QMXTheme.surfaceRaised)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                            )
                         }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    }
+
+                    Button {
+                        NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
                     } label: {
-                        Label(isCopied ? "已复制" : "复制最近回答", systemImage: isCopied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11.5, weight: .medium))
+                        Label("继续对话", systemImage: "plus.bubble")
+                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(.qmxSecondary)
+                    .buttonStyle(.qmxProminent)
                 }
+                .padding(.horizontal, 20)
+                .frame(height: QMXTheme.topbarHeight)
 
-                Button("继续对话") {
-                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
-                }
-                .buttonStyle(.qmxSecondary)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+                Divider().opacity(0.6)
 
-            Divider().opacity(0.45)
-
-            ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
-                        ForEach(thread.turns) { turn in
-                            turnView(turn)
-                                .id(turn.id)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(displayTitle)
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 22)
+
+                        if !earlierTurns.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("已折叠较早的 \(earlierTurns.count) 轮对话")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(QMXTheme.textTertiary)
+                                    Spacer()
+                                    Button(allEarlierExpanded ? "收起较早轮次" : "全部展开") {
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            if allEarlierExpanded {
+                                                showAllEarlierTurnsThreadID = nil
+                                                for t in earlierTurns {
+                                                    expandedTurnIDs.remove(t.id)
+                                                }
+                                            } else {
+                                                showAllEarlierTurnsThreadID = thread.id
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(QMXTheme.accent)
+                                }
+                                .padding(.bottom, 2)
+
+                                ForEach(Array(earlierTurns.enumerated()), id: \.element.id) { idx, turn in
+                                    let isExpanded = allEarlierExpanded || expandedTurnIDs.contains(turn.id)
+                                    if isExpanded {
+                                        turnView(turn, allowCollapse: !allEarlierExpanded)
+                                            .id(turn.id)
+                                            .padding(.vertical, 8)
+                                    } else {
+                                        collapsedTurnRow(turn, index: idx + 1)
+                                            .id(turn.id)
+                                    }
+                                }
+                            }
+                            .padding(.bottom, QMXTheme.turnSpacing)
                         }
 
-                        Color.clear
-                            .frame(height: 1)
-                            .id("workspace-thread-bottom")
+                        LazyVStack(alignment: .leading, spacing: QMXTheme.turnSpacing) {
+                            ForEach(recentTurns) { turn in
+                                turnView(turn, allowCollapse: false)
+                                    .id(turn.id)
+                            }
+
+                            Color.clear
+                                .frame(height: 1)
+                                .id("workspace-thread-bottom")
+                        }
                     }
-                    .padding(24)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 36)
+                    .padding(.top, 28)
+                    .padding(.bottom, 48)
+                    .frame(maxWidth: QMXTheme.readingMaxWidthCeiling, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .scrollIndicators(.hidden)
                 .onAppear {
@@ -662,74 +760,260 @@ struct WorkspaceRootView: View {
         }
     }
 
-    private func turnView(_ turn: WorkspaceItem) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+    private func threadDisplayTitle(_ thread: WorkspaceThread) -> String {
+        if let firstPrompt = thread.turns.first(where: { !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.prompt {
+            let cleaned = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.count <= 36 { return cleaned }
+            return String(cleaned.prefix(36)) + "…"
+        }
+        return "\(dayLabel(thread.day))的对话"
+    }
+
+    private func turnSummaryTitle(_ turn: WorkspaceItem, index: Int) -> String {
+        let prompt = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !prompt.isEmpty {
+            return prompt.count <= 28 ? prompt : String(prompt.prefix(28)) + "…"
+        }
+        return "第 \(index) 轮对话"
+    }
+
+    private func collapsedTurnRow(_ turn: WorkspaceItem, index: Int) -> some View {
+        let preview = QMXCardMarkers.strip(turn.body)
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cardCount = turn.cards?.count ?? 0
+        let mediaCount = turn.media?.count ?? 0
+
+        return Button {
+            withAnimation(.easeOut(duration: 0.2)) {
+                _ = expandedTurnIDs.insert(turn.id)
+            }
+        } label: {
+            HStack(spacing: 10) {
                 Text(timeLabel(turn.createdAt))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+
+                Text(turnSummaryTitle(turn, index: index))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+
+                if !preview.isEmpty {
+                    Text(preview)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 8)
+
+                if cardCount > 0 || mediaCount > 0 {
+                    let countLabel = cardCount > 0 ? "含 \(cardCount) 卡片" : "含 \(mediaCount) 媒体"
+                    Text(countLabel)
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .background(Capsule().fill(QMXTheme.surface))
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                    .fill(QMXTheme.surfaceRaised.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func turnView(_ turn: WorkspaceItem, allowCollapse: Bool = false) -> some View {
+        let isCopied = copiedTurnID == turn.id
+        let isPromoting = promotingTurnID == turn.id
+        let hasAnswer = !turn.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(alignment: .leading, spacing: 16) {
+            // Elevated User Question Anchor Card
+            HStack(alignment: .top, spacing: 12) {
                 if !turn.prompt.isEmpty {
                     Text(turn.prompt)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } else {
+                    Text("对话提问")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 10)
+                Text(timeLabel(turn.createdAt))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+                if allowCollapse {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            _ = expandedTurnIDs.remove(turn.id)
+                        }
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("收起这轮")
+                }
             }
+            .padding(.leading, 16)
+            .padding(.trailing, 14)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                    .fill(QMXTheme.surfaceRaised)
+            )
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(QMXTheme.accent)
+                    .frame(width: 3)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 1)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
 
+            // AI Answer Block with Promote-to-Live-Doc action
             if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
                 Text(turn.status == "waiting" ? (WorkspaceThread.isStaleWaiting(turn) ? "未完成" : "等待回复…") : statusLabel(turn.status))
-                    .font(.system(size: 13))
+                    .font(.system(size: 14))
                     .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 4)
             } else {
-                if !turn.body.isEmpty {
-                    MarkdownMessageView(
-                        text: turn.body,
-                        inlineMaxColumns: 4,
-                        onOpenTable: { table in
-                            store.openCardTable(
-                                table,
-                                media: turn.media,
-                                contextTitle: "工作区"
-                            )
+                VStack(alignment: .leading, spacing: 14) {
+                    if hasAnswer {
+                        HStack(spacing: 8) {
+                            MorningStarMark(size: 12, color: QMXTheme.accent)
+                            Text("启明星")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            Spacer()
+
+                            Button {
+                                Task { await promoteTurnToLiveDoc(turn) }
+                            } label: {
+                                Label(
+                                    isPromoting ? "正在沉淀…" : "沉淀为活文档",
+                                    systemImage: "doc.badge.plus"
+                                )
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                            .buttonStyle(.qmxSecondary)
+                            .disabled(isPromoting)
+                            .help("把这轮回答一键转为可编辑的本地活文档")
+
+                            Button {
+                                copyToPasteboard(QMXCardMarkers.strip(turn.body))
+                                copiedTurnID = turn.id
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                    if copiedTurnID == turn.id { copiedTurnID = nil }
+                                }
+                            } label: {
+                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .buttonStyle(.qmxIcon)
+                            .help("复制本轮回答")
                         }
-                    )
-                }
-                if let cards = turn.cards, !cards.isEmpty {
-                    ForEach(cards) { card in
-                        QMXOutputCardView(
-                            card: card,
+                    }
+
+                    if !turn.body.isEmpty {
+                        MarkdownMessageView(
+                            text: turn.body,
+                            inlineMaxColumns: 4,
+                            fontSize: 15,
                             onOpenTable: { table in
                                 store.openCardTable(
                                     table,
                                     media: turn.media,
                                     contextTitle: "工作区"
                                 )
-                            },
-                            onAction: { action in
-                                store.sendCardAction(card, action: action, turnItemID: turn.id)
                             }
                         )
                     }
-                }
-                if let sources = turn.sources, !sources.isEmpty {
-                    SourceChipsView(sources: sources)
-                }
-                if let media = turn.media {
-                    let stripMedia = qmxMediaWithoutInlineTables(
-                        media, answer: turn.body, cards: turn.cards ?? []
-                    )
-                    if !stripMedia.isEmpty {
-                        MediaStripView(media: stripMedia, mode: .expanded, contextTitle: "工作区")
+                    if let cards = turn.cards, !cards.isEmpty {
+                        ForEach(cards) { card in
+                            QMXOutputCardView(
+                                card: card,
+                                onOpenTable: { table in
+                                    store.openCardTable(
+                                        table,
+                                        media: turn.media,
+                                        contextTitle: "工作区"
+                                    )
+                                },
+                                onAction: { action in
+                                    store.sendCardAction(card, action: action, turnItemID: turn.id)
+                                }
+                            )
+                        }
+                    }
+                    if let sources = turn.sources, !sources.isEmpty {
+                        SourceChipsView(sources: sources)
+                    }
+                    if let media = turn.media {
+                        let stripMedia = qmxMediaWithoutInlineTables(
+                            media, answer: turn.body, cards: turn.cards ?? []
+                        )
+                        if !stripMedia.isEmpty {
+                            MediaStripView(media: stripMedia, mode: .expanded, contextTitle: "工作区")
+                        }
                     }
                 }
+                .padding(.horizontal, 4)
             }
         }
-        .padding(.leading, 12)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .fill(QMXTheme.hairline)
-                .frame(width: 2)
+    }
+
+    private func promoteTurnToLiveDoc(_ turn: WorkspaceItem) async {
+        guard promotingTurnID == nil else { return }
+        promotingTurnID = turn.id
+        defer { promotingTurnID = nil }
+
+        let cleanBody = QMXCardMarkers.strip(turn.body).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanBody.isEmpty else { return }
+
+        let rawTitle = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty
+            ? "对话沉淀"
+            : (rawTitle.count <= 48 ? rawTitle : String(rawTitle.prefix(48)))
+        let markdown: String
+        if cleanBody.hasPrefix("# ") {
+            markdown = cleanBody + "\n"
+        } else {
+            markdown = "# \(title)\n\n\(cleanBody)\n"
+        }
+
+        if let created = await store.createWikiPage(title: title, kind: "topic", markdown: markdown) {
+            filter = .topics
+            selectedWikiTag = ""
+            search = ""
+            wikiSourceMode = false
+            selectedID = created.path
         }
     }
 
@@ -741,51 +1025,48 @@ struct WorkspaceRootView: View {
 
     private func wikiDetailContent(_ page: WikiPageDetail, compact: Bool) -> some View {
         let fileURL = URL(string: page.fileURL)
+        let hasNeighbors = !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty
+
         return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
+            // Single quiet 44pt utility topbar (document title lives in the canvas)
+            HStack(alignment: .center, spacing: 8) {
+                focusModeToggleButton
+
                 if !store.wikiHistory.isEmpty {
                     Button {
                         Task { await store.wikiBack() }
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                     }
                     .buttonStyle(.qmxIcon)
                     .help("返回上一页")
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(page.title)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-                        .truncationMode(.tail)
-                    HStack(spacing: 6) {
-                        Text(page.path)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if page.isPrivate {
-                            Text("私密 · 不参与召回")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(QMXTheme.warning)
-                                .padding(.horizontal, 6)
-                                .frame(height: 16)
-                                .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
-                        }
-                        wikiSaveBadge
-                    }
+                Text(page.path)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                if page.isPrivate {
+                    Text("私密")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.warning)
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .background(Capsule().fill(QMXTheme.warningSoft))
                 }
-                .layoutPriority(1)
-                Spacer(minLength: 6)
+
+                wikiSaveBadge
+
+                Spacer(minLength: 8)
 
                 Button {
                     wikiSourceMode.toggle()
                 } label: {
                     Image(systemName: wikiSourceMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(wikiSourceMode ? QMXTheme.accent : QMXTheme.textSecondary)
                 }
                 .buttonStyle(.qmxIcon)
@@ -795,7 +1076,7 @@ struct WorkspaceRootView: View {
                     Task { await store.setWikiPrivate(!page.isPrivate) }
                 } label: {
                     Image(systemName: page.isPrivate ? "lock.fill" : "lock.open")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(page.isPrivate ? QMXTheme.warning : QMXTheme.textSecondary)
                 }
                 .buttonStyle(.qmxIcon)
@@ -825,13 +1106,13 @@ struct WorkspaceRootView: View {
                 } label: {
                     if compact {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                     } else {
                         Label("AI 协作", systemImage: "sparkles")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                     }
                 }
-                .buttonStyle(compact ? .qmxIcon : .qmxSecondary)
+                .buttonStyle(compact ? .qmxIcon : .qmxProminent)
                 .help("带着当前文档上下文唤起启明星，直接以 Inline Diff 协作改写")
                 .accessibilityLabel("AI 协作更新这页")
 
@@ -853,17 +1134,18 @@ struct WorkspaceRootView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
                 .help("更多")
             }
-            .padding(.horizontal, 24)
-            .frame(height: 52)
+            .padding(.horizontal, 20)
+            .frame(height: QMXTheme.topbarHeight)
 
-            Divider().opacity(0.45)
+            Divider().opacity(0.6)
 
             LiveDocEditorView(
                 page: page,
@@ -910,23 +1192,60 @@ struct WorkspaceRootView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if !page.topics.isEmpty || !page.sources.isEmpty || !page.pitfalls.isEmpty {
-                Divider().opacity(0.35)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        wikiNeighborSection("关联主题", items: page.topics, icon: "books.vertical")
-                        wikiNeighborSection("引用来源", items: page.sources, icon: "link")
-                        wikiNeighborSection("关联避坑", items: page.pitfalls, icon: "exclamationmark.triangle")
+            if hasNeighbors {
+                Divider().opacity(0.55)
+                VStack(spacing: 0) {
+                    if showNeighborsDrawer {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                wikiNeighborSection("关联主题", items: page.topics, icon: "books.vertical")
+                                wikiNeighborSection("引用来源", items: page.sources, icon: "link")
+                                wikiNeighborSection("关联避坑", items: page.pitfalls, icon: "exclamationmark.triangle")
+                            }
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 160)
+                        .scrollIndicators(.hidden)
+                        .background(QMXTheme.listSurface)
+                        Divider().opacity(0.4)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            showNeighborsDrawer.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                            Text(wikiNeighborsSummary(page))
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            Spacer()
+                            Image(systemName: showNeighborsDrawer ? "chevron.down" : "chevron.up")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 20)
+                        .frame(height: QMXTheme.footerStripHeight)
+                        .background(QMXTheme.window.opacity(0.7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .frame(maxHeight: 136)
-                .scrollIndicators(.hidden)
-                .background(QMXTheme.surfaceRaised.opacity(0.45))
             }
         }
+    }
+
+    private func wikiNeighborsSummary(_ page: WikiPageDetail) -> String {
+        var parts: [String] = []
+        if !page.topics.isEmpty { parts.append("\(page.topics.count) 主题") }
+        if !page.sources.isEmpty { parts.append("\(page.sources.count) 来源") }
+        if !page.pitfalls.isEmpty { parts.append("\(page.pitfalls.count) 避坑") }
+        return "关联：" + parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -935,45 +1254,55 @@ struct WorkspaceRootView: View {
         case .idle:
             EmptyView()
         case .dirty:
-            Text("未保存")
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .padding(.horizontal, 6)
-                .frame(height: 16)
-                .background(Capsule().fill(QMXTheme.surfaceMuted))
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(QMXTheme.unsavedDot)
+                    .frame(width: 6, height: 6)
+                Text("未保存")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.warning)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(QMXTheme.warningSoft))
         case .saving:
             Text("保存中…")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.accent)
-                .padding(.horizontal, 6)
-                .frame(height: 16)
-                .background(Capsule().fill(QMXTheme.accent.opacity(0.12)))
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(QMXTheme.accentSoft))
         case .saved:
-            Text("已保存")
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(Color.green.opacity(0.85))
-                .padding(.horizontal, 6)
-                .frame(height: 16)
-                .background(Capsule().fill(Color.green.opacity(0.12)))
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(QMXTheme.success)
+                    .frame(width: 6, height: 6)
+                Text("已保存")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.success)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(QMXTheme.successSoft))
         case .conflict:
             Button {
                 Task { await store.reloadCurrentWikiPage() }
             } label: {
                 Text("磁盘已更新 · 点此重载")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(QMXTheme.warning)
-                    .padding(.horizontal, 6)
-                    .frame(height: 16)
-                    .background(Capsule().fill(QMXTheme.warning.opacity(0.16)))
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(QMXTheme.warningSoft))
             }
             .buttonStyle(.plain)
         case .failed(let message):
             Text("保存失败")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.danger)
-                .padding(.horizontal, 6)
-                .frame(height: 16)
-                .background(Capsule().fill(QMXTheme.danger.opacity(0.12)))
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(QMXTheme.dangerSoft))
                 .help(message)
         }
     }
@@ -1193,32 +1522,44 @@ struct WorkspaceRootView: View {
     }
 
     private func itemDetail(_ item: WorkspaceItem) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 6) {
-                    Image(systemName: item.kind.icon)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                    Text(item.kind.label)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                    Text(dateLabel(item.updatedAt))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    Spacer()
-                }
-
-                Text(item.title)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                itemBody(item)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                focusModeToggleButton
+                Image(systemName: item.kind.icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                Text(item.kind.label)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                Text("·")
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Text(dateLabel(item.updatedAt))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Spacer()
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider().opacity(0.6)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(item.title)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    itemBody(item)
+                }
+                .padding(.horizontal, 36)
+                .padding(.top, 28)
+                .padding(.bottom, 48)
+                .frame(maxWidth: QMXTheme.readingMaxWidthCeiling, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder

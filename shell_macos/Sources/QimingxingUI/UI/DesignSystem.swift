@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-// Quiet Native design tokens.
-// Chrome stays neutral; the only strong contrast is the primary action
-// (white on dark, black on light). Color is reserved for state and content.
+// Quiet Native v2.1.0 ("Warm Morning Paper + Dawn Indigo", 90 / 8 / 2).
+// Single source of truth: design-tokens.json.
+// Chrome stays calm neutral; primary action uses high-contrast monochrome
+// inversion; Dawn Indigo (#2F4F7F / #7BA0D0) is reserved for active state and content.
 enum QMXTheme {
     // MARK: Neutral surfaces (light / dark)
 
@@ -14,57 +15,84 @@ enum QMXTheme {
         })
     }
 
-    static let window = dynamic(
-        light: NSColor(calibratedWhite: 0.96, alpha: 1.0),
-        dark: NSColor(red: 0.039, green: 0.047, blue: 0.063, alpha: 1.0) // #0A0C10
-    )
-    static let surface = dynamic(
-        light: NSColor.white,
-        dark: NSColor(red: 0.067, green: 0.078, blue: 0.102, alpha: 1.0) // #11141A
-    )
-    static let surfaceRaised = dynamic(
-        light: NSColor(calibratedWhite: 0.95, alpha: 1.0),
-        dark: NSColor(red: 0.102, green: 0.118, blue: 0.149, alpha: 1.0) // #1A1E26
-    )
-    static let surfaceMuted = dynamic(
-        light: NSColor(calibratedWhite: 0.91, alpha: 1.0),
-        dark: NSColor(red: 0.137, green: 0.157, blue: 0.200, alpha: 1.0) // #232833
-    )
-    static let field = dynamic(
-        light: NSColor.white,
-        dark: NSColor(red: 0.075, green: 0.086, blue: 0.110, alpha: 1.0) // #13161C
-    )
+    private static func hex(_ rgb: UInt32, alpha: CGFloat = 1.0) -> NSColor {
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(rgb & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
 
-    static let hairline = Color.primary.opacity(0.10)
-    static let textPrimary = Color.primary
-    static let textSecondary = Color.secondary
-    static let textTertiary = Color(nsColor: .tertiaryLabelColor)
+    /// Window chrome & left navigation rail (#F5F3EE / #111110)
+    static let window = dynamic(light: hex(0xF5F3EE), dark: hex(0x111110))
+    /// Middle list column (#FAF9F6 / #161614)
+    static let listSurface = dynamic(light: hex(0xFAF9F6), dark: hex(0x161614))
+    /// Main reading/editing canvas (#FFFDF9 / #1C1C19)
+    static let surface = dynamic(light: hex(0xFFFDF9), dark: hex(0x1C1C19))
+    /// Subtle elevated containers, anchor cards & pills (#EFECE6 / #242420)
+    static let surfaceRaised = dynamic(light: hex(0xEFECE6), dark: hex(0x242420))
+    /// Hover / active / muted fill (#E5E2DC / #2E2E29)
+    static let surfaceMuted = dynamic(light: hex(0xE5E2DC), dark: hex(0x2E2E29))
+    /// Input fields (#FFFDF9 / #1C1C19)
+    static let field = dynamic(light: hex(0xFFFDF9), dark: hex(0x1C1C19))
+
+    static let hairline = dynamic(
+        light: hex(0x1C1B18, alpha: 0.08),
+        dark: hex(0xF4F2EC, alpha: 0.08)
+    )
+    static let borderSubtle = dynamic(
+        light: hex(0xE5E2DC),
+        dark: hex(0xF4F2EC, alpha: 0.11)
+    )
+    static let textPrimary = dynamic(light: hex(0x1C1B18), dark: hex(0xF4F2EC))
+    static let textSecondary = dynamic(light: hex(0x5F5B53), dark: hex(0xA39E93))
+    static let textTertiary = dynamic(light: hex(0x6B665D), dark: hex(0x767168))
 
     // MARK: Primary action inversion
 
-    // Semantic inversion avoids appearance-resolution mismatches: primary is
-    // white on dark and black on light, so the fill is Color.primary and the
-    // label is the window background.
-    static let primaryFill = Color.primary
-    static let primaryText = Color(nsColor: .windowBackgroundColor)
+    static let primaryFill = dynamic(light: hex(0x1C1B18), dark: hex(0xF4F2EC))
+    static let primaryText = dynamic(light: hex(0xFFFDF9), dark: hex(0x111110))
 
-    // MARK: System accent + semantic state
+    // MARK: Dawn Indigo accent + semantic state
 
-    static let accent = Color.accentColor
-    static let accentSoft = Color.accentColor.opacity(0.12)
-    static let success = Color(red: 0.20, green: 0.83, blue: 0.60) // #34D399
-    static let warning = Color(red: 0.98, green: 0.75, blue: 0.14) // #FBBF24
-    static let danger = Color(red: 0.97, green: 0.44, blue: 0.44) // #F87171
+    static let accent = dynamic(light: hex(0x2F4F7F), dark: hex(0x7BA0D0))
+    static let accentSoft = dynamic(
+        light: hex(0xEAEFF5),
+        dark: hex(0x7BA0D0, alpha: 0.14)
+    )
+    static let success = dynamic(light: hex(0x246340), dark: hex(0x58A679))
+    static let successSoft = dynamic(
+        light: hex(0xEAF2ED),
+        dark: hex(0x58A679, alpha: 0.14)
+    )
+    static let warning = dynamic(light: hex(0xB87333), dark: hex(0xD49556))
+    static let warningSoft = dynamic(
+        light: hex(0xB87333, alpha: 0.11),
+        dark: hex(0xD49556, alpha: 0.16)
+    )
+    static let unsavedDot = warning
+    static let danger = dynamic(light: hex(0x9E3326), dark: hex(0xE07A6B))
+    static let dangerSoft = dynamic(
+        light: hex(0xF8ECE9),
+        dark: hex(0xE07A6B, alpha: 0.14)
+    )
 
-    // MARK: Radii
+    // MARK: Radii & Layout constants (design-tokens.json v2.1.0)
 
     static let commandRadius: CGFloat = 24
     static let settingsRadius: CGFloat = 22
     static let approvalRadius: CGFloat = 20
-    static let popoverRadius: CGFloat = 16
-    static let cardRadius: CGFloat = 14
-    static let controlRadius: CGFloat = 9
-    static let keycapRadius: CGFloat = 5
+    static let popoverRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 7
+    static let keycapRadius: CGFloat = 4
+
+    static let sidebarWidth: CGFloat = 176
+    static let listColumnWidth: CGFloat = 256
+    static let topbarHeight: CGFloat = 44
+    static let footerStripHeight: CGFloat = 36
+    static let readingMaxWidth: CGFloat = 780
+    static let readingMaxWidthCeiling: CGFloat = 800
+    static let turnSpacing: CGFloat = 36
 
     static let isHeadlessDump: Bool = ProcessInfo.processInfo.arguments.contains("--dump-ui")
 }
@@ -535,7 +563,7 @@ struct QMXButtonStyle: ButtonStyle {
             .padding(.vertical, verticalPad)
             .frame(
                 width: variant == .icon ? 28 : nil,
-                height: variant == .icon ? 28 : nil
+                height: variant == .icon ? 28 : 30
             )
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
@@ -739,8 +767,8 @@ struct QMXTextSelectable: ViewModifier {
 
 struct InlineMarkdownText: View {
     let text: String
-    var fontSize: CGFloat = 14
-    var lineSpacing: CGFloat = 5
+    var fontSize: CGFloat = 15
+    var lineSpacing: CGFloat = 6
     var weight: Font.Weight = .regular
     var selectable: Bool = true
 
@@ -763,20 +791,20 @@ struct MarkdownMessageView: View {
     let text: String
     var inlineMaxColumns: Int = 4
     var inlineMaxRows: Int = 6
-    var fontSize: CGFloat = 14
+    var fontSize: CGFloat = 15
     /// When provided, table notices become tappable and open the full viewer.
     var onOpenTable: ((QMXMarkdownTable) -> Void)? = nil
 
     var body: some View {
         let blocks = Self.parseBlocks(QMXCardMarkers.strip(text))
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .code(let lang, let code):
                     QMXRichCodeFenceView(
                         language: lang,
                         code: code,
-                        codeFontSize: max(11.5, fontSize - 2),
+                        codeFontSize: max(12, fontSize - 2),
                         isClosed: true,
                         selectable: true
                     )
@@ -881,9 +909,9 @@ struct MarkdownMessageView: View {
 
 private struct ProseMarkdownText: View {
     let text: String
-    var fontSize: CGFloat = 14
+    var fontSize: CGFloat = 15
 
-    init(_ text: String, fontSize: CGFloat = 14) {
+    init(_ text: String, fontSize: CGFloat = 15) {
         self.text = text
         self.fontSize = fontSize
     }
@@ -958,35 +986,41 @@ private struct ProseMarkdownText: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                 switch item {
                 case .heading(let level, let title):
-                    let size: CGFloat = level <= 1 ? fontSize + 2.5 : (level == 2 ? fontSize + 1 : fontSize)
-                    InlineMarkdownText(text: title, fontSize: size, lineSpacing: 4, weight: .semibold)
+                    let size: CGFloat = level <= 1
+                        ? max(22, fontSize + 7)
+                        : (level == 2 ? max(18.5, fontSize + 3.5) : max(16.5, fontSize + 1.5))
+                    let topPad: CGFloat = idx == 0 ? 0 : (level <= 1 ? 18 : (level == 2 ? 14 : 10))
+                    let weight: Font.Weight = level <= 1 ? .bold : .semibold
+                    InlineMarkdownText(text: title, fontSize: size, lineSpacing: 5, weight: weight)
                         .foregroundStyle(QMXTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, topPad)
                 case .listItem(let prefix, let bodyText):
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(prefix)
                             .font(.system(size: fontSize, weight: .regular))
                             .foregroundStyle(QMXTheme.textSecondary)
-                        InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                        InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 5.5, weight: .regular)
                             .foregroundStyle(QMXTheme.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 case .blockquote(let quote):
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(QMXTheme.hairline.opacity(1.8))
-                            .frame(width: 2.5)
-                        InlineMarkdownText(text: quote, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                    HStack(alignment: .top, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(QMXTheme.accent.opacity(0.45))
+                            .frame(width: 3)
+                        InlineMarkdownText(text: quote, fontSize: fontSize, lineSpacing: 5.5, weight: .regular)
                             .foregroundStyle(QMXTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.vertical, 2)
                 case .paragraph(let bodyText):
-                    InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 4.5, weight: .regular)
+                    InlineMarkdownText(text: bodyText, fontSize: fontSize, lineSpacing: 6, weight: .regular)
                         .foregroundStyle(QMXTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

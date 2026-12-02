@@ -117,4 +117,22 @@ final class LiveDocSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(withSelection.summaryLabel, "关联文档 · 架构方案（已选 5 字）")
     }
+
+    func testPreferredWorkspaceWindowSizeFollowsDesignTokensV21() {
+        let fallback = WorkspaceWindowController.preferredWindowSize(for: nil)
+        XCTAssertEqual(fallback.width, 1200)
+        XCTAssertEqual(fallback.height, 780)
+
+        let laptop = WorkspaceWindowController.preferredWindowSize(
+            for: NSRect(x: 0, y: 0, width: 1512, height: 945)
+        )
+        XCTAssertEqual(laptop.width, 1200)
+        XCTAssertEqual(laptop.height, 780)
+
+        let ultrawide = WorkspaceWindowController.preferredWindowSize(
+            for: NSRect(x: 0, y: 0, width: 2560, height: 1400)
+        )
+        XCTAssertEqual(ultrawide.width, 1360)
+        XCTAssertEqual(ultrawide.height, 880)
+    }
 }

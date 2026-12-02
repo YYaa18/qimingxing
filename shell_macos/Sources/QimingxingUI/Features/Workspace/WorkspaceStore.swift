@@ -273,11 +273,19 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    func createWikiPage(title: String = "", kind: String = "topic") async -> WikiPageDetail? {
+    func createWikiPage(
+        title: String = "",
+        kind: String = "topic",
+        markdown: String = ""
+    ) async -> WikiPageDetail? {
         guard let brainClient else { return nil }
         wikiLoading = true
         defer { wikiLoading = false }
-        guard let created = await brainClient.createWikiPage(title: title, kind: kind) else {
+        guard let created = await brainClient.createWikiPage(
+            title: title,
+            kind: kind,
+            markdown: markdown
+        ) else {
             wikiError = "新建文档失败，请确认 Brain 服务在线。"
             return nil
         }
