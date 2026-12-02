@@ -47,6 +47,7 @@ final class BrainClient: ObservableObject {
     private let appVersion: String
     private let desktopActions: DesktopActions
     private let audioPlayer: AudioStreamPlayer
+    private let hostCapabilityDispatcher: HostCapabilityDispatcher
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -63,13 +64,17 @@ final class BrainClient: ObservableObject {
         wsURLString: String,
         appVersion: String,
         desktopActions: DesktopActions,
-        audioPlayer: AudioStreamPlayer
+        audioPlayer: AudioStreamPlayer,
+        hostCapabilityDispatcher: HostCapabilityDispatcher = HostCapabilityDispatcher(
+            providers: [EventKitCapabilityProvider()]
+        )
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
         self.appVersion = appVersion
         self.desktopActions = desktopActions
         self.audioPlayer = audioPlayer
+        self.hostCapabilityDispatcher = hostCapabilityDispatcher
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing
@@ -99,6 +104,28 @@ final class BrainClient: ObservableObject {
         webSocketTask = nil
     }
 
+    var declaredHostCapabilities: [String] {
+        hostCapabilityDispatcher.declaredCapabilities
+    }
+
+    func buildHelloPayload() -> [String: Any] {
+        [
+            "client_name": "qimingxing-macos",
+            "role": "body",
+            "client_type": "body_macos",
+            "platform": "macos",
+            "app_version": appVersion,
+            "client_instance_id": clientInstanceId,
+            "capabilities": [
+                "mirror_turns": true,
+                "native_approvals": true,
+                "native_desktop": true,
+                "audio_output": true,
+                "host_capabilities": hostCapabilityDispatcher.declaredCapabilities
+            ]
+        ]
+    }
+
     private func connect() {
         guard shouldRun else { return }
         reconnectTask?.cancel()
@@ -110,20 +137,7 @@ final class BrainClient: ObservableObject {
         self.webSocketTask = task
         task.resume()
 
-        sendEnvelope(type: "system.hello", payload: [
-            "client_name": "qimingxing-macos",
-            "role": "body",
-            "client_type": "body_macos",
-            "platform": "macos",
-            "app_version": appVersion,
-            "client_instance_id": clientInstanceId,
-            "capabilities": [
-                "mirror_turns",
-                "native_approvals",
-                "native_desktop",
-                "audio_output"
-            ]
-        ])
+        sendEnvelope(type: "system.hello", payload: buildHelloPayload())
 
         startPingLoop()
         receiveLoop(for: task)
@@ -651,6 +665,9 @@ final class BrainClient: ObservableObject {
         case "ui.command":
             handleUICommand(payload)
 
+        case "host.capability_invoke":
+            handleHostCapabilityInvoke(payload, turnId: turnId)
+
         case "system.error":
             let msg = (payload["message"] as? String) ?? "发生未知错误"
             errorBannerText = msg
@@ -717,6 +734,38 @@ final class BrainClient: ObservableObject {
                 "error": err,
                 "data": [:]
             ])
+        }
+    }
+
+    private func handleHostCapabilityInvoke(_ payload: [String: Any], turnId: String) {
+        let requestId = (payload["request_id"] as? String) ?? ""
+        let capability = (payload["capability"] as? String) ?? ""
+        guard !requestId.isEmpty, !capability.isEmpty else { return }
+        let rawArgs = (payload["args"] as? [String: Any]) ?? [:]
+        let parsedArgs = HostCapabilityJSON.fromDictionary(rawArgs)
+        let timeoutMs = (payload["timeout_ms"] as? Int) ?? 8000
+        let dispatcher = hostCapabilityDispatcher
+        let activeSocket = webSocketTask
+        let optionalTurnId: String? = turnId.isEmpty ? nil : turnId
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome = await dispatcher.dispatch(
+                capability: capability,
+                args: parsedArgs,
+                timeoutMs: timeoutMs
+            )
+            await MainActor.run { [weak self] in
+                guard let self, self.webSocketTask === activeSocket else { return }
+                let resultPayload = outcome.toResultPayload(
+                    requestId: requestId,
+                    capability: capability
+                )
+                self.sendEnvelope(
+                    type: "host.capability_result",
+                    payload: resultPayload,
+                    turnId: optionalTurnId
+                )
+            }
         }
     }
 

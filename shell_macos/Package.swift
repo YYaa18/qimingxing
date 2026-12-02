@@ -41,7 +41,8 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("UserNotifications"),
                 .linkedFramework("ServiceManagement"),
-                .linkedFramework("Charts")
+                .linkedFramework("Charts"),
+                .linkedFramework("EventKit")
             ]
         ),
         .executableTarget(

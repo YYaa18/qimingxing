@@ -1049,6 +1049,24 @@ class WorkerRunMixin:
                         watchdog_state=state,
                     )
 
+                on_host_cap = None
+                if getattr(self, "on_host_capability", None) is not None:
+
+                    async def _on_host_capability(
+                        capability: str,
+                        args: Dict[str, Any],
+                        timeout_sec: Optional[float] = None,
+                    ):
+                        return await self.on_host_capability(
+                            task_id,
+                            capability,
+                            args,
+                            timeout_sec,
+                            cancel_ev,
+                        )
+
+                    on_host_cap = _on_host_capability
+
                 ctx = ToolExecutionContext(
                     turn_id=task_id,
                     session_id=record.worker_session_id or record.source_session_id,
@@ -1060,6 +1078,7 @@ class WorkerRunMixin:
                     on_status=_on_status,
                     on_approval=_on_approval,
                     on_ask_user=_on_ask_user,
+                    on_host_capability=on_host_cap,
                     usage_collector=usages,
                     task_runner=self,
                     allowed_tools={tool.name for tool in sub_registry.list_tools()},

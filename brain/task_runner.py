@@ -25,6 +25,7 @@ from brain.memory.models import (
     new_session_id,
     new_work_id,
 )
+from brain.platform import HostCapabilityResult
 from brain.tools.base import ToolExecutionContext
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
@@ -78,6 +79,10 @@ ApprovalCallback = Callable[
     [str, str, RiskLevel, str, Dict[str, Any], int], Awaitable[tuple[bool, bool]]
 ]
 AskUserCallback = Callable[[str, str, List[str], int], Awaitable[Optional[str]]]
+HostCapabilityCallback = Callable[
+    [str, str, Dict[str, Any], Optional[float], Optional[asyncio.Event]],
+    Awaitable[HostCapabilityResult],
+]
 
 def friendly_failure_fallback(raw_error: str) -> str:
     """Never show raw provider errors or stack traces to the user."""
@@ -111,6 +116,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         on_soft_alert: Optional[SoftAlertCallback] = None,
         on_request_approval: Optional[ApprovalCallback] = None,
         on_ask_user: Optional[AskUserCallback] = None,
+        on_host_capability: Optional[HostCapabilityCallback] = None,
         on_task_state_changed: Optional[TaskStateCallback] = None,
         on_followup_acked: Optional[TaskFollowupCallback] = None,
         on_watchdog_alert: Optional[WatchdogAlertCallback] = None,
@@ -144,6 +150,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.on_soft_alert = on_soft_alert
         self.on_request_approval = on_request_approval
         self.on_ask_user = on_ask_user
+        self.on_host_capability = on_host_capability
         self.on_task_state_changed = on_task_state_changed
         self.on_followup_acked = on_followup_acked
         self.on_watchdog_alert = on_watchdog_alert

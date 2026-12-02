@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from protocol.models import (
     ALLOWED_EMOTIONS,
+    HOST_CAPABILITY_ERROR_CODES,
     PAYLOAD_REGISTRY,
     PROTOCOL_VERSION,
     AudioInputChunkPayload,
@@ -19,6 +20,9 @@ from protocol.models import (
     ContextWindowChangedPayload,
     Emotion,
     Envelope,
+    HostCapabilityErrorCode,
+    HostCapabilityInvokePayload,
+    HostCapabilityResultPayload,
     InputActionPayload,
     InputCancelPayload,
     InputTextPayload,
@@ -56,6 +60,7 @@ from protocol.models import (
 
 __all__ = [
     "ALLOWED_EMOTIONS",
+    "HOST_CAPABILITY_ERROR_CODES",
     "PAYLOAD_REGISTRY",
     "PROTOCOL_VERSION",
     "AudioInputChunkPayload",
@@ -73,6 +78,9 @@ __all__ = [
     "ContextWindowChangedPayload",
     "Emotion",
     "Envelope",
+    "HostCapabilityErrorCode",
+    "HostCapabilityInvokePayload",
+    "HostCapabilityResultPayload",
     "InputActionPayload",
     "InputCancelPayload",
     "InputTextPayload",

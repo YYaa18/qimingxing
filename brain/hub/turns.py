@@ -851,6 +851,20 @@ class TurnStreamMixin:
                     await _drain_text_delta_buffer()
                     return await self._send_shell_ui_action(action, args)
 
+                async def _on_host_capability(
+                    capability: str,
+                    args: Dict[str, Any],
+                    timeout_sec: Optional[float] = None,
+                ):
+                    return await self.invoke_host_capability(
+                        capability,
+                        args,
+                        turn_id=turn_id,
+                        preferred_client_id=conn.client_id,
+                        timeout_sec=timeout_sec,
+                        cancel_event=cancel_event,
+                    )
+
                 async def _on_ask_user(
                     question: str,
                     options: List[str],
@@ -878,6 +892,7 @@ class TurnStreamMixin:
                     on_approval=_on_approval,
                     on_ask_user=_on_ask_user,
                     on_ui_command=_on_ui_command,
+                    on_host_capability=_on_host_capability,
                     task_runner=self.task_runner,
                 )
                 loop_res = await self.tool_executor.run(

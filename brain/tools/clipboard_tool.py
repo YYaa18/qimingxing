@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-import sys
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
@@ -12,26 +10,6 @@ from protocol.models import RiskLevel
 logger = logging.getLogger("qimingxing.tools.clipboard")
 
 ClipboardReaderFn = Callable[[], Awaitable[str]]
-
-
-async def _default_read_clipboard() -> str:
-    """Strictly on-demand OS clipboard read (zero background polling)."""
-    if sys.platform != "darwin":
-        raise RuntimeError(f"当前平台 {sys.platform} 暂未实现剪贴板读取器")
-    proc = await asyncio.create_subprocess_exec(
-        "pbpaste",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        raise RuntimeError("读取系统剪贴板超时 (>2s)")
-    if proc.returncode != 0:
-        raise RuntimeError(f"pbpaste 失败: {err.decode('utf-8', errors='replace')[:120]}")
-    return out.decode("utf-8", errors="replace")
 
 
 class ClipboardTool(Tool):
@@ -51,7 +29,7 @@ class ClipboardTool(Tool):
     }
 
     def __init__(self, reader_fn: Optional[ClipboardReaderFn] = None) -> None:
-        self._reader_fn = reader_fn or _default_read_clipboard
+        self._reader_fn = reader_fn
 
     def format_status_label(self, arguments: Dict[str, Any]) -> str:
         return "正在按需读取剪贴板…"
@@ -61,7 +39,7 @@ class ClipboardTool(Tool):
         arguments: Dict[str, Any],
         ctx: ToolExecutionContext,
     ) -> ToolResult:
-        # Enforce privacy blacklist before ever touching OS clipboard
+        # Enforce privacy blacklist before ever touching OS clipboard (Host or local)
         if ctx.context_store is not None and ctx.context_store.is_current_window_privacy_masked():
             logger.warning("Clipboard read blocked because active foreground window is privacy-masked")
             return ToolResult(
@@ -74,16 +52,29 @@ class ClipboardTool(Tool):
                 status="privacy_blocked",
             )
 
-        try:
-            raw = await self._reader_fn()
-        except Exception as exc:
-            safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-            return ToolResult(
-                ok=False,
-                output=f"读取剪贴板失败: {safe_err}",
-                summary="读取剪贴板失败",
-                status="error",
-            )
+        if self._reader_fn is not None:
+            try:
+                raw = await self._reader_fn()
+            except Exception as exc:
+                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                return ToolResult(
+                    ok=False,
+                    output=f"读取剪贴板失败: {safe_err}",
+                    summary="读取剪贴板失败",
+                    status="error",
+                )
+        else:
+            res = await ctx.invoke_host_capability("clipboard.read", {})
+            if not res.ok:
+                safe_err = ctx.config.redact_secrets(res.error_message or "读取剪贴板失败")
+                return ToolResult(
+                    ok=False,
+                    output=f"读取剪贴板失败: {safe_err}",
+                    summary="读取剪贴板失败",
+                    status="error",
+                    metadata={"error_code": res.error_code, "source": res.source},
+                )
+            raw = str(res.data.get("text") or "")
 
         cleaned = ctx.config.redact_secrets(raw.strip())
         if not cleaned:
