@@ -12,6 +12,31 @@ enum AuxiliaryWingTab: String, CaseIterable, Identifiable {
     var label: String { self == .workspace ? "工作区" : "媒体" }
 }
 
+struct LinkedLiveDocContext: Equatable, Sendable {
+    let path: String
+    let title: String
+    let revision: String
+    let selectedText: String
+
+    var summaryLabel: String {
+        let displayTitle = title.isEmpty ? path : title
+        if !selectedText.isEmpty {
+            return "关联文档 · \(displayTitle)（已选 \(selectedText.count) 字）"
+        }
+        return "关联文档 · \(displayTitle)"
+    }
+}
+
+struct QuickEntryLaunchPayload: Sendable {
+    let prefillText: String
+    let linkedLiveDoc: LinkedLiveDocContext?
+
+    init(prefillText: String, linkedLiveDoc: LinkedLiveDocContext? = nil) {
+        self.prefillText = prefillText
+        self.linkedLiveDoc = linkedLiveDoc
+    }
+}
+
 @MainActor
 final class QuickEntryInputState: ObservableObject {
     @Published var text: String = ""
@@ -19,6 +44,7 @@ final class QuickEntryInputState: ObservableObject {
     @Published var stagedAttachments: [StagedAttachment] = []
     @Published var uploadingNames: [String] = []
     @Published var capturedSelection: CapturedSelectionContext? = nil
+    @Published var linkedLiveDoc: LinkedLiveDocContext? = nil
     @Published var sourceContext: TurnSourceContext? = nil
     @Published var ghostWriteTurnId: String? = nil
     @Published var activeTurnMode: TurnMode? = nil

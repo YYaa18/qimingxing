@@ -248,7 +248,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     private var idleContentHeight: CGFloat {
         let errorH: CGFloat = brainClient.errorBannerText.isEmpty ? 0 : 40
         let showsInsert = inputState.activeTurnMode == .insert && inputState.sourceContext != nil
-        let ghostH: CGFloat = (inputState.capturedSelection == nil && !showsInsert) ? 0 : 34
+        let ghostH: CGFloat = (inputState.capturedSelection == nil && !showsInsert && inputState.linkedLiveDoc == nil) ? 0 : 34
         return QuickEntryLayout.idleHeight
             + ghostH
             + QuickEntryLayout.attachmentBarHeight(
@@ -305,13 +305,24 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         }
     }
 
-    func show() {
+    func show(prefillText: String? = nil, linkedLiveDoc: LinkedLiveDocContext? = nil) {
         let wasVisible = isVisible
+        if let linkedLiveDoc {
+            inputState.linkedLiveDoc = linkedLiveDoc
+            inputState.capturedSelection = nil
+        }
+        if let prefillText, !prefillText.isEmpty {
+            inputState.text = prefillText
+        }
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousApp = front
         }
-        if !wasVisible && inputState.capturedSelection == nil && inputState.activeTurnMode == nil && !brainClient.isGenerating {
+        if !wasVisible
+            && inputState.linkedLiveDoc == nil
+            && inputState.capturedSelection == nil
+            && inputState.activeTurnMode == nil
+            && !brainClient.isGenerating {
             if let context = GhostWriteEngine.captureTurnSource(from: previousApp) {
                 inputState.sourceContext = context
                 inputState.capturedSelection = CapturedSelectionContext.make(

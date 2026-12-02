@@ -99,4 +99,22 @@ final class LiveDocSurfaceTests: XCTestCase {
         XCTAssertEqual(parsed?.revision, "123456abcdef")
         XCTAssertEqual(parsed?.path, "topics/demo.md")
     }
+
+    func testLinkedLiveDocSummaryLabel() {
+        let docOnly = LinkedLiveDocContext(
+            path: "topics/plan.md",
+            title: "架构方案",
+            revision: "abc123def456",
+            selectedText: ""
+        )
+        XCTAssertEqual(docOnly.summaryLabel, "关联文档 · 架构方案")
+
+        let withSelection = LinkedLiveDocContext(
+            path: "topics/plan.md",
+            title: "架构方案",
+            revision: "abc123def456",
+            selectedText: "第一段正文"
+        )
+        XCTAssertEqual(withSelection.summaryLabel, "关联文档 · 架构方案（已选 5 字）")
+    }
 }

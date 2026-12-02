@@ -223,6 +223,9 @@ struct QuickEntryRootView: View {
         .onChange(of: inputState.stagedAttachments.count) { _ in
             onDesiredHeightChange(chatHeight, false)
         }
+        .onChange(of: inputState.linkedLiveDoc) { _ in
+            onDesiredHeightChange(chatHeight, false)
+        }
         .onChange(of: inputState.uploadingNames.count) { _ in
             onDesiredHeightChange(chatHeight, false)
         }
@@ -381,12 +384,39 @@ struct QuickEntryRootView: View {
     }
 
     private var ghostCapsuleHeight: CGFloat {
-        (inputState.capturedSelection == nil && !showsInsertChip) ? 0 : 34
+        (inputState.capturedSelection == nil && !showsInsertChip && inputState.linkedLiveDoc == nil) ? 0 : 34
     }
 
     private var ghostSelectionBar: some View {
         HStack(spacing: 8) {
-            if let sel = inputState.capturedSelection {
+            if let doc = inputState.linkedLiveDoc {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.accent)
+                    Text(doc.summaryLabel)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                    Button {
+                        inputState.linkedLiveDoc = nil
+                        onDesiredHeightChange(chatHeight, true)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .frame(width: 14, height: 14)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消关联当前活文档")
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(QMXTheme.accent.opacity(0.12)))
+                .overlay(Capsule().strokeBorder(QMXTheme.accent.opacity(0.32), lineWidth: 0.5))
+                .help(doc.path)
+            } else if let sel = inputState.capturedSelection {
                 HStack(spacing: 6) {
                     Image(systemName: "text.cursor")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1435,6 +1465,16 @@ struct QuickEntryRootView: View {
         let outgoingPrompt: String
         if let selectionContext {
             outgoingPrompt = GhostWriteEngine.formatPromptWithSelection(userPrompt: text, selection: selectionContext)
+        } else if let doc = inputState.linkedLiveDoc, !text.contains(doc.path) {
+            var header = "[当前关联活文档: \(doc.path)"
+            if !doc.revision.isEmpty {
+                header += " | base_revision: \(doc.revision)"
+            }
+            header += "]\n"
+            if !doc.selectedText.isEmpty && !text.contains(doc.selectedText) {
+                header += "选中段落：\n> \(doc.selectedText.replacingOccurrences(of: "\n", with: "\n> "))\n\n"
+            }
+            outgoingPrompt = header + text
         } else {
             outgoingPrompt = text
         }
@@ -1442,6 +1482,7 @@ struct QuickEntryRootView: View {
         inputState.text = ""
         inputState.stagedAttachments = []
         inputState.capturedSelection = nil
+        inputState.linkedLiveDoc = nil
         brainClient.sendText(
             outgoingPrompt,
             attachments: attachments,

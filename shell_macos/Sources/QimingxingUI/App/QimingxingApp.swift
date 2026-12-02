@@ -384,9 +384,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NotificationCenter.default.publisher(for: .qmxOpenQuickEntry)
-            .sink { [weak self] _ in
+            .sink { [weak self] note in
+                let payload = note.object as? QuickEntryLaunchPayload
+                let plainText = note.object as? String
                 Task { @MainActor [weak self] in
-                    self?.quickEntryController.show()
+                    if let payload {
+                        self?.quickEntryController.show(
+                            prefillText: payload.prefillText,
+                            linkedLiveDoc: payload.linkedLiveDoc
+                        )
+                    } else if let plainText, !plainText.isEmpty {
+                        self?.quickEntryController.show(prefillText: plainText)
+                    } else {
+                        self?.quickEntryController.show()
+                    }
                 }
             }
             .store(in: &cancellables)

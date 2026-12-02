@@ -802,22 +802,38 @@ struct WorkspaceRootView: View {
                 .help(page.isPrivate ? "恢复自动召回" : "设为私密（不参与自动召回）")
 
                 Button {
+                    brainClient.liveDocBridge.sendContextChanged([
+                        "doc_path": page.path,
+                        "doc_title": page.title,
+                        "doc_revision": page.revision,
+                        "dirty": store.wikiSaveState == .dirty,
+                    ])
+                    let linked = LinkedLiveDocContext(
+                        path: page.path,
+                        title: page.title,
+                        revision: page.revision,
+                        selectedText: ""
+                    )
+                    let payload = QuickEntryLaunchPayload(
+                        prefillText: "请帮我完善《\(page.title)》的内容，并用 doc_propose_diff 直接把修改建议推送到当前文档中。",
+                        linkedLiveDoc: linked
+                    )
                     NotificationCenter.default.post(
                         name: .qmxOpenQuickEntry,
-                        object: "请基于 Wiki 页面 \(page.path) 更新并补充最新结论。"
+                        object: payload
                     )
                 } label: {
                     if compact {
-                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .semibold))
                     } else {
-                        Label("更新", systemImage: "arrow.triangle.2.circlepath")
+                        Label("AI 协作", systemImage: "sparkles")
                             .font(.system(size: 11, weight: .medium))
                     }
                 }
                 .buttonStyle(compact ? .qmxIcon : .qmxSecondary)
-                .help("让启明星基于这页更新并补充最新结论")
-                .accessibilityLabel("更新这页")
+                .help("带着当前文档上下文唤起启明星，直接以 Inline Diff 协作改写")
+                .accessibilityLabel("AI 协作更新这页")
 
                 Menu {
                     if let fileURL {
@@ -869,14 +885,19 @@ struct WorkspaceRootView: View {
                     case "summarize": actionVerb = "精简总结"
                     default: actionVerb = "改写"
                     }
-                    let quoted = selectedText
-                        .split(separator: "\n", omittingEmptySubsequences: false)
-                        .map { "> \($0)" }
-                        .joined(separator: "\n")
-                    let prompt = "请使用 doc_propose_diff 帮我\(actionVerb)《\(docTitle)》（\(docPath)，rev:\(docRev)）中选中的这段内容：\n\n\(quoted)"
+                    let linked = LinkedLiveDocContext(
+                        path: docPath,
+                        title: docTitle,
+                        revision: docRev,
+                        selectedText: selectedText
+                    )
+                    let payload = QuickEntryLaunchPayload(
+                        prefillText: "请用 doc_propose_diff 帮我\(actionVerb)选中的这段内容。",
+                        linkedLiveDoc: linked
+                    )
                     NotificationCenter.default.post(
                         name: .qmxOpenQuickEntry,
-                        object: prompt
+                        object: payload
                     )
                 },
                 onOpenTable: { table in
