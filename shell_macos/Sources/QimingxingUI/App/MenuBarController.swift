@@ -426,8 +426,10 @@ struct MenuBarPopoverView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .frame(width: 280, alignment: .topLeading)
-        .background(VisualEffectBlur(material: .popover, blendingMode: .behindWindow))
+        .background(QMXTheme.surface)
+        .tint(QMXTheme.accent)
         .clipShape(RoundedRectangle(cornerRadius: QMXTheme.popoverRadius, style: .continuous))
+        .overlay(HairlineBorderOverlay(cornerRadius: QMXTheme.popoverRadius))
         .overlay(
             RoundedRectangle(cornerRadius: QMXTheme.popoverRadius, style: .continuous)
                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)

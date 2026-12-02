@@ -39,14 +39,40 @@ struct SkillsSettingsPane: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("", selection: $tab) {
-                        Text("避坑与自学习").tag(0)
-                        Text("外部领域技能").tag(1)
-                        Text("定时任务").tag(2)
+                    HStack(spacing: 2) {
+                        ForEach([(0, "避坑与自学习"), (1, "外部领域技能"), (2, "定时任务")], id: \.0) { idx, label in
+                            let selected = tab == idx
+                            Button {
+                                tab = idx
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 28)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(selected ? QMXTheme.surface : .clear)
+                                            .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 360)
+                    .padding(3)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.listSurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                    )
 
                     if loading && snapshot.items.isEmpty && scheduledTasks.isEmpty {
                         ProgressView()

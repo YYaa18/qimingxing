@@ -95,7 +95,11 @@ struct WorkspaceRootView: View {
     @State private var pendingDeleteDoc: PendingDeleteDoc? = nil
     @State private var showUserWorkspaceGroup = true
     @State private var showAISedimentGroup = true
+    @State private var showQuickJump = false
+    @State private var quickJumpQuery = ""
+    @State private var quickJumpWikiPages: [WikiPageSummary] = []
     @FocusState private var isSearchFocused: Bool
+    @FocusState private var isQuickJumpFocused: Bool
 
     private struct PendingDeleteDoc: Identifiable, Equatable {
         let path: String
@@ -128,6 +132,12 @@ struct WorkspaceRootView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isListCollapsed)
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
+        .overlay {
+            if showQuickJump {
+                quickJumpOverlay
+                    .transition(.opacity)
+            }
+        }
         .onAppear {
             Task {
                 await store.loadWikiCounts()
@@ -263,15 +273,9 @@ struct WorkspaceRootView: View {
             .padding(.top, 34)
             .padding(.bottom, 10)
 
-            // Quick Jump / Search Trigger (Stitch Option B)
+            // Quick Jump / Search Trigger (Stitch Option B · Cross-Category ⌘K Modal)
             Button {
-                if isListCollapsed {
-                    isListCollapsed = false
-                }
-                if filter.isPlaceholder {
-                    filter = .docs
-                }
-                isSearchFocused = true
+                Task { await openQuickJump() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -353,6 +357,241 @@ struct WorkspaceRootView: View {
         }
         .frame(width: QMXTheme.sidebarWidth)
         .background(QMXTheme.window)
+    }
+
+    // MARK: Global Cross-Category Quick Jump (⌘K)
+
+    private struct QuickJumpTarget: Identifiable {
+        let id: String
+        let icon: String
+        let category: String
+        let title: String
+        let subtitle: String
+        let targetFilter: WorkspaceFilter
+        let wikiPath: String?
+        let entryID: String?
+    }
+
+    private var quickJumpTargets: [QuickJumpTarget] {
+        let needle = quickJumpQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var results: [QuickJumpTarget] = []
+
+        for page in quickJumpWikiPages {
+            let targetFilter: WorkspaceFilter = {
+                switch page.kind {
+                case "doc": return .docs
+                case "journal": return .journal
+                case "source": return .sources
+                default: return .topics
+                }
+            }()
+            if needle.isEmpty
+                || page.title.lowercased().contains(needle)
+                || page.path.lowercased().contains(needle)
+                || page.summary.lowercased().contains(needle) {
+                results.append(QuickJumpTarget(
+                    id: "wiki:\(page.path)",
+                    icon: targetFilter.icon,
+                    category: targetFilter.rawValue,
+                    title: page.title,
+                    subtitle: page.summary.isEmpty ? page.path : page.summary,
+                    targetFilter: targetFilter,
+                    wikiPath: page.path,
+                    entryID: nil
+                ))
+            }
+        }
+
+        for entry in allEntries {
+            let title = entryTitle(entry)
+            let subtitle = entrySubtitle(entry)
+            let targetFilter: WorkspaceFilter = {
+                switch entry {
+                case .thread: return .conversations
+                case .item(let item):
+                    switch item.kind {
+                    case .task: return .tasks
+                    case .artifact: return .artifacts
+                    default: return .today
+                    }
+                }
+            }()
+            if needle.isEmpty
+                || title.lowercased().contains(needle)
+                || subtitle.lowercased().contains(needle) {
+                results.append(QuickJumpTarget(
+                    id: "entry:\(entry.id)",
+                    icon: entryIcon(entry),
+                    category: targetFilter.rawValue,
+                    title: title,
+                    subtitle: subtitle,
+                    targetFilter: targetFilter,
+                    wikiPath: nil,
+                    entryID: entry.id
+                ))
+            }
+        }
+        return Array(results.prefix(16))
+    }
+
+    private func openQuickJump() async {
+        quickJumpQuery = ""
+        showQuickJump = true
+        isQuickJumpFocused = true
+        async let docs = brainClient.fetchWikiIndex(kind: "doc")
+        async let topics = brainClient.fetchWikiIndex(kind: "topic")
+        async let journal = brainClient.fetchWikiIndex(kind: "journal")
+        async let sources = brainClient.fetchWikiIndex(kind: "source")
+        quickJumpWikiPages = await docs + topics + journal + sources
+    }
+
+    private func jumpTo(_ target: QuickJumpTarget) {
+        showQuickJump = false
+        quickJumpQuery = ""
+        filter = target.targetFilter
+        if let wikiPath = target.wikiPath {
+            selectedID = wikiPath
+            Task { await store.openWikiPage(wikiPath) }
+        } else if let entryID = target.entryID {
+            selectedID = entryID
+        }
+    }
+
+    private var quickJumpOverlay: some View {
+        let items = quickJumpTargets
+        return ZStack(alignment: .top) {
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    showQuickJump = false
+                }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(QMXTheme.accent)
+                    TextField("搜索全部文档、主题、日记、对话、任务与产物…", text: $quickJumpQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 15))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .focused($isQuickJumpFocused)
+                        .onSubmit {
+                            if let first = items.first {
+                                jumpTo(first)
+                            }
+                        }
+                    Button {
+                        showQuickJump = false
+                    } label: {
+                        Text("esc")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(QMXTheme.surfaceRaised)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.escape, modifiers: [])
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 48)
+
+                Divider().opacity(0.6)
+
+                if items.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("没有匹配的内容")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text("试试换一个关键词，或按 Esc 关闭")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(items) { item in
+                                Button {
+                                    jumpTo(item)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.icon)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(QMXTheme.accent)
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.title)
+                                                .font(.system(size: 13.5, weight: .medium))
+                                                .foregroundStyle(QMXTheme.textPrimary)
+                                                .lineLimit(1)
+                                            if !item.subtitle.isEmpty {
+                                                Text(item.subtitle)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(QMXTheme.textTertiary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 8)
+                                        Text(item.category)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(QMXTheme.textSecondary)
+                                            .padding(.horizontal, 7)
+                                            .frame(height: 20)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .fill(QMXTheme.listSurface)
+                                            )
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .frame(maxHeight: 340)
+                }
+
+                Divider().opacity(0.6)
+
+                HStack {
+                    Button {
+                        showQuickJump = false
+                        filter = .docs
+                        Task { await createNewWikiDocument() }
+                    } label: {
+                        Label("新建文档", systemImage: "square.and.pencil")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text("↵ 跳转  ·  Esc 关闭")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(QMXTheme.listSurface)
+            }
+            .frame(width: 540)
+            .background(QMXTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 28, y: 12)
+            .padding(.top, 64)
+        }
     }
 
     private func sidebarGroupHeader(
