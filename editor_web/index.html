@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Qimingxing Live Document</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="diff-banner" class="diff-banner hidden"></div>
+      <div id="editor-shell" class="editor-shell">
+        <div id="editor-mount" class="editor-mount"></div>
+        <textarea
+          id="source-editor"
+          class="source-editor hidden"
+          spellcheck="false"
+          placeholder="Markdown 源码…"
+        ></textarea>
+      </div>
+      <div id="bubble-menu" class="bubble-menu hidden" role="toolbar" aria-label="选区工具栏"></div>
+      <div id="slash-menu" class="slash-menu hidden" role="listbox" aria-label="斜杠命令"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,283 @@
+import { describe, expect, it } from "vitest";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import Table from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
+import Link from "@tiptap/extension-link";
+
+import { Callout, WikiLink } from "../src/extensions";
+import { docToMarkdown, markdownToHtml } from "../src/markdownCodec";
+import { computeBodyRevision } from "../src/revision";
+import {
+  acceptAllHunksInEditor,
+  acceptHunkInEditor,
+  createInlineDiffExtension,
+  getStagedProposal,
+  rejectHunkInEditor,
+  setStagedProposal,
+  validateAndLocateProposal,
+} from "../src/diffEngine";
+
+function createTestEditor(markdown: string): Editor {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  return new Editor({
+    element: el,
+    extensions: [
+      StarterKit,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Table,
+      TableRow,
+      TableHeader,
+      TableCell,
+      Link,
+      WikiLink,
+      Callout,
+      createInlineDiffExtension({
+        onAcceptHunk: () => {},
+        onRejectHunk: () => {},
+        onStateChange: () => {},
+      }),
+    ],
+    content: markdownToHtml(markdown),
+  });
+}
+
+describe("computeBodyRevision parity", () => {
+  it("matches SHA-256 over LF-normalized UTF-8 including CJK", async () => {
+    const sample = "# 启明星活文档\n\n中文与 Emoji ✨ 测试。\n";
+    const digest = await globalThis.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(sample)
+    );
+    const expected = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("")
+      .slice(0, 12);
+    expect(computeBodyRevision(sample)).toBe(expected);
+    expect(computeBodyRevision(sample.replace(/\n/g, "\r\n"))).toBe(expected);
+  });
+});
+
+describe("Markdown <-> TipTap round-trip", () => {
+  it("preserves wikilinks, task lists, callouts, tables, and literal wikilinks in code", () => {
+    const source = [
+      "# 架构总览",
+      "",
+      "参考 [[topics/host-bridge.md]] 与 [[topics/surface.md|协同协议]]。",
+      "",
+      "> [!NOTE]",
+      "> 这里是核心提示内容。",
+      "",
+      "- [x] 完成 Host Bridge",
+      "- [ ] 落地 Live Document",
+      "",
+      "| 模块 | 状态 |",
+      "| --- | --- |",
+      "| Brain | 已完成 |",
+      "",
+      "```ts",
+      "const literal = '[[not-a-wikilink]]';",
+      "```",
+    ].join("\n");
+
+    const editor = createTestEditor(source);
+    const out = docToMarkdown(editor.getJSON());
+
+    expect(out).toContain("# 架构总览");
+    expect(out).toContain("[[topics/host-bridge.md]]");
+    expect(out).toContain("[[topics/surface.md|协同协议]]");
+    expect(out).toContain("> [!NOTE]\n> 这里是核心提示内容。");
+    expect(out).toContain("- [x] 完成 Host Bridge");
+    expect(out).toContain("- [ ] 落地 Live Document");
+    expect(out).toContain("| 模块 | 状态 |");
+    expect(out).toContain("const literal = '[[not-a-wikilink]]';");
+    editor.destroy();
+  });
+});
+
+describe("Inline Diff validation & ProseMirror transactions", () => {
+  it("rejects not_open, conflict, anchor_not_found, and anchor_ambiguous cleanly", () => {
+    const md = "# 标题\n\n重复句子。重复句子。\n\n唯一段落。\n";
+    const editor = createTestEditor(md);
+    const rev = computeBodyRevision(docToMarkdown(editor.getJSON()));
+
+    const notOpen = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/a.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r1",
+        proposal_id: "p1",
+        doc_path: "topics/other.md",
+        base_revision: rev,
+        summary: "x",
+        hunks: [{ hunk_id: "h1", mode: "append", new_text: "hi" }],
+      }
+    );
+    expect(notOpen.ok).toBe(false);
+    expect(notOpen.errorCode).toBe("not_open");
+
+    const conflict = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/a.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r2",
+        proposal_id: "p2",
+        doc_path: "topics/a.md",
+        base_revision: "deadbeef0000",
+        summary: "x",
+        hunks: [{ hunk_id: "h1", mode: "append", new_text: "hi" }],
+      }
+    );
+    expect(conflict.ok).toBe(false);
+    expect(conflict.errorCode).toBe("conflict");
+    expect(conflict.data.current_revision).toBe(rev);
+
+    const missing = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/a.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r3",
+        proposal_id: "p3",
+        doc_path: "topics/a.md",
+        base_revision: rev,
+        summary: "x",
+        hunks: [
+          {
+            hunk_id: "h1",
+            mode: "replace",
+            old_text: "不存在的文本",
+            new_text: "新文本",
+          },
+        ],
+      }
+    );
+    expect(missing.ok).toBe(false);
+    expect(missing.errorCode).toBe("anchor_not_found");
+
+    const ambiguous = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/a.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r4",
+        proposal_id: "p4",
+        doc_path: "topics/a.md",
+        base_revision: rev,
+        summary: "x",
+        hunks: [
+          {
+            hunk_id: "h1",
+            mode: "replace",
+            old_text: "重复句子。",
+            new_text: "唯一改写。",
+          },
+        ],
+      }
+    );
+    expect(ambiguous.ok).toBe(false);
+    expect(ambiguous.errorCode).toBe("anchor_ambiguous");
+    editor.destroy();
+  });
+
+  it("stages, accepts with Cmd+Z undo support, rejects, and batch-accepts hunks", () => {
+    const md = "# 方案\n\n第一段旧内容。\n\n第二段保持原样。\n";
+    const editor = createTestEditor(md);
+    const rev = computeBodyRevision(docToMarkdown(editor.getJSON()));
+
+    const res = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/plan.md",
+      rev,
+      { from: 0, to: 0 },
+      {
+        request_id: "r5",
+        proposal_id: "p5",
+        doc_path: "topics/plan.md",
+        base_revision: rev,
+        summary: "升级第一段并追加结论",
+        hunks: [
+          {
+            hunk_id: "h1",
+            mode: "replace",
+            old_text: "第一段旧内容。",
+            new_text: "第一段**新内容**。",
+          },
+          {
+            hunk_id: "h2",
+            mode: "append",
+            new_text: "## 结论\n\n全部跑通。",
+          },
+        ],
+      }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.staged?.hunks).toHaveLength(2);
+    setStagedProposal(editor, res.staged!);
+    expect(getStagedProposal(editor)?.hunks).toHaveLength(2);
+
+    // Reject h2, accept h1
+    expect(rejectHunkInEditor(editor, "h2")).toBe(true);
+    expect(getStagedProposal(editor)?.hunks).toHaveLength(1);
+    expect(acceptHunkInEditor(editor, "h1")).toBe(true);
+    expect(getStagedProposal(editor)).toBeNull();
+
+    const afterAccept = docToMarkdown(editor.getJSON());
+    expect(afterAccept).toContain("第一段**新内容**。");
+    expect(afterAccept).not.toContain("## 结论");
+
+    // Native ProseMirror undo restores the pre-accept text
+    editor.commands.undo();
+    expect(docToMarkdown(editor.getJSON())).toContain("第一段旧内容。");
+
+    // Batch accept all hunks
+    const revAgain = computeBodyRevision(docToMarkdown(editor.getJSON()));
+    const res2 = validateAndLocateProposal(
+      editor.state.doc,
+      "topics/plan.md",
+      revAgain,
+      { from: 0, to: 0 },
+      {
+        request_id: "r6",
+        proposal_id: "p6",
+        doc_path: "topics/plan.md",
+        base_revision: revAgain,
+        summary: "全部接受测试",
+        hunks: [
+          {
+            hunk_id: "h1",
+            mode: "replace",
+            old_text: "第一段旧内容。",
+            new_text: "已批量替换。",
+          },
+          {
+            hunk_id: "h2",
+            mode: "append",
+            new_text: "## 总结\n\n批量追加成功。",
+          },
+        ],
+      }
+    );
+    expect(res2.ok).toBe(true);
+    setStagedProposal(editor, res2.staged!);
+    expect(acceptAllHunksInEditor(editor)).toBe(true);
+    const finalMd = docToMarkdown(editor.getJSON());
+    expect(finalMd).toContain("已批量替换。");
+    expect(finalMd).toContain("## 总结");
+    expect(finalMd).toContain("批量追加成功。");
+    editor.destroy();
+  });
+});

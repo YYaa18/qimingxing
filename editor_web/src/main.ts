@@ -1,0 +1,568 @@
+import "./styles.css";
+
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import Placeholder from "@tiptap/extension-placeholder";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
+import Table from "@tiptap/extension-table";
+import TableRow from "@tiptap/extension-table-row";
+import TableCell from "@tiptap/extension-table-cell";
+import TableHeader from "@tiptap/extension-table-header";
+import Link from "@tiptap/extension-link";
+import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
+import { common, createLowlight } from "lowlight";
+
+import { Callout, WikiLink } from "./extensions";
+import { docToMarkdown, markdownToHtml } from "./markdownCodec";
+import {
+  acceptAllHunksInEditor,
+  acceptHunkInEditor,
+  createInlineDiffExtension,
+  rejectAllHunksInEditor,
+  rejectHunkInEditor,
+  setStagedProposal,
+  validateAndLocateProposal,
+  type IncomingDiffProposal,
+  type StagedProposalState,
+} from "./diffEngine";
+import {
+  BubbleMenuController,
+  SlashMenuController,
+  type AskAIPreset,
+} from "./menus";
+import { computeBodyRevision, normalizeLineEndings } from "./revision";
+
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: {
+        qmxEditor?: {
+          postMessage: (message: unknown) => void;
+        };
+      };
+    };
+    QMXEditor?: {
+      receive: (message: IncomingBridgeMessage) => void;
+    };
+  }
+}
+
+type IncomingBridgeMessage =
+  | {
+      type: "editor.load";
+      doc_path: string;
+      title?: string;
+      markdown: string;
+      revision?: string;
+      theme?: "light" | "dark";
+      read_only?: boolean;
+    }
+  | ({ type: "editor.stage_diff" } & IncomingDiffProposal)
+  | { type: "editor.clear_diff"; proposal_id?: string }
+  | { type: "editor.focus_heading"; heading: string }
+  | { type: "editor.set_theme"; theme: "light" | "dark" }
+  | { type: "editor.set_source_mode"; enabled: boolean }
+  | { type: "editor.mark_saved"; revision: string };
+
+const lowlight = createLowlight(common);
+
+function postToHost(message: Record<string, unknown>): void {
+  try {
+    window.webkit?.messageHandlers?.qmxEditor?.postMessage(message);
+  } catch {
+    // Running standalone in browser or tests
+  }
+}
+
+class LiveDocApp {
+  private editor: Editor | null = null;
+  private docPath = "";
+  private docTitle = "";
+  private savedRevision = "";
+  private currentRevision = "";
+  private sourceMode = false;
+  private suppressUpdates = false;
+  private contextTimer: number | null = null;
+  private saveTimer: number | null = null;
+
+  private readonly diffBannerEl = document.getElementById("diff-banner")!;
+  private readonly editorMountEl = document.getElementById("editor-mount")!;
+  private readonly sourceEditorEl = document.getElementById(
+    "source-editor"
+  ) as HTMLTextAreaElement;
+  private readonly bubbleMenuEl = document.getElementById("bubble-menu")!;
+  private readonly slashMenuEl = document.getElementById("slash-menu")!;
+
+  private readonly slashMenu: SlashMenuController;
+  private readonly bubbleMenu: BubbleMenuController;
+
+  constructor() {
+    this.slashMenu = new SlashMenuController(
+      this.slashMenuEl,
+      () => this.editor
+    );
+    this.bubbleMenu = new BubbleMenuController(
+      this.bubbleMenuEl,
+      () => this.editor,
+      (preset, selectedText) => this.emitAskAI(preset, selectedText)
+    );
+
+    this.mountEditor();
+    this.bindSourceEditor();
+    this.bindGlobalShortcuts();
+
+    window.QMXEditor = {
+      receive: (msg) => this.handleHostMessage(msg),
+    };
+    postToHost({ type: "editor.ready" });
+  }
+
+  private mountEditor(): void {
+    const inlineDiff = createInlineDiffExtension({
+      onAcceptHunk: (hunkId) => {
+        if (!this.editor) return;
+        if (acceptHunkInEditor(this.editor, hunkId)) {
+          this.refreshRevisionAndScheduleSave(true);
+        }
+      },
+      onRejectHunk: (hunkId) => {
+        if (!this.editor) return;
+        rejectHunkInEditor(this.editor, hunkId);
+      },
+      onStateChange: (staged) => {
+        this.renderDiffBanner(staged);
+      },
+    });
+
+    this.editor = new Editor({
+      element: this.editorMountEl,
+      extensions: [
+        StarterKit.configure({
+          codeBlock: false,
+        }),
+        CodeBlockLowlight.configure({ lowlight }),
+        Placeholder.configure({
+          placeholder: "输入正文，或键入 / 插入块元素…",
+        }),
+        TaskList,
+        TaskItem.configure({ nested: true }),
+        Table.configure({ resizable: false }),
+        TableRow,
+        TableHeader,
+        TableCell,
+        Link.configure({ openOnClick: false }),
+        WikiLink.configure({
+          onOpenWikiLink: (target) => {
+            postToHost({ type: "editor.open_wikilink", target });
+          },
+        }),
+        Callout,
+        inlineDiff,
+      ],
+      content: "<p></p>",
+      editorProps: {
+        handleKeyDown: (_view, event) => {
+          if (this.slashMenu.handleKeyDown(event)) {
+            return true;
+          }
+          return false;
+        },
+      },
+      onUpdate: () => {
+        if (this.suppressUpdates) return;
+        this.slashMenu.updateFromEditor();
+        this.refreshRevisionAndScheduleSave(false);
+        this.scheduleContextPush();
+      },
+      onSelectionUpdate: () => {
+        if (this.suppressUpdates) return;
+        this.slashMenu.updateFromEditor();
+        this.bubbleMenu.updateFromEditor();
+        this.scheduleContextPush();
+      },
+      onBlur: () => {
+        window.setTimeout(() => {
+          if (!this.bubbleMenuEl.contains(document.activeElement)) {
+            this.bubbleMenu.hide();
+          }
+        }, 120);
+      },
+    });
+  }
+
+  private bindSourceEditor(): void {
+    this.sourceEditorEl.addEventListener("input", () => {
+      if (!this.sourceMode) return;
+      const md = normalizeLineEndings(this.sourceEditorEl.value);
+      this.currentRevision = computeBodyRevision(md);
+      this.scheduleSave(1000);
+      this.scheduleContextPush();
+    });
+  }
+
+  private bindGlobalShortcuts(): void {
+    window.addEventListener("keydown", (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        this.emitSaveRequested();
+      }
+    });
+  }
+
+  private handleHostMessage(msg: IncomingBridgeMessage): void {
+    if (!msg || typeof msg !== "object") return;
+    switch (msg.type) {
+      case "editor.set_theme":
+        this.applyTheme(msg.theme);
+        return;
+
+      case "editor.load":
+        this.loadDocument(msg);
+        return;
+
+      case "editor.set_source_mode":
+        this.setSourceMode(Boolean(msg.enabled));
+        return;
+
+      case "editor.stage_diff":
+        this.stageDiff(msg);
+        return;
+
+      case "editor.clear_diff":
+        if (this.editor) {
+          rejectAllHunksInEditor(this.editor);
+        }
+        return;
+
+      case "editor.focus_heading":
+        this.focusHeading(msg.heading || "");
+        return;
+
+      case "editor.mark_saved":
+        if (msg.revision) {
+          this.savedRevision = msg.revision;
+          this.scheduleContextPush(50);
+        }
+        return;
+    }
+  }
+
+  private applyTheme(theme?: "light" | "dark"): void {
+    if (theme === "dark" || theme === "light") {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+  }
+
+  private loadDocument(msg: Extract<IncomingBridgeMessage, { type: "editor.load" }>): void {
+    if (msg.theme) this.applyTheme(msg.theme);
+    this.docPath = msg.doc_path || "";
+    this.docTitle = msg.title || "";
+    const rawMd = normalizeLineEndings(msg.markdown || "");
+
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+
+    if (this.editor) {
+      this.suppressUpdates = true;
+      try {
+        setStagedProposal(this.editor, null);
+        this.editor.setEditable(!msg.read_only);
+        this.editor.commands.setContent(markdownToHtml(rawMd), false);
+      } finally {
+        this.suppressUpdates = false;
+      }
+    }
+
+    this.sourceEditorEl.value = rawMd;
+    this.savedRevision = msg.revision || computeBodyRevision(rawMd);
+    this.currentRevision = this.savedRevision;
+    this.slashMenu.hide();
+    this.bubbleMenu.hide();
+    this.scheduleContextPush(50);
+  }
+
+  private setSourceMode(enabled: boolean): void {
+    if (this.sourceMode === enabled) return;
+    this.sourceMode = enabled;
+    if (enabled) {
+      const md = this.getCurrentMarkdown();
+      this.sourceEditorEl.value = md;
+      this.editorMountEl.classList.add("hidden");
+      this.sourceEditorEl.classList.remove("hidden");
+      this.bubbleMenu.hide();
+      this.slashMenu.hide();
+      this.sourceEditorEl.focus();
+    } else {
+      const md = normalizeLineEndings(this.sourceEditorEl.value);
+      if (this.editor) {
+        this.suppressUpdates = true;
+        try {
+          this.editor.commands.setContent(markdownToHtml(md), false);
+        } finally {
+          this.suppressUpdates = false;
+        }
+      }
+      this.sourceEditorEl.classList.add("hidden");
+      this.editorMountEl.classList.remove("hidden");
+      this.currentRevision = computeBodyRevision(this.getCurrentMarkdown());
+      this.scheduleContextPush(100);
+    }
+  }
+
+  private getCurrentMarkdown(): string {
+    if (this.sourceMode) {
+      const raw = normalizeLineEndings(this.sourceEditorEl.value).trim();
+      return raw ? `${raw}\n` : "\n";
+    }
+    if (!this.editor) return "\n";
+    return docToMarkdown(this.editor.getJSON());
+  }
+
+  private refreshRevisionAndScheduleSave(immediateSave: boolean): void {
+    const md = this.getCurrentMarkdown();
+    this.currentRevision = computeBodyRevision(md);
+    if (immediateSave) {
+      this.emitSaveRequested();
+    } else {
+      this.scheduleSave(1400);
+    }
+  }
+
+  private scheduleSave(delayMs: number): void {
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+    }
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
+      this.emitSaveRequested();
+    }, delayMs);
+  }
+
+  private emitSaveRequested(): void {
+    if (!this.docPath) return;
+    const markdown = this.getCurrentMarkdown();
+    this.currentRevision = computeBodyRevision(markdown);
+    if (this.currentRevision === this.savedRevision) return;
+    postToHost({
+      type: "editor.save_requested",
+      doc_path: this.docPath,
+      markdown,
+      revision: this.currentRevision,
+    });
+  }
+
+  private stageDiff(proposal: IncomingDiffProposal): void {
+    if (!this.editor) {
+      postToHost({
+        type: "editor.diff_result",
+        request_id: proposal.request_id,
+        ok: false,
+        status: "",
+        data: {},
+        error_code: "execution_failed",
+        error_message: "编辑器尚未初始化。",
+      });
+      return;
+    }
+    if (this.sourceMode) {
+      this.setSourceMode(false);
+    }
+
+    const { from, to } = this.editor.state.selection;
+    const result = validateAndLocateProposal(
+      this.editor.state.doc,
+      this.docPath,
+      this.currentRevision,
+      { from, to },
+      proposal
+    );
+
+    if (result.ok && result.staged) {
+      setStagedProposal(this.editor, result.staged);
+      // Scroll first staged hunk into view
+      const firstHunk = result.staged.hunks[0];
+      if (firstHunk) {
+        try {
+          const domPos = this.editor.view.domAtPos(
+            Math.min(this.editor.state.doc.content.size, firstHunk.from)
+          );
+          const node = domPos.node as HTMLElement;
+          (node.nodeType === 1 ? node : node.parentElement)?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        } catch {
+          // Ignore scroll errors
+        }
+      }
+    }
+
+    postToHost({
+      type: "editor.diff_result",
+      request_id: proposal.request_id,
+      ok: result.ok,
+      status: result.status,
+      data: result.data,
+      error_code: result.errorCode,
+      error_message: result.errorMessage,
+    });
+  }
+
+  private renderDiffBanner(staged: StagedProposalState | null): void {
+    if (!staged || staged.hunks.length === 0) {
+      this.diffBannerEl.classList.add("hidden");
+      this.diffBannerEl.innerHTML = "";
+      return;
+    }
+
+    this.diffBannerEl.innerHTML = "";
+
+    const info = document.createElement("div");
+    info.className = "diff-banner-info";
+    const badge = document.createElement("span");
+    badge.className = "diff-banner-badge";
+    badge.textContent = `✨ 待审阅 ${staged.hunks.length} 处修改`;
+    const summary = document.createElement("span");
+    summary.className = "diff-banner-summary";
+    summary.textContent = staged.summary;
+    info.appendChild(badge);
+    info.appendChild(summary);
+
+    const actions = document.createElement("div");
+    actions.className = "diff-banner-actions";
+
+    const acceptAll = document.createElement("button");
+    acceptAll.type = "button";
+    acceptAll.className = "qmx-diff-btn qmx-diff-accept";
+    acceptAll.textContent = "全部接受";
+    acceptAll.addEventListener("click", () => {
+      if (!this.editor) return;
+      if (acceptAllHunksInEditor(this.editor)) {
+        this.refreshRevisionAndScheduleSave(true);
+      }
+    });
+
+    const rejectAll = document.createElement("button");
+    rejectAll.type = "button";
+    rejectAll.className = "qmx-diff-btn qmx-diff-reject";
+    rejectAll.textContent = "全部拒绝";
+    rejectAll.addEventListener("click", () => {
+      if (!this.editor) return;
+      rejectAllHunksInEditor(this.editor);
+    });
+
+    actions.appendChild(acceptAll);
+    actions.appendChild(rejectAll);
+    this.diffBannerEl.appendChild(info);
+    this.diffBannerEl.appendChild(actions);
+    this.diffBannerEl.classList.remove("hidden");
+  }
+
+  private focusHeading(heading: string): void {
+    const target = heading.trim().toLowerCase();
+    if (!target || !this.editor) return;
+    let foundPos = -1;
+    this.editor.state.doc.descendants((node, pos) => {
+      if (foundPos !== -1) return false;
+      if (node.type.name === "heading") {
+        const text = node.textContent.trim().toLowerCase();
+        if (text === target || text.includes(target)) {
+          foundPos = pos;
+          return false;
+        }
+      }
+      return true;
+    });
+    if (foundPos >= 0) {
+      this.editor.commands.setTextSelection(foundPos + 1);
+      try {
+        const domPos = this.editor.view.domAtPos(foundPos + 1);
+        const el =
+          domPos.node.nodeType === 1
+            ? (domPos.node as HTMLElement)
+            : domPos.node.parentElement;
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private emitAskAI(preset: AskAIPreset, selectedText: string): void {
+    postToHost({
+      type: "editor.ask_ai",
+      doc_path: this.docPath,
+      doc_title: this.docTitle,
+      doc_revision: this.currentRevision,
+      selected_text: selectedText,
+      prompt_preset: preset,
+    });
+  }
+
+  private scheduleContextPush(delayMs = 280): void {
+    if (this.contextTimer !== null) {
+      window.clearTimeout(this.contextTimer);
+    }
+    this.contextTimer = window.setTimeout(() => {
+      this.contextTimer = null;
+      this.emitContextChanged();
+    }, delayMs);
+  }
+
+  private emitContextChanged(): void {
+    if (!this.docPath || !this.editor) return;
+    const { from, to } = this.editor.state.selection;
+    const doc = this.editor.state.doc;
+    const selectedText =
+      to > from ? doc.textBetween(from, to, "\n").trim().slice(0, 2000) : "";
+
+    // Compute heading breadcrumb up to cursor
+    const headingStack: Array<{ level: number; text: string }> = [];
+    doc.descendants((node, pos) => {
+      if (pos > from) return false;
+      if (node.type.name === "heading") {
+        const level = Number(node.attrs?.level || 1);
+        const text = node.textContent.trim();
+        if (text) {
+          while (
+            headingStack.length > 0 &&
+            headingStack[headingStack.length - 1].level >= level
+          ) {
+            headingStack.pop();
+          }
+          headingStack.push({ level, text });
+        }
+      }
+      return true;
+    });
+
+    // Bounded surrounding excerpt around cursor
+    const fullText = doc.textBetween(0, doc.content.size, "\n");
+    const cursorRatio =
+      doc.content.size > 0 ? Math.min(1, Math.max(0, from / doc.content.size)) : 0;
+    const center = Math.floor(fullText.length * cursorRatio);
+    const start = Math.max(0, center - 500);
+    const end = Math.min(fullText.length, center + 700);
+    const excerpt = fullText.slice(start, end).trim();
+
+    postToHost({
+      type: "editor.context_changed",
+      doc_path: this.docPath,
+      doc_title: this.docTitle,
+      doc_revision: this.currentRevision,
+      dirty: this.currentRevision !== this.savedRevision,
+      heading_path: headingStack.map((h) => h.text),
+      selection: {
+        from,
+        to,
+        selected_text: selectedText,
+      },
+      surrounding_excerpt: excerpt,
+    });
+  }
+}
+
+new LiveDocApp();
