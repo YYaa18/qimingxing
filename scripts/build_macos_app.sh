@@ -230,6 +230,14 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 	<string>启明星在您主动请求“看屏”时采集当前屏幕画面以辅助问答分析。</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>启明星需要与 macOS 备忘录、日历、提醒事项、邮件、浏览器及访达联动。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>启明星使用系统原生 EventKit 读取与创建您的日历日程，减少自动化权限打扰。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>启明星使用系统原生 EventKit 读取与创建您的日历日程，减少自动化权限打扰。</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>启明星使用系统原生 EventKit 查看、新建和勾选完成您的提醒事项。</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>启明星使用系统原生 EventKit 查看、新建和勾选完成您的提醒事项。</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
