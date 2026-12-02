@@ -74,6 +74,7 @@ struct WorkspaceRootView: View {
     @State private var filter: WorkspaceFilter = .today
     @State private var search = ""
     @State private var selectedID: String?
+    @State private var pendingSelectionID: String? = nil
     @State private var copiedThreadID: String?
     @State private var selectedWikiTag = ""
     @State private var selectedOriginFilter = ""
@@ -172,8 +173,10 @@ struct WorkspaceRootView: View {
         }
         .onChange(of: filter) { _ in
             selectedOriginFilter = ""
+            let preservedID = pendingSelectionID
+            pendingSelectionID = nil
             if filter.isDocumentBacked {
-                selectedID = nil
+                selectedID = preservedID
                 selectedWikiTag = ""
                 expandedNeighborSections.removeAll()
                 pitfallItem = nil
@@ -181,7 +184,12 @@ struct WorkspaceRootView: View {
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
                 brainClient.liveDocBridge.sendClearContext()
-                if filter == .today {
+                if let preservedID {
+                    selectedID = preservedID
+                    if filter == .today {
+                        Task { await loadTodayHubData() }
+                    }
+                } else if filter == .today {
                     selectedID = Self.todayHubID
                     Task { await loadTodayHubData() }
                 } else {
@@ -247,6 +255,14 @@ struct WorkspaceRootView: View {
         }
     }
 
+    private func navigate(to targetFilter: WorkspaceFilter, selecting id: String) {
+        if filter != targetFilter {
+            pendingSelectionID = id
+            filter = targetFilter
+        }
+        selectedID = id
+    }
+
     private func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
         brainClient.liveDocBridge.pendingOpenRequest = nil
         let targetFilter: WorkspaceFilter
@@ -259,10 +275,7 @@ struct WorkspaceRootView: View {
         } else {
             targetFilter = .topics
         }
-        if filter != targetFilter {
-            filter = targetFilter
-        }
-        selectedID = req.docPath
+        navigate(to: targetFilter, selecting: req.docPath)
         Task {
             await store.openWikiPage(req.docPath)
             if !req.focusHeading.isEmpty {
@@ -475,12 +488,13 @@ struct WorkspaceRootView: View {
     private func jumpTo(_ target: QuickJumpTarget) {
         showQuickJump = false
         quickJumpQuery = ""
-        filter = target.targetFilter
         if let wikiPath = target.wikiPath {
-            selectedID = wikiPath
+            navigate(to: target.targetFilter, selecting: wikiPath)
             Task { await store.openWikiPage(wikiPath) }
         } else if let entryID = target.entryID {
-            selectedID = entryID
+            navigate(to: target.targetFilter, selecting: entryID)
+        } else {
+            filter = target.targetFilter
         }
     }
 
@@ -1362,8 +1376,7 @@ struct WorkspaceRootView: View {
                                     .lineLimit(1)
                                 Spacer(minLength: 8)
                                 Button("继续编辑 →") {
-                                    filter = .docs
-                                    selectedID = doc.path
+                                    navigate(to: .docs, selecting: doc.path)
                                     Task { await store.openWikiPage(doc.path) }
                                 }
                                 .buttonStyle(.plain)
@@ -1468,8 +1481,7 @@ struct WorkspaceRootView: View {
                                                     markdown: "# \(event.title) · 会前简报\n\n- 时间：\(eventTimeRange(event))\n\n## 议程与背景\n\n## 待确认事项\n\n",
                                                     origin: "user"
                                                 ) {
-                                                    filter = .docs
-                                                    selectedID = created.path
+                                                    navigate(to: .docs, selecting: created.path)
                                                 }
                                             }
                                         }
@@ -1530,8 +1542,7 @@ struct WorkspaceRootView: View {
                                                 .foregroundStyle(QMXTheme.textTertiary)
                                                 .monospacedDigit()
                                             Button("查看详情 →") {
-                                                filter = .tasks
-                                                selectedID = WorkspaceEntry.item(task).id
+                                                navigate(to: .tasks, selecting: WorkspaceEntry.item(task).id)
                                             }
                                             .buttonStyle(.plain)
                                             .font(.system(size: 12, weight: .medium))
@@ -1556,8 +1567,7 @@ struct WorkspaceRootView: View {
                                 .padding(.vertical, 12)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    filter = .tasks
-                                    selectedID = WorkspaceEntry.item(task).id
+                                    navigate(to: .tasks, selecting: WorkspaceEntry.item(task).id)
                                 }
                                 Divider().opacity(0.55)
                             }
@@ -1606,8 +1616,7 @@ struct WorkspaceRootView: View {
                                     originBadge(doc.originLabel, isAI: doc.isAIOrigin)
                                     Spacer(minLength: 8)
                                     Button("打开 →") {
-                                        filter = .docs
-                                        selectedID = doc.path
+                                        navigate(to: .docs, selecting: doc.path)
                                         Task { await store.openWikiPage(doc.path) }
                                     }
                                     .buttonStyle(.plain)
@@ -2771,12 +2780,11 @@ struct WorkspaceRootView: View {
             markdown: markdown,
             origin: "ai"
         ) {
-            filter = .docs
             selectedWikiTag = ""
             selectedOriginFilter = ""
             search = ""
             wikiSourceMode = false
-            selectedID = created.path
+            navigate(to: .docs, selecting: created.path)
         }
     }
 
@@ -2940,8 +2948,7 @@ struct WorkspaceRootView: View {
                                         markdown: page.markdown,
                                         origin: page.origin
                                     ) {
-                                        filter = .docs
-                                        selectedID = copied.path
+                                        navigate(to: .docs, selecting: copied.path)
                                     }
                                 }
                             }
@@ -3290,16 +3297,17 @@ struct WorkspaceRootView: View {
         } else if !normalized.hasSuffix(".md") {
             normalized += ".md"
         }
+        let targetFilter: WorkspaceFilter
         if normalized.hasPrefix("docs/") {
-            filter = .docs
+            targetFilter = .docs
         } else if normalized.hasPrefix("Journal/") {
-            filter = .journal
+            targetFilter = .journal
         } else if normalized.hasPrefix("sources/") {
-            filter = .sources
+            targetFilter = .sources
         } else {
-            filter = .topics
+            targetFilter = .topics
         }
-        selectedID = normalized
+        navigate(to: targetFilter, selecting: normalized)
         Task { await store.openWikiPage(normalized) }
     }
 
@@ -3626,8 +3634,7 @@ struct WorkspaceRootView: View {
                     }
                     Spacer(minLength: 8)
                     Button("查看活文档 →") {
-                        filter = .topics
-                        selectedID = wikiPath
+                        navigate(to: .topics, selecting: wikiPath)
                         Task { await store.openWikiPage(wikiPath) }
                     }
                     .buttonStyle(.plain)
