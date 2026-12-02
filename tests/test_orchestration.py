@@ -135,3 +135,79 @@ def test_worker_model_slot_falls_back_to_chat() -> None:
     )
     cfg.providers["deepseek"].api_key = "k"
     assert cfg.resolve_slot_profile("worker").model == "deepseek-flash"
+
+
+def test_worker_sub_registry_gates_web_image_search_on_visual_intent(tmp_path: Path) -> None:
+    from brain.llm_router import LLMRouter
+    from brain.task_runner import BackgroundTaskRunner
+
+    cfg = AppConfig()
+    full = build_default_tool_registry(cfg)
+    store = SQLiteMemoryStore(tmp_path / "gate.db")
+    runner = BackgroundTaskRunner(store, LLMRouter(cfg), cfg, full)
+
+    weather_record = BackgroundTaskRecord(
+        task_id="bg_weather",
+        title="呼和浩特明日天气",
+        goal_prompt="查询呼和浩特明天天气、温度、风力、空气质量和预警信息",
+        mandate={"allowed_packs": ["web_research"]},
+    )
+    weather_tools = {t.name for t in runner._build_sub_registry(weather_record).list_tools()}
+    assert "web_search" in weather_tools
+    assert "web_image_search" not in weather_tools
+
+    visual_record = BackgroundTaskRecord(
+        task_id="bg_visual",
+        title="呼伦贝尔草原攻略",
+        goal_prompt="调研呼伦贝尔草原旅游攻略，并配几张实拍照片",
+        mandate={"allowed_packs": ["web_research"]},
+    )
+    visual_tools = {t.name for t in runner._build_sub_registry(visual_record).list_tools()}
+    assert "web_image_search" in visual_tools
+
+    media_record = BackgroundTaskRecord(
+        task_id="bg_media",
+        title="整理素材",
+        goal_prompt="拉取项目所需素材",
+        mandate={"allowed_packs": ["web_research", "media_studio"]},
+    )
+    media_tools = {t.name for t in runner._build_sub_registry(media_record).list_tools()}
+    assert "web_image_search" in media_tools
+
+
+def test_compute_worker_progress_pct_is_monotonic_and_milestone_aware() -> None:
+    from brain.worker_plan import PlanMilestone, WorkerPlan
+    from brain.worker_runner import compute_worker_progress_pct
+
+    plan = WorkerPlan(
+        goal_summary="查天气",
+        milestones=[
+            PlanMilestone("M1", "查天气", status="in_progress"),
+            PlanMilestone("M2", "查预警", status="pending"),
+            PlanMilestone("M3", "核对交付", status="pending"),
+        ],
+    )
+    p1 = compute_worker_progress_pct(prev_pct=10, step=1, limit=24, plan=plan)
+    assert p1 > 10
+    p2 = compute_worker_progress_pct(prev_pct=p1, step=5, limit=24, plan=plan)
+    assert p2 >= p1
+    # Server-side search emits step=None; progress must never regress back to 13%
+    p_search = compute_worker_progress_pct(prev_pct=p2, step=None, limit=24, plan=plan)
+    assert p_search == p2
+
+    plan.milestones[0].status = "done"
+    plan.milestones[1].status = "in_progress"
+    p_m1 = compute_worker_progress_pct(prev_pct=p_search, step=5, limit=24, plan=plan)
+    assert p_m1 >= 36
+
+    for m in plan.milestones:
+        m.status = "done"
+    p_done = compute_worker_progress_pct(prev_pct=p_m1, step=7, limit=24, plan=plan)
+    assert p_done >= 85
+    # Subsequent native search after all milestones complete still stays high
+    p_post = compute_worker_progress_pct(prev_pct=p_done, step=None, limit=24, plan=plan)
+    assert p_post == p_done
+
+    # Rework resets step=1 with limit=3; progress must stay in [93, 97] and never regress
+    p_rework = compute_worker_progress_pct(prev_pct=93, step=1, limit=3, plan=plan, in_rework=True)
+    assert 93 <= p_rework <= 97

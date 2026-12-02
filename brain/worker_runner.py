@@ -61,8 +61,54 @@ _BG_TASK_SYSTEM_PROMPT = (
     "只生成用户要求的最终交付物，不要在输出目录制造校验/中间/临时文件；"
     "办公文件的表格键值匹配重命名（如按序号/票号改名 PDF）优先用 doc_match_rename 一步完成，"
     "它已产出副本与核对报告，不要拆成 sheet_transform + doc_rename 多步；"
+    "除非任务目标明确要求配图、找图或下载照片，禁止调用 web_image_search 或附带无关图片；"
     "禁止复述工具调用步骤、内心独白、‘我将/我会先…’等过程性叙述。"
 )
+
+
+def compute_worker_progress_pct(
+    *,
+    prev_pct: int,
+    step: Optional[int],
+    limit: int,
+    plan: Optional[WorkerPlan] = None,
+    in_rework: bool = False,
+) -> int:
+    """Compute a strictly monotonic, milestone-aware progress percentage.
+
+    Normal execution occupies [10, 88]; Critic verification starts at 90;
+    rework occupies [93, 97]; completion is 100. Missing `step` values
+    (e.g. server-side search callbacks or `ask_user`) never reset progress
+    back to step 1.
+    """
+    floor = max(0, min(99, int(prev_pct or 0)))
+    lim_val = max(1, int(limit or 1))
+    if in_rework:
+        step_val = max(1, int(step or 1))
+        rework_pct = min(97, 93 + int(4 * step_val / lim_val))
+        return max(floor, rework_pct)
+
+    if step is not None and int(step) > 0:
+        step_pct = min(85, 10 + int(75 * int(step) / lim_val))
+    else:
+        step_pct = floor
+
+    plan_pct = 0
+    if plan is not None and plan.milestones:
+        total = len(plan.milestones)
+        done = sum(1 for m in plan.milestones if m.status == "done")
+        has_active = any(m.status == "in_progress" for m in plan.milestones)
+        if done >= total:
+            plan_pct = 86
+        else:
+            slice_span = 74.0 / total
+            raw = 12.0 + done * slice_span
+            if has_active:
+                raw += 0.25 * slice_span
+            plan_pct = min(85, int(raw))
+
+    candidate = max(plan_pct, step_pct)
+    return min(88, max(floor, candidate))
 
 _RESULT_HEADING_RE = re.compile(
     r"^\s*(?:#{1,4}\s*)?(?:结论|结果|交付结果|核对结果|最终结果|交付物)\s*[:：]?\s*$",
@@ -539,14 +585,27 @@ class WorkerRunMixin:
         checkpoint["plan"] = plan.to_dict()
         latest.checkpoint = checkpoint
         label = plan.progress_label() or "执行计划已更新"
+        mandate_limit = max(
+            1,
+            int((latest.mandate or {}).get("max_steps") or 24),
+        )
+        cp_step = int(checkpoint.get("step") or 0) or None
+        plan_pct = compute_worker_progress_pct(
+            prev_pct=int(latest.progress_pct or 0),
+            step=cp_step,
+            limit=mandate_limit,
+            plan=plan,
+        )
         updated = await self.backend.update_background_task(
             task_id,
             status="running",
+            progress_pct=plan_pct,
             current_step=label,
             checkpoint=checkpoint,
             last_heartbeat_at=time.time(),
         )
         if updated is not None:
+            latest.progress_pct = updated.progress_pct
             await self._emit_status(updated)
         return ToolResult(
             ok=True,
@@ -769,10 +828,11 @@ class WorkerRunMixin:
                 if phase_routing_used and usage_slot == "worker":
                     exec_usage_slot = "worker_exec"
 
+                started_pct = max(int(record.progress_pct or 0), 10)
                 started_rec = await self.backend.update_background_task(
                     task_id,
                     status="running",
-                    progress_pct=10,
+                    progress_pct=started_pct,
                     current_step=(
                         plan.progress_label()
                         if plan is not None
@@ -782,6 +842,7 @@ class WorkerRunMixin:
                     started_at=time.time(),
                 )
                 if started_rec is not None:
+                    record.progress_pct = started_rec.progress_pct
                     await self._emit_status(started_rec)
 
                 sub_registry = self._build_sub_registry(
@@ -803,6 +864,11 @@ class WorkerRunMixin:
                     return profile_name
 
                 executor = ToolExecutor(self.llm_router)
+                progress_state = {
+                    "pct": int(record.progress_pct or started_pct),
+                    "step": 0,
+                    "in_rework": False,
+                }
 
                 async def _on_status(
                     status: str,
@@ -811,13 +877,32 @@ class WorkerRunMixin:
                     step: Optional[int],
                     limit: Optional[int],
                 ) -> None:
-                    step_val = step or 1
+                    if step is not None and int(step) > 0:
+                        progress_state["step"] = int(step)
+                    effective_step = (
+                        int(step)
+                        if step is not None and int(step) > 0
+                        else (int(progress_state["step"]) or None)
+                    )
                     lim_val = max(1, limit or max_steps)
-                    pct = min(90, 10 + int(75 * step_val / lim_val))
                     plan_obj = WorkerPlan.from_dict(
                         (record.checkpoint or {}).get("plan")
                     )
-                    display = label or f"执行 {tool_name} ({step_val}/{lim_val})"
+                    prev_pct = max(
+                        int(progress_state["pct"]),
+                        int(record.progress_pct or 0),
+                    )
+                    pct = compute_worker_progress_pct(
+                        prev_pct=prev_pct,
+                        step=effective_step,
+                        limit=lim_val,
+                        plan=plan_obj,
+                        in_rework=bool(progress_state["in_rework"]),
+                    )
+                    progress_state["pct"] = pct
+                    record.progress_pct = pct
+                    step_for_label = effective_step or 1
+                    display = label or f"执行 {tool_name} ({step_for_label}/{lim_val})"
                     if plan_obj is not None:
                         plan_label = plan_obj.progress_label()
                         if plan_label and not display.startswith("["):
@@ -831,12 +916,14 @@ class WorkerRunMixin:
                         )
                     upd = await self.backend.update_background_task(
                         task_id,
-                        status="running",
+                        status="verifying" if progress_state["in_rework"] else "running",
                         progress_pct=pct,
                         current_step=display,
                         checkpoint=sandbox_checkpoint,
                     )
                     if upd is not None:
+                        record.progress_pct = max(int(record.progress_pct or 0), upd.progress_pct)
+                        progress_state["pct"] = max(int(progress_state["pct"]), upd.progress_pct)
                         await self._emit_status(upd)
 
                 async def _on_approval(
@@ -1189,11 +1276,17 @@ class WorkerRunMixin:
                         or (step_count < 3 and not paths)
                     ):
                         return None
-                    await self.backend.update_background_task(
+                    verify_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 90)
+                    progress_state["pct"] = verify_pct
+                    record.progress_pct = verify_pct
+                    verifying_rec = await self.backend.update_background_task(
                         task_id,
                         status="verifying",
+                        progress_pct=verify_pct,
                         current_step="正在进行独立语义验收…",
                     )
+                    if verifying_rec is not None:
+                        await self._emit_status(verifying_rec)
                     verdict = await verify_semantic(
                         goal_prompt=record.goal_prompt,
                         acceptance_criteria=acceptance_criteria,
@@ -1247,12 +1340,19 @@ class WorkerRunMixin:
                     rework_checkpoint["rework_count"] = (
                         int(rework_checkpoint.get("rework_count") or 0) + 1
                     )
-                    await self.backend.update_background_task(
+                    progress_state["in_rework"] = True
+                    rework_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 93)
+                    progress_state["pct"] = rework_pct
+                    record.progress_pct = rework_pct
+                    rework_rec = await self.backend.update_background_task(
                         task_id,
                         status="verifying",
+                        progress_pct=rework_pct,
                         current_step="交付自检未通过，正在局部返工…",
                         checkpoint=rework_checkpoint,
                     )
+                    if rework_rec is not None:
+                        await self._emit_status(rework_rec)
                     rework_instruction = (
                         "交付验收发现以下问题，请仅修正它们并重新给出最终结论，"
                         "不要编造或声称未真实生成的文件；上一版草稿中的过程叙述不要重复：\n- "

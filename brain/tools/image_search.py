@@ -384,13 +384,50 @@ _INVALID_IMAGE_QUERIES = {
     "empty",
     "false",
     "no",
+    "test",
+    "testing",
+    "dummy",
+    "placeholder",
+    "sample",
+    "example",
+    "foo",
+    "bar",
+    "baz",
+    "ping",
+    "probe",
+    "check",
+    "hello",
+    "hi",
+    "ok",
+    "default",
+    "query",
+    "search",
+    "image",
+    "images",
+    "photo",
+    "picture",
     "无",
     "没有",
     "不需要",
     "不用",
     "忽略",
     "跳过",
+    "测试",
+    "示例",
+    "占位",
+    "随便",
+    "图片",
+    "照片",
 }
+
+
+def _is_invalid_image_query(query: str) -> bool:
+    clean = (query or "").strip()
+    if not clean or len(clean) <= 1:
+        return True
+    if clean.lower() in _INVALID_IMAGE_QUERIES:
+        return True
+    return not any(ch.isalpha() or ord(ch) >= 0x4E00 for ch in clean)
 
 
 class ImageSearchTool(Tool):
@@ -471,14 +508,14 @@ class ImageSearchTool(Tool):
     ) -> ToolResult:
         query = str(arguments.get("query") or "").strip()
         en_query = str(arguments.get("en_query") or "").strip()
-        if not query or query.lower() in _INVALID_IMAGE_QUERIES:
+        if _is_invalid_image_query(query):
             return ToolResult(
                 ok=False,
-                output="query 必须是具体有效的图片检索词，不能是空值或占位词（如 ignore/none）。如当前任务不需要配图，请勿调用 web_image_search。",
+                output="query 必须是具体有效的图片检索词，不能是空值或占位/测试词（如 ignore/none/test）。如当前任务不需要配图，请勿调用 web_image_search。",
                 summary="无效的图片搜索词",
                 status="error",
             )
-        if en_query and en_query.lower() in _INVALID_IMAGE_QUERIES:
+        if en_query and _is_invalid_image_query(en_query):
             en_query = ""
         count = min(
             8,

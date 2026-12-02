@@ -310,7 +310,7 @@ def test_image_search_without_key_returns_actionable_error() -> None:
 def test_image_search_rejects_placeholder_queries() -> None:
     tool = ImageSearchTool(ImageSearchToolConfig(provider="tavily", api_key="tvly-test", cache_dir="/tmp/qmx_placeholder_cache"))
     ctx = ToolExecutionContext(turn_id="t", session_id="s", config=AppConfig())
-    for bad in ("ignore", "IGNORE", "none", "null", "不需要", "忽略"):
+    for bad in ("ignore", "IGNORE", "none", "null", "test", "dummy", "placeholder", "测试", "不需要", "忽略", "a", "123"):
         result = asyncio.run(tool.execute({"query": bad}, ctx))
         assert result.ok is False
         assert result.status == "error"

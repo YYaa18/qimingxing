@@ -309,4 +309,35 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertEqual(local.displayModelName, "Qwen 2.5 32B (MLX)")
         XCTAssertEqual(local.capabilityTag, "本地 · 离线")
     }
+
+    func testMonotonicTaskProgressPreventsRegressionsWithinActiveRun() {
+        let running = BackgroundTaskItem(
+            taskId: "bg_1",
+            title: "呼和浩特明日天气",
+            status: "running",
+            progressPct: 62,
+            currentStep: "[2/3] 检索预警",
+            resultSummary: "",
+            artifactPath: "",
+            errorMessage: ""
+        )
+        // Stale lower percentage during same active run must never pull bar backwards
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "running", incomingPct: 13),
+            62
+        )
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "verifying", incomingPct: 90),
+            90
+        )
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "completed", incomingPct: 90),
+            100
+        )
+        // Re-queuing a task resets progress cleanly
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "queued", incomingPct: 0),
+            0
+        )
+    }
 }

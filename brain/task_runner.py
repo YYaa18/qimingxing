@@ -35,6 +35,7 @@ from brain.worker import (
     artifact_ref,
     build_worker_registry,
     result_ref,
+    task_requests_visual_media,
     verify_delivery,
 )
 from brain.worker_bundle import (
@@ -469,8 +470,19 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 if tool.name in ("bg_task_submit", "task_dispatch"):
                     continue
                 sub.register(tool)
-            return sub
-        return build_worker_registry(self.tool_registry, mandate.allowed_packs)
+        else:
+            sub = build_worker_registry(self.tool_registry, mandate.allowed_packs)
+        if (
+            record is not None
+            and "media_studio" not in mandate.allowed_packs
+            and sub.get("web_image_search") is not None
+            and not task_requests_visual_media(record.goal_prompt, record.title)
+        ):
+            # Factual web_research tasks (weather, news, reports) must not
+            # expose web_image_search, preventing preview models from emitting
+            # probe/stray image downloads that pollute task artifacts.
+            sub.unregister("web_image_search")
+        return sub
 
     def _resolve_bg_profile_name(self) -> Optional[str]:
         try:

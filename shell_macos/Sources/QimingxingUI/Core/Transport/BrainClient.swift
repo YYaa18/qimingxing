@@ -434,11 +434,18 @@ final class BrainClient: ObservableObject {
         case "task.status":
             if let taskId = payload["task_id"] as? String, !taskId.isEmpty {
                 let existing = backgroundTasks.first(where: { $0.taskId == taskId })
+                let incomingStatus = (payload["status"] as? String) ?? "queued"
+                let rawPct = (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                let mergedPct = Self.monotonicTaskProgress(
+                    existing: existing,
+                    incomingStatus: incomingStatus,
+                    incomingPct: rawPct
+                )
                 let item = BackgroundTaskItem(
                     taskId: taskId,
                     title: (payload["title"] as? String) ?? existing?.title ?? taskId,
-                    status: (payload["status"] as? String) ?? "queued",
-                    progressPct: (payload["progress_pct"] as? Int) ?? 0,
+                    status: incomingStatus,
+                    progressPct: mergedPct,
                     currentStep: (payload["current_step"] as? String) ?? "",
                     resultSummary: (payload["result_summary"] as? String) ?? existing?.resultSummary ?? "",
                     artifactPath: (payload["artifact_path"] as? String) ?? existing?.artifactPath ?? "",
@@ -462,11 +469,18 @@ final class BrainClient: ObservableObject {
         case "task.state_changed":
             if let taskId = payload["task_id"] as? String, !taskId.isEmpty {
                 let existing = backgroundTasks.first(where: { $0.taskId == taskId })
+                let incomingStatus = (payload["status"] as? String) ?? existing?.status ?? "queued"
+                let rawPct = (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                let mergedPct = Self.monotonicTaskProgress(
+                    existing: existing,
+                    incomingStatus: incomingStatus,
+                    incomingPct: rawPct
+                )
                 let item = BackgroundTaskItem(
                     taskId: taskId,
                     title: (payload["title"] as? String) ?? existing?.title ?? taskId,
-                    status: (payload["status"] as? String) ?? existing?.status ?? "queued",
-                    progressPct: (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0,
+                    status: incomingStatus,
+                    progressPct: mergedPct,
                     currentStep: (payload["current_step"] as? String) ?? existing?.currentStep ?? "",
                     resultSummary: existing?.resultSummary ?? "",
                     artifactPath: existing?.artifactPath ?? "",
@@ -982,6 +996,30 @@ final class BrainClient: ObservableObject {
         )
     }
 
+    private nonisolated static let activeTaskStatuses: Set<String> = [
+        "planning", "running", "waiting_input", "waiting_approval", "verifying"
+    ]
+
+    nonisolated static func monotonicTaskProgress(
+        existing: BackgroundTaskItem?,
+        incomingStatus: String,
+        incomingPct: Int
+    ) -> Int {
+        let clamped = max(0, min(100, incomingPct))
+        if incomingStatus == "completed" {
+            return 100
+        }
+        if incomingStatus == "queued" {
+            return clamped
+        }
+        guard let existing,
+              activeTaskStatuses.contains(existing.status),
+              activeTaskStatuses.contains(incomingStatus) else {
+            return clamped
+        }
+        return max(existing.progressPct, clamped)
+    }
+
     // MARK: - HTTP REST APIs
 
     func refreshTasks() async {
@@ -989,13 +1027,22 @@ final class BrainClient: ObservableObject {
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
             if let obj = JSONHelper.dict(from: data), let list = obj["tasks"] as? [[String: Any]] {
+                let existingById = Dictionary(uniqueKeysWithValues: backgroundTasks.map { ($0.taskId, $0) })
                 backgroundTasks = list.compactMap { t in
                     guard let tid = t["task_id"] as? String else { return nil }
+                    let existing = existingById[tid]
+                    let incomingStatus = (t["status"] as? String) ?? "queued"
+                    let rawPct = (t["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                    let mergedPct = Self.monotonicTaskProgress(
+                        existing: existing,
+                        incomingStatus: incomingStatus,
+                        incomingPct: rawPct
+                    )
                     return BackgroundTaskItem(
                         taskId: tid,
                         title: (t["title"] as? String) ?? tid,
-                        status: (t["status"] as? String) ?? "queued",
-                        progressPct: (t["progress_pct"] as? Int) ?? 0,
+                        status: incomingStatus,
+                        progressPct: mergedPct,
                         currentStep: (t["current_step"] as? String) ?? "",
                         resultSummary: (t["result_summary"] as? String) ?? "",
                         artifactPath: (t["artifact_path"] as? String) ?? "",
