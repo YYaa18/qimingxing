@@ -98,6 +98,36 @@ def build_wiki_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=500, detail="Wiki update failed.") from exc
         return JSONResponse(updated)
 
+    @router.post("/api/wiki/page")
+    async def wiki_page_create(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Wiki is loopback-only.")
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        title = str(body.get("title") or "").strip()
+        kind = str(body.get("kind") or "topic").strip().lower()
+        markdown = str(body.get("markdown") or "")
+        tags = body.get("tags")
+        if tags is not None and not isinstance(tags, list):
+            raise HTTPException(status_code=400, detail="tags must be a list of strings.")
+        try:
+            created = await _store().create_page(
+                title=title,
+                kind=kind,
+                markdown=markdown,
+                tags=tags,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Wiki create failed.") from exc
+        return JSONResponse(created, status_code=201)
+
     @router.get("/api/wiki/search")
     async def wiki_search(request: Request) -> JSONResponse:
         client_host = request.client.host if request.client else ""

@@ -1267,6 +1267,37 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func createWikiPage(
+        title: String = "",
+        kind: String = "topic",
+        markdown: String = "",
+        tags: [String]? = nil
+    ) async -> WikiPageDetail? {
+        guard let url = URL(string: "\(httpBase)/api/wiki/page") else { return nil }
+        var body: [String: Any] = [
+            "title": title,
+            "kind": kind,
+            "markdown": markdown,
+        ]
+        if let tags {
+            body["tags"] = tags
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data)
+            else { return nil }
+            return Self.parseWikiPageDetail(from: obj)
+        } catch {
+            return nil
+        }
+    }
+
     func setWikiPrivate(path: String, isPrivate: Bool) async -> Bool {
         guard let url = URL(string: "\(httpBase)/api/wiki/privacy") else { return false }
         var req = URLRequest(url: url)

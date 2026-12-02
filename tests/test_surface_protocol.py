@@ -253,6 +253,36 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
     assert put_conflict.status_code == 409
     assert put_conflict.json()["current_revision"] == body_v2["revision"]
 
+    # POST /api/wiki/page creates collision-free doc & syncs title from edited H1
+    c1 = client.post("/api/wiki/page", json={"title": "", "kind": "topic"})
+    assert c1.status_code == 201
+    doc1 = c1.json()
+    assert doc1["path"].startswith("topics/")
+    assert doc1["title"] == "未命名文档"
+    assert len(doc1["revision"]) == 12
+
+    c2 = client.post("/api/wiki/page", json={"title": "", "kind": "topic"})
+    assert c2.status_code == 201
+    assert c2.json()["path"] != doc1["path"]
+
+    # Editing H1 via PUT automatically updates the page title (Notion-style)
+    renamed = client.put(
+        "/api/wiki/page",
+        json={
+            "path": doc1["path"],
+            "markdown": "# 我的产品路线图\n\n第一阶段目标。",
+            "base_revision": doc1["revision"],
+        },
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "我的产品路线图"
+
+    # Journal creation is idempotent for today
+    j1 = client.post("/api/wiki/page", json={"kind": "journal"})
+    j2 = client.post("/api/wiki/page", json={"kind": "journal"})
+    assert j1.status_code == 201
+    assert j1.json()["path"] == j2.json()["path"]
+
 
 @pytest.mark.asyncio
 async def test_surface_broker_rpc_sender_validation_outbox_and_disconnect() -> None:

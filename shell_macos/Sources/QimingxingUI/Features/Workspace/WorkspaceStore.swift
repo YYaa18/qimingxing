@@ -253,11 +253,44 @@ final class WorkspaceStore: ObservableObject {
             brainClient.liveDocBridge.markSaved(revision: updated.revision)
             wikiPage = updated
             wikiSaveState = .saved
+            if let idx = wikiPages.firstIndex(where: { $0.path == updated.path }) {
+                let existing = wikiPages[idx]
+                wikiPages[idx] = WikiPageSummary(
+                    path: existing.path,
+                    title: updated.title,
+                    kind: existing.kind,
+                    summary: existing.summary,
+                    tags: existing.tags,
+                    updatedAt: Date(),
+                    isPrivate: updated.isPrivate,
+                    linkCount: existing.linkCount
+                )
+            }
         case .conflict(let currentRevision):
             wikiSaveState = .conflict(currentRevision: currentRevision)
         case .failed(let message):
             wikiSaveState = .failed(message)
         }
+    }
+
+    func createWikiPage(title: String = "", kind: String = "topic") async -> WikiPageDetail? {
+        guard let brainClient else { return nil }
+        wikiLoading = true
+        defer { wikiLoading = false }
+        guard let created = await brainClient.createWikiPage(title: title, kind: kind) else {
+            wikiError = "新建文档失败，请确认 Brain 服务在线。"
+            return nil
+        }
+        if let current = wikiPage?.path, !current.isEmpty, current != created.path {
+            wikiHistory.append(current)
+        }
+        wikiPage = created
+        wikiError = ""
+        wikiSaveState = .idle
+        let pages = await brainClient.fetchWikiIndex(kind: kind)
+        wikiPages = pages
+        await loadWikiCounts()
+        return created
     }
 
     func reloadCurrentWikiPage() async {

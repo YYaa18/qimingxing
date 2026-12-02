@@ -258,6 +258,16 @@ struct WorkspaceRootView: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                 Button {
+                    Task { await createNewWikiDocument() }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .buttonStyle(.qmxIcon)
+                .help("新建文档")
+                .accessibilityLabel("新建文档")
+
+                Button {
                     Task {
                         await store.refreshWiki(kind: filter.wikiKind, query: search)
                     }
@@ -270,7 +280,30 @@ struct WorkspaceRootView: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
-            .padding(.bottom, availableWikiTags.isEmpty ? 12 : 6)
+            .padding(.bottom, 8)
+
+            Button {
+                Task { await createNewWikiDocument() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(filter == .journal ? "打开 / 新建今日日记" : "新建文档")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                }
+                .foregroundStyle(QMXTheme.accent)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(QMXTheme.accentSoft)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.bottom, availableWikiTags.isEmpty ? 10 : 6)
 
             if !availableWikiTags.isEmpty {
                 ScrollView(.horizontal) {
@@ -921,6 +954,15 @@ struct WorkspaceRootView: View {
                 .frame(height: 16)
                 .background(Capsule().fill(QMXTheme.danger.opacity(0.12)))
                 .help(message)
+        }
+    }
+
+    private func createNewWikiDocument() async {
+        selectedWikiTag = ""
+        search = ""
+        wikiSourceMode = false
+        if let created = await store.createWikiPage(title: "", kind: filter.wikiKind) {
+            selectedID = created.path
         }
     }
 

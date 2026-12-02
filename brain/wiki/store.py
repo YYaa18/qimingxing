@@ -454,6 +454,58 @@ class WikiStore:
         self._rebuild_index()
         return await self.read_page(rel)
 
+    async def create_page(
+        self,
+        title: str = "",
+        *,
+        kind: str = "topic",
+        markdown: str = "",
+        tags: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Create a new local Markdown Wiki page without overwriting existing files."""
+        self.ensure()
+        clean_kind = str(kind or "topic").strip().lower()
+        if clean_kind not in ("topic", "journal", "source"):
+            raise ValueError(f"Unsupported wiki kind: {clean_kind}")
+
+        clean_title = str(title or "").strip()
+        date_str = time.strftime("%Y-%m-%d", time.localtime(_now()))
+        year = date_str[:4]
+        month = date_str[5:7]
+
+        if clean_kind == "journal":
+            rel = f"Journal/{year}/{date_str}.md"
+            target = self._path(rel)
+            if target.exists():
+                return await self.read_page(rel)
+            heading = clean_title or date_str
+            body = str(markdown or "").strip() or f"# {heading}\n\n"
+            meta: Dict[str, Any] = {"tags": list(tags) if tags else ["journal"]}
+            await self.write_page(rel, body, frontmatter=meta)
+            return await self.read_page(rel)
+
+        slug_words = re.findall(r"[a-z0-9]+", clean_title.lower())
+        slug_base = "-".join(slug_words)[:40].strip("-")
+        if not slug_base:
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(_now()))
+            slug_base = f"doc-{stamp}"
+
+        prefix = f"sources/{year}/{month}" if clean_kind == "source" else "topics"
+        candidate = f"{prefix}/{slug_base}.md"
+        if self._path(candidate).exists():
+            suffix = hashlib.sha1(f"{slug_base}-{time.time_ns()}".encode("utf-8")).hexdigest()[:6]
+            candidate = f"{prefix}/{slug_base}-{suffix}.md"
+
+        heading = clean_title or "未命名文档"
+        body = str(markdown or "").strip() or f"# {heading}\n\n"
+        meta = {}
+        clean_tags = [str(t).strip() for t in (tags or ()) if str(t).strip()]
+        if clean_tags:
+            meta["tags"] = clean_tags
+
+        await self.write_page(candidate, body, frontmatter=meta)
+        return await self.read_page(candidate)
+
     async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
         target = self._path(path, must_exist=True)
         text = target.read_text(encoding="utf-8-sig")
