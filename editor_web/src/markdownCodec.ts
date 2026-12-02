@@ -1,6 +1,11 @@
 import MarkdownIt from "markdown-it";
 import type { JSONContent } from "@tiptap/core";
-import { displayLabelForTarget, normalizeCalloutKind } from "./extensions";
+import {
+  displayLabelForTarget,
+  isDirectAudioUrl,
+  isDirectVideoUrl,
+  normalizeCalloutKind,
+} from "./extensions";
 import { normalizeLineEndings } from "./revision";
 
 const md = new MarkdownIt({
@@ -87,10 +92,56 @@ function renderStandardMarkdown(source: string): string {
   // Transform GFM task lists inside rendered HTML into TipTap TaskList markup.
   html = transformTaskListsHtml(html);
 
+  // Transform standalone Markdown media/image syntax (`![alt](url)`, `![audio:title](url)`, `![video:title](url)`).
+  html = transformMediaHtml(html);
+
   // Transform [[target]] / [[target|label]] outside <code> and <pre> tags.
   html = transformWikiLinksHtml(html);
 
   return html;
+}
+
+function unescapeHtml(raw: string): string {
+  return raw
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+function transformMediaHtml(html: string): string {
+  const segments = html.split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi);
+  return segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg;
+      // Convert paragraphs containing a single <img> into block DocImage or MediaEmbed
+      return seg.replace(
+        /<p>\s*<img\s+([^>]*?)\/?>\s*<\/p>/gi,
+        (_full, attrsRaw: string) => {
+          const srcMatch = attrsRaw.match(/src="([^"]*)"/i);
+          const altMatch = attrsRaw.match(/alt="([^"]*)"/i);
+          const src = unescapeHtml(srcMatch ? srcMatch[1] : "").trim();
+          const alt = unescapeHtml(altMatch ? altMatch[1] : "").trim();
+          if (!src) return _full;
+
+          const lowerAlt = alt.toLowerCase();
+          if (lowerAlt.startsWith("audio:") || isDirectAudioUrl(src)) {
+            const title = lowerAlt.startsWith("audio:")
+              ? alt.slice(6).trim()
+              : alt;
+            return `<div data-type="media-embed" data-kind="audio" data-src="${escapeHtml(src)}" data-title="${escapeHtml(title)}"></div>`;
+          }
+          if (lowerAlt.startsWith("video:") || isDirectVideoUrl(src)) {
+            const title = lowerAlt.startsWith("video:")
+              ? alt.slice(6).trim()
+              : alt;
+            return `<div data-type="media-embed" data-kind="video" data-src="${escapeHtml(src)}" data-title="${escapeHtml(title)}"></div>`;
+          }
+          return `<div data-type="doc-image" data-src="${escapeHtml(src)}" data-alt="${escapeHtml(alt)}"></div>`;
+        }
+      );
+    })
+    .join("");
 }
 
 function transformTaskListsHtml(html: string): string {
@@ -204,6 +255,21 @@ function serializeBlock(node: JSONContent, indent: number): string | null {
     }
     case "horizontalRule": {
       return "---";
+    }
+    case "docImage": {
+      const src = String(node.attrs?.src || "").trim();
+      const alt = String(node.attrs?.alt || "").trim();
+      return src ? `![${alt}](${src})` : null;
+    }
+    case "mediaEmbed": {
+      const kind =
+        String(node.attrs?.kind || "video").toLowerCase() === "audio"
+          ? "audio"
+          : "video";
+      const src = String(node.attrs?.src || "").trim();
+      const title = String(node.attrs?.title || "").trim();
+      if (!src) return null;
+      return `![${kind}:${title}](${src})`;
     }
     case "table": {
       return serializeTable(node);

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - View
 
@@ -1338,6 +1339,51 @@ struct WorkspaceRootView: View {
 
                 Spacer(minLength: 8)
 
+                Menu {
+                    Button {
+                        pickAndInsertLocalMedia(kind: "image")
+                    } label: {
+                        Label("插入本地图片…", systemImage: "photo")
+                    }
+                    Button {
+                        pickAndInsertLocalMedia(kind: "audio")
+                    } label: {
+                        Label("插入本地音频…", systemImage: "waveform")
+                    }
+                    Button {
+                        pickAndInsertLocalMedia(kind: "video")
+                    } label: {
+                        Label("插入本地视频…", systemImage: "film")
+                    }
+                    Divider()
+                    Button {
+                        if wikiSourceMode { wikiSourceMode = false }
+                        brainClient.liveDocBridge.openMediaPopover(kind: "image")
+                    } label: {
+                        Label("插入图片链接…", systemImage: "link")
+                    }
+                    Button {
+                        if wikiSourceMode { wikiSourceMode = false }
+                        brainClient.liveDocBridge.openMediaPopover(kind: "audio")
+                    } label: {
+                        Label("插入音频链接…", systemImage: "music.note")
+                    }
+                    Button {
+                        if wikiSourceMode { wikiSourceMode = false }
+                        brainClient.liveDocBridge.openMediaPopover(kind: "video")
+                    } label: {
+                        Label("插入视频链接（B站 / YouTube）…", systemImage: "play.rectangle")
+                    }
+                } label: {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 28, height: 28)
+                .help("插入图片、音频、视频或外链（也可直接 ⌘V 粘贴截图或拖拽文件）")
+
                 Button {
                     wikiSourceMode.toggle()
                 } label: {
@@ -1432,6 +1478,7 @@ struct WorkspaceRootView: View {
             LiveDocEditorView(
                 page: page,
                 sourceMode: wikiSourceMode,
+                assetBaseURL: brainClient.wikiAssetBaseURL,
                 bridge: brainClient.liveDocBridge,
                 onSaveRequested: { docPath, markdown in
                     Task { await store.saveWikiPage(path: docPath, markdown: markdown) }
@@ -1487,6 +1534,25 @@ struct WorkspaceRootView: View {
                         )
                     }
                     bridge.registerInlineAITask(requestId: reqId, task: task)
+                },
+                onPickMedia: { kind in
+                    pickAndInsertLocalMedia(kind: kind)
+                },
+                onUploadAsset: { filename, dataBase64 in
+                    let bridge = brainClient.liveDocBridge
+                    let client = brainClient
+                    Task { @MainActor in
+                        if let uploaded = await client.uploadWikiAsset(
+                            filename: filename,
+                            dataBase64: dataBase64
+                        ) {
+                            bridge.insertMedia(
+                                mediaType: uploaded.mediaType,
+                                src: uploaded.path,
+                                title: uploaded.filename
+                            )
+                        }
+                    }
                 },
                 onOpenTable: { table in
                     store.openCardTable(
@@ -1658,6 +1724,43 @@ struct WorkspaceRootView: View {
     private func copyToPasteboard(_ value: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
+    }
+
+    private func pickAndInsertLocalMedia(kind: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        switch kind {
+        case "audio":
+            panel.prompt = "插入音频"
+            panel.allowedContentTypes = [.audio, .mp3, .wav, .mpeg4Audio]
+        case "video":
+            panel.prompt = "插入视频"
+            panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .video]
+        default:
+            panel.prompt = "插入图片"
+            panel.allowedContentTypes = [.image, .png, .jpeg, .gif, .webP, .svg, .heic]
+        }
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        guard !urls.isEmpty else { return }
+        if wikiSourceMode {
+            wikiSourceMode = false
+        }
+        let bridge = brainClient.liveDocBridge
+        let client = brainClient
+        Task { @MainActor in
+            for url in urls {
+                if let uploaded = await client.uploadWikiAsset(fileURL: url) {
+                    bridge.insertMedia(
+                        mediaType: uploaded.mediaType,
+                        src: uploaded.path,
+                        title: uploaded.filename
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder

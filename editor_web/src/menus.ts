@@ -114,6 +114,8 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
 ];
 
+export type MediaInsertKind = "image" | "audio" | "video";
+
 export class SlashMenuController {
   private open = false;
   private slashStartPos = -1;
@@ -124,7 +126,8 @@ export class SlashMenuController {
   constructor(
     private readonly el: HTMLElement,
     private readonly getEditor: () => Editor | null,
-    onOpenInlineAI?: () => void
+    onOpenInlineAI?: () => void,
+    onOpenMediaInsert?: (kind: MediaInsertKind) => void
   ) {
     const aiItem: SlashItem[] = onOpenInlineAI
       ? [
@@ -138,7 +141,35 @@ export class SlashMenuController {
           },
         ]
       : [];
-    this.items = [...aiItem, ...SLASH_ITEMS];
+    const mediaItems: SlashItem[] = onOpenMediaInsert
+      ? [
+          {
+            id: "image",
+            label: "图片",
+            desc: "上传本地图片或粘贴图片链接",
+            icon: "图",
+            keywords: "image img pic photo picture 图片 插图 截图",
+            run: () => onOpenMediaInsert("image"),
+          },
+          {
+            id: "audio",
+            label: "音频",
+            desc: "插入本地录音或音频链接",
+            icon: "音",
+            keywords: "audio voice mp3 m4a wav 音频 录音 语音",
+            run: () => onOpenMediaInsert("audio"),
+          },
+          {
+            id: "video",
+            label: "视频 / 链接",
+            desc: "插入本地视频或 B站 / YouTube 链接",
+            icon: "视",
+            keywords: "video mp4 mov bilibili youtube embed link 视频 链接",
+            run: () => onOpenMediaInsert("video"),
+          },
+        ]
+      : [];
+    this.items = [...aiItem, ...mediaItems, ...SLASH_ITEMS];
     this.filtered = this.items;
   }
 

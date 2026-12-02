@@ -336,6 +336,42 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
     after_docs = client.get("/api/wiki/index", params={"kind": "doc"}).json()["items"]
     assert all(item["path"] != u_payload["path"] for item in after_docs)
 
+    # Asset upload (JSON base64 + multipart) & safe loopback streaming
+    import base64
+    png_bytes = b"\x89PNG\r\n\x1a\nfake-png-content"
+    up_img = client.post(
+        "/api/wiki/asset",
+        json={
+            "filename": "architecture-demo.png",
+            "data_base64": base64.b64encode(png_bytes).decode("ascii"),
+        },
+    )
+    assert up_img.status_code == 201
+    img_info = up_img.json()
+    assert img_info["media_type"] == "image"
+    assert img_info["path"].startswith("assets/")
+    assert img_info["url"].startswith("/api/wiki/asset/")
+
+    fetched = client.get(img_info["url"])
+    assert fetched.status_code == 200
+    assert fetched.content == png_bytes
+
+    # Audio upload via multipart & disallowed extension rejected
+    up_audio = client.post(
+        "/api/wiki/asset",
+        files={"file": ("meeting-note.m4a", b"fake-m4a-audio", "audio/mp4")},
+    )
+    assert up_audio.status_code == 201
+    assert up_audio.json()["media_type"] == "audio"
+
+    bad_ext = client.post(
+        "/api/wiki/asset",
+        json={"filename": "script.sh", "data_base64": base64.b64encode(b"echo hi").decode("ascii")},
+    )
+    assert bad_ext.status_code == 400
+    bad_path = client.get("/api/wiki/asset/../../etc/passwd")
+    assert bad_path.status_code in (400, 404)
+
 
 def test_wiki_inline_assist_sse_streams_deltas(tmp_path: Path) -> None:
     store = WikiStore(WikiConfig(enabled=True, root_dir=str(tmp_path)))

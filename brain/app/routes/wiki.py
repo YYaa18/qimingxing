@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import base64
 import logging
+import mimetypes
 from typing import Dict, List
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from brain.app.routes._deps import RouteDeps
 from brain.wiki.inline_assist import stream_inline_assist_events
@@ -237,5 +239,62 @@ def build_wiki_router(*, deps: RouteDeps) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse(result)
+
+    @router.post("/api/wiki/asset")
+    async def wiki_asset_upload(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Wiki is loopback-only.")
+
+        content_type = (request.headers.get("content-type") or "").lower()
+        filename = ""
+        raw_bytes = b""
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise HTTPException(status_code=400, detail="file field is required.")
+            filename = str(getattr(upload, "filename", "") or "file")
+            raw_bytes = await upload.read()
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=400, detail="Payload must be an object.")
+            filename = str(body.get("filename") or "file").strip()
+            b64 = str(body.get("data_base64") or "").strip()
+            if not b64:
+                raise HTTPException(status_code=400, detail="data_base64 is required.")
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid base64 data.") from exc
+
+        try:
+            saved = _store().save_asset(filename, raw_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.warning("Wiki asset upload failed: %s", exc)
+            raise HTTPException(status_code=500, detail="Wiki asset upload failed.") from exc
+        return JSONResponse(saved, status_code=201)
+
+    @router.get("/api/wiki/asset/{asset_name:path}")
+    async def wiki_asset_get(asset_name: str, request: Request) -> FileResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Wiki is loopback-only.")
+        try:
+            target = _store().resolve_asset(asset_name)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        guessed, _ = mimetypes.guess_type(str(target))
+        return FileResponse(target, media_type=guessed or "application/octet-stream")
 
     return router

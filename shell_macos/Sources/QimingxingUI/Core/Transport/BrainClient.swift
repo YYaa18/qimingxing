@@ -1304,6 +1304,52 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    struct WikiUploadedAsset: Sendable {
+        let path: String
+        let url: String
+        let mediaType: String
+        let filename: String
+    }
+
+    var wikiAssetBaseURL: String {
+        "\(httpBase)/api/wiki/asset"
+    }
+
+    func uploadWikiAsset(filename: String, dataBase64: String) async -> WikiUploadedAsset? {
+        guard let url = URL(string: "\(httpBase)/api/wiki/asset") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(
+            withJSONObject: [
+                "filename": filename,
+                "data_base64": dataBase64,
+            ]
+        )
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data),
+                  let path = obj["path"] as? String
+            else { return nil }
+            return WikiUploadedAsset(
+                path: path,
+                url: (obj["url"] as? String) ?? "",
+                mediaType: (obj["media_type"] as? String) ?? "image",
+                filename: (obj["filename"] as? String) ?? filename
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    func uploadWikiAsset(fileURL: URL) async -> WikiUploadedAsset? {
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return nil }
+        let b64 = data.base64EncodedString()
+        return await uploadWikiAsset(filename: fileURL.lastPathComponent, dataBase64: b64)
+    }
+
     func deleteWikiPage(path: String) async -> Bool {
         var components = URLComponents(string: "\(httpBase)/api/wiki/page")
         components?.queryItems = [URLQueryItem(name: "path", value: path)]

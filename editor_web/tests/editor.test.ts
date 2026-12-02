@@ -9,7 +9,7 @@ import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
 import Link from "@tiptap/extension-link";
 
-import { Callout, WikiLink } from "../src/extensions";
+import { Callout, DocImage, MediaEmbed, WikiLink } from "../src/extensions";
 import { docToMarkdown, markdownToHtml } from "../src/markdownCodec";
 import { computeBodyRevision } from "../src/revision";
 import { InlineAIController, type InlineAIRequestPayload } from "../src/inlineAI";
@@ -38,6 +38,8 @@ function createTestEditor(markdown: string): Editor {
       TableCell,
       Link,
       WikiLink,
+      DocImage.configure({ getAssetBaseUrl: () => "http://127.0.0.1:18790/api/wiki/asset" }),
+      MediaEmbed.configure({ getAssetBaseUrl: () => "http://127.0.0.1:18790/api/wiki/asset" }),
       Callout,
       createInlineDiffExtension({
         onAcceptHunk: () => {},
@@ -386,6 +388,31 @@ describe("InlineAIController in-document popover", () => {
 
     editor.commands.undo();
     expect(docToMarkdown(editor.getJSON())).toContain("第一段旧表述。");
+    editor.destroy();
+  });
+});
+
+describe("Multimedia Markdown round-trip (images, audio, video, links)", () => {
+  it("preserves local images, audio players, local videos, and external video links", () => {
+    const md = [
+      "# 多媒体文档",
+      "",
+      "![系统架构图](assets/20261202-arch.png)",
+      "",
+      "![audio:产品复盘录音](assets/20261202-review.m4a)",
+      "",
+      "![video:本地演示](assets/20261202-demo.mp4)",
+      "",
+      "![video:B站参考视频](https://www.bilibili.com/video/BV1xx411c7mD)",
+      "",
+    ].join("\n");
+
+    const editor = createTestEditor(md);
+    const out = docToMarkdown(editor.getJSON());
+    expect(out).toContain("![系统架构图](assets/20261202-arch.png)");
+    expect(out).toContain("![audio:产品复盘录音](assets/20261202-review.m4a)");
+    expect(out).toContain("![video:本地演示](assets/20261202-demo.mp4)");
+    expect(out).toContain("![video:B站参考视频](https://www.bilibili.com/video/BV1xx411c7mD)");
     editor.destroy();
   });
 });

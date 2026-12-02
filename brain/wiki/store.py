@@ -16,6 +16,26 @@ _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 _SAFE_PAGE_ROOTS = ("docs", "topics", "Journal", "sources")
+_ASSET_EXT_TYPES: Dict[str, str] = {
+    ".png": "image",
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".gif": "image",
+    ".webp": "image",
+    ".svg": "image",
+    ".heic": "image",
+    ".mp3": "audio",
+    ".m4a": "audio",
+    ".wav": "audio",
+    ".ogg": "audio",
+    ".aac": "audio",
+    ".flac": "audio",
+    ".mp4": "video",
+    ".mov": "video",
+    ".webm": "video",
+    ".m4v": "video",
+}
+_MAX_ASSET_BYTES = 50 * 1024 * 1024
 
 
 def _kind_for_path(rel: str) -> str:
@@ -549,6 +569,72 @@ class WikiStore:
                 await self.backend.replace_wiki_links(rel, [])
         self._rebuild_index()
         return {"deleted": True, "path": rel}
+
+    def save_asset(self, filename: str, data: bytes) -> Dict[str, Any]:
+        """Persist an uploaded image/audio/video file safely under wiki/assets/."""
+        self.ensure()
+        if not data:
+            raise ValueError("上传的文件内容为空")
+        if len(data) > _MAX_ASSET_BYTES:
+            raise ValueError("文件大小超过 50MB 限制")
+
+        raw_name = Path(str(filename or "file").strip()).name
+        ext = Path(raw_name).suffix.lower()
+        media_type = _ASSET_EXT_TYPES.get(ext)
+        if not media_type:
+            raise ValueError(f"不支持的多媒体格式: {ext or '(无扩展名)'}")
+
+        stem_words = re.findall(r"[A-Za-z0-9_\u4e00-\u9fff]+", Path(raw_name).stem)
+        safe_stem = "-".join(stem_words)[:36].strip("-") or media_type
+        digest = hashlib.sha256(data).hexdigest()[:8]
+        date_prefix = time.strftime("%Y%m%d", time.localtime(_now()))
+        stored_name = f"{date_prefix}-{digest}-{safe_stem}{ext}"
+
+        assets_dir = (self.root / "assets").resolve()
+        target = (assets_dir / stored_name).resolve()
+        if assets_dir not in target.parents:
+            raise ValueError("非法资源路径")
+
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+        return {
+            "path": f"assets/{stored_name}",
+            "url": f"/api/wiki/asset/{stored_name}",
+            "media_type": media_type,
+            "filename": raw_name,
+            "size": len(data),
+        }
+
+    def resolve_asset(self, asset_name: str) -> Path:
+        """Resolve an asset file safely inside wiki/assets/ without path traversal."""
+        self.ensure()
+        clean = str(asset_name or "").strip().replace("\\", "/").lstrip("/")
+        if clean.startswith("assets/"):
+            clean = clean[len("assets/") :]
+        parts = [p for p in clean.split("/") if p]
+        if not parts or len(parts) > 2 or any(p in (".", "..") for p in parts):
+            raise ValueError("非法资源路径")
+        assets_dir = (self.root / "assets").resolve()
+        target = (assets_dir / Path(*parts)).resolve()
+        if assets_dir not in target.parents:
+            raise ValueError("资源路径越界")
+        probe = target
+        while probe != assets_dir:
+            if probe.is_symlink():
+                raise ValueError("资源路径包含符号链接")
+            probe = probe.parent
+        if not target.is_file():
+            raise FileNotFoundError(f"资源不存在: {asset_name}")
+        if target.suffix.lower() not in _ASSET_EXT_TYPES:
+            raise ValueError("不支持的资源类型")
+        return target
 
     async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
         target = self._path(path, must_exist=True)

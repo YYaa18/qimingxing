@@ -13,7 +13,7 @@ import Link from "@tiptap/extension-link";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { common, createLowlight } from "lowlight";
 
-import { Callout, WikiLink } from "./extensions";
+import { Callout, DocImage, MediaEmbed, WikiLink } from "./extensions";
 import { docToMarkdown, markdownToHtml } from "./markdownCodec";
 import {
   acceptAllHunksInEditor,
@@ -29,6 +29,7 @@ import {
 import {
   BubbleMenuController,
   SlashMenuController,
+  type MediaInsertKind,
 } from "./menus";
 import { InlineAIController, type InlineAIPreset } from "./inlineAI";
 import { computeBodyRevision, normalizeLineEndings } from "./revision";
@@ -59,6 +60,7 @@ type IncomingBridgeMessage =
       read_only?: boolean;
       linked_topics_count?: number;
       linked_sources_count?: number;
+      asset_base_url?: string;
     }
   | ({ type: "editor.stage_diff" } & IncomingDiffProposal)
   | { type: "editor.clear_diff"; proposal_id?: string }
@@ -66,6 +68,13 @@ type IncomingBridgeMessage =
   | { type: "editor.set_theme"; theme: "light" | "dark" }
   | { type: "editor.set_source_mode"; enabled: boolean }
   | { type: "editor.mark_saved"; revision: string }
+  | {
+      type: "editor.insert_media";
+      media_type: MediaInsertKind;
+      src: string;
+      title?: string;
+    }
+  | { type: "editor.open_media_popover"; kind: MediaInsertKind }
   | { type: "editor.open_inline_ai"; preset?: InlineAIPreset; auto_run?: boolean }
   | {
       type: "editor.inline_ai_meta";
@@ -107,6 +116,7 @@ class LiveDocApp {
   private docTitle = "";
   private savedRevision = "";
   private currentRevision = "";
+  private assetBaseUrl = "http://127.0.0.1:18790/api/wiki/asset";
   private sourceMode = false;
   private suppressUpdates = false;
   private contextTimer: number | null = null;
@@ -118,6 +128,7 @@ class LiveDocApp {
   private readonly editorMountEl = document.getElementById("editor-mount")!;
   private readonly revisionMarginEl = document.getElementById("revision-margin")!;
   private readonly inlineAIPopoverEl = document.getElementById("inline-ai-popover")!;
+  private readonly mediaPopoverEl = document.getElementById("media-insert-popover")!;
   private readonly sourceEditorEl = document.getElementById(
     "source-editor"
   ) as HTMLTextAreaElement;
@@ -160,7 +171,8 @@ class LiveDocApp {
     this.slashMenu = new SlashMenuController(
       this.slashMenuEl,
       () => this.editor,
-      () => this.inlineAI.open()
+      () => this.inlineAI.open(),
+      (kind) => this.openMediaPopover(kind)
     );
     this.bubbleMenu = new BubbleMenuController(
       this.bubbleMenuEl,
@@ -217,6 +229,15 @@ class LiveDocApp {
             postToHost({ type: "editor.open_wikilink", target });
           },
         }),
+        DocImage.configure({
+          getAssetBaseUrl: () => this.assetBaseUrl,
+        }),
+        MediaEmbed.configure({
+          getAssetBaseUrl: () => this.assetBaseUrl,
+          onOpenExternalUrl: (url) => {
+            postToHost({ type: "editor.open_external_url", url });
+          },
+        }),
         Callout,
         inlineDiff,
       ],
@@ -225,6 +246,36 @@ class LiveDocApp {
         handleKeyDown: (_view, event) => {
           if (this.slashMenu.handleKeyDown(event)) {
             return true;
+          }
+          return false;
+        },
+        handlePaste: (_view, event) => {
+          const files = event.clipboardData?.files;
+          if (files && files.length > 0) {
+            const mediaFile = Array.from(files).find((f) =>
+              this.isUploadableMediaFile(f)
+            );
+            if (mediaFile) {
+              event.preventDefault();
+              this.uploadBrowserFile(mediaFile);
+              return true;
+            }
+          }
+          return false;
+        },
+        handleDrop: (_view, event) => {
+          const files = event.dataTransfer?.files;
+          if (files && files.length > 0) {
+            const mediaFiles = Array.from(files).filter((f) =>
+              this.isUploadableMediaFile(f)
+            );
+            if (mediaFiles.length > 0) {
+              event.preventDefault();
+              for (const f of mediaFiles) {
+                this.uploadBrowserFile(f);
+              }
+              return true;
+            }
           }
           return false;
         },
@@ -278,9 +329,16 @@ class LiveDocApp {
         this.inlineAI.open();
         return;
       }
-      if (event.key === "Escape" && this.inlineAI.isOpen()) {
-        event.preventDefault();
-        this.inlineAI.close();
+      if (event.key === "Escape") {
+        if (!this.mediaPopoverEl.classList.contains("hidden")) {
+          event.preventDefault();
+          this.hideMediaPopover();
+          return;
+        }
+        if (this.inlineAI.isOpen()) {
+          event.preventDefault();
+          this.inlineAI.close();
+        }
       }
     });
   }
@@ -319,6 +377,17 @@ class LiveDocApp {
           this.savedRevision = msg.revision;
           this.scheduleContextPush(50);
         }
+        return;
+
+      case "editor.insert_media":
+        this.insertMediaBlock(msg.media_type, msg.src, msg.title || "");
+        return;
+
+      case "editor.open_media_popover":
+        if (this.sourceMode) {
+          this.setSourceMode(false);
+        }
+        this.openMediaPopover(msg.kind || "image");
         return;
 
       case "editor.open_inline_ai":
@@ -373,6 +442,7 @@ class LiveDocApp {
 
   private loadDocument(msg: Extract<IncomingBridgeMessage, { type: "editor.load" }>): void {
     if (msg.theme) this.applyTheme(msg.theme);
+    if (msg.asset_base_url) this.assetBaseUrl = msg.asset_base_url;
     this.docPath = msg.doc_path || "";
     this.docTitle = msg.title || "";
     const rawMd = normalizeLineEndings(msg.markdown || "");
@@ -401,9 +471,228 @@ class LiveDocApp {
       Number(msg.linked_sources_count || 0)
     );
     this.inlineAI.close();
+    this.hideMediaPopover();
     this.slashMenu.hide();
     this.bubbleMenu.hide();
     this.scheduleContextPush(50);
+  }
+
+  private isUploadableMediaFile(file: File): boolean {
+    if (
+      file.type.startsWith("image/") ||
+      file.type.startsWith("audio/") ||
+      file.type.startsWith("video/")
+    ) {
+      return true;
+    }
+    return /\.(png|jpe?g|gif|webp|svg|heic|mp3|m4a|wav|ogg|aac|flac|mp4|mov|webm|m4v)$/i.test(
+      file.name || ""
+    );
+  }
+
+  private uploadBrowserFile(file: File): void {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      if (!result) return;
+      const extFromMime =
+        file.type === "image/png"
+          ? ".png"
+          : file.type === "image/jpeg"
+            ? ".jpg"
+            : file.type === "image/webp"
+              ? ".webp"
+              : file.type === "image/gif"
+                ? ".gif"
+                : "";
+      const filename =
+        file.name && /\.[a-z0-9]+$/i.test(file.name)
+          ? file.name
+          : `pasted-${Date.now()}${extFromMime || ".png"}`;
+      postToHost({
+        type: "editor.upload_asset",
+        filename,
+        data_base64: result,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  private insertMediaBlock(
+    mediaType: MediaInsertKind,
+    src: string,
+    title: string
+  ): void {
+    if (!this.editor || !src.trim()) return;
+    if (this.sourceMode) {
+      this.setSourceMode(false);
+    }
+    this.hideMediaPopover();
+
+    const cleanSrc = src.trim();
+    const cleanTitle = title.trim();
+    if (mediaType === "image") {
+      this.editor
+        .chain()
+        .focus()
+        .insertContent([
+          {
+            type: "docImage",
+            attrs: { src: cleanSrc, alt: cleanTitle },
+          },
+          { type: "paragraph" },
+        ])
+        .run();
+    } else {
+      this.editor
+        .chain()
+        .focus()
+        .insertContent([
+          {
+            type: "mediaEmbed",
+            attrs: { kind: mediaType, src: cleanSrc, title: cleanTitle },
+          },
+          { type: "paragraph" },
+        ])
+        .run();
+    }
+    this.refreshRevisionAndScheduleSave(true);
+    this.scheduleContextPush(80);
+  }
+
+  private hideMediaPopover(): void {
+    this.mediaPopoverEl.classList.add("hidden");
+    this.mediaPopoverEl.innerHTML = "";
+  }
+
+  private openMediaPopover(kind: MediaInsertKind): void {
+    if (!this.editor || !this.editor.isEditable) return;
+    this.inlineAI.close();
+    this.slashMenu.hide();
+    this.bubbleMenu.hide();
+
+    const kindLabel =
+      kind === "image" ? "插入图片" : kind === "audio" ? "插入音频" : "插入视频或链接";
+    const urlPlaceholder =
+      kind === "image"
+        ? "粘贴图片链接 (https://…)"
+        : kind === "audio"
+          ? "粘贴音频链接 (.mp3 / .m4a / https://…)"
+          : "粘贴视频链接 (B站 / YouTube / .mp4)";
+
+    this.mediaPopoverEl.innerHTML = "";
+
+    const header = document.createElement("div");
+    header.className = "inline-ai-header";
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "inline-ai-anchor-text";
+    titleSpan.textContent = kindLabel;
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "inline-ai-esc";
+    closeBtn.textContent = "Esc";
+    closeBtn.addEventListener("click", () => {
+      this.hideMediaPopover();
+      this.editor?.commands.focus();
+    });
+
+    header.appendChild(titleSpan);
+    header.appendChild(closeBtn);
+    this.mediaPopoverEl.appendChild(header);
+
+    const body = document.createElement("div");
+    body.className = "media-popover-body";
+
+    const pickRow = document.createElement("div");
+    pickRow.className = "media-popover-pick-row";
+
+    const pickBtn = document.createElement("button");
+    pickBtn.type = "button";
+    pickBtn.className = "inline-ai-btn inline-ai-btn-primary";
+    pickBtn.textContent =
+      kind === "image"
+        ? "选择本地图片…"
+        : kind === "audio"
+          ? "选择本地音频…"
+          : "选择本地视频…";
+    pickBtn.addEventListener("click", () => {
+      this.hideMediaPopover();
+      postToHost({ type: "editor.pick_media", kind });
+    });
+
+    const hint = document.createElement("span");
+    hint.className = "media-popover-hint";
+    hint.textContent =
+      kind === "image"
+        ? "也可直接 ⌘V 粘贴截图或拖拽图片到正文"
+        : "支持本地上传（存至 assets/）或粘贴下方外链";
+
+    pickRow.appendChild(pickBtn);
+    pickRow.appendChild(hint);
+    body.appendChild(pickRow);
+
+    const urlInput = document.createElement("input");
+    urlInput.type = "text";
+    urlInput.className = "media-popover-input";
+    urlInput.placeholder = urlPlaceholder;
+
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "media-popover-input";
+    titleInput.placeholder = "标题或说明（可选）";
+
+    const submitUrl = () => {
+      const url = urlInput.value.trim();
+      if (!url) return;
+      this.insertMediaBlock(kind, url, titleInput.value.trim());
+    };
+
+    urlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        submitUrl();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.hideMediaPopover();
+        this.editor?.commands.focus();
+      }
+    });
+    titleInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        submitUrl();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.hideMediaPopover();
+        this.editor?.commands.focus();
+      }
+    });
+
+    const footer = document.createElement("div");
+    footer.className = "media-popover-actions";
+    const insertBtn = document.createElement("button");
+    insertBtn.type = "button";
+    insertBtn.className = "inline-ai-btn inline-ai-btn-secondary";
+    insertBtn.textContent = "插入链接";
+    insertBtn.addEventListener("click", submitUrl);
+    footer.appendChild(insertBtn);
+
+    body.appendChild(urlInput);
+    body.appendChild(titleInput);
+    body.appendChild(footer);
+    this.mediaPopoverEl.appendChild(body);
+    this.mediaPopoverEl.classList.remove("hidden");
+
+    try {
+      const shellRect = this.editorColumnEl.getBoundingClientRect();
+      const coords = this.editor.view.coordsAtPos(this.editor.state.selection.from);
+      this.mediaPopoverEl.style.top = `${Math.max(12, coords.bottom - shellRect.top + 10)}px`;
+    } catch {
+      this.mediaPopoverEl.style.top = "64px";
+    }
+    window.setTimeout(() => urlInput.focus(), 20);
   }
 
   private setSourceMode(enabled: boolean): void {

@@ -28,11 +28,14 @@ enum LiveDocEditorResources {
 struct LiveDocEditorView: View {
     let page: WikiPageDetail
     let sourceMode: Bool
+    let assetBaseURL: String
     let bridge: LiveDocSurfaceBridge
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
     let onOpenWikiLink: (String) -> Void
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
+    let onPickMedia: (String) -> Void
+    let onUploadAsset: (String, String) -> Void
     let onOpenTable: (QMXMarkdownTable) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -54,11 +57,14 @@ struct LiveDocEditorView: View {
                 page: page,
                 sourceMode: sourceMode,
                 theme: colorScheme == .dark ? "dark" : "light",
+                assetBaseURL: assetBaseURL,
                 bridge: bridge,
                 onSaveRequested: onSaveRequested,
                 onDirtyChanged: onDirtyChanged,
                 onOpenWikiLink: onOpenWikiLink,
-                onInlineAIRequest: onInlineAIRequest
+                onInlineAIRequest: onInlineAIRequest,
+                onPickMedia: onPickMedia,
+                onUploadAsset: onUploadAsset
             )
         }
     }
@@ -83,11 +89,14 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     let page: WikiPageDetail
     let sourceMode: Bool
     let theme: String
+    let assetBaseURL: String
     let bridge: LiveDocSurfaceBridge
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
     let onOpenWikiLink: (String) -> Void
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
+    let onPickMedia: (String) -> Void
+    let onUploadAsset: (String, String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -157,7 +166,8 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
                     revision: page.revision,
                     theme: theme,
                     linkedTopicsCount: page.topics.count,
-                    linkedSourcesCount: page.sources.count
+                    linkedSourcesCount: page.sources.count,
+                    assetBaseURL: parent.assetBaseURL
                 )
             } else if theme != appliedTheme {
                 appliedTheme = theme
@@ -228,6 +238,24 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
             case "editor.inline_ai_cancel":
                 if let reqId = dict["request_id"] as? String, !reqId.isEmpty {
                     parent.bridge.cancelInlineAI(requestId: reqId)
+                }
+
+            case "editor.pick_media":
+                let kind = (dict["kind"] as? String) ?? "image"
+                parent.onPickMedia(kind)
+
+            case "editor.upload_asset":
+                let filename = (dict["filename"] as? String) ?? "media.png"
+                let b64 = (dict["data_base64"] as? String) ?? ""
+                guard !b64.isEmpty else { return }
+                parent.onUploadAsset(filename, b64)
+
+            case "editor.open_external_url":
+                if let raw = dict["url"] as? String,
+                   let url = URL(string: raw),
+                   let scheme = url.scheme?.lowercased(),
+                   scheme == "http" || scheme == "https" {
+                    NSWorkspace.shared.open(url)
                 }
 
             default:

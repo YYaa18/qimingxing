@@ -118,11 +118,12 @@ final class LiveDocSurfaceBridge: ObservableObject {
         theme: String,
         readOnly: Bool = false,
         linkedTopicsCount: Int = 0,
-        linkedSourcesCount: Int = 0
+        linkedSourcesCount: Int = 0,
+        assetBaseURL: String = ""
     ) {
         cancelAllInlineAI()
         activeDocPath = docPath
-        sendToEditor([
+        var payload: [String: Any] = [
             "type": "editor.load",
             "doc_path": docPath,
             "title": title,
@@ -132,6 +133,27 @@ final class LiveDocSurfaceBridge: ObservableObject {
             "read_only": readOnly,
             "linked_topics_count": linkedTopicsCount,
             "linked_sources_count": linkedSourcesCount,
+        ]
+        if !assetBaseURL.isEmpty {
+            payload["asset_base_url"] = assetBaseURL
+        }
+        sendToEditor(payload)
+    }
+
+    func insertMedia(mediaType: String, src: String, title: String = "") {
+        guard !src.isEmpty else { return }
+        sendToEditor([
+            "type": "editor.insert_media",
+            "media_type": mediaType,
+            "src": src,
+            "title": title,
+        ])
+    }
+
+    func openMediaPopover(kind: String) {
+        sendToEditor([
+            "type": "editor.open_media_popover",
+            "kind": kind,
         ])
     }
 
