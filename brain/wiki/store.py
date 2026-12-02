@@ -311,6 +311,8 @@ class WikiStore:
             "title": _title(meta, body, target.stem),
             "kind": _kind_for_path(rel),
             "origin": _origin(meta, rel),
+            "summary": _summary(meta, body),
+            "tags": _tags(meta),
             "markdown": body,
             "revision": compute_body_revision(body),
             "raw": text,
@@ -526,7 +528,7 @@ class WikiStore:
             await self.write_page(rel, body, frontmatter=meta)
             return await self.read_page(rel)
 
-        slug_words = re.findall(r"[a-z0-9]+", clean_title.lower())
+        slug_words = re.findall(r"[a-z0-9\u4e00-\u9fff]+", clean_title.lower())
         slug_base = "-".join(slug_words)[:40].strip("-")
         if not slug_base:
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(_now()))

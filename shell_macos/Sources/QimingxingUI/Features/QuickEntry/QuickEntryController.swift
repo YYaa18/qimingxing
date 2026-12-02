@@ -248,13 +248,11 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     private var idleContentHeight: CGFloat {
         let errorH: CGFloat = brainClient.errorBannerText.isEmpty ? 0 : 40
         let showsInsert = inputState.activeTurnMode == .insert && inputState.sourceContext != nil
-        let ghostH: CGFloat = (inputState.capturedSelection == nil && !showsInsert && inputState.linkedLiveDoc == nil) ? 0 : 34
+        let hasFiles = !inputState.stagedAttachments.isEmpty || !inputState.uploadingNames.isEmpty
+        // 1A unified single-line 36pt silent context strip (merges selection/doc + files)
+        let contextStripH: CGFloat = (inputState.capturedSelection != nil || showsInsert || inputState.linkedLiveDoc != nil || hasFiles) ? 36 : 0
         return QuickEntryLayout.idleHeight
-            + ghostH
-            + QuickEntryLayout.attachmentBarHeight(
-                stagedCount: inputState.stagedAttachments.count,
-                uploadingCount: inputState.uploadingNames.count
-            )
+            + contextStripH
             + errorH
             + QuickEntryLayout.inputExtraHeight(for: inputState.text)
     }

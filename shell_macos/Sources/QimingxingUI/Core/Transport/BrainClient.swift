@@ -1199,6 +1199,8 @@ final class BrainClient: ObservableObject {
             title: (obj["title"] as? String) ?? pagePath,
             kind: (obj["kind"] as? String) ?? "topic",
             origin: obj["origin"] as? String,
+            summary: (obj["summary"] as? String) ?? "",
+            tags: (obj["tags"] as? [String]) ?? [],
             markdown: (obj["markdown"] as? String) ?? "",
             revision: (obj["revision"] as? String) ?? "",
             isPrivate: (obj["private"] as? Bool) ?? false,

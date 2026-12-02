@@ -266,8 +266,8 @@ final class WorkspaceStore: ObservableObject {
                     title: updated.title,
                     kind: existing.kind,
                     origin: updated.origin,
-                    summary: existing.summary,
-                    tags: existing.tags,
+                    summary: updated.summary.isEmpty ? existing.summary : updated.summary,
+                    tags: updated.tags.isEmpty ? existing.tags : updated.tags,
                     updatedAt: Date(),
                     isPrivate: updated.isPrivate,
                     linkCount: existing.linkCount

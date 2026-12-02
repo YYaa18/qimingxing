@@ -328,7 +328,7 @@ struct QuickEntryRootView: View {
                 fontSize: 20,
                 placeholder: "问启明星任何问题，或输入内容协同当前文档…",
                 onSubmit: { submitMessage() },
-                onEscape: { onClose() },
+                onEscape: { handleEscapeAction() },
                 onPasteImage: { data in
                     Task { await uploadPastedImage(data) }
                 }
@@ -339,7 +339,7 @@ struct QuickEntryRootView: View {
                 maxHeight: QuickEntryLayout.inputHeight + inputExtraHeight
             )
 
-            Button(action: onClose) {
+            Button(action: handleEscapeAction) {
                 Text("esc")
                     .font(.system(size: 12, weight: .regular, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
@@ -355,6 +355,18 @@ struct QuickEntryRootView: View {
         }
         .padding(.horizontal, 24)
         .frame(height: QuickEntryLayout.inputHeight + inputExtraHeight)
+    }
+
+    private func handleEscapeAction() {
+        if showModelDrawer || showFilesDrawer || showSourcesDrawer {
+            withAnimation(.easeOut(duration: 0.15)) {
+                showModelDrawer = false
+                showFilesDrawer = false
+                showSourcesDrawer = false
+            }
+            return
+        }
+        onClose()
     }
 
     // MARK: 1A Single-Line Silent Context Strip + Full-Width 2-Column Files Drawer (Screens 15 & 16)
@@ -766,92 +778,92 @@ struct QuickEntryRootView: View {
         }
     }
 
-    // MARK: Live stage (Stitch 2B Editorial Prompt Anchor + 3B Quiet Sources/Media Strip)
+    // MARK: Live stage (Stitch 2B Editorial Prompt Anchor + 3B Quiet Sources/Media Strip + Single Scroll Flow)
 
     private var liveStage: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let turn = latestTurn, !turn.prompt.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(turn.prompt)
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(6)
-                        .fixedSize(horizontal: false, vertical: true)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let turn = latestTurn, !turn.prompt.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(turn.prompt)
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(6)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    if let summary = foldedStatusSummary, !isThinking, !turn.answer.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.circle")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(QMXTheme.success)
-                            Text(summary)
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                                .lineLimit(1)
+                        if let summary = foldedStatusSummary, !isThinking, !turn.answer.isEmpty {
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(QMXTheme.success)
+                                Text(summary)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                    .lineLimit(1)
+                            }
+                            .frame(height: 18, alignment: .leading)
+                            .transition(reduceMotion ? .identity : .opacity)
                         }
-                        .frame(height: 18, alignment: .leading)
-                        .transition(reduceMotion ? .identity : .opacity)
                     }
                 }
+
+                if isThinking {
+                    HStack(spacing: 8) {
+                        GlobeSpinner(size: 18, color: QMXTheme.accent)
+                        Text(brainClient.toolStatusText.isEmpty ? "正在思考与调度…" : brainClient.toolStatusText)
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
+                } else if let turn = latestTurn, !turn.answer.isEmpty {
+                    answerView(turn)
+
+                    if !turn.cards.isEmpty {
+                        cardsView(turn)
+                            .layoutPriority(0)
+                    }
+
+                    let stripMedia = qmxMediaWithoutInlineTables(
+                        turn.media, answer: turn.answer, cards: turn.cards
+                    )
+                    if !turn.sources.isEmpty || !stripMedia.isEmpty {
+                        sourcesAndMediaStrip(sources: turn.sources, media: stripMedia, turn: turn)
+                            .layoutPriority(1)
+                    }
+                } else if let turn = latestTurn,
+                          !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
+                    // Card-only answers have no spoken text; the card is the answer.
+                    if !turn.cards.isEmpty {
+                        cardsView(turn)
+                    }
+                    let stripMedia = qmxMediaWithoutInlineTables(
+                        turn.media, answer: turn.answer, cards: turn.cards
+                    )
+                    if !turn.sources.isEmpty || !stripMedia.isEmpty {
+                        sourcesAndMediaStrip(sources: turn.sources, media: stripMedia, turn: turn)
+                            .layoutPriority(1)
+                    }
+                } else if !brainClient.errorBannerText.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(QMXTheme.warning)
+                        Text(brainClient.errorBannerText)
+                            .font(.system(size: 13))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("…")
+                        .font(.system(size: 22))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
             }
-
-            if isThinking {
-                HStack(spacing: 8) {
-                    GlobeSpinner(size: 18, color: QMXTheme.accent)
-                    Text(brainClient.toolStatusText.isEmpty ? "正在思考与调度…" : brainClient.toolStatusText)
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .lineLimit(1)
-                }
-                .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
-                Spacer(minLength: 0)
-            } else if let turn = latestTurn, !turn.answer.isEmpty {
-                answerView(turn)
-
-                if !turn.cards.isEmpty {
-                    cardsView(turn)
-                        .layoutPriority(0)
-                }
-
-                let stripMedia = qmxMediaWithoutInlineTables(
-                    turn.media, answer: turn.answer, cards: turn.cards
-                )
-                if !turn.sources.isEmpty || !stripMedia.isEmpty {
-                    sourcesAndMediaStrip(sources: turn.sources, media: stripMedia, turn: turn)
-                        .layoutPriority(1)
-                }
-            } else if let turn = latestTurn,
-                      !turn.cards.isEmpty || !turn.media.isEmpty || !turn.sources.isEmpty {
-                // Card-only answers have no spoken text; the card is the answer.
-                if !turn.cards.isEmpty {
-                    cardsView(turn)
-                }
-                let stripMedia = qmxMediaWithoutInlineTables(
-                    turn.media, answer: turn.answer, cards: turn.cards
-                )
-                if !turn.sources.isEmpty || !stripMedia.isEmpty {
-                    sourcesAndMediaStrip(sources: turn.sources, media: stripMedia, turn: turn)
-                        .layoutPriority(1)
-                }
-            } else if !brainClient.errorBannerText.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(QMXTheme.warning)
-                    Text(brainClient.errorBannerText)
-                        .font(.system(size: 13))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            } else {
-                Text("…")
-                    .font(.system(size: 22))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                Spacer(minLength: 0)
-            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 32)
-        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: latestTurn?.sources.isEmpty ?? true)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: latestTurn?.media.isEmpty ?? true)
@@ -1479,11 +1491,21 @@ struct QuickEntryRootView: View {
         return min(CGFloat(answerMaxLines) * answerLineHeight, screenCap)
     }
 
+    private var drawerChromeHeight: CGFloat {
+        filesDrawerHeight + modelDrawerHeight + (showSourcesDrawer ? max(0, sourceBarHeight - 34) : 0)
+    }
+
+    private var baseSourceBarHeight: CGFloat {
+        guard let turn = latestTurn else { return 0 }
+        let stripMedia = qmxMediaWithoutInlineTables(turn.media, answer: turn.answer, cards: turn.cards)
+        return (!turn.sources.isEmpty || !stripMedia.isEmpty) ? 34 : 0
+    }
+
     private var naturalAnswerChatHeight: CGFloat {
-        let extraChrome = contextStripHeight + filesDrawerHeight + modelDrawerHeight + errorBannerHeight
+        let baseChrome = contextStripHeight + errorBannerHeight
         let thinkingBase = QuickEntryLayout.compactThinkingHeight(
             promptHeight: promptBlockHeight,
-            attachmentBarHeight: extraChrome,
+            attachmentBarHeight: baseChrome,
             inputExtraHeight: inputExtraHeight
         )
         let measured = answerContentHeight
@@ -1492,39 +1514,38 @@ struct QuickEntryRootView: View {
         }
         let promptBlock = promptBlockHeight
         let promptSpacing: CGFloat = promptBlock > 0 ? 12 : 0
-        let sourceGap: CGFloat = sourceBarHeight > 0 ? 12 : 0
-        let mediaGap: CGFloat = mediaBarHeight > 0 ? 12 : 0
+        let sourceGap: CGFloat = baseSourceBarHeight > 0 ? 12 : 0
         let cardsGap: CGFloat = cardsBarHeight > 0 ? 12 : 0
         let capped = min(measured, maxLinesContentHeight)
         let answerBlock: CGFloat = capped > 0 ? (capped + 12) : 0
         let stage = 40 + promptBlock + promptSpacing + foldedStatusHeight + answerBlock
-            + sourceBarHeight + sourceGap + mediaBarHeight + mediaGap + cardsBarHeight + cardsGap
-            + extraChrome
+            + baseSourceBarHeight + sourceGap + cardsBarHeight + cardsGap
+            + baseChrome
         return max(
             thinkingBase,
             QuickEntryLayout.panelChrome + inputExtraHeight + stage
         )
     }
 
-    /// Pure chat-column height. Monotonically grows during streaming and shrinks
-    /// smoothly once generation finishes (e.g. content stripped into a card) or
-    /// when a card is collapsed.
+    /// Pure chat-column height. Monotonically grows during streaming for the base
+    /// answer while transient drawers (files/model/sources) add and retract cleanly
+    /// without permanently inflating `turnPeakHeight`.
     private var chatHeight: CGFloat {
-        let extraChrome = contextStripHeight + filesDrawerHeight + modelDrawerHeight + errorBannerHeight
+        let baseChrome = contextStripHeight + errorBannerHeight
         if !inputState.isExpanded {
-            return QuickEntryLayout.idleHeight + extraChrome + inputExtraHeight
+            return QuickEntryLayout.idleHeight + baseChrome + drawerChromeHeight + inputExtraHeight
         }
         let thinkingBase = QuickEntryLayout.compactThinkingHeight(
             promptHeight: promptBlockHeight,
-            attachmentBarHeight: extraChrome,
+            attachmentBarHeight: baseChrome,
             inputExtraHeight: inputExtraHeight
         )
         let hasCards = !(latestTurn?.cards.isEmpty ?? true)
         if isThinking || ((latestTurn?.answer.isEmpty ?? true) && !hasCards) {
-            return max(turnPeakHeight, thinkingBase)
+            return max(turnPeakHeight, thinkingBase) + drawerChromeHeight
         }
         let natural = naturalAnswerChatHeight
-        return max(thinkingBase, turnPeakHeight, natural)
+        return max(thinkingBase, turnPeakHeight, natural) + drawerChromeHeight
     }
 
     private func completeRevealIfReady() {

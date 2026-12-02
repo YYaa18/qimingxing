@@ -453,10 +453,11 @@ def test_wiki_inline_assist_full_context_and_tool_loop(tmp_path: Path) -> None:
     from brain.tools.registry import ToolRegistry
     from brain.wiki.inline_assist import should_enable_inline_tools
 
-    # Fast-path stylistic preset with selection skips tool loop; custom / no-selection enables tools
+    # Pure local writing presets (polish/continue) stay on fast path; research/cross-doc/cite enable tools
     assert should_enable_inline_tools(preset="polish", selected_text="一段原文", instruction="润色") is False
+    assert should_enable_inline_tools(preset="continue", selected_text="", instruction="续写") is False
     assert should_enable_inline_tools(preset="custom", selected_text="一段原文", instruction="查一下资料") is True
-    assert should_enable_inline_tools(preset="continue", selected_text="", instruction="续写") is True
+    assert should_enable_inline_tools(preset="continue", selected_text="", instruction="结合知识库续写") is True
 
     store = WikiStore(WikiConfig(enabled=True, root_dir=str(tmp_path)))
     store.ensure()

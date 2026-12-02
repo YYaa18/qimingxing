@@ -266,3 +266,26 @@ async def test_neighbor_display_titles_and_skill_metadata(tmp_path: Path) -> Non
         assert pitfall["pack_tags"] == ["doc_office"]
     finally:
         await backend.close()
+
+
+async def test_cjk_doc_slug_and_read_page_summary_tags(tmp_path: Path) -> None:
+    from brain.wiki.inline_assist import should_enable_inline_tools
+
+    store, backend = await _setup(tmp_path)
+    try:
+        created = await store.create_page(
+            title="会议纪要 Q4",
+            kind="doc",
+            markdown="# 会议纪要 Q4\n\n本次评审确认了三栏暖纸规范。\n",
+            tags=["design", "q4"],
+            origin="user",
+        )
+        assert created["path"] == "docs/会议纪要-q4.md"
+        assert "三栏暖纸规范" in created["summary"]
+        assert created["tags"] == ["design", "q4"]
+
+        assert should_enable_inline_tools(preset="continue", selected_text="", instruction="顺着续写一段") is False
+        assert should_enable_inline_tools(preset="continue", selected_text="", instruction="搜索最新 Swift 6 规范并续写") is True
+        assert should_enable_inline_tools(preset="cite", selected_text="", instruction="补充引用") is True
+    finally:
+        await backend.close()

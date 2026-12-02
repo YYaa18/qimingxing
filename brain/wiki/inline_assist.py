@@ -35,7 +35,19 @@ _PRESET_INSTRUCTIONS: Dict[str, str] = {
     "cite": "请结合当前文档已关联的主题、来源库以及全局知识库检索结果补充论据，并用 [[页面标题]] 双链形式引用相关资料。",
 }
 
-_FAST_PATH_PRESETS: Set[str] = {"polish", "condense", "rewrite", "summarize", "tone"}
+_FAST_PATH_PRESETS: Set[str] = {
+    "polish",
+    "condense",
+    "rewrite",
+    "summarize",
+    "tone",
+    "continue",
+    "table",
+}
+_NEEDS_TOOLS_RE = re.compile(
+    r"(搜索|查一下|查查|联网|最新|新闻|天气|资料|来源|参考|引用|日程|日历|备忘录|提醒|任务|访达|剪贴板|其他文档|知识库|全篇|全文|整篇|修改文档|修订|diff|对比.*文档|http://|https://|www\.|\[\[)",
+    re.IGNORECASE,
+)
 _INLINE_EXCLUDED_TOOLS: Set[str] = {"ask_user", "open_qimingxing_ui"}
 
 _TOOL_LABELS: Dict[str, str] = {
@@ -81,9 +93,16 @@ def should_enable_inline_tools(
     selected_text: str,
     instruction: str,
 ) -> bool:
-    """Keep pure stylistic selection tweaks sub-second; enable full tools for all open/research/custom edits."""
+    """Keep pure local writing/continue/polish sub-second without spurious web_search; enable full tools when research/cross-doc/diff intent is present."""
     clean_preset = (preset or "custom").strip().lower()
-    if clean_preset in _FAST_PATH_PRESETS and selected_text.strip():
+    clean_instr = (instruction or "").strip()
+    if clean_preset == "cite":
+        return True
+    if _NEEDS_TOOLS_RE.search(clean_instr):
+        return True
+    if clean_preset in _FAST_PATH_PRESETS:
+        return False
+    if selected_text.strip():
         return False
     return True
 
@@ -472,9 +491,22 @@ async def stream_inline_assist_events(
     )
 
     if not bundle.use_tools or bundle.registry is None or getattr(hub, "tool_executor", None) is None:
+        stream_profile_name = profile.name
+        if config is not None and hasattr(config, "resolve_slot_profile"):
+            try:
+                fast_prof = config.resolve_slot_profile("fast_utility")
+                profiles_map = getattr(config, "profiles", None) or {}
+                if (
+                    fast_prof is not None
+                    and getattr(fast_prof, "name", "") in profiles_map
+                    and getattr(fast_prof, "api_key", "")
+                ):
+                    stream_profile_name = fast_prof.name
+            except Exception:
+                pass
         accumulated: List[str] = []
         try:
-            async for chunk in llm_router.stream_chat(bundle.messages, profile_name=profile.name):
+            async for chunk in llm_router.stream_chat(bundle.messages, profile_name=stream_profile_name):
                 if not chunk:
                     continue
                 accumulated.append(chunk)

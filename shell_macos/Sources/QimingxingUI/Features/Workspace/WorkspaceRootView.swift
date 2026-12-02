@@ -86,6 +86,9 @@ struct WorkspaceRootView: View {
     @State private var showEarlierIndexThreadID: String? = nil
     @State private var showAllEarlierTurnsThreadID: String? = nil
     @State private var threadFollowUpText = ""
+    @State private var threadAttachments: [StagedAttachment] = []
+    @State private var showThreadRefPopover = false
+    @State private var threadRefCandidates: [WikiPageSummary] = []
     @State private var copiedTurnID: String? = nil
     @State private var promotingTurnID: String? = nil
     @State private var hoveredWikiPath: String? = nil
@@ -1238,18 +1241,19 @@ struct WorkspaceRootView: View {
                 }
 
                 // Stitch Screen 13: Continue Chat Option B (Follow-up Chips + Refined Two-Tier Composer)
-                threadContinueDock
+                threadContinueDock(thread)
             }
         }
     }
 
-    private var threadContinueDock: some View {
+    private func threadContinueDock(_ thread: WorkspaceThread) -> some View {
+        let isTodayThread = Calendar.current.isDateInToday(thread.day)
         let suggestions = [
             "展开核心细节",
             "整理为对比表",
             "提炼行动清单",
         ]
-        let canSend = !threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = (!threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !threadAttachments.isEmpty)
             && !brainClient.isGenerating
         let activeModelName: String = {
             if let match = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile }) {
@@ -1266,7 +1270,7 @@ struct WorkspaceRootView: View {
                         HStack(spacing: 6) {
                             ForEach(suggestions, id: \.self) { chip in
                                 Button {
-                                    submitThreadFollowUp(chip)
+                                    submitThreadFollowUp(chip, from: thread)
                                 } label: {
                                     Text("↳ \(chip)")
                                         .font(.system(size: 12))
@@ -1286,27 +1290,79 @@ struct WorkspaceRootView: View {
                             }
                         }
                     }
-                    Text("/ 引用")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .fixedSize()
+
+                    Button {
+                        Task { await openThreadRefPopover() }
+                    } label: {
+                        Text("/ 引用")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(showThreadRefPopover ? QMXTheme.accent : QMXTheme.textTertiary)
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showThreadRefPopover, arrowEdge: .top) {
+                        threadRefPopoverContent
+                    }
+                    .help("引用本地文档或主题页（输入 / 也可呼出）")
                 }
 
                 VStack(spacing: 0) {
-                    TextField("继续追问，或输入 / 引用主题与文件…", text: $threadFollowUpText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .onSubmit {
-                            submitThreadFollowUp(threadFollowUpText)
+                    if !threadAttachments.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(threadAttachments) { att in
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "paperclip")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(QMXTheme.accent)
+                                        Text(att.filename)
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(QMXTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Button {
+                                            threadAttachments.removeAll { $0.id == att.id }
+                                        } label: {
+                                            Text("×")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(QMXTheme.textTertiary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 24)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(QMXTheme.accentSoft)
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 8)
                         }
+                    }
+
+                    TextField(
+                        isTodayThread ? "继续追问，或输入 / 引用主题与文档…" : "基于这段历史对话继续追问（回复将进入今天的对话）…",
+                        text: $threadFollowUpText
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .onChange(of: threadFollowUpText) { newVal in
+                        if newVal == "/" || newVal.hasSuffix(" /") {
+                            Task { await openThreadRefPopover() }
+                        }
+                    }
+                    .onSubmit {
+                        submitThreadFollowUp(threadFollowUpText, from: thread)
+                    }
 
                     Divider().opacity(0.55)
 
                     HStack(spacing: 8) {
-                        Text("延续当前对话上下文")
+                        Text(isTodayThread ? "延续当前对话上下文" : "承接 \(dayLabel(thread.day)) 对话并切至今日")
                             .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
@@ -1359,19 +1415,19 @@ struct WorkspaceRootView: View {
                         .help("语音输入")
 
                         Button {
-                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                            pickThreadAttachment()
                         } label: {
                             Image(systemName: "paperclip")
                                 .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(QMXTheme.textSecondary)
+                                .foregroundStyle(threadAttachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
                                 .frame(width: 24, height: 24)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("通过快问附带文件继续提问")
+                        .help("附带本地文件继续追问")
 
                         Button {
-                            submitThreadFollowUp(threadFollowUpText)
+                            submitThreadFollowUp(threadFollowUpText, from: thread)
                         } label: {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 11, weight: .bold))
@@ -1413,11 +1469,127 @@ struct WorkspaceRootView: View {
         .background(QMXTheme.surface)
     }
 
-    private func submitThreadFollowUp(_ raw: String) {
+    private var threadRefPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("引用本地文档 / 主题")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Spacer()
+                Text("插入 [[双链]]")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(QMXTheme.listSurface)
+
+            Divider().opacity(0.6)
+
+            if threadRefCandidates.isEmpty {
+                Text("暂无可引用的文档或主题页")
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(16)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(threadRefCandidates.prefix(12)) { page in
+                            Button {
+                                insertThreadWikiRef(page)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: page.kind == "doc" ? "doc.text" : "books.vertical")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(QMXTheme.accent)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(page.title)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(QMXTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(page.path)
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(QMXTheme.textTertiary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(maxHeight: 240)
+            }
+        }
+        .frame(width: 300)
+        .background(QMXTheme.surface)
+    }
+
+    private func openThreadRefPopover() async {
+        async let docs = brainClient.fetchWikiIndex(kind: "doc")
+        async let topics = brainClient.fetchWikiIndex(kind: "topic")
+        let combined = await docs + topics
+        threadRefCandidates = combined
+        showThreadRefPopover = true
+    }
+
+    private func insertThreadWikiRef(_ page: WikiPageSummary) {
+        if threadFollowUpText.hasSuffix("/") {
+            threadFollowUpText.removeLast()
+        }
+        let prefix = threadFollowUpText.isEmpty || threadFollowUpText.hasSuffix(" ") ? "" : " "
+        threadFollowUpText += "\(prefix)[[\(page.title)]] "
+        showThreadRefPopover = false
+    }
+
+    private func pickThreadAttachment() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { @MainActor in
+            for url in urls {
+                if let uploaded = await brainClient.uploadArtifact(fileURL: url) {
+                    threadAttachments.append(uploaded)
+                }
+            }
+        }
+    }
+
+    private func submitThreadFollowUp(_ raw: String, from thread: WorkspaceThread) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !brainClient.isGenerating else { return }
+        guard (!trimmed.isEmpty || !threadAttachments.isEmpty), !brainClient.isGenerating else { return }
+        let isToday = Calendar.current.isDateInToday(thread.day)
+        let outgoing: String
+        if !isToday, let lastTurn = thread.turns.last {
+            let ctxPrompt = lastTurn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ctxBody = String(QMXCardMarkers.strip(lastTurn.body).trimmingCharacters(in: .whitespacesAndNewlines).prefix(260))
+            outgoing = "[延续 \(dayLabel(thread.day)) 对话「\(ctxPrompt.prefix(40))」上下文]\n前情摘要：\(ctxBody)\n\n追问：\(trimmed.isEmpty ? "请分析我附带的文件" : trimmed)"
+        } else {
+            outgoing = trimmed
+        }
+        let staged = threadAttachments
         threadFollowUpText = ""
-        brainClient.sendText(trimmed)
+        threadAttachments = []
+        showThreadRefPopover = false
+        brainClient.sendText(outgoing, attachments: staged)
+
+        if !isToday {
+            // Ensure the user immediately sees the live streaming reply in Today's thread.
+            let todayStart = Calendar.current.startOfDay(for: Date())
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if let todayThread = allThreads.first(where: { Calendar.current.isDate($0.day, inSameDayAs: todayStart) }) {
+                    selectedID = WorkspaceEntry.thread(todayThread).id
+                }
+            }
+        }
     }
 
     private func threadDisplayTitle(_ thread: WorkspaceThread) -> String {

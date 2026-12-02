@@ -169,13 +169,22 @@ body {
   align-items: start;
 }
 
-@media (min-width: 900px) {
+@media (max-width: 959px) and (min-width: 700px) {
+  .editor-shell.has-revision-margin {
+    max-width: 100%;
+    padding: 20px 22px 120px;
+    grid-template-columns: minmax(0, 1fr) 212px;
+    column-gap: 20px;
+  }
+}
+
+@media (min-width: 700px) {
   .diff-banner {
     display: none !important;
   }
 }
 
-@media (max-width: 899px) {
+@media (max-width: 699px) {
   .editor-shell.has-revision-margin {
     display: block;
     max-width: 780px;

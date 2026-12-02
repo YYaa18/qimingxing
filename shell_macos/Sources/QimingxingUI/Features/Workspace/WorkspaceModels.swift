@@ -161,6 +161,8 @@ struct WikiPageDetail: Equatable, Sendable {
     let title: String
     let kind: String
     let origin: String
+    let summary: String
+    let tags: [String]
     let markdown: String
     let revision: String
     let isPrivate: Bool
@@ -182,6 +184,8 @@ struct WikiPageDetail: Equatable, Sendable {
         title: String,
         kind: String,
         origin: String? = nil,
+        summary: String = "",
+        tags: [String] = [],
         markdown: String,
         revision: String = "",
         isPrivate: Bool,
@@ -198,6 +202,8 @@ struct WikiPageDetail: Equatable, Sendable {
         } else {
             self.origin = path.hasPrefix("docs/") ? "user" : "ai"
         }
+        self.summary = summary
+        self.tags = tags
         self.markdown = markdown
         self.revision = revision
         self.isPrivate = isPrivate
