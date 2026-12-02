@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import EventKit
 import ServiceManagement
 import Speech
 import SwiftUI
@@ -34,6 +35,8 @@ struct SettingsRootView: View {
     @State private var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @State private var microphoneGranted = PermissionGuideHelper.isGranted(.microphone)
     @State private var speechGranted = PermissionGuideHelper.isGranted(.speechRecognition)
+    @State private var calendarsGranted = PermissionGuideHelper.isGranted(.calendars)
+    @State private var remindersGranted = PermissionGuideHelper.isGranted(.reminders)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -511,6 +514,46 @@ struct SettingsRootView: View {
                     }
                 }
 
+                permissionStatusRow(
+                    title: "日历与提醒事项（EventKit）",
+                    granted: calendarsGranted && remindersGranted,
+                    actionTitle: (calendarsGranted && remindersGranted) ? "已就绪" : "预授权"
+                ) {
+                    Task { @MainActor in
+                        let store = EKEventStore()
+                        var calOK = PermissionGuideHelper.isGranted(.calendars)
+                        if !calOK, EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+                            if #available(macOS 14.0, *) {
+                                calOK = (try? await store.requestFullAccessToEvents()) ?? false
+                            } else {
+                                calOK = (try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+                                    store.requestAccess(to: .event) { granted, err in
+                                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: granted) }
+                                    }
+                                }) ?? false
+                            }
+                            if calOK { store.reset() }
+                        }
+                        var remOK = PermissionGuideHelper.isGranted(.reminders)
+                        if !remOK, EKEventStore.authorizationStatus(for: .reminder) == .notDetermined {
+                            if #available(macOS 14.0, *) {
+                                remOK = (try? await store.requestFullAccessToReminders()) ?? false
+                            } else {
+                                remOK = (try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+                                    store.requestAccess(to: .reminder) { granted, err in
+                                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: granted) }
+                                    }
+                                }) ?? false
+                            }
+                            if remOK { store.reset() }
+                        }
+                        refreshSystemPermissionStatuses()
+                        if !(calOK && remOK) {
+                            PermissionGuideHelper.openSystemSettings(for: calOK ? .reminders : .calendars)
+                        }
+                    }
+                }
+
                 HStack {
                     Text("运行日志")
                         .font(.system(size: 13))
@@ -537,6 +580,8 @@ struct SettingsRootView: View {
         screenRecordingGranted = PermissionGuideHelper.isGranted(.screenRecording)
         microphoneGranted = PermissionGuideHelper.isGranted(.microphone)
         speechGranted = PermissionGuideHelper.isGranted(.speechRecognition)
+        calendarsGranted = PermissionGuideHelper.isGranted(.calendars)
+        remindersGranted = PermissionGuideHelper.isGranted(.reminders)
     }
 
     private func permissionStatusRow(

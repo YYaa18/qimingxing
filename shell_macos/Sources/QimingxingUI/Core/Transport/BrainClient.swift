@@ -65,16 +65,19 @@ final class BrainClient: ObservableObject {
         appVersion: String,
         desktopActions: DesktopActions,
         audioPlayer: AudioStreamPlayer,
-        hostCapabilityDispatcher: HostCapabilityDispatcher = HostCapabilityDispatcher(
-            providers: [EventKitCapabilityProvider()]
-        )
+        hostCapabilityDispatcher: HostCapabilityDispatcher? = nil
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
         self.appVersion = appVersion
         self.desktopActions = desktopActions
         self.audioPlayer = audioPlayer
-        self.hostCapabilityDispatcher = hostCapabilityDispatcher
+        self.hostCapabilityDispatcher = hostCapabilityDispatcher ?? HostCapabilityDispatcher(
+            providers: [
+                EventKitCapabilityProvider(),
+                DesktopHostCapabilityProvider(desktopActions: desktopActions)
+            ]
+        )
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing

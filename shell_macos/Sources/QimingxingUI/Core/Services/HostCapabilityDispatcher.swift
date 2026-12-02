@@ -140,8 +140,46 @@ public protocol HostCapabilityProvider: Sendable {
     func invoke(capability: String, args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome
 }
 
+/// Thread-safe one-shot gate ensuring a raced timeout returns immediately even
+/// if an underlying ObjC completion callback ignores structured cancellation.
+private final class OnceResumeGate<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    private var pendingTaskToCancel: Task<Void, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) {
+        self.continuation = continuation
+    }
+
+    func setCompanionTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let alreadyDone = (continuation == nil)
+        if !alreadyDone {
+            pendingTaskToCancel = task
+        }
+        lock.unlock()
+        if alreadyDone {
+            task.cancel()
+        }
+    }
+
+    func finish(_ value: T) {
+        lock.lock()
+        guard let cont = continuation else {
+            lock.unlock()
+            return
+        }
+        continuation = nil
+        let companion = pendingTaskToCancel
+        pendingTaskToCancel = nil
+        lock.unlock()
+        companion?.cancel()
+        cont.resume(returning: value)
+    }
+}
+
 /// Central Host-side router matching incoming `host.capability_invoke` envelopes
-/// to registered native providers and enforcing per-call timeouts.
+/// to registered native providers and enforcing non-blocking per-call timeouts.
 public final class HostCapabilityDispatcher: Sendable {
     private let providersByCapability: [String: any HostCapabilityProvider]
     public let declaredCapabilities: [String]
@@ -175,23 +213,27 @@ public final class HostCapabilityDispatcher: Sendable {
         let clampedMs = max(100, min(120_000, timeoutMs))
         let timeoutNs = UInt64(clampedMs) * 1_000_000
 
-        return await withTaskGroup(of: HostCapabilityOutcome?.self) { group in
-            group.addTask {
-                await provider.invoke(capability: capability, args: args)
+        return await withCheckedContinuation { (cont: CheckedContinuation<HostCapabilityOutcome, Never>) in
+            let gate = OnceResumeGate(cont)
+            let workTask = Task.detached(priority: .userInitiated) {
+                let outcome = await provider.invoke(capability: capability, args: args)
+                gate.finish(outcome)
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                return nil
+            let timerTask = Task.detached(priority: .utility) {
+                do {
+                    try await Task.sleep(nanoseconds: timeoutNs)
+                } catch {
+                    return
+                }
+                workTask.cancel()
+                gate.finish(
+                    .failure(
+                        code: .timeout,
+                        message: "macOS 宿主执行 `\(capability)` 超时（>\(clampedMs)ms）。"
+                    )
+                )
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            if let outcome = first {
-                return outcome
-            }
-            return .failure(
-                code: .timeout,
-                message: "macOS 宿主执行 `\(capability)` 超时（>\(clampedMs)ms）。"
-            )
+            gate.setCompanionTask(timerTask)
         }
     }
 

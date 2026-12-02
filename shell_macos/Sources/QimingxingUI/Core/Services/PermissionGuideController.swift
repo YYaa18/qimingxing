@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import EventKit
 import Speech
 import SwiftUI
 
@@ -10,6 +11,8 @@ enum SystemPermissionKind: String, CaseIterable, Identifiable, Sendable {
     case screenRecording
     case microphone
     case speechRecognition
+    case calendars
+    case reminders
 
     var id: String { rawValue }
 
@@ -19,6 +22,8 @@ enum SystemPermissionKind: String, CaseIterable, Identifiable, Sendable {
         case .screenRecording: return "屏幕录制"
         case .microphone: return "麦克风"
         case .speechRecognition: return "语音识别"
+        case .calendars: return "日历"
+        case .reminders: return "提醒事项"
         }
     }
 
@@ -28,6 +33,8 @@ enum SystemPermissionKind: String, CaseIterable, Identifiable, Sendable {
         case .screenRecording: return "用于屏幕圈选看屏与截屏问答"
         case .microphone: return "用于按住说话实时语音输入"
         case .speechRecognition: return "用于本地实时语音转文字"
+        case .calendars: return "用于通过系统原生 EventKit 读取与创建日历日程"
+        case .reminders: return "用于通过系统原生 EventKit 管理提醒事项待办"
         }
     }
 
@@ -37,13 +44,15 @@ enum SystemPermissionKind: String, CaseIterable, Identifiable, Sendable {
         case .screenRecording: return "rectangle.dashed.badge.record"
         case .microphone: return "mic.fill"
         case .speechRecognition: return "waveform"
+        case .calendars: return "calendar"
+        case .reminders: return "checklist"
         }
     }
 
     var supportsDragDrop: Bool {
         switch self {
         case .accessibility, .screenRecording: return true
-        case .microphone, .speechRecognition: return false
+        case .microphone, .speechRecognition, .calendars, .reminders: return false
         }
     }
 
@@ -57,6 +66,10 @@ enum SystemPermissionKind: String, CaseIterable, Identifiable, Sendable {
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .speechRecognition:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+        case .calendars:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+        case .reminders:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
         }
     }
 }
@@ -123,6 +136,18 @@ enum PermissionGuideHelper {
             return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .speechRecognition:
             return SFSpeechRecognizer.authorizationStatus() == .authorized
+        case .calendars:
+            let status = EKEventStore.authorizationStatus(for: .event)
+            if #available(macOS 14.0, *) {
+                return status == .fullAccess
+            }
+            return status == .authorized
+        case .reminders:
+            let status = EKEventStore.authorizationStatus(for: .reminder)
+            if #available(macOS 14.0, *) {
+                return status == .fullAccess
+            }
+            return status == .authorized
         }
     }
 
