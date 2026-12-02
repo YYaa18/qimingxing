@@ -162,6 +162,38 @@ final class LiveDocSurfaceBridge: ObservableObject {
         inlineAITasks.removeAll()
     }
 
+    func sendInlineAIMeta(
+        requestId: String,
+        factsCount: Int,
+        memoriesCount: Int,
+        wikiCount: Int,
+        toolsEnabled: Bool
+    ) {
+        dispatchToWebView([
+            "type": "editor.inline_ai_meta",
+            "request_id": requestId,
+            "facts_count": factsCount,
+            "memories_count": memoriesCount,
+            "wiki_count": wikiCount,
+            "tools_enabled": toolsEnabled,
+        ])
+    }
+
+    func sendInlineAIStatus(
+        requestId: String,
+        status: String,
+        tool: String,
+        label: String
+    ) {
+        dispatchToWebView([
+            "type": "editor.inline_ai_status",
+            "request_id": requestId,
+            "status": status,
+            "tool": tool,
+            "label": label,
+        ])
+    }
+
     func sendInlineAIChunk(requestId: String, text: String) {
         dispatchToWebView([
             "type": "editor.inline_ai_chunk",
@@ -170,12 +202,13 @@ final class LiveDocSurfaceBridge: ObservableObject {
         ])
     }
 
-    func sendInlineAIDone(requestId: String, text: String) {
+    func sendInlineAIDone(requestId: String, text: String, diffStaged: Bool = false) {
         inlineAITasks.removeValue(forKey: requestId)
         dispatchToWebView([
             "type": "editor.inline_ai_done",
             "request_id": requestId,
             "text": text,
+            "diff_staged": diffStaged,
         ])
     }
 

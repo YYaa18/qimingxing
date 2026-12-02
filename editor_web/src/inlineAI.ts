@@ -50,6 +50,11 @@ export class InlineAIController {
   private status: "idle" | "streaming" | "ready" | "error" = "idle";
   private draftText = "";
   private errorMessage = "";
+  private toolStatusLabel = "";
+  private diffStaged = false;
+  private fullContextReady = false;
+  private toolsEnabled = false;
+  private recalledWikiCount = 0;
   private activeRequestId: string | null = null;
   private lastInstruction = "";
   private lastPreset: InlineAIPreset = "custom";
@@ -60,6 +65,7 @@ export class InlineAIController {
 
   private inputEl: HTMLInputElement | null = null;
   private previewTextEl: HTMLElement | null = null;
+  private toolStatusEl: HTMLElement | null = null;
 
   constructor(
     private readonly el: HTMLElement,
@@ -96,6 +102,11 @@ export class InlineAIController {
     this.status = "idle";
     this.draftText = "";
     this.errorMessage = "";
+    this.toolStatusLabel = "";
+    this.diffStaged = false;
+    this.fullContextReady = false;
+    this.toolsEnabled = false;
+    this.recalledWikiCount = 0;
     this.lastInstruction = "";
     this.lastPreset = options?.preset ?? "custom";
     this.history = [];
@@ -118,36 +129,73 @@ export class InlineAIController {
     this.status = "idle";
     this.draftText = "";
     this.errorMessage = "";
+    this.toolStatusLabel = "";
+    this.diffStaged = false;
     this.history = [];
     this.el.classList.add("hidden");
     this.el.innerHTML = "";
     this.getEditor()?.commands.focus();
   }
 
-  handleChunk(requestId: string, delta: string): void {
+  handleMeta(
+    requestId: string,
+    info: { factsCount: number; memoriesCount: number; wikiCount: number; toolsEnabled: boolean }
+  ): void {
     if (!this.openState || this.activeRequestId !== requestId) return;
-    if (!delta) return;
-    this.draftText += delta;
-    if (this.previewTextEl) {
-      this.previewTextEl.textContent = this.draftText;
+    this.fullContextReady = true;
+    this.toolsEnabled = info.toolsEnabled;
+    this.recalledWikiCount = Math.max(0, info.wikiCount);
+    this.render();
+  }
+
+  handleStatus(requestId: string, status: string, _tool: string, label: string): void {
+    if (!this.openState || this.activeRequestId !== requestId) return;
+    if (status === "running" && label) {
+      this.toolStatusLabel = label;
+    } else if (status === "completed") {
+      this.toolStatusLabel = "";
+    } else if (status === "error" && label) {
+      this.toolStatusLabel = label;
+    }
+    if (this.toolStatusEl && this.toolStatusLabel) {
+      this.toolStatusEl.textContent = this.toolStatusLabel;
+      this.toolStatusEl.parentElement?.classList.remove("hidden");
     } else {
       this.render();
     }
   }
 
-  handleDone(requestId: string, fullText: string): void {
+  handleChunk(requestId: string, delta: string): void {
+    if (!this.openState || this.activeRequestId !== requestId) return;
+    if (!delta) return;
+    this.toolStatusLabel = "";
+    this.draftText += delta;
+    if (this.previewTextEl) {
+      this.previewTextEl.textContent = this.draftText;
+      this.toolStatusEl?.parentElement?.classList.add("hidden");
+    } else {
+      this.render();
+    }
+  }
+
+  handleDone(requestId: string, fullText: string, diffStaged = false): void {
     if (!this.openState || this.activeRequestId !== requestId) return;
     this.activeRequestId = null;
+    this.toolStatusLabel = "";
+    this.diffStaged = diffStaged;
     const finalDraft = (fullText || this.draftText).trim();
     this.draftText = finalDraft;
-    if (!finalDraft) {
+    if (!finalDraft && !diffStaged) {
       this.status = "error";
       this.errorMessage = "未收到有效内容，请换个指令重试。";
     } else {
       this.status = "ready";
       if (this.lastInstruction) {
         this.history.push({ role: "user", content: this.lastInstruction });
-        this.history.push({ role: "assistant", content: finalDraft });
+        this.history.push({
+          role: "assistant",
+          content: finalDraft || "已在文档右侧修订边栏生成修改建议。",
+        });
         if (this.history.length > 6) {
           this.history = this.history.slice(-6);
         }
@@ -186,6 +234,8 @@ export class InlineAIController {
     this.status = "streaming";
     this.draftText = "";
     this.errorMessage = "";
+    this.toolStatusLabel = "";
+    this.diffStaged = false;
     this.render();
 
     this.onRequest({
@@ -233,6 +283,13 @@ export class InlineAIController {
     }
     if (linkParts.length > 0) {
       parts.push(`已关联 ${linkParts.join("与 ")}`);
+    } else if (this.recalledWikiCount > 0) {
+      parts.push(`已召回 ${this.recalledWikiCount} 篇知识页`);
+    }
+    if (this.fullContextReady) {
+      parts.push(this.toolsEnabled ? "完整记忆与工具已就绪" : "完整记忆已接入");
+    } else {
+      parts.push("完整记忆与工具可用");
     }
     return parts.join(" · ");
   }
@@ -240,6 +297,7 @@ export class InlineAIController {
   private render(): void {
     this.el.innerHTML = "";
     this.previewTextEl = null;
+    this.toolStatusEl = null;
 
     // 1. Context Anchor Header
     const header = document.createElement("div");
@@ -275,12 +333,39 @@ export class InlineAIController {
         err.textContent = this.errorMessage;
         preview.appendChild(err);
       } else {
+        if (this.status === "streaming") {
+          const statusRow = document.createElement("div");
+          statusRow.className = `inline-ai-tool-status ${
+            this.toolStatusLabel ? "" : "hidden"
+          }`;
+          const dot = document.createElement("span");
+          dot.className = "inline-ai-tool-dot";
+          const txt = document.createElement("span");
+          txt.textContent = this.toolStatusLabel;
+          this.toolStatusEl = txt;
+          statusRow.appendChild(dot);
+          statusRow.appendChild(txt);
+          preview.appendChild(statusRow);
+        }
+
+        if (this.diffStaged) {
+          const stagedNote = document.createElement("div");
+          stagedNote.className = "inline-ai-diff-note";
+          stagedNote.textContent = "已在纸面与右侧修订边栏生成修改建议，可直接审阅接受或忽略。";
+          preview.appendChild(stagedNote);
+        }
+
         const body = document.createElement("div");
         body.className = `inline-ai-draft ${
           this.status === "streaming" ? "is-streaming" : ""
         }`;
         body.textContent =
-          this.draftText || (this.status === "streaming" ? "正在思考并起草…" : "");
+          this.draftText ||
+          (this.status === "streaming"
+            ? this.toolStatusLabel
+              ? ""
+              : "正在结合记忆与知识库起草…"
+            : "");
         this.previewTextEl = body;
         preview.appendChild(body);
       }
@@ -300,7 +385,14 @@ export class InlineAIController {
         });
         actions.appendChild(stopBtn);
       } else {
-        if (this.status === "ready" && this.draftText.trim()) {
+        if (this.diffStaged) {
+          const doneBtn = document.createElement("button");
+          doneBtn.type = "button";
+          doneBtn.className = "inline-ai-btn inline-ai-btn-primary";
+          doneBtn.textContent = "完成审阅";
+          doneBtn.addEventListener("click", () => this.close());
+          actions.appendChild(doneBtn);
+        } else if (this.status === "ready" && this.draftText.trim()) {
           const applyBtn = document.createElement("button");
           applyBtn.type = "button";
           applyBtn.className = "inline-ai-btn inline-ai-btn-primary";

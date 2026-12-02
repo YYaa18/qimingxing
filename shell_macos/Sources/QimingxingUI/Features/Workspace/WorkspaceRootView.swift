@@ -1454,11 +1454,32 @@ struct WorkspaceRootView: View {
                             instruction: instruction,
                             preset: preset,
                             history: history,
+                            onMeta: { facts, memories, wiki, tools in
+                                bridge.sendInlineAIMeta(
+                                    requestId: reqId,
+                                    factsCount: facts,
+                                    memoriesCount: memories,
+                                    wikiCount: wiki,
+                                    toolsEnabled: tools
+                                )
+                            },
+                            onStatus: { status, tool, label in
+                                bridge.sendInlineAIStatus(
+                                    requestId: reqId,
+                                    status: status,
+                                    tool: tool,
+                                    label: label
+                                )
+                            },
                             onChunk: { chunk in
                                 bridge.sendInlineAIChunk(requestId: reqId, text: chunk)
                             },
-                            onDone: { fullText in
-                                bridge.sendInlineAIDone(requestId: reqId, text: fullText)
+                            onDone: { fullText, diffStaged in
+                                bridge.sendInlineAIDone(
+                                    requestId: reqId,
+                                    text: fullText,
+                                    diffStaged: diffStaged
+                                )
                             },
                             onError: { message in
                                 bridge.sendInlineAIError(requestId: reqId, message: message)

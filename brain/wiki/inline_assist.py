@@ -1,0 +1,652 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any, AsyncIterator, Dict, List, Optional, Set
+
+from protocol.models import RiskLevel
+
+from brain.context_budget import estimate_tools_tokens, resolve_context_budget
+from brain.context_store import ContextStore
+from brain.hub.tool_schema import build_turn_tools_schema
+from brain.llm_router import LLMRouter
+from brain.memory.models import MemoryFact, MemorySkill
+from brain.tools import ToolExecutionContext
+from brain.tools.registry import ToolRegistry
+from brain.wiki.store import compute_body_revision
+from brain.worker import ROUTER_TOOL_NAMES
+
+logger = logging.getLogger("qimingxing.wiki.inline_assist")
+
+_EMOTION_TAG_RE = re.compile(r"^\[emotion:[a-z_]+\]\s*", re.IGNORECASE)
+
+_PRESET_INSTRUCTIONS: Dict[str, str] = {
+    "polish": "请润色选中的文本，使表达更清晰、流畅、克制，保持原意与 Markdown 格式。",
+    "condense": "请精简选中的文本，去除冗余表述，保留核心信息，直接输出精简后的 Markdown。",
+    "rewrite": "请改写选中的文本，使其结构更清晰、逻辑更紧凑，直接输出改写后的 Markdown。",
+    "summarize": "请提炼选中文本的核心要点，输出简洁的 Markdown 摘要。",
+    "continue": "请顺着当前文档的语境、语气与结构，自然续写下一段或下一节内容。",
+    "tone": "请将内容调整为更克制、专业、去口语化的书面编辑风格。",
+    "table": "请将核心对比维度整理为清晰的 Markdown 表格，字段紧凑准确。",
+    "cite": "请结合当前文档已关联的主题、来源库以及全局知识库检索结果补充论据，并用 [[页面标题]] 双链形式引用相关资料。",
+}
+
+_FAST_PATH_PRESETS: Set[str] = {"polish", "condense", "rewrite", "summarize", "tone"}
+_INLINE_EXCLUDED_TOOLS: Set[str] = {"ask_user", "open_qimingxing_ui"}
+
+_TOOL_LABELS: Dict[str, str] = {
+    "wiki_search": "正在检索知识库…",
+    "wiki_read": "正在阅读知识页…",
+    "doc_propose_diff": "正在生成文档修订建议…",
+    "web_search": "正在联网搜索…",
+    "web_image_search": "正在搜索图片素材…",
+    "doc_inspect": "正在检查本地文档…",
+    "clipboard_read": "正在读取剪贴板…",
+    "finder_get_selection": "正在查看访达选中项…",
+    "macos_notes_search": "正在搜索备忘录…",
+    "macos_calendar_list": "正在查看日历日程…",
+    "macos_reminders_list": "正在查看提醒事项…",
+    "list_tasks": "正在查询后台任务…",
+    "task_inspect": "正在查看任务详情…",
+    "task_dispatch": "正在派发后台研究任务…",
+}
+
+
+def build_inline_assist_registry(
+    full: ToolRegistry,
+    *,
+    include_mcp: bool = False,
+    extra_tool_names: Optional[Set[str]] = None,
+) -> ToolRegistry:
+    """Build the inline document collaboration tool surface (QuickEntry parity minus modal-only UI tools)."""
+    allowed = set(ROUTER_TOOL_NAMES) - _INLINE_EXCLUDED_TOOLS
+    if extra_tool_names:
+        allowed.update(str(name) for name in extra_tool_names if str(name).strip())
+    registry = ToolRegistry()
+    for tool in full.list_tools():
+        if tool.name in allowed:
+            registry.register(tool)
+        elif include_mcp and tool.name.startswith("mcp__"):
+            registry.register(tool)
+    return registry
+
+
+def should_enable_inline_tools(
+    *,
+    preset: str,
+    selected_text: str,
+    instruction: str,
+) -> bool:
+    """Keep pure stylistic selection tweaks sub-second; enable full tools for all open/research/custom edits."""
+    clean_preset = (preset or "custom").strip().lower()
+    if clean_preset in _FAST_PATH_PRESETS and selected_text.strip():
+        return False
+    return True
+
+
+def _find_body_conn(hub: Any) -> Optional[Any]:
+    clients = getattr(hub, "clients", None)
+    if not isinstance(clients, dict):
+        return None
+    for client in clients.values():
+        if (
+            getattr(client, "role", None) == "body"
+            and getattr(client, "client_type", None) == "body_macos"
+            and not getattr(client, "disconnected", False)
+        ):
+            return client
+    for client in clients.values():
+        if (
+            getattr(client, "role", None) in ("body", None)
+            and not getattr(client, "disconnected", False)
+        ):
+            return client
+    return None
+
+
+def _build_inline_system_prompt(*, has_selection: bool, tools_enabled: bool) -> str:
+    parts = [
+        "你是启明星（Qimingxing）活文档编辑器内的行内写作与知识协作者。",
+        "你拥有与主对话一致的长期记忆（L1）、历史记忆召回（L2）、技能经验、近期主会话上下文以及完整知识库视图。",
+        "严格遵守以下协作规范：",
+        "1. 当输出直接落入行内卡片供用户「插入光标处 / 替换选区」时，请直接输出最终 Markdown 正文，不要加“好的”、“以下是修改结果”等寒暄前后缀，不要加 `[emotion:...]` 标签，也不要用多余的外层 ```markdown 代码块包裹整段正文。",
+        "2. 保持与当前文档一致的语言、术语和克制专业的编辑风格。",
+    ]
+    if has_selection:
+        parts.append(
+            "3. 当前用户选中了一段文本。除非用户明确在提问或要求修改整篇文档，否则请直接给出用于替换该选区的完整 Markdown 文本。"
+        )
+    else:
+        parts.append(
+            "3. 当前未选中文本。若用户要求续写/补充/生成表格或总结，请直接输出可插入光标处的 Markdown；若用户要求跨段落修改当前文档的已有内容且工具可用，优先调用 `doc_propose_diff` 直接把修订推送到纸面右侧修订边栏，再用一两句话简要说明改了什么。"
+        )
+    if tools_enabled:
+        parts.append(
+            "4. 当用户提到历史资料、其他文档、最新事实、日程/备忘录或引用来源库时，主动调用 `wiki_search`、`wiki_read`、`web_search` 等工具核实后再落笔，不要凭空编造。"
+        )
+    return "\n".join(parts)
+
+
+@dataclass
+class InlineAssistContextBundle:
+    messages: List[Dict[str, Any]]
+    tools_schema: List[Dict[str, Any]]
+    registry: Optional[ToolRegistry]
+    use_tools: bool
+    max_context_tokens: Optional[int]
+    active_session_id: str
+    facts_count: int
+    memories_count: int
+    wiki_count: int
+    skills_count: int
+
+
+async def assemble_inline_assist_context(
+    *,
+    hub: Any,
+    wiki_store: Any,
+    config: Any,
+    profile: Any,
+    doc_path: str,
+    doc_title: str,
+    markdown: str,
+    selected_text: str,
+    instruction: str,
+    preset: str,
+    history: List[Dict[str, str]],
+) -> InlineAssistContextBundle:
+    """Assemble full QuickEntry-parity context (L1/L2/skills/recent session + live doc + auto wiki recall)."""
+    resolved_instruction = (instruction or "").strip() or _PRESET_INSTRUCTIONS.get(
+        (preset or "").strip().lower(),
+        "请结合当前文档内容给出下一段写作建议。",
+    )
+    retrieval_query = " ".join(
+        part
+        for part in (
+            resolved_instruction,
+            doc_title,
+            selected_text.strip()[:240],
+        )
+        if part
+    ).strip()[:600]
+
+    # 1. Linked neighbors + auto full-wiki search
+    linked_lines: List[str] = []
+    seen_wiki_paths: Set[str] = set()
+    if doc_path:
+        seen_wiki_paths.add(doc_path)
+
+    effective_title = doc_title
+    effective_markdown = markdown
+    if wiki_store is not None and getattr(getattr(config, "wiki", None), "enabled", False):
+        if doc_path:
+            try:
+                page = await wiki_store.read_page(doc_path)
+                if not effective_title:
+                    effective_title = str(page.get("title") or "")
+                if not effective_markdown.strip():
+                    effective_markdown = str(page.get("markdown") or "")
+                neighbors = page.get("neighbors") or {}
+                for group_label, key in (("已关联主题", "topics"), ("已关联来源", "sources")):
+                    for entry in (neighbors.get(key) or [])[:6]:
+                        n_path = str(entry.get("path") or "").strip()
+                        label = str(entry.get("title") or n_path).strip()
+                        summary = str(entry.get("summary") or "").strip()
+                        if label:
+                            if n_path:
+                                seen_wiki_paths.add(n_path)
+                            line = f"- [{group_label}] [[{label}]]"
+                            if summary:
+                                line += f"：{summary[:140]}"
+                            linked_lines.append(line)
+            except Exception:
+                pass
+
+        if retrieval_query:
+            try:
+                hits = await wiki_store.search(retrieval_query, limit=5)
+                if not hits:
+                    tokens = re.findall(r"[A-Za-z0-9_\-]{3,}|[\u4e00-\u9fff]{2,6}", retrieval_query)
+                    tried: Set[str] = set()
+                    for tok in tokens:
+                        low = tok.lower()
+                        if low in tried:
+                            continue
+                        tried.add(low)
+                        hits.extend(await wiki_store.search(tok, limit=3))
+                        if len(tried) >= 4 or len(hits) >= 5:
+                            break
+                for hit in hits:
+                    h_path = str(hit.get("path") or "").strip()
+                    if not h_path or h_path in seen_wiki_paths:
+                        continue
+                    seen_wiki_paths.add(h_path)
+                    h_title = str(hit.get("title") or h_path).strip()
+                    h_summary = str(hit.get("summary") or "").strip()
+                    line = f"- [知识库召回 · {h_path}] [[{h_title}]]"
+                    if h_summary:
+                        line += f"：{h_summary[:140]}"
+                    linked_lines.append(line)
+                    if len(linked_lines) >= 10:
+                        break
+            except Exception:
+                pass
+
+    # 2. L1 Core Facts, L2 Recalled Memories, Skills, Recent Main Session
+    active_session_id = ""
+    rolling_summary = ""
+    core_facts: List[MemoryFact] = []
+    categories_map: Dict[str, Any] = {}
+    recalled_memories: List[Any] = []
+    recalled_skills: List[MemorySkill] = []
+    recent_messages: List[Dict[str, Any]] = []
+    retrieval_ms = 0.0
+
+    memory_backend = getattr(hub, "memory_backend", None)
+    memory_retriever = getattr(hub, "memory_retriever", None)
+    skill_manager = getattr(hub, "skill_manager", None)
+
+    if memory_backend is not None:
+        try:
+            session = await memory_backend.get_or_create_active_session()
+            active_session_id = session.session_id
+            rolling_summary = session.rolling_summary or ""
+            raw_msgs = await memory_backend.get_messages(
+                session.session_id,
+                after_msg_id=session.last_summarized_msg_id,
+                limit=20,
+            )
+            recent_messages = [
+                {"role": m.role, "content": m.content}
+                for m in raw_msgs[-8:]
+            ]
+            core_facts = await memory_backend.list_facts(status="active", limit=30)
+            categories_map = {
+                c.category_key: c for c in await memory_backend.list_categories()
+            }
+            if memory_retriever is not None and retrieval_query:
+                selected_l1_ids = {
+                    f.fact_id
+                    for f in core_facts
+                    if (
+                        categories_map[f.category].inject_to_l1
+                        if f.category in categories_map
+                        else f.category != "chitchat"
+                    )
+                }
+                recalled_memories, retrieval_ms = await memory_retriever.search(
+                    retrieval_query,
+                    top_k=5,
+                    exclude_fact_ids=selected_l1_ids,
+                )
+            if skill_manager is not None and retrieval_query:
+                recalled_skills = await skill_manager.recall_skills(retrieval_query)
+        except Exception as exc:
+            logger.debug("Inline assist memory recall skipped: %s", exc)
+    else:
+        mem_store = getattr(hub, "memory_store", None)
+        body_conn = _find_body_conn(hub)
+        if mem_store is not None and body_conn is not None:
+            try:
+                recent_messages = list(mem_store.get_messages(body_conn.client_id, limit=8))
+            except Exception:
+                recent_messages = []
+
+    # Append in-card follow-up turns right after recent main session continuity
+    for turn in history[-6:]:
+        role = str(turn.get("role") or "").strip().lower()
+        content = str(turn.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            recent_messages.append({"role": role, "content": content[:4000]})
+
+    # 3. Tools Surface
+    full_registry = getattr(hub, "tool_registry", None)
+    tool_executor = getattr(hub, "tool_executor", None)
+    llm_router = getattr(hub, "llm_router", None)
+    wants_tools = should_enable_inline_tools(
+        preset=preset,
+        selected_text=selected_text,
+        instruction=instruction,
+    )
+
+    inline_registry: Optional[ToolRegistry] = None
+    tools_schema: List[Dict[str, Any]] = []
+    use_tools = False
+    if (
+        wants_tools
+        and full_registry is not None
+        and tool_executor is not None
+        and llm_router is not None
+        and getattr(getattr(config, "tools", None), "enabled", False)
+    ):
+        inline_registry = build_inline_assist_registry(
+            full_registry,
+            include_mcp=bool(getattr(hub, "router_include_mcp", False)),
+            extra_tool_names=getattr(hub, "router_extra_tool_names", None),
+        )
+        provider_name = getattr(profile, "provider", "")
+        if len(inline_registry) > 0 and (
+            provider_name != "mock"
+            or type(llm_router).complete_with_tools is not LLMRouter.complete_with_tools
+        ):
+            use_tools = True
+            tools_schema, _native = build_turn_tools_schema(
+                inline_registry,
+                config,
+                profile,
+                use_tools=True,
+            )
+
+    # 4. Build Active Live Document L3 Section
+    doc_revision = compute_body_revision(effective_markdown)
+    doc_excerpt = (effective_markdown or "").strip()
+    if len(doc_excerpt) > 16000:
+        doc_excerpt = doc_excerpt[:16000] + "\n…（后续内容已截断）"
+
+    doc_l3_lines = [
+        "【当前正在编辑的活文档（行内协作锚点）】",
+        f"- 路径：`{doc_path or '(未保存)'}`",
+        f"- 标题：{effective_title or '未命名文档'}",
+        f"- 当前正文版本 revision：`{doc_revision}`（如调用 `doc_propose_diff`，请使用此 `base_revision`）",
+    ]
+    if linked_lines:
+        doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
+    if doc_excerpt:
+        doc_l3_lines.append("【当前文档全文】\n" + doc_excerpt)
+    if selected_text.strip():
+        doc_l3_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
+    extra_l3_sections = ["\n\n".join(doc_l3_lines)]
+
+    system_prompt = _build_inline_system_prompt(
+        has_selection=bool(selected_text.strip()),
+        tools_enabled=use_tools,
+    )
+
+    context_builder = getattr(hub, "context_builder", None)
+    max_context_tokens: Optional[int] = None
+    if context_builder is not None and config is not None and profile is not None:
+        resolved_budget = resolve_context_budget(
+            profile=profile,
+            config=config,
+            system_prompt=system_prompt,
+            tools_schema=tools_schema,
+            has_facts=bool(core_facts),
+            has_summary=bool(rolling_summary.strip()),
+        )
+        built = context_builder.build(
+            user_text=resolved_instruction,
+            user_content=resolved_instruction,
+            core_facts=core_facts,
+            rolling_summary=rolling_summary,
+            recent_messages=recent_messages,
+            recalled_memories=recalled_memories,
+            context_store=getattr(hub, "context_store", None) or ContextStore(),
+            categories=categories_map if memory_backend is not None else None,
+            recalled_skills=recalled_skills,
+            extra_l3_sections=extra_l3_sections,
+            retrieval_ms=retrieval_ms,
+            system_base_prompt=system_prompt,
+            resolved_budget=resolved_budget,
+            tools_tokens=estimate_tools_tokens(tools_schema),
+        )
+        messages = built.messages
+        max_context_tokens = built.stats.total_tokens + resolved_budget.tool_loop_max
+    else:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": extra_l3_sections[0]},
+            *recent_messages[-6:],
+            {"role": "user", "content": resolved_instruction},
+        ]
+
+    return InlineAssistContextBundle(
+        messages=messages,
+        tools_schema=tools_schema,
+        registry=inline_registry,
+        use_tools=use_tools,
+        max_context_tokens=max_context_tokens,
+        active_session_id=active_session_id,
+        facts_count=len(core_facts),
+        memories_count=len(recalled_memories),
+        wiki_count=len(linked_lines),
+        skills_count=len(recalled_skills),
+    )
+
+
+def _sse(payload: Dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+async def stream_inline_assist_events(
+    *,
+    hub: Any,
+    wiki_store: Any,
+    config: Any,
+    doc_path: str,
+    doc_title: str,
+    markdown: str,
+    selected_text: str,
+    instruction: str,
+    preset: str,
+    history: List[Dict[str, str]],
+) -> AsyncIterator[str]:
+    """Run full-context, tool-capable inline document assist and yield SSE events."""
+    llm_router = getattr(hub, "llm_router", None) if hub is not None else None
+    if llm_router is None:
+        yield _sse({"type": "error", "message": "当前未配置可用的语言模型。"})
+        return
+
+    try:
+        profile = llm_router.get_profile()
+    except Exception as exc:
+        yield _sse({"type": "error", "message": f"模型配置不可用：{exc}"})
+        return
+
+    bundle = await assemble_inline_assist_context(
+        hub=hub,
+        wiki_store=wiki_store,
+        config=config,
+        profile=profile,
+        doc_path=doc_path,
+        doc_title=doc_title,
+        markdown=markdown,
+        selected_text=selected_text,
+        instruction=instruction,
+        preset=preset,
+        history=history,
+    )
+
+    yield _sse(
+        {
+            "type": "meta",
+            "facts_count": bundle.facts_count,
+            "memories_count": bundle.memories_count,
+            "wiki_count": bundle.wiki_count,
+            "skills_count": bundle.skills_count,
+            "tools_enabled": bundle.use_tools,
+        }
+    )
+
+    if not bundle.use_tools or bundle.registry is None or getattr(hub, "tool_executor", None) is None:
+        accumulated: List[str] = []
+        try:
+            async for chunk in llm_router.stream_chat(bundle.messages, profile_name=profile.name):
+                if not chunk:
+                    continue
+                accumulated.append(chunk)
+                yield _sse({"type": "delta", "text": chunk})
+            final_text = _EMOTION_TAG_RE.sub("", "".join(accumulated)).strip()
+            yield _sse({"type": "done", "text": final_text, "diff_staged": False})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Inline assist stream failed: %s", exc)
+            yield _sse({"type": "error", "message": f"生成失败：{exc}"})
+        return
+
+    # Tool-capable loop bridged cleanly to SSE via asyncio.Queue
+    queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
+    cancel_event = asyncio.Event()
+    turn_id = f"inline_{uuid.uuid4().hex[:12]}"
+    body_conn = _find_body_conn(hub)
+    preferred_client_id = getattr(body_conn, "client_id", None) if body_conn is not None else None
+    diff_staged = False
+
+    async def _on_status(
+        status: str,
+        tool_name: str,
+        label: str,
+        _step: Optional[int],
+        _detail: Optional[str],
+    ) -> None:
+        nonlocal diff_staged
+        friendly = label or _TOOL_LABELS.get(tool_name, f"正在调用 {tool_name}…")
+        if tool_name == "doc_propose_diff" and status == "completed":
+            diff_staged = True
+        await queue.put(
+            {
+                "type": "status",
+                "status": status,
+                "tool": tool_name,
+                "label": friendly,
+            }
+        )
+
+    async def _on_server_tool_event(event: Dict[str, Any]) -> None:
+        etype = str(event.get("type") or "")
+        call = event.get("call") if isinstance(event.get("call"), dict) else {}
+        kind = str(call.get("kind") or "")
+        tool_name = "deepseek_read_url" if kind == "read_link" else "deepseek_web_search"
+        if etype == "call_started":
+            label = "正在阅读网页…" if tool_name == "deepseek_read_url" else "正在联网搜索…"
+            await _on_status("running", tool_name, label, None, None)
+        elif etype == "call_completed":
+            ok = str(call.get("status") or "completed") == "completed"
+            await _on_status(
+                "completed" if ok else "error",
+                tool_name,
+                "网页阅读完成" if ok and tool_name == "deepseek_read_url" else ("联网搜索完成" if ok else "联网搜索失败"),
+                None,
+                None,
+            )
+
+    async def _on_approval(
+        tool_name: str,
+        risk_level: RiskLevel,
+        summary: str,
+        details: Dict[str, Any],
+        timeout_sec: int,
+    ) -> tuple[bool, bool]:
+        if body_conn is None or not hasattr(hub, "_request_tool_approval"):
+            return (False, False)
+        return await hub._request_tool_approval(
+            conn=body_conn,
+            turn_id=turn_id,
+            tool_name=tool_name,
+            risk_level=risk_level,
+            summary=summary,
+            details=details,
+            timeout_sec=timeout_sec,
+        )
+
+    async def _on_host_capability(
+        capability: str,
+        args: Dict[str, Any],
+        timeout_sec: Optional[float] = None,
+    ):
+        return await hub.invoke_host_capability(
+            capability,
+            args,
+            turn_id=turn_id,
+            preferred_client_id=preferred_client_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
+    async def _on_surface_action(
+        surface_type: str,
+        action: str,
+        args: Dict[str, Any],
+        timeout_sec: Optional[float] = None,
+    ):
+        return await hub.invoke_surface_action(
+            surface_type,
+            action,
+            args,
+            turn_id=turn_id,
+            preferred_client_id=preferred_client_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
+    async def _on_text_delta(chunk: str) -> None:
+        if chunk:
+            await queue.put({"type": "delta", "text": chunk})
+
+    async def _producer() -> None:
+        try:
+            approval_scope = (
+                hub._approval_scope_set(body_conn)
+                if body_conn is not None and hasattr(hub, "_approval_scope_set")
+                else set()
+            )
+            tool_ctx = ToolExecutionContext(
+                turn_id=turn_id,
+                session_id=bundle.active_session_id,
+                config=config,
+                llm_router=llm_router,
+                memory_backend=getattr(hub, "memory_backend", None),
+                context_store=getattr(hub, "context_store", None) or ContextStore(),
+                cancel_event=cancel_event,
+                session_approved_tools=approval_scope,
+                on_status=_on_status,
+                on_approval=_on_approval,
+                on_host_capability=_on_host_capability if hasattr(hub, "invoke_host_capability") else None,
+                on_surface_action=_on_surface_action if hasattr(hub, "invoke_surface_action") else None,
+                task_runner=getattr(hub, "task_runner", None),
+            )
+            loop_res = await hub.tool_executor.run(
+                messages=bundle.messages,
+                registry=bundle.registry,
+                ctx=tool_ctx,
+                profile_name=profile.name,
+                on_text_delta=_on_text_delta,
+                max_context_tokens=bundle.max_context_tokens,
+                tools_schema=bundle.tools_schema,
+                on_server_tool_event=_on_server_tool_event,
+            )
+            final_text = _EMOTION_TAG_RE.sub("", (loop_res.final_text or "")).strip()
+            await queue.put(
+                {
+                    "type": "done",
+                    "text": final_text,
+                    "diff_staged": diff_staged,
+                }
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            logger.warning("Inline assist tool loop failed: %s", exc)
+            await queue.put({"type": "error", "message": f"生成失败：{exc}"})
+        finally:
+            await queue.put(None)
+
+    producer_task = asyncio.create_task(_producer())
+    try:
+        while True:
+            event = await queue.get()
+            if event is None:
+                break
+            yield _sse(event)
+    finally:
+        cancel_event.set()
+        if not producer_task.done():
+            producer_task.cancel()
+            try:
+                await producer_task
+            except asyncio.CancelledError:
+                pass

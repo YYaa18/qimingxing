@@ -67,8 +67,28 @@ type IncomingBridgeMessage =
   | { type: "editor.set_source_mode"; enabled: boolean }
   | { type: "editor.mark_saved"; revision: string }
   | { type: "editor.open_inline_ai"; preset?: InlineAIPreset; auto_run?: boolean }
+  | {
+      type: "editor.inline_ai_meta";
+      request_id: string;
+      facts_count?: number;
+      memories_count?: number;
+      wiki_count?: number;
+      tools_enabled?: boolean;
+    }
+  | {
+      type: "editor.inline_ai_status";
+      request_id: string;
+      status: string;
+      tool?: string;
+      label?: string;
+    }
   | { type: "editor.inline_ai_chunk"; request_id: string; text: string }
-  | { type: "editor.inline_ai_done"; request_id: string; text: string }
+  | {
+      type: "editor.inline_ai_done";
+      request_id: string;
+      text: string;
+      diff_staged?: boolean;
+    }
   | { type: "editor.inline_ai_error"; request_id: string; message: string };
 
 const lowlight = createLowlight(common);
@@ -313,12 +333,30 @@ class LiveDocApp {
         });
         return;
 
+      case "editor.inline_ai_meta":
+        this.inlineAI.handleMeta(msg.request_id, {
+          factsCount: Number(msg.facts_count || 0),
+          memoriesCount: Number(msg.memories_count || 0),
+          wikiCount: Number(msg.wiki_count || 0),
+          toolsEnabled: Boolean(msg.tools_enabled),
+        });
+        return;
+
+      case "editor.inline_ai_status":
+        this.inlineAI.handleStatus(
+          msg.request_id,
+          msg.status || "running",
+          msg.tool || "",
+          msg.label || ""
+        );
+        return;
+
       case "editor.inline_ai_chunk":
         this.inlineAI.handleChunk(msg.request_id, msg.text || "");
         return;
 
       case "editor.inline_ai_done":
-        this.inlineAI.handleDone(msg.request_id, msg.text || "");
+        this.inlineAI.handleDone(msg.request_id, msg.text || "", Boolean(msg.diff_staged));
         return;
 
       case "editor.inline_ai_error":

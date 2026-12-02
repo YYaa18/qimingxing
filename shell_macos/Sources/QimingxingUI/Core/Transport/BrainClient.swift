@@ -1323,7 +1323,8 @@ final class BrainClient: ObservableObject {
         }
     }
 
-    /// Streams an ephemeral in-document AI assist response via SSE without
+    /// Streams an ephemeral in-document AI assist response via SSE with full
+    /// QuickEntry-parity context (L1/L2/skills/recent session + tools) without
     /// polluting the main conversation thread history.
     func streamInlineAssist(
         docPath: String,
@@ -1333,8 +1334,10 @@ final class BrainClient: ObservableObject {
         instruction: String,
         preset: String,
         history: [[String: String]],
+        onMeta: (@MainActor (Int, Int, Int, Bool) -> Void)? = nil,
+        onStatus: (@MainActor (String, String, String) -> Void)? = nil,
         onChunk: @escaping @MainActor (String) -> Void,
-        onDone: @escaping @MainActor (String) -> Void,
+        onDone: @escaping @MainActor (String, Bool) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) async {
         guard let url = URL(string: "\(httpBase)/api/wiki/inline-assist") else {
@@ -1376,6 +1379,17 @@ final class BrainClient: ObservableObject {
                 else { continue }
 
                 switch type {
+                case "meta":
+                    let facts = (obj["facts_count"] as? Int) ?? 0
+                    let memories = (obj["memories_count"] as? Int) ?? 0
+                    let wiki = (obj["wiki_count"] as? Int) ?? 0
+                    let tools = (obj["tools_enabled"] as? Bool) ?? false
+                    onMeta?(facts, memories, wiki, tools)
+                case "status":
+                    let st = (obj["status"] as? String) ?? "running"
+                    let tool = (obj["tool"] as? String) ?? ""
+                    let label = (obj["label"] as? String) ?? ""
+                    onStatus?(st, tool, label)
                 case "delta":
                     if let chunk = obj["text"] as? String, !chunk.isEmpty {
                         accumulated += chunk
@@ -1384,7 +1398,8 @@ final class BrainClient: ObservableObject {
                 case "done":
                     finished = true
                     let finalText = (obj["text"] as? String) ?? accumulated
-                    onDone(finalText)
+                    let diffStaged = (obj["diff_staged"] as? Bool) ?? false
+                    onDone(finalText, diffStaged)
                     return
                 case "error":
                     finished = true
@@ -1396,7 +1411,7 @@ final class BrainClient: ObservableObject {
                 }
             }
             if !finished && !Task.isCancelled {
-                onDone(accumulated)
+                onDone(accumulated, false)
             }
         } catch is CancellationError {
             return

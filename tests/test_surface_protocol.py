@@ -409,6 +409,214 @@ def test_wiki_inline_assist_sse_streams_deltas(tmp_path: Path) -> None:
     assert done[0]["text"] == "建议补充：本地离线优先架构。"
 
 
+def test_wiki_inline_assist_full_context_and_tool_loop(tmp_path: Path) -> None:
+    from brain.context_builder import ContextBuilder
+    from brain.memory.models import MemoryFact, MemorySkill
+    from brain.tools.base import Tool, ToolResult
+    from brain.tools.executor import ToolLoopResult
+    from brain.tools.registry import ToolRegistry
+    from brain.wiki.inline_assist import should_enable_inline_tools
+
+    # Fast-path stylistic preset with selection skips tool loop; custom / no-selection enables tools
+    assert should_enable_inline_tools(preset="polish", selected_text="一段原文", instruction="润色") is False
+    assert should_enable_inline_tools(preset="custom", selected_text="一段原文", instruction="查一下资料") is True
+    assert should_enable_inline_tools(preset="continue", selected_text="", instruction="续写") is True
+
+    store = WikiStore(WikiConfig(enabled=True, root_dir=str(tmp_path)))
+    store.ensure()
+    asyncio.run(
+        store.write_page(
+            "topics/eventkit-migration.md",
+            "# EventKit 权限迁移\n\nmacOS Sequoia 日历授权需要完整权限声明。",
+            frontmatter={"title": "EventKit 权限迁移", "origin": "ai"},
+        )
+    )
+    asyncio.run(
+        store.write_page(
+            "docs/blank-draft.md",
+            "# 新建空白文档\n\n",
+            frontmatter={"title": "新建空白文档", "origin": "user"},
+        )
+    )
+
+    class _FakeSession:
+        session_id = "sess_main"
+        rolling_summary = "刚才在主对话讨论了 EventKit 权限迁移方案。"
+        last_summarized_msg_id = 0
+
+    class _FakeMsg:
+        def __init__(self, role: str, content: str) -> None:
+            self.role = role
+            self.content = content
+
+    class _FakeMemoryBackend:
+        async def get_or_create_active_session(self):
+            return _FakeSession()
+
+        async def get_messages(self, session_id, *, after_msg_id=0, limit=20):
+            return [_FakeMsg("user", "我们把日历迁移到 EventKit"), _FakeMsg("assistant", "已记录 EventKit 方案")]
+
+        async def list_facts(self, *, status="active", limit=30):
+            return [
+                MemoryFact(
+                    fact_id="f1",
+                    category="preference",
+                    content="偏好克制简洁的书面表达",
+                )
+            ]
+
+        async def list_categories(self):
+            return []
+
+    class _FakeRetriever:
+        async def search(self, query, *, top_k=5, exclude_fact_ids=None):
+            return ([], 1.2)
+
+    class _FakeSkillManager:
+        async def recall_skills(self, query):
+            return [
+                MemorySkill(
+                    skill_id="sk1",
+                    name="文档写作规范",
+                    trigger_intent="编写技术文档",
+                    steps_json='["先写结论"]',
+                    anti_patterns_json='["避免空话"]',
+                )
+            ]
+
+    class _FakeWikiSearchTool(Tool):
+        name = "wiki_search"
+        description = "search wiki"
+        parameters_schema = {"type": "object", "properties": {}}
+
+        async def execute(self, args, ctx):
+            return ToolResult(ok=True, output="found")
+
+    class _FakeDiffTool(Tool):
+        name = "doc_propose_diff"
+        description = "propose diff"
+        parameters_schema = {"type": "object", "properties": {}}
+
+        async def execute(self, args, ctx):
+            return ToolResult(ok=True, output="staged")
+
+    class _FakeExecutor:
+        def __init__(self) -> None:
+            self.captured_messages = []
+            self.captured_tool_names = []
+
+        async def run(
+            self,
+            *,
+            messages,
+            registry,
+            ctx,
+            profile_name=None,
+            on_text_delta=None,
+            max_context_tokens=None,
+            tools_schema=None,
+            on_server_tool_event=None,
+        ):
+            self.captured_messages = messages
+            self.captured_tool_names = [t.name for t in registry.list_tools()]
+            await ctx.emit_status("running", "wiki_search", "正在检索知识库…", 1, None)
+            await ctx.emit_status("completed", "wiki_search", "检索完成", 1, None)
+            await ctx.emit_status("completed", "doc_propose_diff", "已生成修订建议", 2, None)
+            if on_text_delta is not None:
+                await on_text_delta("已结合 EventKit 权限迁移资料完成补充。")
+            return ToolLoopResult(final_text="已结合 EventKit 权限迁移资料完成补充。")
+
+    from brain.config_models import ProfileConfig
+
+    class _FakeRouter:
+        def get_profile(self):
+            return ProfileConfig(
+                name="deepseek_chat",
+                label="DeepSeek",
+                provider="openai_compatible",
+                provider_id="deepseek",
+                model="deepseek-chat",
+            )
+
+    registry = ToolRegistry()
+    registry.register(_FakeWikiSearchTool())
+    registry.register(_FakeDiffTool())
+    executor = _FakeExecutor()
+
+    class _FullHub:
+        llm_router = _FakeRouter()
+        memory_backend = _FakeMemoryBackend()
+        memory_retriever = _FakeRetriever()
+        skill_manager = _FakeSkillManager()
+        context_builder = ContextBuilder()
+        context_store = None
+        tool_registry = registry
+        tool_executor = executor
+        router_include_mcp = False
+        router_extra_tool_names = set()
+        clients = {}
+
+    cfg = AppConfig(wiki=WikiConfig(enabled=True, root_dir=str(tmp_path)))
+    cfg.tools.enabled = True
+    app = FastAPI()
+    deps = RouteDeps(
+        hub=_FullHub(),
+        config=cfg,
+        model_store=None,
+        mcp=None,
+        oauth=None,
+        backend=None,
+        task_runner=None,
+        loopback_hosts={"127.0.0.1", "localhost", "::1", "testclient"},
+        settings_config_path=None,
+        config_injected=True,
+        desktop_command_runner=None,
+        probe_transport=None,
+        wiki_store=store,
+    )
+    app.include_router(build_wiki_router(deps=deps))
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/wiki/inline-assist",
+        json={
+            "doc_path": "docs/blank-draft.md",
+            "doc_title": "新建空白文档",
+            "markdown": "# 新建空白文档\n\n",
+            "selected_text": "",
+            "instruction": "结合刚才聊的 EventKit 权限迁移帮我起草一节",
+            "preset": "custom",
+            "history": [],
+        },
+    )
+    assert res.status_code == 200
+    events = [
+        json.loads(line[len("data: ") :])
+        for line in res.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    meta = next(ev for ev in events if ev["type"] == "meta")
+    assert meta["facts_count"] == 1
+    assert meta["skills_count"] == 1
+    assert meta["wiki_count"] >= 1
+    assert meta["tools_enabled"] is True
+
+    statuses = [ev for ev in events if ev["type"] == "status"]
+    assert any(ev["tool"] == "wiki_search" and ev["status"] == "running" for ev in statuses)
+
+    done = next(ev for ev in events if ev["type"] == "done")
+    assert done["diff_staged"] is True
+    assert "EventKit" in done["text"]
+
+    # Verify L1 fact, rolling summary, recent main chat, skill, and auto-recalled wiki page all reached LLM
+    joined_prompt = "\n".join(str(m.get("content", "")) for m in executor.captured_messages)
+    assert "偏好克制简洁的书面表达" in joined_prompt
+    assert "EventKit 权限迁移" in joined_prompt
+    assert "刚才在主对话讨论了" in joined_prompt
+    assert "文档写作规范" in joined_prompt
+    assert set(executor.captured_tool_names) == {"wiki_search", "doc_propose_diff"}
+
+
 @pytest.mark.asyncio
 async def test_surface_broker_rpc_sender_validation_outbox_and_disconnect() -> None:
     conn1, ws1 = _make_conn("c1", surfaces=["live_doc"])
