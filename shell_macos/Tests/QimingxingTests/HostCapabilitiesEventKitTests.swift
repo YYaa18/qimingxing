@@ -57,6 +57,32 @@ private final class MockEventKitBacking: EventKitBacking, @unchecked Sendable {
     }
 }
 
+private struct NonCancellableHangingProvider: HostCapabilityProvider {
+    let supportedCapabilities = ["hang.op"]
+
+    func invoke(capability: String, args: [String: HostCapabilityJSON]) async -> HostCapabilityOutcome {
+        // Simulates an ObjC callback wrapped in withCheckedContinuation that ignores Task.cancel()
+        await withCheckedContinuation { (_: CheckedContinuation<HostCapabilityOutcome, Never>) in
+            // Intentionally never resumed
+        }
+    }
+}
+
+private final class MockClipboardBacking: ClipboardCapabilityBacking, @unchecked Sendable {
+    var text: String = ""
+    func readPlainText() async -> String { text }
+}
+
+private final class MockDesktopActionBacking: DesktopActionCapabilityBacking, @unchecked Sendable {
+    var calls: [(action: String, path: String)] = []
+    var nextResult: (ok: Bool, error: String) = (true, "")
+
+    func perform(action: String, path: String) async -> (ok: Bool, error: String) {
+        calls.append((action, path))
+        return nextResult
+    }
+}
+
 private struct SlowProvider: HostCapabilityProvider {
     let supportedCapabilities = ["slow.op"]
 
@@ -95,6 +121,62 @@ final class HostCapabilitiesEventKitTests: XCTestCase {
         )
         XCTAssertFalse(timedOut.ok)
         XCTAssertEqual(timedOut.errorCode, .timeout)
+
+        // Non-cancellable continuation must NOT block timeout return
+        let hangDispatcher = HostCapabilityDispatcher(providers: [NonCancellableHangingProvider()])
+        let start = Date()
+        let hung = await hangDispatcher.dispatch(capability: "hang.op", args: [:], timeoutMs: 120)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(hung.ok)
+        XCTAssertEqual(hung.errorCode, .timeout)
+        XCTAssertLessThan(elapsed, 0.8)
+    }
+
+    func testClipboardAndDesktopActionHostCapabilities() async {
+        let clip = MockClipboardBacking()
+        clip.text = "Hello Pasteboard"
+        let desk = MockDesktopActionBacking()
+        let provider = DesktopHostCapabilityProvider(
+            clipboardBacking: clip,
+            desktopActionBacking: desk
+        )
+        let dispatcher = HostCapabilityDispatcher(providers: [provider])
+        XCTAssertEqual(dispatcher.declaredCapabilities, ["clipboard.read", "desktop.action"])
+
+        let clipPayload = await dispatcher.dispatchToPayload(
+            requestId: "req_clip",
+            capability: "clipboard.read",
+            rawArgs: [:]
+        )
+        XCTAssertEqual(clipPayload["ok"] as? Bool, true)
+        XCTAssertEqual((clipPayload["data"] as? [String: Any])?["text"] as? String, "Hello Pasteboard")
+
+        let revealPayload = await dispatcher.dispatchToPayload(
+            requestId: "req_desk_ok",
+            capability: "desktop.action",
+            rawArgs: ["action": "reveal", "path": "/tmp/demo.md"]
+        )
+        XCTAssertEqual(revealPayload["ok"] as? Bool, true)
+        XCTAssertEqual((revealPayload["data"] as? [String: Any])?["status"] as? String, "ok")
+        XCTAssertEqual(desk.calls.count, 1)
+        XCTAssertEqual(desk.calls.first?.action, "reveal")
+
+        let badAction = await dispatcher.dispatchToPayload(
+            requestId: "req_desk_bad",
+            capability: "desktop.action",
+            rawArgs: ["action": "rm_rf", "path": "/tmp/demo.md"]
+        )
+        XCTAssertEqual(badAction["ok"] as? Bool, false)
+        XCTAssertEqual(badAction["error_code"] as? String, "invalid_args")
+
+        desk.nextResult = (false, "dangerous_executable_blocked")
+        let blocked = await dispatcher.dispatchToPayload(
+            requestId: "req_desk_block",
+            capability: "desktop.action",
+            rawArgs: ["action": "open_external", "path": "/tmp/run.sh"]
+        )
+        XCTAssertEqual(blocked["ok"] as? Bool, false)
+        XCTAssertEqual(blocked["error_code"] as? String, "permission_denied")
     }
 
     func testCalendarListAndCreateContracts() async {
@@ -232,7 +314,14 @@ final class HostCapabilitiesEventKitTests: XCTestCase {
         XCTAssertEqual(caps?["audio_output"] as? Bool, true)
         XCTAssertEqual(
             caps?["host_capabilities"] as? [String],
-            ["calendar.list", "calendar.create", "reminders.list", "reminders.mutate"]
+            [
+                "calendar.list",
+                "calendar.create",
+                "reminders.list",
+                "reminders.mutate",
+                "clipboard.read",
+                "desktop.action"
+            ]
         )
     }
 }

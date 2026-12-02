@@ -143,6 +143,9 @@ public final class SystemEventKitBacking: EventKitBacking, @unchecked Sendable {
                 guard granted else {
                     throw EventKitBackingError.permissionDenied(Self.calendarDeniedMessage)
                 }
+                // macOS EKEventStore created while .notDetermined can return empty
+                // calendars on the very first query after approval until reset().
+                store.reset()
             default:
                 throw EventKitBackingError.permissionDenied(Self.calendarDeniedMessage)
             }
@@ -163,6 +166,7 @@ public final class SystemEventKitBacking: EventKitBacking, @unchecked Sendable {
                 guard granted else {
                     throw EventKitBackingError.permissionDenied(Self.calendarDeniedMessage)
                 }
+                store.reset()
             default:
                 throw EventKitBackingError.permissionDenied(Self.calendarDeniedMessage)
             }
@@ -187,6 +191,7 @@ public final class SystemEventKitBacking: EventKitBacking, @unchecked Sendable {
                 guard granted else {
                     throw EventKitBackingError.permissionDenied(Self.remindersDeniedMessage)
                 }
+                store.reset()
             default:
                 throw EventKitBackingError.permissionDenied(Self.remindersDeniedMessage)
             }
@@ -207,6 +212,7 @@ public final class SystemEventKitBacking: EventKitBacking, @unchecked Sendable {
                 guard granted else {
                     throw EventKitBackingError.permissionDenied(Self.remindersDeniedMessage)
                 }
+                store.reset()
             default:
                 throw EventKitBackingError.permissionDenied(Self.remindersDeniedMessage)
             }
