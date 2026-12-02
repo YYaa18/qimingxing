@@ -82,6 +82,25 @@ class ClientCapabilities(ProtocolModel):
     mirror_turns: bool = False
     native_approvals: bool = False
     native_desktop: bool = False
+    host_capabilities: List[str] = Field(default_factory=list)
+
+    @field_validator("host_capabilities", mode="before")
+    @classmethod
+    def _normalize_host_capabilities(cls, value: Any) -> List[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list):
+            return value
+        seen: set[str] = set()
+        out: List[str] = []
+        for item in value:
+            cap = str(item or "").strip()
+            if cap and cap not in seen:
+                seen.add(cap)
+                out.append(cap)
+        return out
 
 
 class SystemHelloPayload(ProtocolModel):
@@ -544,6 +563,46 @@ class ToolApprovalResolvedPayload(ProtocolModel):
 
 
 # ---------------------------------------------------------------------------
+# host.* payloads (additive Protocol v1.0 Host Capability Bridge)
+# ---------------------------------------------------------------------------
+
+HOST_CAPABILITY_ERROR_CODES = (
+    "permission_denied",
+    "not_supported",
+    "timeout",
+    "host_disconnected",
+    "invalid_args",
+    "execution_failed",
+)
+
+HostCapabilityErrorCode = Literal[
+    "",
+    "permission_denied",
+    "not_supported",
+    "timeout",
+    "host_disconnected",
+    "invalid_args",
+    "execution_failed",
+]
+
+
+class HostCapabilityInvokePayload(ProtocolModel):
+    request_id: str
+    capability: str
+    args: Dict[str, Any] = Field(default_factory=dict)
+    timeout_ms: int = Field(default=8000, ge=100, le=120000)
+
+
+class HostCapabilityResultPayload(ProtocolModel):
+    request_id: str
+    capability: str = ""
+    ok: bool
+    data: Dict[str, Any] = Field(default_factory=dict)
+    error_code: HostCapabilityErrorCode = ""
+    error_message: str = ""
+
+
+# ---------------------------------------------------------------------------
 # Registry & Helpers
 # ---------------------------------------------------------------------------
 
@@ -593,6 +652,8 @@ PAYLOAD_REGISTRY: Dict[str, Type[BaseModel]] = {
     "ui.command_result": UICommandResultPayload,
     "ui.state": UIStatePayload,
     "ui.set_state": UISetStatePayload,
+    "host.capability_invoke": HostCapabilityInvokePayload,
+    "host.capability_result": HostCapabilityResultPayload,
 }
 
 

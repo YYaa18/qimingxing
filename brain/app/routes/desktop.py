@@ -6,7 +6,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from brain.app.routes._deps import RouteDeps
-from brain.tools.desktop_io import execute_desktop_action
+from brain.tools.desktop_io import execute_desktop_action, validate_desktop_action
+
+_ERROR_CODE_TO_HTTP_STATUS = {
+    "invalid_args": 400,
+    "permission_denied": 403,
+    "not_supported": 501,
+    "host_disconnected": 503,
+    "timeout": 504,
+}
 
 
 def build_desktop_router(*, deps: RouteDeps) -> APIRouter:
@@ -75,22 +83,40 @@ def build_desktop_router(*, deps: RouteDeps) -> APIRouter:
         action = str(body.get("action") or "")
         path = str(body.get("path") or "")
         try:
-            result = await asyncio.to_thread(
-                execute_desktop_action,
-                action,
-                path,
-                runner=deps.desktop_command_runner,
-            )
+            act, abs_str = validate_desktop_action(action, path)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            safe_err = deps.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-            raise HTTPException(status_code=500, detail=safe_err) from exc
 
-        return JSONResponse(result)
+        if deps.desktop_command_runner is not None:
+            try:
+                result = await asyncio.to_thread(
+                    execute_desktop_action,
+                    act,
+                    abs_str,
+                    runner=deps.desktop_command_runner,
+                )
+            except Exception as exc:
+                safe_err = deps.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                raise HTTPException(status_code=500, detail=safe_err) from exc
+            return JSONResponse(result)
+
+        cap_res = await deps.hub.invoke_host_capability(
+            "desktop.action",
+            {"action": act, "path": abs_str},
+        )
+        if not cap_res.ok:
+            status_code = _ERROR_CODE_TO_HTTP_STATUS.get(cap_res.error_code, 500)
+            safe_err = deps.config.redact_secrets(
+                cap_res.error_message or f"桌面动作 `{act}` 执行失败"
+            )
+            raise HTTPException(status_code=status_code, detail=safe_err)
+
+        payload_out = {"status": "ok", "action": act, "path": abs_str}
+        payload_out.update(cap_res.data or {})
+        return JSONResponse(payload_out)
 
     return router

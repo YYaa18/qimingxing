@@ -28,18 +28,26 @@ class ClientConnection:
     outbox: List[Envelope] = field(default_factory=list)
     grace_task: Optional[asyncio.Task[None]] = None
 
-    async def send_envelope(self, envelope: Envelope) -> None:
+    async def send_envelope(
+        self,
+        envelope: Envelope,
+        *,
+        queue_on_disconnect: bool = True,
+    ) -> None:
         async with self.send_lock:
             if self.disconnected:
-                self._queue_outbox(envelope)
+                if queue_on_disconnect and envelope.type != "host.capability_invoke":
+                    self._queue_outbox(envelope)
                 return
             try:
                 await self.websocket.send_text(envelope.model_dump_json())
             except Exception:
                 # Keep the turn alive during a short reconnect window; the
                 # envelope is replayed after the same client instance resumes.
+                # Never replay dead host.capability_invoke RPCs (ADR-0001).
                 self.disconnected = True
-                self._queue_outbox(envelope)
+                if queue_on_disconnect and envelope.type != "host.capability_invoke":
+                    self._queue_outbox(envelope)
 
     def _queue_outbox(self, envelope: Envelope) -> None:
         self.outbox.append(envelope)

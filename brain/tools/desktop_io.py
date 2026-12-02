@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence
 
 from brain.config import AppConfig
+from brain.platform.adapters import (
+    FINDER_APPLESCRIPT as _FINDER_APPLESCRIPT,
+    build_macos_desktop_action_command,
+)
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
@@ -307,17 +311,8 @@ def default_command_runner(
 CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
-def _escape_applescript_str(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-def execute_desktop_action(
-    action: str,
-    raw_path: str,
-    *,
-    runner: Optional[CommandRunner] = None,
-) -> Dict[str, Any]:
-    """Safely invoke macOS native delivery actions (Quick Look, Finder copy/reveal, external open)."""
+def validate_desktop_action(action: str, raw_path: str) -> tuple[str, str]:
+    """Enforce Brain-side allowlist, sensitive-path block, and existence checks for desktop actions."""
     act = str(action or "").strip().lower()
     if act not in ("quick_look", "copy_file", "reveal", "open_external"):
         raise ValueError(f"不支持的原生交付动作: {action}")
@@ -331,40 +326,27 @@ def execute_desktop_action(
         raise PermissionError(f"安全拦截：禁止对敏感路径执行 {act}")
     if not target.exists():
         raise FileNotFoundError(f"目标路径不存在: {target}")
+    return act, str(target)
+
+
+def execute_desktop_action(
+    action: str,
+    raw_path: str,
+    *,
+    runner: Optional[CommandRunner] = None,
+) -> Dict[str, Any]:
+    """Safely invoke macOS native delivery actions (Quick Look, Finder copy/reveal, external open)."""
+    act, abs_str = validate_desktop_action(action, raw_path)
 
     exec_fn = runner or default_command_runner
-    abs_str = str(target)
-
-    if act == "quick_look":
-        exec_fn(["qlmanage", "-p", abs_str], background=True)
-    elif act == "copy_file":
-        escaped = _escape_applescript_str(abs_str)
-        exec_fn(
-            ["osascript", "-e", f'set the clipboard to (POSIX file "{escaped}")'],
-            background=False,
-        )
-    elif act == "reveal":
-        exec_fn(["open", "-R", abs_str], background=False)
-    elif act == "open_external":
-        exec_fn(["open", abs_str], background=True)
+    argv, background = build_macos_desktop_action_command(act, abs_str)
+    exec_fn(argv, background=background)
 
     return {
         "status": "ok",
         "action": act,
         "path": abs_str,
     }
-
-
-_FINDER_APPLESCRIPT = (
-    'tell application "Finder"\n'
-    'set sel to selection\n'
-    'set out to ""\n'
-    'repeat with f in sel\n'
-    'set out to out & (POSIX path of (f as alias)) & linefeed\n'
-    'end repeat\n'
-    'return out\n'
-    'end tell'
-)
 
 
 class FinderGetSelectionTool(Tool):
@@ -401,30 +383,56 @@ class FinderGetSelectionTool(Tool):
         arguments: Dict[str, Any],
         ctx: ToolExecutionContext,
     ) -> ToolResult:
-        import asyncio
+        if self._runner is not None:
+            import asyncio
 
-        exec_fn = self._runner or default_command_runner
-        try:
-            proc = await asyncio.to_thread(
-                exec_fn, ["osascript", "-e", _FINDER_APPLESCRIPT], background=False
-            )
-        except FileNotFoundError:
-            return ToolResult(
-                ok=False,
-                output="当前环境不支持 osascript（仅 macOS 可用）。",
-                summary="Finder 抓取仅限 macOS",
-                status="error",
-            )
-        except Exception as exc:
-            safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-            return ToolResult(
-                ok=False,
-                output=f"读取 Finder 选中项失败: {safe_err}",
-                summary="Finder 读取失败",
-                status="error",
-            )
+            try:
+                proc = await asyncio.to_thread(
+                    self._runner, ["osascript", "-e", _FINDER_APPLESCRIPT], background=False
+                )
+            except FileNotFoundError:
+                return ToolResult(
+                    ok=False,
+                    output="当前环境不支持 osascript（仅 macOS 可用）。",
+                    summary="Finder 抓取仅限 macOS",
+                    status="error",
+                )
+            except Exception as exc:
+                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                return ToolResult(
+                    ok=False,
+                    output=f"读取 Finder 选中项失败: {safe_err}",
+                    summary="Finder 读取失败",
+                    status="error",
+                )
+            raw_lines = [
+                line.strip().rstrip("/") or "/"
+                for line in (proc.stdout or "").splitlines()
+                if line.strip()
+            ]
+        else:
+            res_cap = await ctx.invoke_host_capability("desktop.get_selection", {})
+            if not res_cap.ok:
+                safe_err = ctx.config.redact_secrets(
+                    res_cap.error_message or "读取 Finder 选中项失败"
+                )
+                return ToolResult(
+                    ok=False,
+                    output=f"读取 Finder 选中项失败: {safe_err}",
+                    summary="Finder 读取失败",
+                    status="error",
+                    metadata={
+                        "error_code": res_cap.error_code,
+                        "source": res_cap.source,
+                    },
+                )
+            paths_val = res_cap.data.get("paths") or []
+            raw_lines = [
+                str(p).strip().rstrip("/") or "/"
+                for p in paths_val
+                if str(p).strip()
+            ]
 
-        raw_lines = [line.strip().rstrip("/") or "/" for line in (proc.stdout or "").splitlines() if line.strip()]
         if not raw_lines:
             return ToolResult(
                 ok=True,

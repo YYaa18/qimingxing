@@ -140,6 +140,12 @@
     },
     "ui.set_state": {
       "$ref": "#/$defs/UISetStatePayload"
+    },
+    "host.capability_invoke": {
+      "$ref": "#/$defs/HostCapabilityInvokePayload"
+    },
+    "host.capability_result": {
+      "$ref": "#/$defs/HostCapabilityResultPayload"
     }
   },
   "$defs": {
@@ -466,6 +472,13 @@
           "default": false,
           "title": "Native Desktop",
           "type": "boolean"
+        },
+        "host_capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Host Capabilities",
+          "type": "array"
         }
       },
       "title": "ClientCapabilities",
@@ -678,6 +691,83 @@
         "type"
       ],
       "title": "Envelope",
+      "type": "object"
+    },
+    "HostCapabilityInvokePayload": {
+      "properties": {
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "capability": {
+          "title": "Capability",
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "timeout_ms": {
+          "default": 8000,
+          "maximum": 120000,
+          "minimum": 100,
+          "title": "Timeout Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id",
+        "capability"
+      ],
+      "title": "HostCapabilityInvokePayload",
+      "type": "object"
+    },
+    "HostCapabilityResultPayload": {
+      "properties": {
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "capability": {
+          "default": "",
+          "title": "Capability",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "data": {
+          "additionalProperties": true,
+          "title": "Data",
+          "type": "object"
+        },
+        "error_code": {
+          "default": "",
+          "enum": [
+            "",
+            "permission_denied",
+            "not_supported",
+            "timeout",
+            "host_disconnected",
+            "invalid_args",
+            "execution_failed"
+          ],
+          "title": "Error Code",
+          "type": "string"
+        },
+        "error_message": {
+          "default": "",
+          "title": "Error Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "ok"
+      ],
+      "title": "HostCapabilityResultPayload",
       "type": "object"
     },
     "InputActionPayload": {

@@ -72,6 +72,7 @@ from brain.hub.approvals import ApprovalMixin
 from brain.hub.turns import TurnStreamMixin
 from brain.hub.media import MediaMixin
 from brain.hub.ui_state import UIStateMixin
+from brain.platform import HostCapabilityBroker, HostCapabilityResult, LocalPlatformAdapter
 from protocol.models import (
     AudioInputChunkPayload,
     AudioInputEndPayload,
@@ -87,6 +88,7 @@ from protocol.models import (
     ContextScreenRefPayload,
     ContextWindowChangedPayload,
     Envelope,
+    HostCapabilityResultPayload,
     InputActionPayload,
     InputCancelPayload,
     InputTextPayload,
@@ -191,6 +193,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         tts_provider: Optional[TTSProvider] = None,
         batch_path_store: Optional[BatchPathContextStore] = None,
         task_runner: Optional[Any] = None,
+        local_platform_adapter: Optional[LocalPlatformAdapter] = None,
         capture_timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS,
     ) -> None:
         self.llm_router = llm_router
@@ -262,6 +265,10 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self.capture_timeout_seconds = capture_timeout_seconds
 
         self.clients: Dict[str, ClientConnection] = {}
+        self.host_broker = HostCapabilityBroker(
+            clients_provider=lambda: self.clients.values(),
+            local_adapter=local_platform_adapter,
+        )
         self._conn_seq = 0
         self.privacy_mode: PrivacyMode = self.config.privacy.default_mode
         self.senses_platform: str = "unknown"
@@ -313,6 +320,8 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self._conn_aliases = {
             key: value for key, value in self._conn_aliases.items() if value is not conn
         }
+        conn.disconnected = True
+        self.host_broker.on_client_disconnected(conn.client_id)
 
         instance_id = conn.client_instance_id
         if (
@@ -491,7 +500,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                     self.senses_permissions = PermissionStatus.model_validate(perms)
                 self.senses_permission_hint = str(raw_payload.get("permission_hint", ""))
             logger.info(
-                "Handshake hello: client=%s role=%s type=%s name=%s platform=%s audio_out=%s auto_hide=%s",
+                "Handshake hello: client=%s role=%s type=%s name=%s platform=%s audio_out=%s auto_hide=%s host_caps=%d",
                 conn.client_id,
                 conn.role,
                 conn.client_type,
@@ -499,6 +508,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 conn.platform,
                 conn.capabilities.audio_output,
                 conn.capabilities.auto_hide,
+                len(conn.capabilities.host_capabilities),
             )
             await self._send_welcome(conn)
             await self._send_privacy_state(conn)
@@ -620,6 +630,10 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                     )
                 except Exception:
                     pass
+            return
+
+        if isinstance(payload, HostCapabilityResultPayload):
+            self.host_broker.handle_result(payload, client_id=conn.client_id)
             return
 
         if isinstance(payload, InputCancelPayload):
@@ -1016,20 +1030,57 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 )
             )
 
+    async def invoke_host_capability(
+        self,
+        capability: str,
+        args: Optional[Dict[str, Any]] = None,
+        *,
+        turn_id: Optional[str] = None,
+        preferred_client_id: Optional[str] = None,
+        timeout_sec: Optional[float] = None,
+        cancel_event: Optional[asyncio.Event] = None,
+    ) -> HostCapabilityResult:
+        return await self.host_broker.invoke(
+            capability,
+            args,
+            turn_id=turn_id,
+            preferred_client_id=preferred_client_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
+    async def invoke_background_host_capability(
+        self,
+        task_id: str,
+        capability: str,
+        args: Dict[str, Any],
+        timeout_sec: Optional[float] = None,
+        cancel_event: Optional[asyncio.Event] = None,
+    ) -> HostCapabilityResult:
+        return await self.invoke_host_capability(
+            capability,
+            args,
+            turn_id=task_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
     def _get_primary_body_conn(
         self, fallback_conn: Optional[ClientConnection] = None
     ) -> Optional[ClientConnection]:
-        bodies = [c for c in self.clients.values() if c.role == "body"]
-        # The native macOS shell is the product primary surface. Godot is an
-        # optional decorative plugin and must never steal primary routing.
+        bodies = [
+            c
+            for c in self.clients.values()
+            if c.role == "body" and not getattr(c, "disconnected", False)
+        ]
+        # Any native desktop shell (macOS, Windows, etc.) is the product primary
+        # surface; Godot is an optional decorative plugin and must never steal
+        # primary routing.
         for c in bodies:
-            if c.client_type == "body_macos":
+            if c.client_type != "body_godot" and getattr(c.capabilities, "native_desktop", False):
                 return c
         for c in bodies:
-            if c.client_type != "body_godot" and c.capabilities.native_desktop:
-                return c
-        for c in bodies:
-            if c.client_type == "body_godot" or c.capabilities.audio_output:
+            if c.client_type == "body_godot" or getattr(c.capabilities, "audio_output", False):
                 return c
         if bodies:
             return bodies[0]

@@ -1,21 +1,31 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from brain.config import DEFAULT_BLOCKED_TITLE_KEYWORDS, AppConfig
+from brain.platform.adapters import (
+    _JXA_BROWSER_TABS,
+    _JXA_CALENDAR_CREATE,
+    _JXA_CALENDAR_LIST,
+    _JXA_MAIL_DRAFT,
+    _JXA_MAIL_SEARCH,
+    _JXA_NOTES_CREATE,
+    _JXA_NOTES_SEARCH,
+    _JXA_REMINDERS_LIST,
+    _JXA_REMINDERS_MUTATE,
+    HostCapabilityResult,
+    OsaScriptRunner,
+    format_macos_automation_error as _format_automation_error,
+    run_osascript,
+)
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
 
 logger = logging.getLogger("qimingxing.tools.macos_apps")
-
-OsaScriptRunner = Callable[
-    [str, Sequence[str], float], Awaitable[Tuple[int, str, str]]
-]
 
 _SENSITIVE_TAB_DOMAINS_AND_KEYWORDS = (
     "1password",
@@ -47,71 +57,6 @@ _SENSITIVE_TAB_DOMAINS_AND_KEYWORDS = (
     "password",
     "vault",
 )
-
-
-def _format_automation_error(stderr: str, app_hint: str) -> str:
-    low = (stderr or "").lower()
-    if (
-        "-1743" in stderr
-        or "not authorized to send apple events" in low
-        or "不允许发送 apple 事件" in stderr
-        or "not permitted" in low
-    ):
-        return (
-            f"未获得控制「{app_hint}」的 macOS 自动化权限（错误码 -1743）。\n"
-            "请前往「系统设置 → 隐私与安全性 → 自动化」，找到「Qimingxing.app」"
-            f"（开发期为当前终端/Python）并勾选「{app_hint}」后重试。"
-        )
-    return stderr.strip() or f"调用「{app_hint}」失败。"
-
-
-async def run_osascript(
-    jxa_script: str,
-    argv: Sequence[str] = (),
-    *,
-    timeout_sec: float = 5.0,
-    runner: Optional[OsaScriptRunner] = None,
-) -> Tuple[int, str, str]:
-    """Execute JXA via `osascript -l JavaScript - *argv` with stdin script and zero shell interpolation."""
-    clean_args = [str(a) for a in argv]
-    if runner is not None:
-        return await runner(jxa_script, clean_args, timeout_sec)
-
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "osascript",
-            "-l",
-            "JavaScript",
-            "-",
-            *clean_args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-    except FileNotFoundError:
-        return 127, "", "当前系统未找到 osascript（仅 macOS 可用）。"
-
-    try:
-        stdout_b, stderr_b = await asyncio.wait_for(
-            proc.communicate(input=jxa_script.encode("utf-8")),
-            timeout=max(0.5, float(timeout_sec)),
-        )
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-        try:
-            await proc.wait()
-        except Exception:
-            pass
-        return 124, "", f"osascript 执行超时（超过 {timeout_sec:.1f} 秒）。"
-
-    return (
-        int(proc.returncode or 0),
-        stdout_b.decode("utf-8", errors="replace").strip(),
-        stderr_b.decode("utf-8", errors="replace").strip(),
-    )
 
 
 def _is_sensitive_browser_tab(
@@ -157,278 +102,6 @@ def filter_browser_tabs(
     return kept, filtered_count
 
 
-# ---------------------------------------------------------------------------
-# JXA templates (static scripts reading dynamic inputs strictly via `argv`)
-# ---------------------------------------------------------------------------
-
-_JXA_NOTES_SEARCH = """
-function run(argv) {
-  var query = (argv[0] || "").toLowerCase();
-  var limit = parseInt(argv[1] || "10", 10) || 10;
-  var Notes = Application("Notes");
-  var allNotes = Notes.notes();
-  var out = [];
-  for (var i = 0; i < allNotes.length; i++) {
-    var n = allNotes[i];
-    var name = String(n.name() || "");
-    var body = String(n.plaintext() || "");
-    if (!query || name.toLowerCase().indexOf(query) >= 0 || body.toLowerCase().indexOf(query) >= 0) {
-      out.push({name: name, body: body.slice(0, 1200)});
-      if (out.length >= limit) break;
-    }
-  }
-  return JSON.stringify(out);
-}
-""".strip()
-
-_JXA_NOTES_CREATE = """
-function run(argv) {
-  var title = argv[0] || "启明星笔记";
-  var body = argv[1] || "";
-  var folderName = argv[2] || "";
-  var Notes = Application("Notes");
-  var htmlBody = "<h1>" + title.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") + "</h1>"
-    + "<p>" + body.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\\n/g,"<br>") + "</p>";
-  var note = Notes.Note({body: htmlBody});
-  if (folderName) {
-    var matches = Notes.folders.whose({name: folderName})();
-    if (matches.length > 0) {
-      matches[0].notes.push(note);
-      return JSON.stringify({ok: true, title: title, folder: folderName});
-    }
-  }
-  Notes.defaultAccount().defaultFolder().notes.push(note);
-  return JSON.stringify({ok: true, title: title, folder: "default"});
-}
-""".strip()
-
-_JXA_CALENDAR_LIST = """
-function run(argv) {
-  var days = parseInt(argv[0] || "7", 10) || 7;
-  var calFilter = argv[1] || "";
-  var Calendar = Application("Calendar");
-  var now = new Date();
-  var end = new Date(now.getTime() + days * 86400 * 1000);
-  var out = [];
-  var cals = calFilter ? Calendar.calendars.whose({name: calFilter})() : Calendar.calendars();
-  for (var i = 0; i < cals.length; i++) {
-    var c = cals[i];
-    var cname = String(c.name() || "");
-    var evs = c.events.whose({
-      _and: [{startDate: {_greaterThanEquals: now}}, {startDate: {_lessThanEquals: end}}]
-    })();
-    for (var j = 0; j < evs.length; j++) {
-      var e = evs[j];
-      out.push({
-        calendar: cname,
-        summary: String(e.summary() || ""),
-        start: e.startDate() ? e.startDate().toISOString() : "",
-        end: e.endDate() ? e.endDate().toISOString() : "",
-        location: String(e.location() || "")
-      });
-      if (out.length >= 40) break;
-    }
-    if (out.length >= 40) break;
-  }
-  return JSON.stringify(out);
-}
-""".strip()
-
-_JXA_CALENDAR_CREATE = """
-function run(argv) {
-  var title = argv[0] || "";
-  var startIso = argv[1] || "";
-  var endIso = argv[2] || "";
-  var calName = argv[3] || "";
-  var desc = argv[4] || "";
-  var Calendar = Application("Calendar");
-  var startDate = new Date(startIso);
-  var endDate = endIso ? new Date(endIso) : new Date(startDate.getTime() + 3600 * 1000);
-  var targetCal = null;
-  if (calName) {
-    var matched = Calendar.calendars.whose({name: calName})();
-    if (matched.length > 0) targetCal = matched[0];
-  }
-  if (!targetCal) {
-    var allCals = Calendar.calendars();
-    for (var i = 0; i < allCals.length; i++) {
-      if (allCals[i].writable()) { targetCal = allCals[i]; break; }
-    }
-  }
-  if (!targetCal) throw new Error("未找到可写入的日历");
-  var ev = Calendar.Event({
-    summary: title,
-    startDate: startDate,
-    endDate: endDate,
-    description: desc
-  });
-  targetCal.events.push(ev);
-  return JSON.stringify({ok: true, calendar: String(targetCal.name()), summary: title});
-}
-""".strip()
-
-_JXA_REMINDERS_LIST = """
-function run(argv) {
-  var listName = argv[0] || "";
-  var limit = parseInt(argv[1] || "20", 10) || 20;
-  var Reminders = Application("Reminders");
-  var lists = listName ? Reminders.lists.whose({name: listName})() : Reminders.lists();
-  var out = [];
-  for (var i = 0; i < lists.length; i++) {
-    var lst = lists[i];
-    var lname = String(lst.name() || "");
-    var items = lst.reminders.whose({completed: false})();
-    for (var j = 0; j < items.length; j++) {
-      var r = items[j];
-      out.push({
-        list: lname,
-        name: String(r.name() || ""),
-        due: r.dueDate() ? r.dueDate().toISOString() : "",
-        body: String(r.body() || "").slice(0, 200)
-      });
-      if (out.length >= limit) break;
-    }
-    if (out.length >= limit) break;
-  }
-  return JSON.stringify(out);
-}
-""".strip()
-
-_JXA_REMINDERS_MUTATE = """
-function run(argv) {
-  var action = argv[0] || "create";
-  var title = argv[1] || "";
-  var listName = argv[2] || "";
-  var dueIso = argv[3] || "";
-  var body = argv[4] || "";
-  var Reminders = Application("Reminders");
-  if (action === "complete") {
-    var lists = listName ? Reminders.lists.whose({name: listName})() : Reminders.lists();
-    for (var i = 0; i < lists.length; i++) {
-      var items = lists[i].reminders.whose({completed: false, name: title})();
-      if (items.length > 0) {
-        items[0].completed = true;
-        return JSON.stringify({ok: true, action: "complete", title: title});
-      }
-    }
-    return JSON.stringify({ok: false, error: "未找到匹配的未完成提醒事项"});
-  }
-  var targetList = listName ? Reminders.lists.whose({name: listName})()[0] : Reminders.defaultList();
-  var props = {name: title, body: body};
-  if (dueIso) props.dueDate = new Date(dueIso);
-  var rem = Reminders.Reminder(props);
-  targetList.reminders.push(rem);
-  return JSON.stringify({ok: true, action: "create", title: title, list: String(targetList.name())});
-}
-""".strip()
-
-_JXA_BROWSER_TABS = """
-function run(argv) {
-  var target = (argv[0] || "all").toLowerCase();
-  var se = Application("System Events");
-  var procs = se.processes.whose({backgroundOnly: false}).name();
-  var out = [];
-  function hasProc(name) {
-    for (var i = 0; i < procs.length; i++) {
-      if (String(procs[i]) === name) return true;
-    }
-    return false;
-  }
-  if ((target === "all" || target === "safari") && hasProc("Safari")) {
-    try {
-      var Safari = Application("Safari");
-      var wins = Safari.windows();
-      for (var w = 0; w < wins.length; w++) {
-        var tabs = wins[w].tabs();
-        for (var t = 0; t < tabs.length; t++) {
-          out.push({browser: "Safari", title: String(tabs[t].name() || ""), url: String(tabs[t].url() || "")});
-        }
-      }
-    } catch (e) {}
-  }
-  if ((target === "all" || target === "chrome") && hasProc("Google Chrome")) {
-    try {
-      var Chrome = Application("Google Chrome");
-      var cwins = Chrome.windows();
-      for (var w2 = 0; w2 < cwins.length; w2++) {
-        if (String(cwins[w2].mode() || "") === "incognito") continue;
-        var ctabs = cwins[w2].tabs();
-        for (var t2 = 0; t2 < ctabs.length; t2++) {
-          out.push({browser: "Chrome", title: String(ctabs[t2].title() || ""), url: String(ctabs[t2].url() || "")});
-        }
-      }
-    } catch (e) {}
-  }
-  if ((target === "all" || target === "arc") && hasProc("Arc")) {
-    try {
-      var Arc = Application("Arc");
-      var awins = Arc.windows();
-      for (var w3 = 0; w3 < awins.length; w3++) {
-        if (awins[w3].incognito && awins[w3].incognito()) continue;
-        var atabs = awins[w3].tabs();
-        for (var t3 = 0; t3 < atabs.length; t3++) {
-          out.push({browser: "Arc", title: String(atabs[t3].title() || ""), url: String(atabs[t3].url() || "")});
-        }
-      }
-    } catch (e) {}
-  }
-  return JSON.stringify(out);
-}
-""".strip()
-
-_JXA_MAIL_SEARCH = """
-function run(argv) {
-  var query = (argv[0] || "").toLowerCase();
-  var limit = parseInt(argv[1] || "10", 10) || 10;
-  var Mail = Application("Mail");
-  var msgs = Mail.inbox.messages();
-  var out = [];
-  var scanLimit = Math.min(msgs.length, 60);
-  for (var i = 0; i < scanLimit; i++) {
-    var m = msgs[i];
-    var subj = String(m.subject() || "");
-    var sender = String(m.sender() || "");
-    var content = String(m.content() || "").slice(0, 400);
-    if (!query || subj.toLowerCase().indexOf(query) >= 0 || sender.toLowerCase().indexOf(query) >= 0 || content.toLowerCase().indexOf(query) >= 0) {
-      out.push({
-        subject: subj,
-        sender: sender,
-        date: m.dateReceived() ? m.dateReceived().toISOString() : "",
-        snippet: content
-      });
-      if (out.length >= limit) break;
-    }
-  }
-  return JSON.stringify(out);
-}
-""".strip()
-
-# Draft-only JXA: opens compose window with visible=true; strictly NO transmit/deliver method is invoked.
-_JXA_MAIL_DRAFT = """
-function run(argv) {
-  var toAddr = argv[0] || "";
-  var subject = argv[1] || "";
-  var body = argv[2] || "";
-  var ccAddr = argv[3] || "";
-  var Mail = Application("Mail");
-  var msg = Mail.OutgoingMessage({
-    subject: subject,
-    content: body,
-    visible: true
-  });
-  Mail.outgoingMessages.push(msg);
-  if (toAddr) {
-    msg.toRecipients.push(Mail.Recipient({address: toAddr}));
-  }
-  if (ccAddr) {
-    msg.ccRecipients.push(Mail.Recipient({address: ccAddr}));
-  }
-  Mail.activate();
-  return JSON.stringify({ok: true, draft_created: true, to: toAddr, subject: subject});
-}
-""".strip()
-
-
 class _MacOSJxaToolBase(Tool):
     def __init__(self, *, runner: Optional[OsaScriptRunner] = None) -> None:
         self._runner = runner
@@ -447,6 +120,83 @@ class _MacOSJxaToolBase(Tool):
         if rc != 0:
             return False, _format_automation_error(err or out, app_hint)
         return True, out
+
+    async def _invoke_capability(
+        self,
+        ctx: ToolExecutionContext,
+        capability: str,
+        args: Dict[str, Any],
+        *,
+        legacy_script: str,
+        legacy_argv: Sequence[str],
+        app_hint: str,
+        expect_list: bool,
+    ) -> HostCapabilityResult:
+        """Dispatch via explicit test runner override, else HostCapabilityBroker.
+
+        Always redacts error messages inside brain/ per SECURITY.md and ADR-0001.
+        """
+        if self._runner is not None:
+            ok, raw = await self._run_jxa(
+                legacy_script,
+                legacy_argv,
+                app_hint=app_hint,
+            )
+            if not ok:
+                return HostCapabilityResult(
+                    ok=False,
+                    error_code="execution_failed",
+                    error_message=ctx.config.redact_secrets(raw),
+                    source="local",
+                )
+            try:
+                parsed = json.loads(raw or ("[]" if expect_list else "{}"))
+            except json.JSONDecodeError:
+                parsed = [] if expect_list else {}
+            if expect_list:
+                items = parsed if isinstance(parsed, list) else []
+                return HostCapabilityResult(ok=True, data={"items": items}, source="local")
+            data = parsed if isinstance(parsed, dict) else {}
+            if data.get("ok") is False:
+                err_msg = str(data.get("error") or f"调用「{app_hint}」失败。")
+                return HostCapabilityResult(
+                    ok=False,
+                    data=data,
+                    error_code="execution_failed",
+                    error_message=ctx.config.redact_secrets(err_msg),
+                    source="local",
+                )
+            return HostCapabilityResult(ok=True, data=data, source="local")
+
+        res = await ctx.invoke_host_capability(capability, args)
+        if not res.ok:
+            safe_err = ctx.config.redact_secrets(
+                res.error_message or f"调用「{app_hint}」失败。"
+            )
+            return HostCapabilityResult(
+                ok=False,
+                data=dict(res.data or {}),
+                error_code=res.error_code or "execution_failed",
+                error_message=safe_err,
+                source=res.source,
+                host_client_id=res.host_client_id,
+            )
+        return res
+
+    @staticmethod
+    def _error_result(res: HostCapabilityResult, summary: str) -> ToolResult:
+        meta: Dict[str, Any] = {}
+        if res.error_code:
+            meta["error_code"] = res.error_code
+        if res.source:
+            meta["source"] = res.source
+        return ToolResult(
+            ok=False,
+            output=res.error_message,
+            summary=summary,
+            status="error",
+            metadata=meta,
+        )
 
 
 class MacOSNotesSearchTool(_MacOSJxaToolBase):
@@ -473,15 +223,18 @@ class MacOSNotesSearchTool(_MacOSJxaToolBase):
     ) -> ToolResult:
         query = str(arguments.get("query") or "").strip()
         limit = max(1, min(30, int(arguments.get("limit") or 10)))
-        ok, raw = await self._run_jxa(
-            _JXA_NOTES_SEARCH, [query, str(limit)], app_hint="备忘录 (Notes)"
+        res = await self._invoke_capability(
+            ctx,
+            "notes.search",
+            {"query": query, "limit": limit},
+            legacy_script=_JXA_NOTES_SEARCH,
+            legacy_argv=[query, str(limit)],
+            app_hint="备忘录 (Notes)",
+            expect_list=True,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="备忘录检索失败", status="error")
-        try:
-            items = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            items = []
+        if not res.ok:
+            return self._error_result(res, "备忘录检索失败")
+        items = res.data.get("items") if isinstance(res.data.get("items"), list) else []
         if not items:
             return ToolResult(
                 ok=True, output="未找到匹配的备忘录。", summary="无匹配备忘录", status="ok"
@@ -542,11 +295,17 @@ class MacOSNotesCreateTool(_MacOSJxaToolBase):
             return ToolResult(
                 ok=False, output="请提供笔记标题 title。", summary="参数缺失", status="error"
             )
-        ok, raw = await self._run_jxa(
-            _JXA_NOTES_CREATE, [title, body, folder], app_hint="备忘录 (Notes)"
+        res = await self._invoke_capability(
+            ctx,
+            "notes.create",
+            {"title": title, "body": body, "folder": folder},
+            legacy_script=_JXA_NOTES_CREATE,
+            legacy_argv=[title, body, folder],
+            app_hint="备忘录 (Notes)",
+            expect_list=False,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="写入备忘录失败", status="error")
+        if not res.ok:
+            return self._error_result(res, "写入备忘录失败")
         return ToolResult(
             ok=True,
             output=f"已在 macOS 备忘录成功创建笔记「{title}」。",
@@ -579,15 +338,18 @@ class MacOSCalendarListTool(_MacOSJxaToolBase):
     ) -> ToolResult:
         days = max(1, min(30, int(arguments.get("days") or 7)))
         cal_name = str(arguments.get("calendar_name") or "").strip()
-        ok, raw = await self._run_jxa(
-            _JXA_CALENDAR_LIST, [str(days), cal_name], app_hint="日历 (Calendar)"
+        res = await self._invoke_capability(
+            ctx,
+            "calendar.list",
+            {"days": days, "calendar_name": cal_name},
+            legacy_script=_JXA_CALENDAR_LIST,
+            legacy_argv=[str(days), cal_name],
+            app_hint="日历 (Calendar)",
+            expect_list=True,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="日历查询失败", status="error")
-        try:
-            items = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            items = []
+        if not res.ok:
+            return self._error_result(res, "日历查询失败")
+        items = res.data.get("items") if isinstance(res.data.get("items"), list) else []
         if not items:
             return ToolResult(
                 ok=True,
@@ -659,13 +421,23 @@ class MacOSCalendarCreateTool(_MacOSJxaToolBase):
                 summary="参数缺失",
                 status="error",
             )
-        ok, raw = await self._run_jxa(
-            _JXA_CALENDAR_CREATE,
-            [title, start_iso, end_iso, cal_name, desc],
+        res = await self._invoke_capability(
+            ctx,
+            "calendar.create",
+            {
+                "title": title,
+                "start_iso": start_iso,
+                "end_iso": end_iso,
+                "calendar_name": cal_name,
+                "description": desc,
+            },
+            legacy_script=_JXA_CALENDAR_CREATE,
+            legacy_argv=[title, start_iso, end_iso, cal_name, desc],
             app_hint="日历 (Calendar)",
+            expect_list=False,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="创建日程失败", status="error")
+        if not res.ok:
+            return self._error_result(res, "创建日程失败")
         return ToolResult(
             ok=True,
             output=f"已在 macOS 日历创建日程「{title}」（开始时间: {start_iso}）。",
@@ -698,15 +470,18 @@ class MacOSRemindersListTool(_MacOSJxaToolBase):
     ) -> ToolResult:
         list_name = str(arguments.get("list_name") or "").strip()
         limit = max(1, min(50, int(arguments.get("limit") or 20)))
-        ok, raw = await self._run_jxa(
-            _JXA_REMINDERS_LIST, [list_name, str(limit)], app_hint="提醒事项 (Reminders)"
+        res = await self._invoke_capability(
+            ctx,
+            "reminders.list",
+            {"list_name": list_name, "limit": limit},
+            legacy_script=_JXA_REMINDERS_LIST,
+            legacy_argv=[list_name, str(limit)],
+            app_hint="提醒事项 (Reminders)",
+            expect_list=True,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="提醒事项查询失败", status="error")
-        try:
-            items = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            items = []
+        if not res.ok:
+            return self._error_result(res, "提醒事项查询失败")
+        items = res.data.get("items") if isinstance(res.data.get("items"), list) else []
         if not items:
             return ToolResult(
                 ok=True, output="当前没有未完成的提醒事项。", summary="待办为空", status="ok"
@@ -780,13 +555,23 @@ class MacOSRemindersCreateTool(_MacOSJxaToolBase):
             return ToolResult(
                 ok=False, output="请提供提醒事项标题 title。", summary="参数缺失", status="error"
             )
-        ok, raw = await self._run_jxa(
-            _JXA_REMINDERS_MUTATE,
-            [action, title, list_name, due_iso, notes],
+        res = await self._invoke_capability(
+            ctx,
+            "reminders.mutate",
+            {
+                "action": action,
+                "title": title,
+                "list_name": list_name,
+                "due_iso": due_iso,
+                "notes": notes,
+            },
+            legacy_script=_JXA_REMINDERS_MUTATE,
+            legacy_argv=[action, title, list_name, due_iso, notes],
             app_hint="提醒事项 (Reminders)",
+            expect_list=False,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="操作提醒事项失败", status="error")
+        if not res.ok:
+            return self._error_result(res, "操作提醒事项失败")
         return ToolResult(
             ok=True,
             output=f"提醒事项「{title}」已执行 {action}。",
@@ -826,16 +611,20 @@ class MacOSBrowserTabsTool(_MacOSJxaToolBase):
         browser = str(arguments.get("browser") or "all").strip().lower()
         if browser not in ("all", "safari", "chrome", "arc"):
             browser = "all"
-        ok, raw = await self._run_jxa(
-            _JXA_BROWSER_TABS, [browser], app_hint="浏览器 (Safari/Chrome/Arc)"
+        res = await self._invoke_capability(
+            ctx,
+            "browser.tabs",
+            {"browser": browser},
+            legacy_script=_JXA_BROWSER_TABS,
+            legacy_argv=[browser],
+            app_hint="浏览器 (Safari/Chrome/Arc)",
+            expect_list=True,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="读取浏览器标签页失败", status="error")
-        try:
-            raw_tabs = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            raw_tabs = []
+        if not res.ok:
+            return self._error_result(res, "读取浏览器标签页失败")
+        raw_tabs = res.data.get("items") if isinstance(res.data.get("items"), list) else []
 
+        # Always enforce Brain-side privacy filter regardless of Host vs local execution
         kept, filtered_count = filter_browser_tabs(raw_tabs, config=ctx.config)
         if not kept and filtered_count == 0:
             return ToolResult(
@@ -884,15 +673,18 @@ class MacOSMailSearchTool(_MacOSJxaToolBase):
     ) -> ToolResult:
         query = str(arguments.get("query") or "").strip()
         limit = max(1, min(20, int(arguments.get("limit") or 10)))
-        ok, raw = await self._run_jxa(
-            _JXA_MAIL_SEARCH, [query, str(limit)], app_hint="邮件 (Mail)"
+        res = await self._invoke_capability(
+            ctx,
+            "mail.search",
+            {"query": query, "limit": limit},
+            legacy_script=_JXA_MAIL_SEARCH,
+            legacy_argv=[query, str(limit)],
+            app_hint="邮件 (Mail)",
+            expect_list=True,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="邮件检索失败", status="error")
-        try:
-            items = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            items = []
+        if not res.ok:
+            return self._error_result(res, "邮件检索失败")
+        items = res.data.get("items") if isinstance(res.data.get("items"), list) else []
         if not items:
             return ToolResult(
                 ok=True, output="收件箱未找到匹配邮件。", summary="无匹配邮件", status="ok"
@@ -960,11 +752,17 @@ class MacOSMailDraftTool(_MacOSJxaToolBase):
             return ToolResult(
                 ok=False, output="请提供邮件主题 subject。", summary="参数缺失", status="error"
             )
-        ok, raw = await self._run_jxa(
-            _JXA_MAIL_DRAFT, [to_addr, subject, body, cc_addr], app_hint="邮件 (Mail)"
+        res = await self._invoke_capability(
+            ctx,
+            "mail.draft",
+            {"to": to_addr, "subject": subject, "body": body, "cc": cc_addr},
+            legacy_script=_JXA_MAIL_DRAFT,
+            legacy_argv=[to_addr, subject, body, cc_addr],
+            app_hint="邮件 (Mail)",
+            expect_list=False,
         )
-        if not ok:
-            return ToolResult(ok=False, output=raw, summary="创建邮件草稿失败", status="error")
+        if not res.ok:
+            return self._error_result(res, "创建邮件草稿失败")
         return ToolResult(
             ok=True,
             output=f"已在 Mail.app 中打开本地草稿窗口「{subject}」（仅保存草稿供人工核对，绝未自动外发）。",

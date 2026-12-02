@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from brain.config import AppConfig
 from brain.llm_router import LLMRouter, LLMUsage
 from brain.memory.backend import MemoryBackend
+from brain.platform import HostCapabilityBroker, HostCapabilityResult
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
 
@@ -48,6 +49,9 @@ StatusEmitter = Callable[
     [str, str, str, Optional[int], Optional[int]], Awaitable[None]
 ]
 UICommandSender = Callable[[str, Dict[str, Any]], Awaitable[Tuple[bool, str]]]
+HostCapabilityInvoker = Callable[
+    [str, Dict[str, Any], Optional[float]], Awaitable[HostCapabilityResult]
+]
 
 
 class ToolExecutionContext:
@@ -68,6 +72,7 @@ class ToolExecutionContext:
         on_approval: Optional[ApprovalRequester] = None,
         on_ask_user: Optional[UserQuestionRequester] = None,
         on_ui_command: Optional[UICommandSender] = None,
+        on_host_capability: Optional[HostCapabilityInvoker] = None,
         usage_collector: Optional[List[LLMUsage]] = None,
         task_runner: Any = None,
         allowed_tools: Optional[Set[str]] = None,
@@ -91,6 +96,8 @@ class ToolExecutionContext:
         self._on_approval = on_approval
         self._on_ask_user = on_ask_user
         self._on_ui_command = on_ui_command
+        self._on_host_capability = on_host_capability
+        self._default_host_broker: Optional[HostCapabilityBroker] = None
         self.usage_collector: List[LLMUsage] = (
             usage_collector if usage_collector is not None else []
         )
@@ -148,6 +155,25 @@ class ToolExecutionContext:
         if self._on_ui_command is None:
             return False, "ui_unavailable"
         return await self._on_ui_command(action, args or {})
+
+    async def invoke_host_capability(
+        self,
+        capability: str,
+        args: Optional[Dict[str, Any]] = None,
+        *,
+        timeout_sec: Optional[float] = None,
+    ) -> HostCapabilityResult:
+        if self._on_host_capability is not None:
+            return await self._on_host_capability(capability, args or {}, timeout_sec)
+        if self._default_host_broker is None:
+            self._default_host_broker = HostCapabilityBroker()
+        return await self._default_host_broker.invoke(
+            capability,
+            args or {},
+            turn_id=self.turn_id,
+            timeout_sec=timeout_sec,
+            cancel_event=self.cancel_event,
+        )
 
     async def ask_user_clarification(
         self,

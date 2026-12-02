@@ -100,6 +100,7 @@ def create_app(
     asr_provider: Optional[ASRProvider] = None,
     tts_provider: Optional[TTSProvider] = None,
     desktop_command_runner: Optional[CommandRunner] = None,
+    local_platform_adapter: Optional[Any] = None,
     settings_config_path: Optional[Path] = None,
     capture_timeout_seconds: float = 3.5,
     probe_transport: Optional[Any] = None,
@@ -181,6 +182,7 @@ def create_app(
         skill_manager=skill_manager,
         asr_provider=asr_provider,
         tts_provider=tts_provider,
+        local_platform_adapter=local_platform_adapter,
         capture_timeout_seconds=capture_timeout_seconds,
     )
     active_oauth = oauth_coordinator or (
@@ -217,6 +219,7 @@ def create_app(
         on_soft_alert=hub.broadcast_soft_alert,
         on_request_approval=hub.request_background_approval,
         on_ask_user=hub.request_background_clarification,
+        on_host_capability=hub.invoke_background_host_capability,
         on_task_state_changed=hub.broadcast_task_state_changed,
         on_followup_acked=hub.broadcast_task_followup_acked,
         on_watchdog_alert=hub.broadcast_task_watchdog_alert,
