@@ -80,6 +80,7 @@ struct WorkspaceRootView: View {
     @State private var expandedNeighborSections: Set<String> = []
     @State private var pitfallItem: WikiNeighborItem?
     @State private var wikiSourceMode = false
+    @State private var isSidebarCollapsed = false
     @State private var isListCollapsed = false
     @State private var showNeighborsDrawer = false
     @State private var expandedTurnIDs: Set<String> = []
@@ -133,8 +134,11 @@ struct WorkspaceRootView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            filterSidebar
-            Divider().opacity(0.6)
+            if !isSidebarCollapsed {
+                filterSidebar
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Divider().opacity(0.6)
+            }
             if !isListCollapsed && !filter.isPlaceholder {
                 timelineColumn
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -143,6 +147,7 @@ struct WorkspaceRootView: View {
             detail
                 .background(QMXTheme.surface)
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isSidebarCollapsed)
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isListCollapsed)
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
@@ -279,16 +284,17 @@ struct WorkspaceRootView: View {
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
                 Button {
-                    isListCollapsed.toggle()
+                    isSidebarCollapsed.toggle()
                 } label: {
-                    Image(systemName: isListCollapsed ? "sidebar.left" : "sidebar.leading")
+                    Image(systemName: "sidebar.leading")
                         .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textTertiary)
+                        .foregroundStyle(QMXTheme.textTertiary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isListCollapsed ? "展开列表 (⌘\\)" : "收起列表 (⌘\\)")
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .help("收起左侧导航栏 (⌘⌥S)")
             }
             .padding(.horizontal, 14)
             .padding(.top, 34)
@@ -782,6 +788,9 @@ struct WorkspaceRootView: View {
     private var wikiTimeline: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                if isSidebarCollapsed {
+                    sidebarRestoreButton
+                }
                 quietSearchField(wikiSearchPlaceholder)
                 Button {
                     Task {
@@ -810,7 +819,8 @@ struct WorkspaceRootView: View {
                 .buttonStyle(.qmxIcon)
                 .help("刷新列表与计数（外部编辑 .md 后使用）")
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, isSidebarCollapsed ? 76 : 10)
+            .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
@@ -1047,13 +1057,17 @@ struct WorkspaceRootView: View {
     private var timeline: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                if isSidebarCollapsed {
+                    sidebarRestoreButton
+                }
                 quietSearchField(
                     filter == .today
                         ? "搜索今日事项"
                         : (filter == .artifacts ? "搜索产物或本地文件" : "搜索工作区")
                 )
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, isSidebarCollapsed ? 76 : 10)
+            .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
@@ -1745,6 +1759,7 @@ struct WorkspaceRootView: View {
     private var sheetsPlaceholderView: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                focusModeToggleButton
                 Text("用户工作区 · 表格")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
@@ -1842,18 +1857,57 @@ struct WorkspaceRootView: View {
         }
     }
 
-    private var focusModeToggleButton: some View {
+    private var detailNeedsTrafficLightClearance: Bool {
+        isSidebarCollapsed && (isListCollapsed || filter.isPlaceholder)
+    }
+
+    private var sidebarRestoreButton: some View {
         Button {
-            isListCollapsed.toggle()
+            isSidebarCollapsed = false
         } label: {
-            Image(systemName: isListCollapsed ? "sidebar.left" : "sidebar.leading")
+            Image(systemName: "sidebar.left")
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
+                .foregroundStyle(QMXTheme.accent)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(QMXTheme.accentSoft)
+                )
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.qmxIcon)
-        .keyboardShortcut("\\", modifiers: .command)
-        .help(isListCollapsed ? "显示列表 (⌘\\)" : "专注模式：收起列表 (⌘\\)")
-        .accessibilityLabel(isListCollapsed ? "显示列表" : "专注模式")
+        .buttonStyle(.plain)
+        .keyboardShortcut("s", modifiers: [.command, .option])
+        .help("展开左侧导航栏 (⌘⌥S)")
+        .accessibilityLabel("展开左侧导航栏")
+    }
+
+    @ViewBuilder
+    private var focusModeToggleButton: some View {
+        HStack(spacing: 6) {
+            if detailNeedsTrafficLightClearance {
+                sidebarRestoreButton
+            }
+            if !filter.isPlaceholder {
+                Button {
+                    isListCollapsed.toggle()
+                } label: {
+                    Image(systemName: isListCollapsed ? "rectangle.lefthalf.inset.filled" : "sidebar.squares.left")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(isListCollapsed ? QMXTheme.accentSoft : .clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("\\", modifiers: .command)
+                .help(isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)")
+                .accessibilityLabel(isListCollapsed ? "展开目录列表" : "专注模式")
+            }
+        }
+        .padding(.leading, detailNeedsTrafficLightClearance ? 62 : 0)
     }
 
     private func threadDetail(_ thread: WorkspaceThread) -> some View {
@@ -2777,138 +2831,157 @@ struct WorkspaceRootView: View {
 
                 Spacer(minLength: 8)
 
-                Menu {
+                // Stitch Screen 03 Focus Mode Top-Right Toolbar: 4 crisp controls (</>  🔒  协作  ···)
+                HStack(spacing: 4) {
                     Button {
-                        pickAndInsertLocalMedia(kind: "image")
+                        wikiSourceMode.toggle()
                     } label: {
-                        Label("插入本地图片…", systemImage: "photo")
+                        Image(systemName: wikiSourceMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(wikiSourceMode ? QMXTheme.accent : QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(wikiSourceMode ? QMXTheme.accentSoft : .clear)
+                            )
+                            .contentShape(Rectangle())
                     }
-                    Button {
-                        pickAndInsertLocalMedia(kind: "audio")
-                    } label: {
-                        Label("插入本地音频…", systemImage: "waveform")
-                    }
-                    Button {
-                        pickAndInsertLocalMedia(kind: "video")
-                    } label: {
-                        Label("插入本地视频…", systemImage: "film")
-                    }
-                    Divider()
-                    Button {
-                        if wikiSourceMode { wikiSourceMode = false }
-                        brainClient.liveDocBridge.openMediaPopover(kind: "image")
-                    } label: {
-                        Label("插入图片链接…", systemImage: "link")
-                    }
-                    Button {
-                        if wikiSourceMode { wikiSourceMode = false }
-                        brainClient.liveDocBridge.openMediaPopover(kind: "audio")
-                    } label: {
-                        Label("插入音频链接…", systemImage: "music.note")
-                    }
-                    Button {
-                        if wikiSourceMode { wikiSourceMode = false }
-                        brainClient.liveDocBridge.openMediaPopover(kind: "video")
-                    } label: {
-                        Label("插入视频链接（B站 / YouTube）…", systemImage: "play.rectangle")
-                    }
-                } label: {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .help("插入图片、音频、视频或外链（也可直接 ⌘V 粘贴截图或拖拽文件）")
+                    .buttonStyle(.plain)
+                    .help(wikiSourceMode ? "切回富文本活文档模式" : "切换 Markdown 源码模式")
 
-                Button {
-                    wikiSourceMode.toggle()
-                } label: {
-                    Image(systemName: wikiSourceMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(wikiSourceMode ? QMXTheme.accent : QMXTheme.textSecondary)
-                }
-                .buttonStyle(.qmxIcon)
-                .help(wikiSourceMode ? "切回富文本活文档模式" : "切换 Markdown 源码模式")
-
-                Button {
-                    Task { await store.setWikiPrivate(!page.isPrivate) }
-                } label: {
-                    Image(systemName: page.isPrivate ? "lock.fill" : "lock.open")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(page.isPrivate ? QMXTheme.warning : QMXTheme.textSecondary)
-                }
-                .buttonStyle(.qmxIcon)
-                .help(page.isPrivate ? "恢复自动召回" : "设为私密（不参与自动召回）")
-
-                Button {
-                    if wikiSourceMode {
-                        wikiSourceMode = false
+                    Button {
+                        Task { await store.setWikiPrivate(!page.isPrivate) }
+                    } label: {
+                        Image(systemName: page.isPrivate ? "lock.fill" : "lock.open")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(page.isPrivate ? QMXTheme.warning : QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(page.isPrivate ? QMXTheme.warningSoft : .clear)
+                            )
+                            .contentShape(Rectangle())
                     }
-                    brainClient.liveDocBridge.openInlineAI()
-                } label: {
-                    if compact {
-                        MorningStarMark(size: 13, color: QMXTheme.textPrimary)
-                    } else {
-                        Text("协作")
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                }
-                .buttonStyle(compact ? .qmxIcon : .qmxProminent)
-                .keyboardShortcut("j", modifiers: .command)
-                .help("在文档光标处展开行内 AI 协同对话 (⌘J / 键入 /ai)")
-                .accessibilityLabel("文档内 AI 协作")
+                    .buttonStyle(.plain)
+                    .help(page.isPrivate ? "恢复自动召回" : "本地隐私锁定（不参与自动召回）")
 
-                Menu {
-                    if page.kind != "doc" {
-                        Button("复制到用户工作区（文档）") {
-                            Task {
-                                if let copied = await store.createWikiPage(
-                                    title: page.title,
-                                    kind: "doc",
-                                    markdown: page.markdown,
-                                    origin: page.origin
-                                ) {
-                                    filter = .docs
-                                    selectedID = copied.path
-                                }
+                    Button {
+                        if wikiSourceMode {
+                            wikiSourceMode = false
+                        }
+                        brainClient.liveDocBridge.openInlineAI()
+                    } label: {
+                        if compact {
+                            MorningStarMark(size: 13, color: QMXTheme.surface)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Text("协作")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(QMXTheme.surface)
+                                .fixedSize()
+                                .padding(.horizontal, 14)
+                                .frame(height: 28)
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.textPrimary)
+                    )
+                    .buttonStyle(.plain)
+                    .padding(.leading, 4)
+                    .keyboardShortcut("j", modifiers: .command)
+                    .help("在文档光标处展开行内 AI 协同 (⌘J / 键入 /ai)")
+                    .accessibilityLabel("文档内 AI 协作")
+
+                    Menu {
+                        Menu("插入多媒体…") {
+                            Button {
+                                pickAndInsertLocalMedia(kind: "image")
+                            } label: {
+                                Label("本地图片…", systemImage: "photo")
+                            }
+                            Button {
+                                pickAndInsertLocalMedia(kind: "audio")
+                            } label: {
+                                Label("本地音频…", systemImage: "waveform")
+                            }
+                            Button {
+                                pickAndInsertLocalMedia(kind: "video")
+                            } label: {
+                                Label("本地视频…", systemImage: "film")
+                            }
+                            Divider()
+                            Button {
+                                if wikiSourceMode { wikiSourceMode = false }
+                                brainClient.liveDocBridge.openMediaPopover(kind: "image")
+                            } label: {
+                                Label("图片链接…", systemImage: "link")
+                            }
+                            Button {
+                                if wikiSourceMode { wikiSourceMode = false }
+                                brainClient.liveDocBridge.openMediaPopover(kind: "audio")
+                            } label: {
+                                Label("音频链接…", systemImage: "music.note")
+                            }
+                            Button {
+                                if wikiSourceMode { wikiSourceMode = false }
+                                brainClient.liveDocBridge.openMediaPopover(kind: "video")
+                            } label: {
+                                Label("视频链接（B站 / YouTube）…", systemImage: "play.rectangle")
                             }
                         }
                         Divider()
-                    }
-                    if let fileURL {
-                        Button("在 Finder 显示") {
-                            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                        if page.kind != "doc" {
+                            Button("复制到用户工作区（文档）") {
+                                Task {
+                                    if let copied = await store.createWikiPage(
+                                        title: page.title,
+                                        kind: "doc",
+                                        markdown: page.markdown,
+                                        origin: page.origin
+                                    ) {
+                                        filter = .docs
+                                        selectedID = copied.path
+                                    }
+                                }
+                            }
+                            Divider()
                         }
-                        Button("在外部编辑器打开") {
-                            NSWorkspace.shared.open(fileURL)
+                        if let fileURL {
+                            Button("在 Finder 显示") {
+                                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                            }
+                            Button("在外部编辑器打开") {
+                                NSWorkspace.shared.open(fileURL)
+                            }
+                            Divider()
+                        }
+                        Button("复制文件路径") {
+                            copyToPasteboard(page.path)
+                        }
+                        Button("复制 Markdown 原文") {
+                            copyToPasteboard(page.markdown)
                         }
                         Divider()
-                    }
-                    Button("复制文件路径") {
-                        copyToPasteboard(page.path)
-                    }
-                    Button("复制 Markdown 原文") {
-                        copyToPasteboard(page.markdown)
-                    }
-                    Divider()
-                    Button(role: .destructive) {
-                        pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+                        Button(role: .destructive) {
+                            pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+                        } label: {
+                            Label("删除文档…", systemImage: "trash")
+                        }
                     } label: {
-                        Label("删除文档…", systemImage: "trash")
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 28, height: 28)
+                    .help("更多操作")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .help("更多")
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
