@@ -300,6 +300,16 @@ class LiveDocApp {
         }, 120);
       },
     });
+
+    // WebKit / macOS Chinese IME compositionend fallback so `/` / `、` / `／`
+    // reliably opens the Slash Menu immediately after IME commit.
+    this.editor.view.dom.addEventListener("compositionend", () => {
+      window.setTimeout(() => {
+        if (!this.suppressUpdates) {
+          this.slashMenu.updateFromEditor();
+        }
+      }, 0);
+    });
   }
 
   private bindSourceEditor(): void {
@@ -317,6 +327,16 @@ class LiveDocApp {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         this.emitSaveRequested();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "/") {
+        event.preventDefault();
+        if (this.sourceMode) {
+          this.setSourceMode(false);
+        }
+        this.bubbleMenu.hide();
+        this.inlineAI.close();
+        this.slashMenu.openManual();
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {

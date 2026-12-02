@@ -13,6 +13,7 @@ import { Callout, DocImage, MediaEmbed, WikiLink } from "../src/extensions";
 import { docToMarkdown, markdownToHtml } from "../src/markdownCodec";
 import { computeBodyRevision } from "../src/revision";
 import { InlineAIController, type InlineAIRequestPayload } from "../src/inlineAI";
+import { SlashMenuController } from "../src/menus";
 import {
   acceptAllHunksInEditor,
   acceptHunkInEditor,
@@ -414,5 +415,62 @@ describe("Multimedia Markdown round-trip (images, audio, video, links)", () => {
     expect(out).toContain("![video:本地演示](assets/20261202-demo.mp4)");
     expect(out).toContain("![video:B站参考视频](https://www.bilibili.com/video/BV1xx411c7mD)");
     editor.destroy();
+  });
+});
+
+describe("SlashMenuController Plan B dual-pane trigger", () => {
+  it("opens on /, full-width ／, CJK-adjacent /, and Chinese IME 、 while ignoring URLs", () => {
+    const editor = createTestEditor("");
+    const menuEl = document.createElement("div");
+    menuEl.className = "slash-menu hidden";
+    document.body.appendChild(menuEl);
+
+    let aiOpened = 0;
+    const menu = new SlashMenuController(
+      menuEl,
+      () => editor,
+      () => {
+        aiOpened += 1;
+      },
+      () => {}
+    );
+
+    // 1. Empty line `/`
+    editor.commands.setContent("<p>/</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    menu.updateFromEditor();
+    expect(menu.isOpen()).toBe(true);
+    expect(menuEl.classList.contains("hidden")).toBe(false);
+    expect(menuEl.querySelector(".slash-preview-col")).not.toBeNull();
+
+    // 2. Right after Chinese punctuation without space (`中文。/`)
+    editor.commands.setContent("<p>历史记录淹没。/</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    menu.updateFromEditor();
+    expect(menu.isOpen()).toBe(true);
+
+    // 3. macOS Chinese IME `/` key outputting `、` on empty line
+    editor.commands.setContent("<p>、</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    menu.updateFromEditor();
+    expect(menu.isOpen()).toBe(true);
+
+    // 4. Full-width `／ai` filters cleanly and Enter triggers AI
+    editor.commands.setContent("<p>／ai</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    menu.updateFromEditor();
+    expect(menu.isOpen()).toBe(true);
+    menu.handleKeyDown(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(aiOpened).toBe(1);
+    expect(menu.isOpen()).toBe(false);
+
+    // 5. URL `https://` must NOT trigger slash menu
+    editor.commands.setContent("<p>https://example.com/</p>");
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    menu.updateFromEditor();
+    expect(menu.isOpen()).toBe(false);
+
+    editor.destroy();
+    menuEl.remove();
   });
 });

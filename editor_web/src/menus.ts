@@ -185,7 +185,7 @@ export class SlashMenuController {
             cmd: "/image",
             shortcut: "⌘⇧I",
             desc: "插入与 780px 正文同宽的图注容器，支持直接 ⌘V 粘贴截图与拖拽。",
-            icon: "图",
+            icon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect><circle cx="5.5" cy="6" r="1"></circle><path d="M2.5 11.5l3-3 2.5 2 2.5-2.5 3 3.5"></path></svg>`,
             keywords: "image img pic photo picture 图片 插图 截图",
             diagram: `<div class="slash-diag-img"><div class="slash-diag-img-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 17l4.5-4.5 3.5 3 3.5-3.5 4.5 5"/></svg></div><div class="slash-diag-img-cap"><span></span><i></i></div></div>`,
             run: () => onOpenMediaInsert("image"),
@@ -197,7 +197,7 @@ export class SlashMenuController {
             cmd: "/video",
             shortcut: "⌘⇧V",
             desc: "插入本地视频播放器或 Bilibili / YouTube 链接卡片。",
-            icon: "视",
+            icon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M6.5 5.8l4 2.2-4 2.2V5.8z"></path></svg>`,
             keywords: "video mp4 mov bilibili youtube embed link 视频 链接",
             diagram: `<div class="slash-diag-video"><div class="slash-diag-thumb"><span>▶</span></div><div class="slash-diag-lines"><i class="is-pill"></i><span style="width:94%"></span><span style="width:70%"></span></div></div>`,
             run: () => onOpenMediaInsert("video"),
@@ -209,7 +209,7 @@ export class SlashMenuController {
             cmd: "/audio",
             shortcut: "⌘⇧A",
             desc: "嵌入本地录音或音频外链播放器，支持原生拖动进度条。",
-            icon: "音",
+            icon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5a2 2 0 0 1 2 2v3.5a2 2 0 1 1-4 0V4.5a2 2 0 0 1 2-2z"></path><path d="M4.5 8a3.5 3.5 0 0 0 7 0M8 11.5v2.5M6 14h4"></path></svg>`,
             keywords: "audio voice mp3 m4a wav 音频 录音 语音",
             diagram: `<div class="slash-diag-audio"><div class="slash-diag-play">▶</div><div class="slash-diag-bars"><i class="on" style="height:10px"></i><i class="on" style="height:18px"></i><i class="on" style="height:13px"></i><i class="on" style="height:16px"></i><i style="height:9px"></i><i style="height:15px"></i><i style="height:11px"></i><i style="height:17px"></i><i style="height:10px"></i></div></div>`,
             run: () => onOpenMediaInsert("audio"),
@@ -226,7 +226,7 @@ export class SlashMenuController {
             cmd: "/ai",
             shortcut: "⌘J",
             desc: "在光标处唤起完整记忆与工具协同起草，内容原地落入正文。",
-            icon: "✦",
+            icon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h10M3 8h7M3 11.5h5M11.5 9.5l2 2-2 2"></path></svg>`,
             keywords: "ai 协作 ask assist write 续写 润色 改写",
             diagram: `<div class="slash-diag-ai"><div class="slash-diag-ai-draft"><span style="width:95%"></span><span style="width:74%"></span></div><div class="slash-diag-ai-bar"><i class="is-primary"></i><i class="is-sub"></i></div></div>`,
             run: () => onOpenInlineAI(),
@@ -247,6 +247,18 @@ export class SlashMenuController {
     this.slashStartPos = -1;
     this.currentQuery = "";
     this.el.classList.add("hidden");
+  }
+
+  openManual(): void {
+    const editor = this.getEditor();
+    if (!editor || !editor.isEditable) return;
+    this.currentQuery = "";
+    this.slashStartPos = -1;
+    this.filtered = this.items;
+    this.activeIdx = 0;
+    this.open = true;
+    this.render();
+    this.position(editor);
   }
 
   updateFromEditor(): void {
@@ -271,12 +283,17 @@ export class SlashMenuController {
       undefined,
       "\ufffc"
     );
-    const match = textBefore.match(/(?:^|\s)\/([^\s/]{0,20})$/);
+    // Support half/full-width `/` and `／` after start-of-line, whitespace, or CJK/punctuation
+    // (avoiding URLs like https:// and ASCII file paths like docs/foo), plus macOS Chinese IME
+    // `、` key at start-of-line or after whitespace.
+    const match =
+      textBefore.match(/(?:^|[^A-Za-z0-9_.:\/\\])([/／])([^\s/／]{0,20})$/) ||
+      textBefore.match(/(?:^|\s)(、)([^\s、/／]{0,20})$/);
     if (!match) {
       this.hide();
       return;
     }
-    const query = (match[1] || "").toLowerCase();
+    const query = (match[2] || "").toLowerCase();
     this.currentQuery = query;
     const slashOffsetInParent = $from.parentOffset - query.length - 1;
     this.slashStartPos = $from.start() + slashOffsetInParent;
@@ -304,17 +321,17 @@ export class SlashMenuController {
     if (event.key === "ArrowDown") {
       event.preventDefault();
       this.activeIdx = (this.activeIdx + 1) % this.filtered.length;
-      this.render();
+      this.render(true);
       return true;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       this.activeIdx =
         (this.activeIdx - 1 + this.filtered.length) % this.filtered.length;
-      this.render();
+      this.render(true);
       return true;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
       this.select(this.filtered[this.activeIdx]);
       return true;
@@ -342,7 +359,9 @@ export class SlashMenuController {
     item.run(editor);
   }
 
-  private render(): void {
+  private render(scrollActiveIntoView = false): void {
+    const prevList = this.el.querySelector(".slash-list-col") as HTMLElement | null;
+    const prevScrollTop = prevList ? prevList.scrollTop : 0;
     this.el.innerHTML = "";
 
     // Top filter indicator strip (Stitch Screen 11 Plan B)
@@ -390,7 +409,7 @@ export class SlashMenuController {
       btn.addEventListener("mouseenter", () => {
         if (this.activeIdx !== idx) {
           this.activeIdx = idx;
-          this.render();
+          this.render(false);
         }
       });
       btn.addEventListener("click", () => this.select(item));
@@ -399,7 +418,11 @@ export class SlashMenuController {
       left.className = "slash-item-left";
       const icon = document.createElement("span");
       icon.className = "slash-icon";
-      icon.textContent = item.icon;
+      if (item.icon.startsWith("<svg")) {
+        icon.innerHTML = item.icon;
+      } else {
+        icon.textContent = item.icon;
+      }
       const title = document.createElement("span");
       title.className = "slash-title";
       title.textContent = item.label;
@@ -468,14 +491,28 @@ export class SlashMenuController {
     body.appendChild(previewCol);
     this.el.appendChild(body);
     this.el.classList.remove("hidden");
+    listCol.scrollTop = prevScrollTop;
+    if (scrollActiveIntoView) {
+      const activeBtn = listCol.querySelector(".slash-item.is-active") as HTMLElement | null;
+      activeBtn?.scrollIntoView({ block: "nearest" });
+    }
   }
 
   private position(editor: Editor): void {
     try {
       const coords = editor.view.coordsAtPos(editor.state.selection.from);
-      const menuWidth = window.innerWidth >= 560 ? 520 : Math.min(300, window.innerWidth - 24);
-      const top = Math.min(window.innerHeight - 360, coords.bottom + 8);
-      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, coords.left));
+      const menuWidth =
+        window.innerWidth >= 560 ? 520 : Math.min(300, window.innerWidth - 24);
+      const menuHeight = this.el.offsetHeight || 342;
+      const spaceBelow = window.innerHeight - coords.bottom - 16;
+      const top =
+        spaceBelow >= menuHeight || coords.top < menuHeight + 16
+          ? Math.min(window.innerHeight - menuHeight - 12, coords.bottom + 8)
+          : coords.top - menuHeight - 8;
+      const left = Math.min(
+        window.innerWidth - menuWidth - 12,
+        Math.max(12, coords.left)
+      );
       this.el.style.top = `${Math.max(12, top)}px`;
       this.el.style.left = `${left}px`;
     } catch {
