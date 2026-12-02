@@ -66,6 +66,9 @@ export class InlineAIController {
   private inputEl: HTMLInputElement | null = null;
   private previewTextEl: HTMLElement | null = null;
   private toolStatusEl: HTMLElement | null = null;
+  private elapsedEl: HTMLElement | null = null;
+  private startedAt = 0;
+  private elapsedTimer: number | null = null;
 
   constructor(
     private readonly el: HTMLElement,
@@ -125,6 +128,7 @@ export class InlineAIController {
   close(): void {
     if (!this.openState) return;
     this.cancelActiveIfNeeded();
+    this.stopElapsedTimer();
     this.openState = false;
     this.status = "idle";
     this.draftText = "";
@@ -135,6 +139,24 @@ export class InlineAIController {
     this.el.classList.add("hidden");
     this.el.innerHTML = "";
     this.getEditor()?.commands.focus();
+  }
+
+  private startElapsedTimer(): void {
+    this.stopElapsedTimer();
+    this.startedAt = Date.now();
+    this.elapsedTimer = window.setInterval(() => {
+      if (this.elapsedEl && this.startedAt > 0) {
+        const secs = ((Date.now() - this.startedAt) / 1000).toFixed(1);
+        this.elapsedEl.textContent = `${secs}s`;
+      }
+    }, 200);
+  }
+
+  private stopElapsedTimer(): void {
+    if (this.elapsedTimer !== null) {
+      window.clearInterval(this.elapsedTimer);
+      this.elapsedTimer = null;
+    }
   }
 
   handleMeta(
@@ -168,11 +190,10 @@ export class InlineAIController {
   handleChunk(requestId: string, delta: string): void {
     if (!this.openState || this.activeRequestId !== requestId) return;
     if (!delta) return;
-    this.toolStatusLabel = "";
+    const wasWaiting = this.draftText.length === 0;
     this.draftText += delta;
-    if (this.previewTextEl) {
+    if (!wasWaiting && this.previewTextEl) {
       this.previewTextEl.textContent = this.draftText;
-      this.toolStatusEl?.parentElement?.classList.add("hidden");
     } else {
       this.render();
     }
@@ -181,6 +202,7 @@ export class InlineAIController {
   handleDone(requestId: string, fullText: string, diffStaged = false): void {
     if (!this.openState || this.activeRequestId !== requestId) return;
     this.activeRequestId = null;
+    this.stopElapsedTimer();
     this.toolStatusLabel = "";
     this.diffStaged = diffStaged;
     const finalDraft = (fullText || this.draftText).trim();
@@ -208,6 +230,7 @@ export class InlineAIController {
   handleError(requestId: string, message: string): void {
     if (!this.openState || this.activeRequestId !== requestId) return;
     this.activeRequestId = null;
+    this.stopElapsedTimer();
     this.status = "error";
     this.errorMessage = message || "行内协作请求失败，请稍后重试。";
     this.render();
@@ -236,6 +259,7 @@ export class InlineAIController {
     this.errorMessage = "";
     this.toolStatusLabel = "";
     this.diffStaged = false;
+    this.startElapsedTimer();
     this.render();
 
     this.onRequest({
@@ -298,6 +322,7 @@ export class InlineAIController {
     this.el.innerHTML = "";
     this.previewTextEl = null;
     this.toolStatusEl = null;
+    this.elapsedEl = null;
 
     // 1. Context Anchor Header
     const header = document.createElement("div");
@@ -322,7 +347,7 @@ export class InlineAIController {
     header.appendChild(escBtn);
     this.el.appendChild(header);
 
-    // 2. Draft Preview & Actions (visible during streaming / ready / error)
+    // 2. Stitch Screen 10 4-Stage In-Canvas Drafting Block (Waiting / Drafting / Review)
     if (this.status !== "idle") {
       const preview = document.createElement("div");
       preview.className = "inline-ai-preview";
@@ -333,41 +358,92 @@ export class InlineAIController {
         err.textContent = this.errorMessage;
         preview.appendChild(err);
       } else {
-        if (this.status === "streaming") {
-          const statusRow = document.createElement("div");
-          statusRow.className = `inline-ai-tool-status ${
-            this.toolStatusLabel ? "" : "hidden"
-          }`;
+        const stageBox = document.createElement("div");
+        stageBox.className = "inline-ai-stage-box";
+
+        const elapsedSecs =
+          this.startedAt > 0
+            ? `${((Date.now() - this.startedAt) / 1000).toFixed(1)}s`
+            : "0.0s";
+
+        if (this.status === "streaming" && !this.draftText) {
+          // Stage 01: Waiting for first token — breathing dot + warm paper shimmer lines
+          const metaRow = document.createElement("div");
+          metaRow.className = "inline-ai-stage-meta";
+          const left = document.createElement("div");
+          left.className = "inline-ai-stage-status";
           const dot = document.createElement("span");
-          dot.className = "inline-ai-tool-dot";
+          dot.className = "qmx-dot-breathe";
           const txt = document.createElement("span");
-          txt.textContent = this.toolStatusLabel;
+          txt.textContent =
+            this.toolStatusLabel || "正在理解上下文、记忆与关联知识…";
           this.toolStatusEl = txt;
-          statusRow.appendChild(dot);
-          statusRow.appendChild(txt);
-          preview.appendChild(statusRow);
+          left.appendChild(dot);
+          left.appendChild(txt);
+
+          const timer = document.createElement("span");
+          timer.className = "inline-ai-elapsed";
+          timer.textContent = elapsedSecs;
+          this.elapsedEl = timer;
+
+          metaRow.appendChild(left);
+          metaRow.appendChild(timer);
+          stageBox.appendChild(metaRow);
+
+          const shimmerWrap = document.createElement("div");
+          shimmerWrap.className = "inline-ai-shimmer-wrap";
+          const line1 = document.createElement("div");
+          line1.className = "qmx-shimmer-line";
+          line1.style.width = "92%";
+          const line2 = document.createElement("div");
+          line2.className = "qmx-shimmer-line";
+          line2.style.width = "66%";
+          shimmerWrap.appendChild(line1);
+          shimmerWrap.appendChild(line2);
+          stageBox.appendChild(shimmerWrap);
+        } else {
+          // Stage 02 (In-Canvas Drafting) & Stage 03 (Ready for Review)
+          if (this.diffStaged) {
+            const stagedNote = document.createElement("div");
+            stagedNote.className = "inline-ai-diff-note";
+            stagedNote.textContent =
+              "已在纸面与右侧修订边栏生成修改建议，可直接审阅接受或忽略。";
+            stageBox.appendChild(stagedNote);
+          }
+
+          const body = document.createElement("div");
+          body.className = `inline-ai-draft ${
+            this.status === "streaming" ? "is-streaming" : ""
+          }`;
+          body.textContent = this.draftText;
+          this.previewTextEl = body;
+          stageBox.appendChild(body);
+
+          if (this.status === "streaming") {
+            const metaRow = document.createElement("div");
+            metaRow.className = "inline-ai-stage-meta";
+            const left = document.createElement("div");
+            left.className = "inline-ai-stage-status";
+            const dot = document.createElement("span");
+            dot.className = "qmx-dot-breathe";
+            const txt = document.createElement("span");
+            txt.textContent = this.toolStatusLabel || "正在原地起草正文…";
+            this.toolStatusEl = txt;
+            left.appendChild(dot);
+            left.appendChild(txt);
+
+            const timer = document.createElement("span");
+            timer.className = "inline-ai-elapsed";
+            timer.textContent = elapsedSecs;
+            this.elapsedEl = timer;
+
+            metaRow.appendChild(left);
+            metaRow.appendChild(timer);
+            stageBox.appendChild(metaRow);
+          }
         }
 
-        if (this.diffStaged) {
-          const stagedNote = document.createElement("div");
-          stagedNote.className = "inline-ai-diff-note";
-          stagedNote.textContent = "已在纸面与右侧修订边栏生成修改建议，可直接审阅接受或忽略。";
-          preview.appendChild(stagedNote);
-        }
-
-        const body = document.createElement("div");
-        body.className = `inline-ai-draft ${
-          this.status === "streaming" ? "is-streaming" : ""
-        }`;
-        body.textContent =
-          this.draftText ||
-          (this.status === "streaming"
-            ? this.toolStatusLabel
-              ? ""
-              : "正在结合记忆与知识库起草…"
-            : "");
-        this.previewTextEl = body;
-        preview.appendChild(body);
+        preview.appendChild(stageBox);
       }
 
       const actions = document.createElement("div");
@@ -377,13 +453,21 @@ export class InlineAIController {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
         stopBtn.className = "inline-ai-btn inline-ai-btn-secondary";
-        stopBtn.textContent = "停止生成";
+        stopBtn.textContent = "停止";
         stopBtn.addEventListener("click", () => {
           this.cancelActiveIfNeeded();
+          this.stopElapsedTimer();
           this.status = this.draftText.trim() ? "ready" : "idle";
           this.render();
         });
         actions.appendChild(stopBtn);
+
+        const discardBtn = document.createElement("button");
+        discardBtn.type = "button";
+        discardBtn.className = "inline-ai-btn inline-ai-btn-ghost";
+        discardBtn.textContent = "丢弃";
+        discardBtn.addEventListener("click", () => this.close());
+        actions.appendChild(discardBtn);
       } else {
         if (this.diffStaged) {
           const doneBtn = document.createElement("button");
@@ -397,7 +481,7 @@ export class InlineAIController {
           applyBtn.type = "button";
           applyBtn.className = "inline-ai-btn inline-ai-btn-primary";
           applyBtn.textContent =
-            this.anchorTo > this.anchorFrom ? "替换选区" : "插入光标处";
+            this.anchorTo > this.anchorFrom ? "替换选区 ↵" : "保留 ↵";
           applyBtn.addEventListener("click", () => this.applyDraft());
           actions.appendChild(applyBtn);
         }
@@ -406,7 +490,7 @@ export class InlineAIController {
           const retryBtn = document.createElement("button");
           retryBtn.type = "button";
           retryBtn.className = "inline-ai-btn inline-ai-btn-secondary";
-          retryBtn.textContent = "重新生成";
+          retryBtn.textContent = "重写";
           retryBtn.addEventListener("click", () => {
             if (this.history.length >= 2) {
               this.history = this.history.slice(0, -2);
@@ -454,7 +538,12 @@ export class InlineAIController {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         const value = input.value.trim();
-        if (!value) return;
+        if (!value) {
+          if (this.status === "ready" && !this.diffStaged && this.draftText.trim()) {
+            this.applyDraft();
+          }
+          return;
+        }
         input.value = "";
         this.submit(value, "custom");
       }

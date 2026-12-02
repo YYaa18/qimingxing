@@ -378,7 +378,7 @@ describe("InlineAIController in-document popover", () => {
 
     const applyBtn = popover.querySelector(".inline-ai-btn-primary") as HTMLButtonElement;
     expect(applyBtn).not.toBeNull();
-    expect(applyBtn.textContent).toBe("替换选区");
+    expect(applyBtn.textContent).toContain("替换选区");
     applyBtn.click();
 
     expect(appliedCount).toBe(1);

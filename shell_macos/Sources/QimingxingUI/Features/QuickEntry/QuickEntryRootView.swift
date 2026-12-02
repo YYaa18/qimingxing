@@ -25,6 +25,7 @@ struct QuickEntryRootView: View {
     @State private var answerRevealFinished = QMXTheme.isHeadlessDump
     @State private var caughtUpAnswerCount = -1
     @State private var copiedAnswer = false
+    @State private var promotedAnswer = false
     @State private var answerRating: String?
     @State private var isDropTargeted = false
     @State private var cachedLatestTurn: LiveTurn?
@@ -36,11 +37,7 @@ struct QuickEntryRootView: View {
 
     var body: some View {
         ZStack {
-            VisualEffectBlur(
-                material: .popover,
-                blendingMode: .behindWindow,
-                cornerRadius: QMXTheme.commandRadius
-            )
+            QMXTheme.surface
 
             HStack(spacing: 0) {
                 chatColumn
@@ -792,13 +789,18 @@ struct QuickEntryRootView: View {
             resultAction(
                 copiedAnswer ? "已复制" : "复制",
                 systemImage: copiedAnswer ? "checkmark" : "doc.on.doc",
-                tint: copiedAnswer ? QMXTheme.success : QMXTheme.textSecondary,
+                tint: copiedAnswer ? QMXTheme.success : QMXTheme.textPrimary.opacity(0.84),
                 isEnabled: isEnabled
             ) {
                 copyResult(turn)
             }
-            resultAction("保存", systemImage: "square.and.arrow.down", isEnabled: isEnabled) {
-                saveResult(turn)
+            resultAction(
+                promotedAnswer ? "已沉淀" : "沉淀活文档",
+                systemImage: promotedAnswer ? "checkmark" : "doc.badge.plus",
+                tint: promotedAnswer ? QMXTheme.success : QMXTheme.accent,
+                isEnabled: isEnabled
+            ) {
+                promoteResultToLiveDoc(turn)
             }
 
             if !turn.answer.isEmpty, isEnabled {
@@ -854,37 +856,44 @@ struct QuickEntryRootView: View {
                 NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
             } label: {
                 HStack(spacing: 4) {
-                    Text("在工作区查看")
+                    Text("工作区")
                     Image(systemName: "arrow.right")
                 }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(QMXTheme.textSecondary)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(QMXTheme.accent)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("在工作区查看完整对话与产物")
         }
-        .frame(height: 26, alignment: .leading)
+        .frame(height: 28, alignment: .leading)
     }
 
     private func resultAction(
         _ title: String,
         systemImage: String,
-        tint: Color = QMXTheme.textSecondary,
+        tint: Color = QMXTheme.textPrimary.opacity(0.84),
         isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                 Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(tint)
             .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
+            .frame(height: 26)
+            .background(
+                QMXTheme.listSurface,
+                in: RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+            )
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -925,17 +934,28 @@ struct QuickEntryRootView: View {
         inputState.sourceContext = nil
     }
 
-    private func saveResult(_ turn: LiveTurn) {
-        let body = QMXCardMarkers.strip(primaryPayload(turn))
-        guard !body.isEmpty else { return }
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = "启明星回答.md"
-        if let markdown = UTType(filenameExtension: "md") {
-            panel.allowedContentTypes = [markdown]
+    private func promoteResultToLiveDoc(_ turn: LiveTurn) {
+        let cleanBody = QMXCardMarkers.strip(primaryPayload(turn))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanBody.isEmpty else { return }
+        let rawTitle = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty
+            ? "对话沉淀"
+            : (rawTitle.count <= 48 ? rawTitle : String(rawTitle.prefix(48)))
+        let markdown = cleanBody.hasPrefix("# ") ? (cleanBody + "\n") : "# \(title)\n\n\(cleanBody)\n"
+        Task { @MainActor in
+            if await workspaceStore.createWikiPage(
+                title: title,
+                kind: "doc",
+                markdown: markdown,
+                origin: "ai"
+            ) != nil {
+                promotedAnswer = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                    promotedAnswer = false
+                }
+            }
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? body.write(to: url, atomically: true, encoding: .utf8)
     }
 
     // MARK: Footer

@@ -1,69 +1,47 @@
 import type { Editor } from "@tiptap/core";
 
+export type MediaInsertKind = "image" | "audio" | "video";
+
 export interface SlashItem {
   id: string;
+  group: "media" | "structure";
   label: string;
+  cmd: string;
+  shortcut?: string;
   desc: string;
   icon: string;
   keywords: string;
+  diagram: string;
   run: (editor: Editor) => void;
 }
 
 export const SLASH_ITEMS: SlashItem[] = [
   {
-    id: "h1",
-    label: "一级标题",
-    desc: "大章节标题",
-    icon: "H1",
-    keywords: "h1 heading title 标题",
-    run: (e) => e.chain().focus().toggleHeading({ level: 1 }).run(),
-  },
-  {
-    id: "h2",
-    label: "二级标题",
-    desc: "中章节标题",
-    icon: "H2",
-    keywords: "h2 heading subtitle 标题",
-    run: (e) => e.chain().focus().toggleHeading({ level: 2 }).run(),
-  },
-  {
-    id: "h3",
-    label: "三级标题",
-    desc: "小节标题",
-    icon: "H3",
-    keywords: "h3 heading 标题",
-    run: (e) => e.chain().focus().toggleHeading({ level: 3 }).run(),
-  },
-  {
-    id: "bullet",
-    label: "无序列表",
-    desc: "项目符号列表",
-    icon: "•",
-    keywords: "ul bullet list 列表",
-    run: (e) => e.chain().focus().toggleBulletList().run(),
-  },
-  {
-    id: "ordered",
-    label: "有序列表",
-    desc: "编号步骤列表",
-    icon: "1.",
-    keywords: "ol ordered number list 编号",
-    run: (e) => e.chain().focus().toggleOrderedList().run(),
-  },
-  {
-    id: "task",
-    label: "待办清单",
-    desc: "可勾选任务项",
-    icon: "☑",
-    keywords: "todo task checkbox 待办 清单",
-    run: (e) => e.chain().focus().toggleTaskList().run(),
+    id: "table",
+    group: "structure",
+    label: "对比表格",
+    cmd: "/table",
+    shortcut: "⌘⌥T",
+    desc: "插入本地结构化 Markdown 表格，支持键盘 Tab 快速录入。",
+    icon: "⊞",
+    keywords: "table grid 表格 对比",
+    diagram: `<div class="slash-diag-table"><div class="slash-diag-row slash-diag-head"><span></span><span></span><span></span></div><div class="slash-diag-row"><span></span><span></span><span></span></div><div class="slash-diag-row"><span></span><span></span><span></span></div></div>`,
+    run: (e) =>
+      e
+        .chain()
+        .focus()
+        .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+        .run(),
   },
   {
     id: "callout",
+    group: "structure",
     label: "提示框 Callout",
-    desc: "高亮要点与备注",
-    icon: "💡",
-    keywords: "callout note tip 提示 标注",
+    cmd: "/callout",
+    desc: "插入柔和底纹的要点备注块，适用于结论摘要与避坑提示。",
+    icon: "注",
+    keywords: "callout note tip 提示 标注 要点",
+    diagram: `<div class="slash-diag-callout"><span class="slash-diag-dot"></span><div class="slash-diag-lines"><span style="width:90%"></span><span style="width:65%"></span></div></div>`,
     run: (e) =>
       e
         .chain()
@@ -76,50 +54,119 @@ export const SLASH_ITEMS: SlashItem[] = [
         .run(),
   },
   {
+    id: "task",
+    group: "structure",
+    label: "待办清单",
+    cmd: "/task",
+    desc: "插入可勾选的任务列表，支持嵌套子步骤与自动同步状态。",
+    icon: "☑",
+    keywords: "todo task checkbox 待办 清单",
+    diagram: `<div class="slash-diag-tasks"><div><i class="is-done"></i><span style="width:74%"></span></div><div><i></i><span style="width:88%"></span></div><div><i></i><span style="width:56%"></span></div></div>`,
+    run: (e) => e.chain().focus().toggleTaskList().run(),
+  },
+  {
+    id: "h1",
+    group: "structure",
+    label: "一级标题",
+    cmd: "/h1",
+    shortcut: "#",
+    desc: "22pt 大章节标题，自带顶部呼吸留白，建立印刷级文章节奏。",
+    icon: "H1",
+    keywords: "h1 heading title 标题",
+    diagram: `<div class="slash-diag-heading"><span class="is-h1"></span><span class="is-body" style="width:92%"></span><span class="is-body" style="width:68%"></span></div>`,
+    run: (e) => e.chain().focus().toggleHeading({ level: 1 }).run(),
+  },
+  {
+    id: "h2",
+    group: "structure",
+    label: "二级标题",
+    cmd: "/h2",
+    shortcut: "##",
+    desc: "18.5pt 中章节标题，配合微弱下分割线清晰划分文档小节。",
+    icon: "H2",
+    keywords: "h2 heading subtitle 标题",
+    diagram: `<div class="slash-diag-heading"><span class="is-h2"></span><span class="is-body" style="width:86%"></span><span class="is-body" style="width:72%"></span></div>`,
+    run: (e) => e.chain().focus().toggleHeading({ level: 2 }).run(),
+  },
+  {
+    id: "h3",
+    group: "structure",
+    label: "三级标题",
+    cmd: "/h3",
+    shortcut: "###",
+    desc: "16.5pt 紧凑子标题，适合细粒度条目与技术要点分组。",
+    icon: "H3",
+    keywords: "h3 heading 标题",
+    diagram: `<div class="slash-diag-heading"><span class="is-h3"></span><span class="is-body" style="width:82%"></span></div>`,
+    run: (e) => e.chain().focus().toggleHeading({ level: 3 }).run(),
+  },
+  {
+    id: "bullet",
+    group: "structure",
+    label: "无序列表",
+    cmd: "/ul",
+    shortcut: "-",
+    desc: "标准项目符号列表，适合平行要点与多维度枚举。",
+    icon: "•",
+    keywords: "ul bullet list 列表",
+    diagram: `<div class="slash-diag-tasks"><div><i class="is-dot"></i><span style="width:82%"></span></div><div><i class="is-dot"></i><span style="width:68%"></span></div><div><i class="is-dot"></i><span style="width:76%"></span></div></div>`,
+    run: (e) => e.chain().focus().toggleBulletList().run(),
+  },
+  {
+    id: "ordered",
+    group: "structure",
+    label: "有序列表",
+    cmd: "/ol",
+    shortcut: "1.",
+    desc: "自动编号的步骤列表，适合操作流程与里程碑拆解。",
+    icon: "1.",
+    keywords: "ol ordered number list 编号",
+    diagram: `<div class="slash-diag-tasks"><div><b>1</b><span style="width:80%"></span></div><div><b>2</b><span style="width:70%"></span></div><div><b>3</b><span style="width:60%"></span></div></div>`,
+    run: (e) => e.chain().focus().toggleOrderedList().run(),
+  },
+  {
     id: "quote",
+    group: "structure",
     label: "引用块",
-    desc: "摘录或引用原文",
+    cmd: "/quote",
+    shortcut: ">",
+    desc: "左侧细竖线引文样式，摘录原文、会议原话或参考文献。",
     icon: "❝",
     keywords: "quote blockquote 引用",
+    diagram: `<div class="slash-diag-quote"><span style="width:90%"></span><span style="width:70%"></span></div>`,
     run: (e) => e.chain().focus().toggleBlockquote().run(),
   },
   {
     id: "code",
+    group: "structure",
     label: "代码块",
-    desc: "带语法高亮的代码块",
+    cmd: "/code",
+    shortcut: "```",
+    desc: "SF Mono 等宽语法高亮代码块，自动保留缩进与语言标识。",
     icon: "</>",
     keywords: "code block pre 代码",
+    diagram: `<div class="slash-diag-code"><span style="width:55%"></span><span style="width:84%"></span><span style="width:64%"></span></div>`,
     run: (e) => e.chain().focus().toggleCodeBlock().run(),
   },
   {
-    id: "table",
-    label: "表格",
-    desc: "插入 3×3 表格",
-    icon: "⊞",
-    keywords: "table grid 表格",
-    run: (e) =>
-      e
-        .chain()
-        .focus()
-        .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-        .run(),
-  },
-  {
     id: "hr",
+    group: "structure",
     label: "分割线",
-    desc: "水平分隔线",
+    cmd: "/hr",
+    shortcut: "---",
+    desc: "极淡暖纸微细分隔线，安静切分上下段落语境。",
     icon: "—",
     keywords: "hr divider line 分割",
+    diagram: `<div class="slash-diag-hr"><span style="width:72%"></span><hr/><span style="width:86%"></span></div>`,
     run: (e) => e.chain().focus().setHorizontalRule().run(),
   },
 ];
-
-export type MediaInsertKind = "image" | "audio" | "video";
 
 export class SlashMenuController {
   private open = false;
   private slashStartPos = -1;
   private activeIdx = 0;
+  private currentQuery = "";
   private readonly items: SlashItem[];
   private filtered: SlashItem[];
 
@@ -129,47 +176,65 @@ export class SlashMenuController {
     onOpenInlineAI?: () => void,
     onOpenMediaInsert?: (kind: MediaInsertKind) => void
   ) {
-    const aiItem: SlashItem[] = onOpenInlineAI
-      ? [
-          {
-            id: "ai",
-            label: "AI 协作",
-            desc: "在光标处展开行内协同对话（⌘J）",
-            icon: "✦",
-            keywords: "ai 协作 ask assist write 续写 润色 改写",
-            run: () => onOpenInlineAI(),
-          },
-        ]
-      : [];
     const mediaItems: SlashItem[] = onOpenMediaInsert
       ? [
           {
             id: "image",
+            group: "media",
             label: "图片",
-            desc: "上传本地图片或粘贴图片链接",
+            cmd: "/image",
+            shortcut: "⌘⇧I",
+            desc: "插入与 780px 正文同宽的图注容器，支持直接 ⌘V 粘贴截图与拖拽。",
             icon: "图",
             keywords: "image img pic photo picture 图片 插图 截图",
+            diagram: `<div class="slash-diag-img"><div class="slash-diag-img-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 17l4.5-4.5 3.5 3 3.5-3.5 4.5 5"/></svg></div><div class="slash-diag-img-cap"><span></span><i></i></div></div>`,
             run: () => onOpenMediaInsert("image"),
           },
           {
-            id: "audio",
-            label: "音频",
-            desc: "插入本地录音或音频链接",
-            icon: "音",
-            keywords: "audio voice mp3 m4a wav 音频 录音 语音",
-            run: () => onOpenMediaInsert("audio"),
-          },
-          {
             id: "video",
-            label: "视频 / 链接",
-            desc: "插入本地视频或 B站 / YouTube 链接",
+            group: "media",
+            label: "视频链接",
+            cmd: "/video",
+            shortcut: "⌘⇧V",
+            desc: "插入本地视频播放器或 Bilibili / YouTube 链接卡片。",
             icon: "视",
             keywords: "video mp4 mov bilibili youtube embed link 视频 链接",
+            diagram: `<div class="slash-diag-video"><div class="slash-diag-thumb"><span>▶</span></div><div class="slash-diag-lines"><i class="is-pill"></i><span style="width:94%"></span><span style="width:70%"></span></div></div>`,
             run: () => onOpenMediaInsert("video"),
+          },
+          {
+            id: "audio",
+            group: "media",
+            label: "音频与录音",
+            cmd: "/audio",
+            shortcut: "⌘⇧A",
+            desc: "嵌入本地录音或音频外链播放器，支持原生拖动进度条。",
+            icon: "音",
+            keywords: "audio voice mp3 m4a wav 音频 录音 语音",
+            diagram: `<div class="slash-diag-audio"><div class="slash-diag-play">▶</div><div class="slash-diag-bars"><i class="on" style="height:10px"></i><i class="on" style="height:18px"></i><i class="on" style="height:13px"></i><i class="on" style="height:16px"></i><i style="height:9px"></i><i style="height:15px"></i><i style="height:11px"></i><i style="height:17px"></i><i style="height:10px"></i></div></div>`,
+            run: () => onOpenMediaInsert("audio"),
           },
         ]
       : [];
-    this.items = [...aiItem, ...mediaItems, ...SLASH_ITEMS];
+
+    const aiItem: SlashItem[] = onOpenInlineAI
+      ? [
+          {
+            id: "ai",
+            group: "structure",
+            label: "行内 AI 协作",
+            cmd: "/ai",
+            shortcut: "⌘J",
+            desc: "在光标处唤起完整记忆与工具协同起草，内容原地落入正文。",
+            icon: "✦",
+            keywords: "ai 协作 ask assist write 续写 润色 改写",
+            diagram: `<div class="slash-diag-ai"><div class="slash-diag-ai-draft"><span style="width:95%"></span><span style="width:74%"></span></div><div class="slash-diag-ai-bar"><i class="is-primary"></i><i class="is-sub"></i></div></div>`,
+            run: () => onOpenInlineAI(),
+          },
+        ]
+      : [];
+
+    this.items = [...mediaItems, ...aiItem, ...SLASH_ITEMS];
     this.filtered = this.items;
   }
 
@@ -180,6 +245,7 @@ export class SlashMenuController {
   hide(): void {
     this.open = false;
     this.slashStartPos = -1;
+    this.currentQuery = "";
     this.el.classList.add("hidden");
   }
 
@@ -211,6 +277,7 @@ export class SlashMenuController {
       return;
     }
     const query = (match[1] || "").toLowerCase();
+    this.currentQuery = query;
     const slashOffsetInParent = $from.parentOffset - query.length - 1;
     this.slashStartPos = $from.start() + slashOffsetInParent;
 
@@ -218,6 +285,7 @@ export class SlashMenuController {
       (item) =>
         !query ||
         item.label.toLowerCase().includes(query) ||
+        item.cmd.toLowerCase().includes(query) ||
         item.keywords.toLowerCase().includes(query) ||
         item.id.includes(query)
     );
@@ -276,49 +344,138 @@ export class SlashMenuController {
 
   private render(): void {
     this.el.innerHTML = "";
-    const header = document.createElement("div");
-    header.className = "slash-header";
-    header.textContent = "基础块";
-    this.el.appendChild(header);
 
+    // Top filter indicator strip (Stitch Screen 11 Plan B)
+    const topBar = document.createElement("div");
+    topBar.className = "slash-topbar";
+    const slashMark = document.createElement("span");
+    slashMark.className = "slash-topbar-mark";
+    slashMark.textContent = "/";
+    const querySpan = document.createElement("span");
+    querySpan.className = `slash-topbar-query ${
+      this.currentQuery ? "has-query" : ""
+    }`;
+    querySpan.textContent =
+      this.currentQuery || "输入指令筛选，右侧实时预览插入形态…";
+    const escHint = document.createElement("span");
+    escHint.className = "slash-topbar-esc";
+    escHint.textContent = "Esc";
+    topBar.appendChild(slashMark);
+    topBar.appendChild(querySpan);
+    topBar.appendChild(escHint);
+    this.el.appendChild(topBar);
+
+    // Dual-pane body: Left 250px list + Right live miniature preview
+    const body = document.createElement("div");
+    body.className = "slash-dual-body";
+
+    const listCol = document.createElement("div");
+    listCol.className = "slash-list-col";
+
+    let lastGroup: string | null = null;
     this.filtered.forEach((item, idx) => {
+      if (item.group !== lastGroup) {
+        const groupEl = document.createElement("div");
+        groupEl.className = `slash-header ${lastGroup ? "has-divider" : ""}`;
+        groupEl.textContent =
+          item.group === "media" ? "多模态内容块" : "AI 协同与结构";
+        listCol.appendChild(groupEl);
+        lastGroup = item.group;
+      }
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `slash-item ${idx === this.activeIdx ? "is-active" : ""}`;
       btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("mouseenter", () => {
-        this.activeIdx = idx;
-        this.render();
+        if (this.activeIdx !== idx) {
+          this.activeIdx = idx;
+          this.render();
+        }
       });
       btn.addEventListener("click", () => this.select(item));
 
+      const left = document.createElement("span");
+      left.className = "slash-item-left";
       const icon = document.createElement("span");
       icon.className = "slash-icon";
       icon.textContent = item.icon;
-
-      const meta = document.createElement("span");
-      meta.className = "slash-meta";
       const title = document.createElement("span");
       title.className = "slash-title";
       title.textContent = item.label;
-      const desc = document.createElement("span");
-      desc.className = "slash-desc";
-      desc.textContent = item.desc;
-      meta.appendChild(title);
-      meta.appendChild(desc);
+      left.appendChild(icon);
+      left.appendChild(title);
 
-      btn.appendChild(icon);
-      btn.appendChild(meta);
-      this.el.appendChild(btn);
+      const cmd = document.createElement("span");
+      cmd.className = "slash-cmd";
+      cmd.textContent = item.cmd;
+
+      btn.appendChild(left);
+      btn.appendChild(cmd);
+      listCol.appendChild(btn);
     });
+
+    // Right column: Live Miniature Preview Pane
+    const active = this.filtered[this.activeIdx] || this.filtered[0];
+    const previewCol = document.createElement("div");
+    previewCol.className = "slash-preview-col";
+
+    if (active) {
+      const top = document.createElement("div");
+      top.className = "slash-preview-top";
+
+      const pHead = document.createElement("div");
+      pHead.className = "slash-preview-head";
+      const pTitle = document.createElement("span");
+      pTitle.className = "slash-preview-title";
+      pTitle.textContent = `${active.label}预览`;
+      pHead.appendChild(pTitle);
+      if (active.shortcut) {
+        const pKey = document.createElement("span");
+        pKey.className = "slash-preview-shortcut";
+        pKey.textContent = active.shortcut;
+        pHead.appendChild(pKey);
+      }
+
+      const diagramWrap = document.createElement("div");
+      diagramWrap.className = "slash-preview-diagram";
+      diagramWrap.innerHTML = active.diagram;
+
+      const desc = document.createElement("p");
+      desc.className = "slash-preview-desc";
+      desc.textContent = active.desc;
+
+      top.appendChild(pHead);
+      top.appendChild(diagramWrap);
+      top.appendChild(desc);
+
+      const foot = document.createElement("div");
+      foot.className = "slash-preview-foot";
+      const hint = document.createElement("span");
+      hint.textContent =
+        active.group === "media" ? "支持直接拖拽或粘贴文件" : "方向键切换预览";
+      const enter = document.createElement("span");
+      enter.className = "slash-preview-enter";
+      enter.textContent = "↵ 插入";
+      foot.appendChild(hint);
+      foot.appendChild(enter);
+
+      previewCol.appendChild(top);
+      previewCol.appendChild(foot);
+    }
+
+    body.appendChild(listCol);
+    body.appendChild(previewCol);
+    this.el.appendChild(body);
     this.el.classList.remove("hidden");
   }
 
   private position(editor: Editor): void {
     try {
       const coords = editor.view.coordsAtPos(editor.state.selection.from);
-      const top = Math.min(window.innerHeight - 280, coords.bottom + 8);
-      const left = Math.min(window.innerWidth - 260, Math.max(12, coords.left));
+      const menuWidth = window.innerWidth >= 560 ? 520 : Math.min(300, window.innerWidth - 24);
+      const top = Math.min(window.innerHeight - 360, coords.bottom + 8);
+      const left = Math.min(window.innerWidth - menuWidth - 12, Math.max(12, coords.left));
       this.el.style.top = `${Math.max(12, top)}px`;
       this.el.style.left = `${left}px`;
     } catch {

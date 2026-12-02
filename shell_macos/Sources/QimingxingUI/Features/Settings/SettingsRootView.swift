@@ -115,11 +115,12 @@ struct SettingsRootView: View {
             }
         }
         .frame(width: 210)
+        .background(QMXTheme.window)
     }
 
     private var detail: some View {
         ZStack {
-            VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
+            QMXTheme.surface
             VStack(spacing: 0) {
                 detailHeader
                 if store.selectedSection == .skills {
@@ -158,8 +159,9 @@ struct SettingsRootView: View {
                     .environment(\.defaultMinListRowHeight, 38)
                 }
 
-                Divider().opacity(0.5)
+                Divider().opacity(0.55)
                 footer
+                    .background(QMXTheme.listSurface)
             }
         }
     }
@@ -171,7 +173,7 @@ struct SettingsRootView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(QMXTheme.textPrimary)
             Text("设置")
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
             Spacer()
         }
@@ -184,7 +186,7 @@ struct SettingsRootView: View {
     private func navSection(_ title: String, items: [SettingsSection]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
@@ -205,22 +207,18 @@ struct SettingsRootView: View {
             HStack(spacing: 10) {
                 Image(systemName: item.iconName)
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
                     .frame(width: 18, alignment: .center)
                 Text(item.title)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: selected ? .medium : .regular))
                     .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(height: 40)
+            .frame(height: 38)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                     .fill(selected ? QMXTheme.surfaceRaised : .clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .strokeBorder(selected ? QMXTheme.hairline : .clear, lineWidth: 0.5)
             )
             .contentShape(Rectangle())
         }
