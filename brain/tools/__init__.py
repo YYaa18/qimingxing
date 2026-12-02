@@ -74,6 +74,7 @@ from brain.tools.skill_tools import (
     SkillLoadTool,
     SkillManageTool,
 )
+from brain.tools.surface_tools import DocProposeDiffTool
 from brain.tools.ui_control import OpenQimingxingUITool
 from brain.tools.wiki_tools import (
     JournalAppendTool,
@@ -172,6 +173,7 @@ def build_default_tool_registry(
     registry.register(MacOSBrowserTabsTool())
     registry.register(MacOSMailSearchTool())
     registry.register(MacOSMailDraftTool())
+    registry.register(DocProposeDiffTool())
     return registry
 
 
@@ -193,6 +195,7 @@ __all__ = [
     "DocGenerateTool",
     "DocInspectTool",
     "DocMatchRenameTool",
+    "DocProposeDiffTool",
     "DocRenameTool",
     "FinderGetSelectionTool",
     "FileTokenStorage",

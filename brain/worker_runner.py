@@ -1067,6 +1067,26 @@ class WorkerRunMixin:
 
                     on_host_cap = _on_host_capability
 
+                on_surface_act = None
+                if getattr(self, "on_surface_action", None) is not None:
+
+                    async def _on_surface_action(
+                        surface_type: str,
+                        action: str,
+                        args: Dict[str, Any],
+                        timeout_sec: Optional[float] = None,
+                    ):
+                        return await self.on_surface_action(
+                            task_id,
+                            surface_type,
+                            action,
+                            args,
+                            timeout_sec,
+                            cancel_ev,
+                        )
+
+                    on_surface_act = _on_surface_action
+
                 ctx = ToolExecutionContext(
                     turn_id=task_id,
                     session_id=record.worker_session_id or record.source_session_id,
@@ -1079,6 +1099,7 @@ class WorkerRunMixin:
                     on_approval=_on_approval,
                     on_ask_user=_on_ask_user,
                     on_host_capability=on_host_cap,
+                    on_surface_action=on_surface_act,
                     usage_collector=usages,
                     task_runner=self,
                     allowed_tools={tool.name for tool in sub_registry.list_tools()},

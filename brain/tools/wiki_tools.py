@@ -87,13 +87,16 @@ class WikiReadTool(Tool):
                 status="error",
             )
         body = str(page.get("markdown") or "")
+        revision = str(page.get("revision") or "")
+        rev_header = f"[path: {page.get('path')} | revision: {revision}]\n\n" if revision else ""
         return ToolResult(
             ok=True,
-            output=f"# {page.get('title')}\n\n{body}",
+            output=f"{rev_header}# {page.get('title')}\n\n{body}",
             summary=f"已读取 Wiki 页面 {page.get('path')}",
             metadata={
                 "path": page.get("path"),
                 "title": page.get("title"),
+                "revision": revision,
                 "neighbors": page.get("neighbors") or {},
             },
         )

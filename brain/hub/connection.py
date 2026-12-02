@@ -9,6 +9,9 @@ from fastapi import WebSocket
 from protocol.models import ClientCapabilities, Envelope, SourceRole
 
 
+_NO_OUTBOX_EVENT_TYPES = frozenset({"host.capability_invoke", "surface.action"})
+
+
 @dataclass
 class ClientConnection:
     client_id: str
@@ -36,7 +39,7 @@ class ClientConnection:
     ) -> None:
         async with self.send_lock:
             if self.disconnected:
-                if queue_on_disconnect and envelope.type != "host.capability_invoke":
+                if queue_on_disconnect and envelope.type not in _NO_OUTBOX_EVENT_TYPES:
                     self._queue_outbox(envelope)
                 return
             try:
@@ -44,9 +47,9 @@ class ClientConnection:
             except Exception:
                 # Keep the turn alive during a short reconnect window; the
                 # envelope is replayed after the same client instance resumes.
-                # Never replay dead host.capability_invoke RPCs (ADR-0001).
+                # Never replay dead host.capability_invoke or surface.action RPCs (ADR-0001 / ADR-0002).
                 self.disconnected = True
-                if queue_on_disconnect and envelope.type != "host.capability_invoke":
+                if queue_on_disconnect and envelope.type not in _NO_OUTBOX_EVENT_TYPES:
                     self._queue_outbox(envelope)
 
     def _queue_outbox(self, envelope: Envelope) -> None:

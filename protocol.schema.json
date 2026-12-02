@@ -146,6 +146,15 @@
     },
     "host.capability_result": {
       "$ref": "#/$defs/HostCapabilityResultPayload"
+    },
+    "surface.context_changed": {
+      "$ref": "#/$defs/SurfaceContextChangedPayload"
+    },
+    "surface.action": {
+      "$ref": "#/$defs/SurfaceActionPayload"
+    },
+    "surface.action_result": {
+      "$ref": "#/$defs/SurfaceActionResultPayload"
     }
   },
   "$defs": {
@@ -478,6 +487,13 @@
             "type": "string"
           },
           "title": "Host Capabilities",
+          "type": "array"
+        },
+        "surfaces": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Surfaces",
           "type": "array"
         }
       },
@@ -1444,6 +1460,191 @@
         "url"
       ],
       "title": "SourceItem",
+      "type": "object"
+    },
+    "SurfaceActionPayload": {
+      "properties": {
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "surface_type": {
+          "default": "live_doc",
+          "title": "Surface Type",
+          "type": "string"
+        },
+        "surface_id": {
+          "default": "workspace_live_doc",
+          "title": "Surface Id",
+          "type": "string"
+        },
+        "action": {
+          "title": "Action",
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "timeout_ms": {
+          "default": 8000,
+          "maximum": 120000,
+          "minimum": 100,
+          "title": "Timeout Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "request_id",
+        "action"
+      ],
+      "title": "SurfaceActionPayload",
+      "type": "object"
+    },
+    "SurfaceActionResultPayload": {
+      "properties": {
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "surface_type": {
+          "default": "live_doc",
+          "title": "Surface Type",
+          "type": "string"
+        },
+        "action": {
+          "default": "",
+          "title": "Action",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status": {
+          "default": "",
+          "title": "Status",
+          "type": "string"
+        },
+        "data": {
+          "additionalProperties": true,
+          "title": "Data",
+          "type": "object"
+        },
+        "error_code": {
+          "default": "",
+          "enum": [
+            "",
+            "not_open",
+            "conflict",
+            "anchor_not_found",
+            "anchor_ambiguous",
+            "not_supported",
+            "timeout",
+            "host_disconnected",
+            "invalid_args",
+            "execution_failed"
+          ],
+          "title": "Error Code",
+          "type": "string"
+        },
+        "error_message": {
+          "default": "",
+          "title": "Error Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "ok"
+      ],
+      "title": "SurfaceActionResultPayload",
+      "type": "object"
+    },
+    "SurfaceContextChangedPayload": {
+      "properties": {
+        "surface_id": {
+          "default": "workspace_live_doc",
+          "title": "Surface Id",
+          "type": "string"
+        },
+        "surface_type": {
+          "default": "live_doc",
+          "title": "Surface Type",
+          "type": "string"
+        },
+        "active": {
+          "default": true,
+          "title": "Active",
+          "type": "boolean"
+        },
+        "doc_path": {
+          "default": "",
+          "title": "Doc Path",
+          "type": "string"
+        },
+        "doc_title": {
+          "default": "",
+          "title": "Doc Title",
+          "type": "string"
+        },
+        "doc_revision": {
+          "default": "",
+          "title": "Doc Revision",
+          "type": "string"
+        },
+        "dirty": {
+          "default": false,
+          "title": "Dirty",
+          "type": "boolean"
+        },
+        "heading_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Heading Path",
+          "type": "array"
+        },
+        "selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "surrounding_excerpt": {
+          "default": "",
+          "title": "Surrounding Excerpt",
+          "type": "string"
+        }
+      },
+      "title": "SurfaceContextChangedPayload",
+      "type": "object"
+    },
+    "SurfaceSelection": {
+      "properties": {
+        "from": {
+          "default": 0,
+          "title": "From",
+          "type": "integer"
+        },
+        "to": {
+          "default": 0,
+          "title": "To",
+          "type": "integer"
+        },
+        "selected_text": {
+          "default": "",
+          "title": "Selected Text",
+          "type": "string"
+        }
+      },
+      "title": "SurfaceSelection",
       "type": "object"
     },
     "SystemCaptureDonePayload": {

@@ -22,6 +22,23 @@ def _now() -> float:
     return time.time()
 
 
+class RevisionConflictError(Exception):
+    """Raised when an optimistic-locked Wiki update does not match disk revision."""
+
+    def __init__(self, path: str, current_revision: str) -> None:
+        self.path = path
+        self.current_revision = current_revision
+        super().__init__(
+            f"Revision conflict on {path} (current_revision={current_revision})"
+        )
+
+
+def compute_body_revision(body: str) -> str:
+    """Return the canonical 12-char lowercase hex SHA-256 revision for body Markdown."""
+    normalized = str(body or "").replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+
+
 def split_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
     match = _FRONTMATTER_RE.match(text or "")
     if not match:
@@ -261,6 +278,7 @@ class WikiStore:
                 else "source"
             ),
             "markdown": body,
+            "revision": compute_body_revision(body),
             "raw": text,
             "frontmatter": meta,
             "private": bool(meta.get("private", False)),
@@ -333,7 +351,7 @@ class WikiStore:
         out: List[Tuple[str, str, float]] = []
         seen: set[Tuple[str, str]] = set()
         for match in _LINK_RE.finditer(body or ""):
-            raw = match.group(1).strip()
+            raw = match.group(1).split("|", 1)[0].strip()
             if not raw or raw.startswith(("http://", "https://")):
                 continue
             if raw.startswith("skill:"):
@@ -381,7 +399,60 @@ class WikiStore:
             "path": rel,
             "title": _title(meta, clean_body, target.stem),
             "private": bool(meta.get("private", False)),
+            "revision": compute_body_revision(clean_body),
         }
+
+    async def update_page(
+        self,
+        path: str,
+        markdown: str,
+        *,
+        base_revision: Optional[str] = None,
+        title: Optional[str] = None,
+        tags: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Update an existing Wiki page body while preserving YAML frontmatter.
+
+        Enforces optimistic concurrency when `base_revision` is provided,
+        raising `RevisionConflictError` on mismatch.
+        """
+        self.ensure()
+        target = self._path(path, must_exist=True)
+        rel = self._relative(target)
+        existing_text = target.read_text(encoding="utf-8-sig")
+        meta, existing_body = split_frontmatter(existing_text)
+        current_revision = compute_body_revision(existing_body)
+
+        expected = str(base_revision or "").strip()
+        if expected and expected != current_revision:
+            raise RevisionConflictError(rel, current_revision)
+
+        updated_meta = dict(meta)
+        if title is not None:
+            clean_title = str(title).strip()
+            if clean_title:
+                updated_meta["title"] = clean_title
+        if tags is not None:
+            clean_tags = [str(t).strip() for t in tags if str(t).strip()]
+            if clean_tags:
+                updated_meta["tags"] = clean_tags
+            else:
+                updated_meta.pop("tags", None)
+
+        normalized_body = str(markdown or "").replace("\r\n", "\n").replace("\r", "\n")
+        clean_body = self._redact(normalized_body).strip()
+        clean_body = (clean_body + "\n") if clean_body else "\n"
+        self._atomic_write(target, render_frontmatter(updated_meta, clean_body))
+
+        if self.backend is not None:
+            if hasattr(self.backend, "upsert_wiki_page"):
+                await self.backend.upsert_wiki_page(
+                    rel, _title(updated_meta, clean_body, target.stem), clean_body
+                )
+            if hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, self._links(clean_body))
+        self._rebuild_index()
+        return await self.read_page(rel)
 
     async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
         target = self._path(path, must_exist=True)

@@ -220,6 +220,7 @@ def create_app(
         on_request_approval=hub.request_background_approval,
         on_ask_user=hub.request_background_clarification,
         on_host_capability=hub.invoke_background_host_capability,
+        on_surface_action=hub.invoke_background_surface_action,
         on_task_state_changed=hub.broadcast_task_state_changed,
         on_followup_acked=hub.broadcast_task_followup_acked,
         on_watchdog_alert=hub.broadcast_task_watchdog_alert,

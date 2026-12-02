@@ -10,7 +10,11 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from brain.config import AppConfig
 from brain.llm_router import LLMRouter, LLMUsage
 from brain.memory.backend import MemoryBackend
-from brain.platform import HostCapabilityBroker, HostCapabilityResult
+from brain.platform import (
+    HostCapabilityBroker,
+    HostCapabilityResult,
+    SurfaceActionResult,
+)
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
 
@@ -52,6 +56,9 @@ UICommandSender = Callable[[str, Dict[str, Any]], Awaitable[Tuple[bool, str]]]
 HostCapabilityInvoker = Callable[
     [str, Dict[str, Any], Optional[float]], Awaitable[HostCapabilityResult]
 ]
+SurfaceActionInvoker = Callable[
+    [str, str, Dict[str, Any], Optional[float]], Awaitable[SurfaceActionResult]
+]
 
 
 class ToolExecutionContext:
@@ -73,6 +80,7 @@ class ToolExecutionContext:
         on_ask_user: Optional[UserQuestionRequester] = None,
         on_ui_command: Optional[UICommandSender] = None,
         on_host_capability: Optional[HostCapabilityInvoker] = None,
+        on_surface_action: Optional[SurfaceActionInvoker] = None,
         usage_collector: Optional[List[LLMUsage]] = None,
         task_runner: Any = None,
         allowed_tools: Optional[Set[str]] = None,
@@ -97,6 +105,7 @@ class ToolExecutionContext:
         self._on_ask_user = on_ask_user
         self._on_ui_command = on_ui_command
         self._on_host_capability = on_host_capability
+        self._on_surface_action = on_surface_action
         self._default_host_broker: Optional[HostCapabilityBroker] = None
         self.usage_collector: List[LLMUsage] = (
             usage_collector if usage_collector is not None else []
@@ -173,6 +182,24 @@ class ToolExecutionContext:
             turn_id=self.turn_id,
             timeout_sec=timeout_sec,
             cancel_event=self.cancel_event,
+        )
+
+    async def invoke_surface_action(
+        self,
+        surface_type: str,
+        action: str,
+        args: Optional[Dict[str, Any]] = None,
+        *,
+        timeout_sec: Optional[float] = None,
+    ) -> SurfaceActionResult:
+        if self._on_surface_action is not None:
+            return await self._on_surface_action(
+                surface_type, action, args or {}, timeout_sec
+            )
+        return SurfaceActionResult(
+            ok=False,
+            error_code="not_supported",
+            error_message=f"当前运行上下文未连接 `{surface_type}` 协同工作台。",
         )
 
     async def ask_user_clarification(

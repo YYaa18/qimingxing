@@ -24,6 +24,7 @@ _EXPECTED_ROUTER_TOOLS = {
     "cancel_task",
     "clipboard_read",
     "doc_inspect",
+    "doc_propose_diff",
     "finder_get_selection",
     "generate_image",
     "list_tasks",
