@@ -114,8 +114,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
-        win.setContentSize(NSSize(width: 840, height: 660))
-        win.minSize = NSSize(width: 760, height: 520)
+        win.setContentSize(NSSize(width: 920, height: 700))
+        win.minSize = NSSize(width: 780, height: 540)
         win.center()
         win.delegate = self
         self.window = win

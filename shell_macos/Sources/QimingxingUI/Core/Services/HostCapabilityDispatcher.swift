@@ -225,13 +225,13 @@ public final class HostCapabilityDispatcher: Sendable {
                 } catch {
                     return
                 }
-                workTask.cancel()
                 gate.finish(
                     .failure(
                         code: .timeout,
                         message: "macOS 宿主执行 `\(capability)` 超时（>\(clampedMs)ms）。"
                     )
                 )
+                workTask.cancel()
             }
             gate.setCompanionTask(timerTask)
         }

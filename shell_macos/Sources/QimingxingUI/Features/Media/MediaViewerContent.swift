@@ -45,28 +45,26 @@ struct MediaViewerContent: View {
 
     private var pendingBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(QMXTheme.accent)
+            MorningStarMark(size: 12, color: QMXTheme.accent)
             Text("新回答包含 \(model.pendingItems.count) 项媒体")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textSecondary)
             Spacer(minLength: 0)
             Button("切换") { model.acceptPending() }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.accent)
             Button {
                 model.dismissPending()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
-        .frame(height: 28)
+        .frame(height: 30)
         .background(QMXTheme.accent.opacity(0.06))
     }
 

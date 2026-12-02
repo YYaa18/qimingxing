@@ -115,7 +115,7 @@ enum PermissionGuideHelper {
             let bg = NSBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14)
             NSColor.labelColor.withAlphaComponent(0.88).setFill()
             bg.fill()
-            if let sym = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) {
+            if let sym = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil) {
                 let config = NSImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
                 let tinted = sym.withSymbolConfiguration(config)
                 tinted?.draw(in: rect.insetBy(dx: 16, dy: 16))

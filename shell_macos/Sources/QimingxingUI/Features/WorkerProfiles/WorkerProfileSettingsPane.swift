@@ -418,7 +418,7 @@ struct WorkerProfileSettingsPane: View {
             WorkerProfileDomainCard(title: "Mandate", icon: "slider.horizontal.3") {
                 WorkerProfileReadonlyLines(lines: detail.mandateLines)
             }
-            WorkerProfileDomainCard(title: "技能可见性", icon: "sparkles") {
+            WorkerProfileDomainCard(title: "技能可见性", icon: "square.grid.2x2") {
                 WorkerProfileReadonlyLines(lines: detail.skillLines)
             }
             WorkerProfileDomainCard(title: "集成", icon: "puzzlepiece.extension") {

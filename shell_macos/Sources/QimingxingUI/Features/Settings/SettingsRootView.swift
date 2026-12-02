@@ -197,7 +197,7 @@ struct SettingsRootView: View {
     @ViewBuilder
     private var detailBody: some View {
         switch store.selectedSection {
-        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp:
+        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .routing, .browser:
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     switch store.selectedSection {
@@ -206,6 +206,8 @@ struct SettingsRootView: View {
                     case .voicePrivacy: voicePrivacyEditorialPane
                     case .shortcuts: shortcutsEditorialPane
                     case .mcp: mcpEditorialPane
+                    case .routing: routingPane
+                    case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                     default: EmptyView()
                     }
                 }
@@ -238,21 +240,6 @@ struct SettingsRootView: View {
                 previewConfig: previewWorkerProfileConfig,
                 previewOptions: previewWorkerProfileOptions
             )
-            .background(QMXTheme.surface)
-
-        case .routing, .browser:
-            Form {
-                if store.selectedSection == .routing {
-                    routingPane
-                } else {
-                    BrowserSettingsPane(brainClient: brainClient, store: store)
-                }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 40)
-            .frame(maxWidth: 820)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(QMXTheme.surface)
         }
     }
@@ -887,7 +874,7 @@ struct SettingsRootView: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                 }
             }
             .buttonStyle(.qmxIcon)
@@ -909,16 +896,16 @@ struct SettingsRootView: View {
     private func usageMetric(title: String, value: String, unit: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 10))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
             HStack(spacing: 2) {
                 Text(value)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .monospacedDigit()
                 if !unit.isEmpty {
                     Text(unit)
-                        .font(.system(size: 10))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
@@ -955,22 +942,21 @@ struct SettingsRootView: View {
             || store.chatSlot.provider == "gemini"
         return Group {
             if store.providers.allSatisfy({ !$0.hasKey }) || store.chatSlot.model.isEmpty {
-                Section("开始使用") {
-                    Text("先在下方服务商卡片填写 API Key，点击「刷新模型」获取列表，再在「能力路由」中选择对话模型。")
+                editorialSection("开始使用") {
+                    Text("先在下方服务商卡片填写 API Key，点击「刷新模型」获取列表，再在「对话与感知」中选择对话模型。")
                         .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 12)
                 }
             }
 
-            Section {
-                ForEach($store.providers) { $prov in
-                    providerCard($prov)
-                        .padding(.vertical, 4)
-                }
-
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("服务商与 API Key")
+                        .font(.system(size: 18.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Spacer()
                     Button {
                         showingCustomProvider = true
                     } label: {
@@ -978,47 +964,52 @@ struct SettingsRootView: View {
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.qmxSecondary)
-
-                    Spacer()
                 }
-                .frame(minHeight: 40)
-            } header: {
-                HStack(spacing: 8) {
-                    Text("服务商与 API Key")
-                    Spacer()
-                    Button {
-                        showingCustomProvider = true
-                    } label: {
-                        Label("自定义", systemImage: "plus")
-                            .font(.system(size: 10.5, weight: .medium))
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach($store.providers) { $prov in
+                        providerCard($prov)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(QMXTheme.accent)
                 }
             }
 
-            Section("对话与感知") {
+            editorialSection("对话与感知") {
                 slotRow("对话", slot: $store.chatSlot, kind: .chat, showVoice: false)
+                    .padding(.vertical, 8)
+                Divider().opacity(0.55)
                 slotRow("识图 / 看屏 / OCR", slot: $store.visionSlot, kind: .vision, showVoice: false)
+                    .padding(.vertical, 8)
+                Divider().opacity(0.55)
                 slotRow("后台快任务", slot: $store.fastSlot, kind: .fast, showVoice: false)
+                    .padding(.vertical, 8)
             }
 
-            Section("后台执行与认知") {
-                HStack {
-                    Toggle("后台 Worker 跟随对话模型", isOn: $store.workerFollowsChat)
+            editorialSection("后台执行与认知") {
+                editorialRow(
+                    title: "后台 Worker 跟随对话模型",
+                    subtitle: "关闭后可为后台长任务单独指定高性价比执行模型"
+                ) {
+                    Toggle("", isOn: $store.workerFollowsChat)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                         .onChange(of: store.workerFollowsChat) { follows in
                             if !follows && store.workerSlot.provider.isEmpty {
                                 store.workerSlot = store.chatSlot
                             }
                         }
-                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 40)
                 if !store.workerFollowsChat {
+                    Divider().opacity(0.55)
                     slotRow("后台执行（Worker）", slot: $store.workerSlot, kind: .fast, showVoice: false)
+                        .padding(.vertical, 8)
                 }
-                HStack {
-                    Toggle("规划 / 返工模型跟随 Worker", isOn: $store.plannerFollowsWorker)
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "规划 / 返工模型跟随 Worker",
+                    subtitle: "规划与 Watchdog 返工阶段可单独使用更强推理模型"
+                ) {
+                    Toggle("", isOn: $store.plannerFollowsWorker)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                         .onChange(of: store.plannerFollowsWorker) { follows in
                             if !follows && store.plannerSlot.provider.isEmpty {
                                 store.plannerSlot = store.workerFollowsChat
@@ -1026,15 +1017,20 @@ struct SettingsRootView: View {
                                     : store.workerSlot
                             }
                         }
-                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 40)
-                .help("规划与 Watchdog/返工阶段可单独使用更强推理模型；关闭后自动回退 Worker -> 对话模型。")
                 if !store.plannerFollowsWorker {
+                    Divider().opacity(0.55)
                     slotRow("规划 / 返工（Planner）", slot: $store.plannerSlot, kind: .fast, showVoice: false)
+                        .padding(.vertical, 8)
                 }
-                HStack {
-                    Toggle("交付验收 Critic 跟随 Worker", isOn: $store.criticFollowsWorker)
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "交付验收 Critic 跟随 Worker",
+                    subtitle: "独立语义验收可单独指定评审模型"
+                ) {
+                    Toggle("", isOn: $store.criticFollowsWorker)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                         .onChange(of: store.criticFollowsWorker) { follows in
                             if !follows && store.criticSlot.provider.isEmpty {
                                 store.criticSlot = store.workerFollowsChat
@@ -1042,103 +1038,117 @@ struct SettingsRootView: View {
                                     : store.workerSlot
                             }
                         }
-                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 40)
-                .help("独立语义验收可单独指定模型；关闭后自动回退 Worker -> 对话模型。")
                 if !store.criticFollowsWorker {
+                    Divider().opacity(0.55)
                     slotRow("交付验收（Critic）", slot: $store.criticSlot, kind: .fast, showVoice: false)
+                        .padding(.vertical, 8)
                 }
             }
 
-            Section("决策快筛（System One）") {
-                Toggle("启用独立 System One 决策模型", isOn: $store.decisionCustomModel)
-                    .onChange(of: store.decisionCustomModel) { enabled in
-                        if enabled && store.decisionSlot.provider.isEmpty {
-                            store.decisionSlot = store.fastSlot
+            editorialSection("决策快筛（System One）") {
+                editorialRow(
+                    title: "启用独立 System One 决策模型",
+                    subtitle: store.decisionCustomModel
+                        ? "用于 Watchdog 停滞判断、召回精筛与 Critic 快筛"
+                        : "未单独指定时，自动回退至「后台快任务」模型执行快筛"
+                ) {
+                    Toggle("", isOn: $store.decisionCustomModel)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: store.decisionCustomModel) { enabled in
+                            if enabled && store.decisionSlot.provider.isEmpty {
+                                store.decisionSlot = store.fastSlot
+                            }
                         }
-                    }
-                    .frame(minHeight: 40)
-                    .help("用于 Watchdog 停滞判断、召回精筛与 Critic 快筛。关闭时自动回退后台快任务模型。")
+                }
 
                 if store.decisionCustomModel {
+                    Divider().opacity(0.55)
                     slotRow("决策模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
-                } else {
-                    Text("未单独指定时，自动回退至「后台快任务」模型执行 Watchdog、召回精筛与 Critic 快筛。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 8)
                 }
 
+                Divider().opacity(0.55)
                 DisclosureGroup("高级决策阈值") {
-                    settingThresholdRow(
-                        "单次决策超时",
-                        value: $store.decisionTimeout,
-                        range: 1...30,
-                        step: 1,
-                        format: "%.0fs"
-                    )
-                    settingThresholdRow(
-                        "Watchdog 最低置信度",
-                        value: $store.watchdogMinConfidence,
-                        range: 0.30...0.95,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
-                    settingThresholdRow(
-                        "召回精筛最低 Noul",
-                        value: $store.recallMinNoul,
-                        range: 0.30...0.95,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
-                    settingThresholdRow(
-                        "Critic 快筛最低 Noul",
-                        value: $store.criticFastpassNoul,
-                        range: 0.50...1.0,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
-                    settingThresholdRow(
-                        "Critic 快筛最低评分",
-                        value: $store.criticFastpassScore,
-                        range: 0...5,
-                        step: 0.25,
-                        format: "%.2f"
-                    )
+                    VStack(alignment: .leading, spacing: 8) {
+                        settingThresholdRow(
+                            "单次决策超时",
+                            value: $store.decisionTimeout,
+                            range: 1...30,
+                            step: 1,
+                            format: "%.0fs"
+                        )
+                        settingThresholdRow(
+                            "Watchdog 最低置信度",
+                            value: $store.watchdogMinConfidence,
+                            range: 0.30...0.95,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                        settingThresholdRow(
+                            "召回精筛最低 Noul",
+                            value: $store.recallMinNoul,
+                            range: 0.30...0.95,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                        settingThresholdRow(
+                            "Critic 快筛最低 Noul",
+                            value: $store.criticFastpassNoul,
+                            range: 0.50...1.0,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                        settingThresholdRow(
+                            "Critic 快筛最低评分",
+                            value: $store.criticFastpassScore,
+                            range: 0...5,
+                            step: 0.25,
+                            format: "%.2f"
+                        )
+                    }
+                    .padding(.top, 8)
                 }
                 .font(.system(size: 12))
+                .padding(.vertical, 12)
             }
 
-            Section("语音与生图") {
-                HStack {
-                    Toggle("图像生成自动探测可用模型", isOn: $store.imageGenAuto)
+            editorialSection("语音与生图") {
+                editorialRow(title: "图像生成自动探测可用模型") {
+                    Toggle("", isOn: $store.imageGenAuto)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                         .onChange(of: store.imageGenAuto) { isAuto in
                             if !isAuto && store.imageGenSlot.provider.isEmpty {
                                 store.imageGenSlot = store.chatSlot
                             }
                         }
-                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 40)
                 if !store.imageGenAuto {
+                    Divider().opacity(0.55)
                     slotRow("图像生成", slot: $store.imageGenSlot, kind: .chat, showVoice: false)
+                        .padding(.vertical, 8)
                 }
+                Divider().opacity(0.55)
                 slotRow("语音识别", slot: $store.asrSlot, kind: .asr, showVoice: false)
+                    .padding(.vertical, 8)
+                Divider().opacity(0.55)
                 slotRow("语音合成", slot: $store.ttsSlot, kind: .tts, showVoice: true)
+                    .padding(.vertical, 8)
             }
 
-            Section("图片搜索") {
-                Toggle("启用联网图片搜索", isOn: $store.imageSearchEnabled)
-                    .frame(minHeight: 40)
-                    .help("未配置 Tavily Key 时自动走 Wikimedia Commons 与 Openverse 免 Key 公开图库，下载后展示在回答下方媒体条。")
-
-                HStack(spacing: 8) {
-                    Text("图库来源")
-                        .font(.system(size: 11))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .frame(width: 72, alignment: .leading)
+            editorialSection("图片搜索") {
+                editorialRow(
+                    title: "启用联网图片搜索",
+                    subtitle: "留空 Tavily Key 也可直接搜图；自动模式下无 Key 将回退 Wikimedia / Openverse 公开图库"
+                ) {
+                    Toggle("", isOn: $store.imageSearchEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(title: "图库来源") {
                     Picker("", selection: $store.imageSearchProvider) {
                         Text("自动（优先 Tavily，免 Key 回退公开图库）").tag("auto")
                         Text("Tavily（需 Key）").tag("tavily")
@@ -1147,30 +1157,19 @@ struct SettingsRootView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: 320, alignment: .trailing)
                 }
-                .frame(minHeight: 34)
-
-                HStack(spacing: 8) {
-                    Text("Tavily Key")
-                        .font(.system(size: 11))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .frame(width: 72, alignment: .leading)
+                Divider().opacity(0.55)
+                editorialRow(title: "Tavily Key") {
                     SecureField(
                         "",
                         text: $store.imageSearchKey,
-                        prompt: Text(store.imageSearchHasKey ? "已配置 \(store.imageSearchMasked)" : "可选：粘贴 Tavily Key（留空自动用免 Key 图库）")
+                        prompt: Text(store.imageSearchHasKey ? "已配置 \(store.imageSearchMasked)" : "可选：粘贴 Tavily Key")
                     )
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
+                    .frame(maxWidth: 320)
                 }
-                .labelsHidden()
-                .frame(minHeight: 34)
-
-                Text("留空 Tavily Key 也可直接搜图；开启“自动”时有 Key 优先走 Tavily，否则自动回退 Wikimedia / Openverse。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if deepseekReady {
@@ -1180,87 +1179,124 @@ struct SettingsRootView: View {
                 geminiCapabilitiesSection
             }
             if !deepseekReady || !geminiReady {
-                Section("未配置厂商高级选项") {
+                editorialSection("未配置厂商高级选项") {
                     DisclosureGroup("展开配置 DeepSeek / Gemini 专属能力") {
-                        if !deepseekReady {
-                            deepseekControls
+                        VStack(alignment: .leading, spacing: 0) {
+                            if !deepseekReady {
+                                deepseekControls
+                            }
+                            if !geminiReady {
+                                if !deepseekReady {
+                                    Divider().opacity(0.55)
+                                }
+                                geminiControls
+                            }
                         }
-                        if !geminiReady {
-                            geminiControls
-                        }
+                        .padding(.top, 8)
                     }
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
+                    .padding(.vertical, 12)
                 }
             }
         }
     }
 
     private var deepseekCapabilitiesSection: some View {
-        Section("DeepSeek 能力") {
+        editorialSection("DeepSeek 能力") {
             deepseekControls
         }
     }
 
     @ViewBuilder
     private var deepseekControls: some View {
-        Picker("深度思考", selection: $store.deepseekThinking) {
-            Text("自动").tag("auto")
-            Text("开启").tag("enabled")
-            Text("关闭").tag("disabled")
+        editorialRow(title: "深度思考") {
+            flatSegmentedPicker(
+                selection: $store.deepseekThinking,
+                options: [
+                    ("自动", "auto"),
+                    ("开启", "enabled"),
+                    ("关闭", "disabled"),
+                ]
+            )
         }
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 300)
-        .frame(minHeight: 40)
-
-        Picker("思考强度", selection: $store.deepseekEffort) {
-            Text("默认").tag("")
-            Text("低").tag("low")
-            Text("高").tag("high")
-            Text("最高").tag("max")
+        Divider().opacity(0.55)
+        editorialRow(
+            title: "思考强度",
+            subtitle: "DeepSeek 思考模式下生效；关闭思考后不可用"
+        ) {
+            Picker("", selection: $store.deepseekEffort) {
+                Text("默认").tag("")
+                Text("低").tag("low")
+                Text("高").tag("high")
+                Text("最高").tag("max")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 140)
+            .disabled(store.deepseekThinking == "disabled")
         }
-        .pickerStyle(.menu)
-        .frame(maxWidth: 180)
-        .frame(minHeight: 40)
-        .disabled(store.deepseekThinking == "disabled")
-        .help("DeepSeek 思考模式下生效；关闭思考后此设置不可用。")
-
-        Toggle("原生联网搜索", isOn: $store.deepseekNativeWeb)
-            .frame(minHeight: 40)
-            .help("DeepSeek Flash 使用服务端 deepseek_web_search / deepseek_read_url，回答可带来源引用；需在工具设置中开启联网搜索。")
-
-        Toggle("内容安全校验", isOn: $store.deepseekSafety)
-            .frame(minHeight: 40)
-            .help("按 DeepSeek high 级别审核输入输出；会额外消耗少量安全 token，并可能拒答风险内容。")
+        Divider().opacity(0.55)
+        editorialRow(
+            title: "原生联网搜索",
+            subtitle: "DeepSeek Flash 使用服务端检索并附来源引用"
+        ) {
+            Toggle("", isOn: $store.deepseekNativeWeb)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        Divider().opacity(0.55)
+        editorialRow(
+            title: "内容安全校验",
+            subtitle: "按 DeepSeek high 级别审核输入输出"
+        ) {
+            Toggle("", isOn: $store.deepseekSafety)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
     }
 
     private var geminiCapabilitiesSection: some View {
-        Section("Gemini 能力") {
+        editorialSection("Gemini 能力") {
             geminiControls
         }
     }
 
     @ViewBuilder
     private var geminiControls: some View {
-        Picker("思考强度", selection: $store.geminiThinkingLevel) {
-            Text("自动").tag("auto")
-            Text("低").tag("low")
-            Text("中").tag("medium")
-            Text("高").tag("high")
-            Text("最高").tag("xhigh")
+        editorialRow(
+            title: "思考强度",
+            subtitle: "控制推理深度，最高档位仅 Neon / Hydrogen 支持"
+        ) {
+            Picker("", selection: $store.geminiThinkingLevel) {
+                Text("自动").tag("auto")
+                Text("低").tag("low")
+                Text("中").tag("medium")
+                Text("高").tag("high")
+                Text("最高").tag("xhigh")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 140)
         }
-        .pickerStyle(.menu)
-        .frame(maxWidth: 180)
-        .frame(minHeight: 40)
-        .help("Gemini 4 无法完全关闭思考；低/中/高控制推理深度，最高仅 Neon / Hydrogen 支持。")
-
-        Toggle("Google 搜索", isOn: $store.geminiGoogleSearch)
-            .frame(minHeight: 40)
-            .help("使用 Gemini 原生 googleSearch grounding，回答附带来源；按检索次数计费（每月 5000 次免费，之后 $14/1000 次）。")
-
-        Toggle("网页上下文", isOn: $store.geminiURLContext)
-            .frame(minHeight: 40)
-            .help("使用 Gemini urlContext 读取消息中的链接；与 Google 搜索一起开启时会合并为服务端工具。")
+        Divider().opacity(0.55)
+        editorialRow(
+            title: "Google 搜索",
+            subtitle: "使用 Gemini 原生 googleSearch grounding 并附带来源"
+        ) {
+            Toggle("", isOn: $store.geminiGoogleSearch)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        Divider().opacity(0.55)
+        editorialRow(
+            title: "网页上下文",
+            subtitle: "使用 Gemini urlContext 读取消息中的链接"
+        ) {
+            Toggle("", isOn: $store.geminiURLContext)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
     }
 
     private func providerCard(_ prov: Binding<ProviderViewModel>) -> some View {
@@ -1286,23 +1322,23 @@ struct SettingsRootView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(value.protocolName == "anthropic" ? "Anthropic" : "OpenAI 兼容")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(QMXTheme.surfaceMuted))
                 Spacer(minLength: 0)
                 Text(statusText)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(statusColor)
                 if value.name.hasPrefix("custom_") {
                     Button {
                         providerPendingRemoval = value.name
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.textTertiary)
-                            .frame(width: 18, height: 18)
+                            .frame(width: 22, height: 22)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1312,9 +1348,9 @@ struct SettingsRootView: View {
 
             HStack(spacing: 8) {
                 Text("Base URL")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
-                    .frame(width: 64, alignment: .leading)
+                    .frame(width: 68, alignment: .leading)
                 TextField("https://…", text: prov.baseURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -1323,9 +1359,9 @@ struct SettingsRootView: View {
 
             HStack(spacing: 8) {
                 Text("API Key")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
-                    .frame(width: 64, alignment: .leading)
+                    .frame(width: 68, alignment: .leading)
                 SecureField(
                     "",
                     text: prov.draftApiKey,
@@ -1339,7 +1375,7 @@ struct SettingsRootView: View {
             HStack(spacing: 8) {
                 if !value.models.isEmpty {
                     Text("\(value.models.count) 个模型")
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 Spacer(minLength: 0)
@@ -1363,7 +1399,7 @@ struct SettingsRootView: View {
                             .controlSize(.small)
                     }
                     Text(feedback.text)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(feedback.isError ? QMXTheme.danger : QMXTheme.success)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -1380,7 +1416,7 @@ struct SettingsRootView: View {
                     .padding(.top, 8)
                 } label: {
                     Text("模型能力 · \(value.models.count)")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.textSecondary)
                 }
             }
@@ -1403,33 +1439,33 @@ struct SettingsRootView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(model)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .lineLimit(1)
                 if provider.wrappedValue.modelCapabilities[model]?.isPreview == true {
                     Text("预览")
-                        .font(.system(size: 9, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.warning)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
                 }
                 Spacer(minLength: 0)
                 Text(provider.wrappedValue.modelCapabilities[model]?.source ?? "manual")
-                    .font(.system(size: 9, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("上下文")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                 TextField("上下文", value: capabilityIntBinding(provider, model, \.contextWindow), format: .number)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 88)
                 Text("输出")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                 TextField("输出", value: capabilityIntBinding(provider, model, \.maxOutputTokens), format: .number)
                     .labelsHidden()
@@ -1437,10 +1473,10 @@ struct SettingsRootView: View {
                     .frame(width: 72)
                 Toggle("工具", isOn: capabilityBoolBinding(provider, model, \.supportsTools))
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                 Toggle("视觉", isOn: capabilityBoolBinding(provider, model, \.supportsVision))
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                 Spacer(minLength: 0)
             }
         }

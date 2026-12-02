@@ -300,7 +300,7 @@ final class HostCapabilitiesEventKitTests: XCTestCase {
         let client = BrainClient(
             httpBase: "http://127.0.0.1:18790",
             wsURLString: "ws://127.0.0.1:18790/ws",
-            appVersion: "1.8.0",
+            appVersion: "1.9.0",
             desktopActions: DesktopActions(),
             audioPlayer: AudioStreamPlayer()
         )

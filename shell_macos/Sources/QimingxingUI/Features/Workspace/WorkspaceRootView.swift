@@ -3415,22 +3415,22 @@ struct WorkspaceRootView: View {
             HStack(spacing: 5) {
                 if isPitfall {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 9))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.warning)
                 }
                 Text(item.displayLabel)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !item.isSkill {
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
+            .padding(.horizontal, 9)
+            .frame(height: 26)
             .background(Capsule().fill(QMXTheme.surfaceRaised))
             .overlay(Capsule().strokeBorder(QMXTheme.hairline, lineWidth: 0.5))
             .contentShape(Capsule())
@@ -3457,10 +3457,10 @@ struct WorkspaceRootView: View {
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.displayLabel)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(QMXTheme.textPrimary)
                     Text("关联避坑经验")
-                        .font(.system(size: 10))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
@@ -3468,10 +3468,10 @@ struct WorkspaceRootView: View {
             if !item.summary.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("触发场景")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.textTertiary)
                     Text(item.summary)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -3480,14 +3480,14 @@ struct WorkspaceRootView: View {
             if !item.antiPatterns.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("避坑要点")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.textTertiary)
                     ForEach(Array(item.antiPatterns.prefix(5).enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .top, spacing: 5) {
                             Text("·")
                                 .foregroundStyle(QMXTheme.warning)
                             Text(line)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                                 .foregroundStyle(QMXTheme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -3497,7 +3497,7 @@ struct WorkspaceRootView: View {
 
             if !item.packTags.isEmpty {
                 Text(item.packTags.joined(separator: " · "))
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
 

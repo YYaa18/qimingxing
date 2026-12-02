@@ -71,7 +71,7 @@ final class ProcessSupervisor: ObservableObject {
            !ver.isEmpty {
             self.appVersion = ver
         } else {
-            self.appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.8.0"
+            self.appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.9.0"
         }
     }
 

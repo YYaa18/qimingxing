@@ -424,9 +424,9 @@ private struct QMXFastTooltip: ViewModifier {
             .overlay(alignment: .top) {
                 if visible {
                     Text(text)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.textSecondary)
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
                             Capsule()
@@ -499,13 +499,13 @@ struct EmotionBadge: View {
         let style = style
         HStack(spacing: 4) {
             Image(systemName: style.symbol)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
             Text(style.label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
         }
         .foregroundStyle(style.color)
-        .padding(.horizontal, 7)
-        .frame(height: 20)
+        .padding(.horizontal, 8)
+        .frame(height: 22)
         .background(
             Capsule()
                 .fill(style.color.opacity(0.12))
@@ -679,9 +679,9 @@ struct KeyCapBadge: View {
 
     var body: some View {
         Text(keys)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
             .foregroundStyle(onAccent ? QMXTheme.primaryText.opacity(0.7) : QMXTheme.textTertiary)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)

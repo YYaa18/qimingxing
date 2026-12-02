@@ -25,7 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .routing: return "cpu"
         case .voicePrivacy: return "waveform.and.mic"
         case .knowledge: return "books.vertical"
-        case .skills: return "sparkles"
+        case .skills: return "square.grid.2x2"
         case .workerProfiles: return "person.crop.rectangle.stack"
         case .shortcuts: return "command"
         case .browser: return "safari"

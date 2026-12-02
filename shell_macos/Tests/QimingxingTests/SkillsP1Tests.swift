@@ -64,7 +64,7 @@ final class SkillsP1Tests: XCTestCase {
 
     func testSkillsSectionAndTaskLabels() {
         XCTAssertEqual(SettingsSection.skills.title, "技能与经验")
-        XCTAssertEqual(SettingsSection.skills.iconName, "sparkles")
+        XCTAssertEqual(SettingsSection.skills.iconName, "square.grid.2x2")
 
         let task = ScheduledTaskListItem(
             taskId: "s",
