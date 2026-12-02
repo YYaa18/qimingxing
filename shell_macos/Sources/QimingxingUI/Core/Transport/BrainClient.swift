@@ -77,7 +77,8 @@ final class BrainClient: ObservableObject {
         self.hostCapabilityDispatcher = hostCapabilityDispatcher ?? HostCapabilityDispatcher(
             providers: [
                 EventKitCapabilityProvider(),
-                DesktopHostCapabilityProvider(desktopActions: desktopActions)
+                DesktopHostCapabilityProvider(desktopActions: desktopActions),
+                AutomationHostCapabilityProvider()
             ]
         )
         self.liveDocBridge = liveDocBridge ?? LiveDocSurfaceBridge()

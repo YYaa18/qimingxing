@@ -320,7 +320,9 @@ final class HostCapabilitiesEventKitTests: XCTestCase {
                 "reminders.list",
                 "reminders.mutate",
                 "clipboard.read",
-                "desktop.action"
+                "desktop.action",
+                "desktop.get_selection",
+                "browser.tabs"
             ]
         )
     }
