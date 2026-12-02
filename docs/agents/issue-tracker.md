@@ -14,7 +14,7 @@
 - **加/移除标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **关闭**：先用 `gh issue comment <number> --body "..."` 发布说明，再 `gh issue close <number>`。对已关闭的 issue 执行 `gh issue close --comment` 会丢弃评论但仍以 0 退出。
 
-仓库从 `git remote -v` 推断；在克隆目录内运行 `gh` 时会自动完成。
+仓库从 `git remote -v` 推断；本仓库同时配置了 `origin` 与 `avatar` 两个 remote，执行 `gh` 命令时优先显式携带 `-R YYaa18/qimingxing`（或先执行 `gh repo set-default YYaa18/qimingxing`）。
 
 Issue 只提交到用户自己的仓库。绝不提交到 `mattpocock/skills`（这些技能的来源仓库），除非用户拥有它。在 fork 中，`gh` 可能默认指向上游父仓库，因此每次会话首次 `gh issue create` 前，用 `gh repo view --json nameWithOwner` 检查目标仓库；如果不是用户自己的仓库，先与用户确认。
 

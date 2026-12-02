@@ -102,3 +102,21 @@ def test_distillation_prompts_are_single_sourced() -> None:
     assert _PITFALL_DISTILL_PROMPT == load_prompt("pitfall_distill")
     assert "合法 JSON" in _SKILL_DISTILL_PROMPT
     assert "避免下一次重复踩坑" in _PITFALL_DISTILL_PROMPT
+
+
+def test_tools_layer_isolates_macos_native_commands_to_platform_layer() -> None:
+    """macOS subprocess calls (pbpaste / qlmanage / osascript JXA) live under brain/platform/, not brain/tools/."""
+    from pathlib import Path
+
+    tools_dir = Path(__file__).resolve().parent.parent / "brain" / "tools"
+    for py_file in sorted(tools_dir.glob("*.py")):
+        src = py_file.read_text(encoding="utf-8")
+        assert '"pbpaste"' not in src and "'pbpaste'" not in src, (
+            f"{py_file.name} must delegate clipboard reads via HostCapabilityBroker instead of invoking pbpaste directly"
+        )
+        assert '"qlmanage"' not in src and "'qlmanage'" not in src, (
+            f"{py_file.name} must delegate desktop actions via brain.platform.adapters instead of invoking qlmanage directly"
+        )
+        assert 'create_subprocess_exec(\n            "osascript"' not in src and 'create_subprocess_exec("osascript"' not in src, (
+            f"{py_file.name} must delegate osascript execution via brain.platform.adapters"
+        )

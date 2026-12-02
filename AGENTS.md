@@ -11,3 +11,9 @@ Issue 与 spec 以 GitHub issues 形式存放在 `YYaa18/qimingxing`，统一用
 ### Domain docs
 
 单上下文（single-context）：根目录 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
+
+## Navigation pointers
+
+- 搜索源码时排除 `shell_macos/.build` 与 `.venv`（macOS 壳源码位于 `shell_macos/Sources/`）。
+- 修改工具执行上下文（`ToolExecutionContext`）或运行时能力派发时，需同步核对前台 Turn（`brain/hub/turns.py`）与后台 Worker（`brain/worker_runner.py` + `brain/main.py` 回调注入）两条独立入口。
+- Review 阶段同步核对 `CODING_STANDARDS.md`。

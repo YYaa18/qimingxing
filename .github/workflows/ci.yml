@@ -39,6 +39,30 @@ jobs:
           name: metrics
           path: metrics.json
 
+  python-tests-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pytest-timeout
+      - name: Non-macOS platform decoupling & contract tests
+        run: |
+          python -m pytest -q --timeout=30 \
+            tests/test_host_capabilities_protocol.py \
+            tests/test_surface_guard.py \
+            tests/test_protocol.py \
+            tests/test_protocol_v1_ga.py \
+            tests/test_attachments_and_clipboard.py \
+            tests/test_batch_context_and_desktop_io.py \
+            tests/test_macos_apps.py
+
   swift-build:
     runs-on: macos-15
     timeout-minutes: 20
