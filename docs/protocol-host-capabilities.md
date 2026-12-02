@@ -39,12 +39,18 @@
       "native_desktop": true,
       "audio_output": true,
       "host_capabilities": [
-        "clipboard.read",
         "calendar.list",
         "calendar.create",
         "reminders.list",
         "reminders.mutate",
-        "desktop.action"
+        "clipboard.read",
+        "desktop.action",
+        "desktop.get_selection",
+        "browser.tabs",
+        "notes.search",
+        "notes.create",
+        "mail.search",
+        "mail.draft"
       ]
     }
   }
@@ -168,4 +174,4 @@ Hub 主桌面连接选择（`_get_primary_body_conn`）已移除 `body_macos` �
 
 ## 5. 执行覆盖范围
 
-前台 Router Turn、后台 Worker（`macos_office` / `dev_ops` 等 pack）与 `POST /api/desktop/open_action` 均统一经由同一个 **Host Capability Broker** 调度。因此，一旦 macOS 壳以 EventKit 声明 `calendar.list` / `calendar.create` / `reminders.list` / `reminders.mutate`，前台对话与后台 Worker 任务将同步自动切换至 EventKit，零侵入告别 JXA `-1743` 权限弹窗。
+前台 Router Turn、后台 Worker（`macos_office` / `dev_ops` 等 pack）与 `POST /api/desktop/open_action` 均统一经由同一个 **Host Capability Broker** 调度。macOS 原生壳现已通过 `EventKitCapabilityProvider`（4 项）、`DesktopHostCapabilityProvider`（2 项）与 `AutomationHostCapabilityProvider`（6 项）完整声明全部 12/12 项标准 Host Capabilities：日历与提醒走原生 EventKit，剪贴板与桌面动作走原生 `NSPasteboard`/`DesktopActions`，访达/浏览器/备忘录/邮件自动化由签名后的 `Qimingxing.app` 统一承接（TCC 自动化权限归属 `Qimingxing.app`），非 macOS 环境则自动走 `NoopPlatformAdapter` 优雅降级、零隐式 `osascript` 调用。

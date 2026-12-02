@@ -1368,6 +1368,16 @@
           "default": false,
           "title": "Supports Vision",
           "type": "boolean"
+        },
+        "context_window": {
+          "default": 0,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "is_local": {
+          "default": false,
+          "title": "Is Local",
+          "type": "boolean"
         }
       },
       "required": [
