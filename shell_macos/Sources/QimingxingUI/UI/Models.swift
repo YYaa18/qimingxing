@@ -13,8 +13,81 @@ struct ProfileMeta: Identifiable, Hashable, Sendable {
     let provider: String
     let model: String
     let supportsVision: Bool
+    let contextWindow: Int
+    let isLocal: Bool
+
+    init(
+        name: String,
+        label: String,
+        provider: String,
+        model: String,
+        supportsVision: Bool,
+        contextWindow: Int = 0,
+        isLocal: Bool = false
+    ) {
+        self.name = name
+        self.label = label
+        self.provider = provider
+        self.model = model
+        self.supportsVision = supportsVision
+        self.contextWindow = contextWindow
+        self.isLocal = isLocal
+    }
 
     var id: String { name }
+
+    /// Concise model name without redundant vendor prefixes (e.g. "Google Gemini · ").
+    var displayModelName: String {
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = trimmedLabel.range(of: " · ") {
+            let suffix = trimmedLabel[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty {
+                return suffix
+            }
+        }
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedModel.isEmpty {
+            if let slash = trimmedModel.lastIndex(of: "/") {
+                let tail = trimmedModel[trimmedModel.index(after: slash)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tail.isEmpty { return tail }
+            }
+            return trimmedModel
+        }
+        return trimmedLabel.isEmpty ? name : trimmedLabel
+    }
+
+    /// Stitch Screen 17 compact right-aligned capability/origin meta tag (never raw internal profile IDs).
+    var capabilityTag: String {
+        if isLocal {
+            return "本地 · 离线"
+        }
+        var parts: [String] = []
+        if contextWindow >= 1_000_000 {
+            let millions = Int((Double(contextWindow) / 1_000_000.0).rounded())
+            parts.append("\(max(1, millions))M")
+        } else if contextWindow >= 1_024 {
+            let kilos = contextWindow % 1_024 == 0
+                ? contextWindow / 1_024
+                : Int((Double(contextWindow) / 1_000.0).rounded())
+            parts.append("\(kilos)K")
+        }
+        let tokens = Set(
+            "\(model) \(label)"
+                .lowercased()
+                .split { !$0.isLetter && !$0.isNumber }
+                .map(String.init)
+        )
+        if tokens.contains("reasoner") || tokens.contains("r1") || tokens.contains("thinking") || tokens.contains("o1") || tokens.contains("o3") {
+            parts.append("推理")
+        } else if tokens.contains("flash") || tokens.contains("mini") || tokens.contains("haiku") || tokens.contains("lite") {
+            parts.append("快速")
+        } else if supportsVision {
+            parts.append("多模态")
+        } else {
+            parts.append("云端")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 struct BackgroundTaskItem: Identifiable, Equatable, Sendable {

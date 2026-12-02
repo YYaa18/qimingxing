@@ -383,7 +383,9 @@ final class BrainClient: ObservableObject {
                         label: ($0["label"] as? String) ?? "",
                         provider: ($0["provider"] as? String) ?? "",
                         model: ($0["model"] as? String) ?? "",
-                        supportsVision: ($0["supports_vision"] as? Bool) ?? false
+                        supportsVision: ($0["supports_vision"] as? Bool) ?? false,
+                        contextWindow: ($0["context_window"] as? Int) ?? 0,
+                        isLocal: ($0["is_local"] as? Bool) ?? false
                     )
                 }
             }

@@ -15,6 +15,7 @@ struct QuickEntryRootView: View {
     var onGhostWriteReplace: (String) -> Void = { _ in }
     var onGhostWriteInsert: (String) -> Void = { _ in }
     var onDesiredHeightChange: (CGFloat, Bool) -> Void = { _, _ in }
+    var previewShowModelDrawer: Bool = false
 
     @AppStorage("qmx.answerFontSize") private var answerFontSize: Double = 16
     @AppStorage("qmx.answerMaxLines") private var answerMaxLines: Int = 30
@@ -31,6 +32,7 @@ struct QuickEntryRootView: View {
     @State private var showFilesDrawer = false
     @State private var filesFilterQuery = ""
     @State private var showModelDrawer = false
+    @State private var hoveredModelProfileName: String? = nil
     @State private var showSourcesDrawer = false
     @State private var cachedLatestTurn: LiveTurn?
     @State private var turnStartedAt: Date?
@@ -293,7 +295,7 @@ struct QuickEntryRootView: View {
                 Spacer(minLength: 0)
             }
 
-            if showModelDrawer && !brainClient.profiles.isEmpty {
+            if (showModelDrawer || previewShowModelDrawer) && !brainClient.profiles.isEmpty {
                 Divider().opacity(0.6)
                 modelPickerDrawer
                     .layoutPriority(2)
@@ -394,8 +396,23 @@ struct QuickEntryRootView: View {
         (showFilesDrawer && totalAttachedFileCount > 0) ? 168 : 0
     }
 
+    private var modelDrawerColumns: (left: [ProfileMeta], right: [ProfileMeta], hasLocalSplit: Bool) {
+        let all = brainClient.profiles
+        let cloud = all.filter { !$0.isLocal }
+        let local = all.filter { $0.isLocal }
+        if !cloud.isEmpty && !local.isEmpty {
+            return (cloud, local, true)
+        }
+        let mid = (all.count + 1) / 2
+        return (Array(all.prefix(mid)), Array(all.dropFirst(mid)), false)
+    }
+
     private var modelDrawerHeight: CGFloat {
-        (showModelDrawer && !brainClient.profiles.isEmpty) ? 164 : 0
+        guard (showModelDrawer || previewShowModelDrawer) && !brainClient.profiles.isEmpty else { return 0 }
+        let cols = modelDrawerColumns
+        let rightCount = cols.right.count + (cols.hasLocalSplit ? 1 : 0)
+        let maxRows = max(1, min(4, max(cols.left.count, rightCount)))
+        return 37 + CGFloat(maxRows) * 34 + 16
     }
 
     private var silentContextStrip: some View {
@@ -636,7 +653,8 @@ struct QuickEntryRootView: View {
     // MARK: Model Picker Full-Width 2-Column Drawer (Screen 17)
 
     private var modelPickerDrawer: some View {
-        VStack(spacing: 0) {
+        let cols = modelDrawerColumns
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("切换推理模型")
                     .font(.system(size: 12, weight: .medium))
@@ -666,57 +684,104 @@ struct QuickEntryRootView: View {
             Divider().opacity(0.6)
 
             ScrollView {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 24),
-                        GridItem(.flexible(), spacing: 24),
-                    ],
-                    spacing: 2
-                ) {
-                    ForEach(brainClient.profiles) { profile in
-                        let isActive = profile.name == brainClient.activeProfile
-                        let displayLabel = profile.label.isEmpty ? profile.name : profile.label
-                        Button {
-                            brainClient.setActiveProfile(profile.name)
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                showModelDrawer = false
-                            }
-                        } label: {
-                            VStack(spacing: 0) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(isActive ? QMXTheme.accent : .clear)
-                                        .frame(width: 14)
-                                    Text(displayLabel)
-                                        .font(.system(size: 13, weight: isActive ? .medium : .regular))
-                                        .foregroundStyle(QMXTheme.textPrimary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(profile.name)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(isActive ? QMXTheme.accent : QMXTheme.textTertiary)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 8)
-                                .frame(height: 32)
-                                .background(
-                                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                        .fill(isActive ? QMXTheme.accentSoft.opacity(0.75) : .clear)
-                                )
-                                Divider().opacity(0.4)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                HStack(alignment: .top, spacing: 28) {
+                    modelPickerColumn(cols.left, footerNote: nil)
+                    if !cols.right.isEmpty || cols.hasLocalSplit {
+                        modelPickerColumn(
+                            cols.right,
+                            footerNote: cols.hasLocalSplit ? "本地模型已就绪 · 零外发" : nil
+                        )
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
             }
-            .frame(maxHeight: 128)
+            .frame(maxHeight: 152)
             .background(QMXTheme.surface)
         }
+    }
+
+    private func modelPickerColumn(_ items: [ProfileMeta], footerNote: String?) -> some View {
+        let columnHasActive = items.contains { $0.name == brainClient.activeProfile }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, profile in
+                modelPickerRow(profile, reserveCheckmarkSlot: columnHasActive)
+                if index < items.count - 1 || footerNote != nil {
+                    Divider().opacity(0.45)
+                }
+            }
+            if let footerNote {
+                Text(footerNote)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.leading, columnHasActive ? 30 : 8)
+                    .padding(.trailing, 8)
+                    .frame(height: 34, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func modelPickerRow(_ profile: ProfileMeta, reserveCheckmarkSlot: Bool) -> some View {
+        let isActive = profile.name == brainClient.activeProfile
+        let isHovered = hoveredModelProfileName == profile.name
+        let modelName = profile.displayModelName
+        let metaTag = profile.capabilityTag
+        return Button {
+            brainClient.setActiveProfile(profile.name)
+            withAnimation(.easeOut(duration: 0.15)) {
+                showModelDrawer = false
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if reserveCheckmarkSlot {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isActive ? QMXTheme.accent : .clear)
+                        .frame(width: 14)
+                }
+
+                Text(modelName)
+                    .font(.system(size: 13.5, weight: isActive ? .medium : .regular))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+
+                Spacer(minLength: 8)
+
+                Text(metaTag)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(
+                        isActive
+                            ? QMXTheme.accent
+                            : (profile.isLocal ? QMXTheme.success : QMXTheme.textTertiary)
+                    )
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(
+                        isActive
+                            ? QMXTheme.accentSoft.opacity(0.55)
+                            : (isHovered ? QMXTheme.listSurface : .clear)
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredModelProfileName = profile.name
+            } else if hoveredModelProfileName == profile.name {
+                hoveredModelProfileName = nil
+            }
+        }
+        .help("\(modelName) · \(metaTag)")
     }
 
     private var errorBanner: some View {
@@ -1261,14 +1326,15 @@ struct QuickEntryRootView: View {
                         if showModelDrawer { showFilesDrawer = false }
                     }
                 } label: {
-                    Text("\(activeModelLabel) \(showModelDrawer ? "▴" : "▾")")
-                        .font(.system(size: 12, weight: showModelDrawer ? .medium : .regular))
-                        .foregroundStyle(showModelDrawer ? QMXTheme.accent : QMXTheme.textTertiary)
+                    let isOpen = showModelDrawer || previewShowModelDrawer
+                    Text("\(activeModelLabel) \(isOpen ? "▴" : "▾")")
+                        .font(.system(size: 12, weight: isOpen ? .medium : .regular))
+                        .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textTertiary)
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(showModelDrawer ? QMXTheme.accentSoft : .clear)
+                                .fill(isOpen ? QMXTheme.accentSoft : .clear)
                         )
                         .contentShape(Rectangle())
                 }
@@ -1627,7 +1693,7 @@ struct QuickEntryRootView: View {
 
     private var activeModelLabel: String {
         if let profile = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile }) {
-            return profile.label.isEmpty ? profile.name : profile.label
+            return profile.displayModelName
         }
         return brainClient.activeProfile.isEmpty ? "未选择模型" : brainClient.activeProfile
     }

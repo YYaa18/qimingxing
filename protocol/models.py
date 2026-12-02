@@ -154,6 +154,8 @@ class ProfileInfo(ProtocolModel):
     provider: str
     model: str
     supports_vision: bool = False
+    context_window: int = 0
+    is_local: bool = False
 
 
 class SystemShortcutsSyncPayload(ProtocolModel):
