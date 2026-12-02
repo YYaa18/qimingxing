@@ -255,53 +255,33 @@ body {
   border-top: 1px solid var(--border);
 }
 
-/* Notion-style Inline AI Dialogue Popover (Stitch v2.1 03-focus-mode) */
+/* Stitch Screen 03 & 10: Direct-to-Canvas Inline AI (No heavy floating dialog box) */
 .inline-ai-popover {
   position: absolute;
   left: 0;
   right: 0;
   z-index: 55;
   width: 100%;
-  max-width: 600px;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-float);
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
-}
-
-.inline-ai-header {
-  padding: 8px 14px;
-  background: var(--surface-list);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.inline-ai-anchor {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-width: 0;
 }
 
-.inline-ai-star {
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
+.inline-ai-star-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.inline-ai-anchor-text {
-  font-size: 12px;
-  color: var(--fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.inline-ai-star {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+  flex-shrink: 0;
 }
 
 .inline-ai-esc {
@@ -313,6 +293,7 @@ body {
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .inline-ai-esc:hover {
@@ -320,20 +301,12 @@ body {
   background: var(--surface);
 }
 
-.inline-ai-preview {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .inline-ai-draft {
-  font-size: 15px;
-  line-height: 1.72;
+  font-size: 15.5px;
+  line-height: 1.74;
   color: var(--fg);
   white-space: pre-wrap;
-  max-height: 260px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
@@ -366,12 +339,17 @@ body {
 
 .inline-ai-stage-box {
   padding: 10px 14px;
-  border-left: 2px solid var(--accent);
-  background: var(--accent-soft);
-  border-radius: 0 8px 8px 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg));
+  border-radius: 0 7px 7px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.inline-ai-stage-error {
+  border-left-color: var(--diff-del-fg);
+  background: var(--diff-del-bg);
 }
 
 .inline-ai-stage-meta {
@@ -410,7 +388,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-right: 16px;
+  padding-right: 24px;
 }
 
 .qmx-shimmer-line {
@@ -421,31 +399,12 @@ body {
   animation: qmx-shimmer 2.2s ease-in-out infinite;
 }
 
-.inline-ai-tool-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 4px 10px;
-  border-radius: 6px;
-  align-self: flex-start;
-}
-
-.inline-ai-tool-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
 .inline-ai-diff-note {
   font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: 6px;
 }
 
@@ -455,20 +414,52 @@ body {
   color: var(--diff-del-fg);
 }
 
+/* Lightweight Floating Control Strip (Stitch 03 & 10) */
+.inline-ai-strip {
+  width: 100%;
+  border-radius: 8px;
+  background: var(--surface-list);
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inline-ai-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.inline-ai-strip-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.inline-ai-context-hint {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+
 .inline-ai-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-top: 2px;
+  gap: 4px;
 }
 
 .inline-ai-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 7px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
   border: none;
   font-size: 12px;
   font-weight: 500;
@@ -497,7 +488,7 @@ body {
 .inline-ai-btn-ghost {
   background: transparent;
   color: var(--fg-muted);
-  padding: 0 8px;
+  padding: 0 6px;
 }
 
 .inline-ai-btn-ghost:hover {
@@ -505,17 +496,20 @@ body {
   background: var(--surface);
 }
 
-.inline-ai-composer {
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.inline-ai-input-row {
+.inline-ai-input-box {
+  height: 28px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0 4px 0 8px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  transition: border-color 0.12s ease;
+}
+
+.inline-ai-input-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 
 .inline-ai-input {
@@ -524,9 +518,9 @@ body {
   background: transparent;
   color: var(--fg);
   font-family: inherit;
-  font-size: 13.5px;
-  line-height: 1.5;
-  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 0;
   outline: none;
 }
 
@@ -535,9 +529,9 @@ body {
 }
 
 .inline-ai-send {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   border: none;
   background: var(--accent-soft);
   color: var(--accent);
@@ -559,34 +553,28 @@ body {
   cursor: default;
 }
 
-.inline-ai-chips {
+.inline-ai-quick-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  gap: 2px;
 }
 
-.inline-ai-chip {
+.inline-ai-quick-btn {
   border: none;
-  border-radius: 6px;
-  background: var(--surface);
+  border-radius: 5px;
+  background: transparent;
   color: var(--fg-muted);
   font-size: 12px;
-  padding: 3px 8px;
+  height: 24px;
+  padding: 0 7px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
 
-.inline-ai-chip:hover:not(:disabled) {
-  background: var(--surface-hover);
+.inline-ai-quick-btn:hover {
+  background: var(--surface);
   color: var(--fg);
-}
-
-.inline-ai-chip:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .editor-mount {

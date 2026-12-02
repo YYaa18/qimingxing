@@ -33,14 +33,14 @@ const PRESET_DEFAULT_LABELS: Record<InlineAIPreset, string> = {
 };
 
 const QUICK_SLASH_CHIPS: Array<{ preset: InlineAIPreset; label: string }> = [
-  { preset: "continue", label: "/续写下文" },
-  { preset: "tone", label: "/语气更克制" },
-  { preset: "table", label: "/转为对比表" },
-  { preset: "cite", label: "/引用来源库" },
+  { preset: "continue", label: "续写下文" },
+  { preset: "tone", label: "语气更克制" },
+  { preset: "table", label: "转为对比表" },
+  { preset: "cite", label: "引用来源库" },
 ];
 
 const MORNING_STAR_SVG = `<svg class="inline-ai-star" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5L9.4 6.6L14.5 8L9.4 9.4L8 14.5L6.6 9.4L1.5 8L6.6 6.6L8 1.5Z"></path></svg>`;
-const SEND_ARROW_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"></path></svg>`;
+const SEND_ARROW_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12V4M4.5 7.5L8 4l3.5 3.5"></path></svg>`;
 
 export class InlineAIController {
   private openState = false;
@@ -291,13 +291,7 @@ export class InlineAIController {
     this.onApplied();
   }
 
-  private buildHeaderLabel(): string {
-    const parts: string[] = [];
-    if (this.selectedText.length > 0) {
-      parts.push(`基于当前选区（${this.selectedText.length} 字）`);
-    } else {
-      parts.push("基于当前文档");
-    }
+  private buildContextSummary(): string {
     const linkParts: string[] = [];
     if (this.linkedTopicsCount > 0) {
       linkParts.push(`${this.linkedTopicsCount} 个主题`);
@@ -306,57 +300,99 @@ export class InlineAIController {
       linkParts.push(`${this.linkedSourcesCount} 个来源`);
     }
     if (linkParts.length > 0) {
-      parts.push(`已关联 ${linkParts.join("与 ")}`);
-    } else if (this.recalledWikiCount > 0) {
-      parts.push(`已召回 ${this.recalledWikiCount} 篇知识页`);
+      return `已关联 ${linkParts.join("与 ")}`;
     }
-    if (this.fullContextReady) {
-      parts.push(this.toolsEnabled ? "完整记忆与工具已就绪" : "完整记忆已接入");
-    } else {
-      parts.push("完整记忆与工具可用");
+    if (this.recalledWikiCount > 0) {
+      return `已召回 ${this.recalledWikiCount} 篇知识页`;
     }
-    return parts.join(" · ");
+    if (this.selectedText.length > 0) {
+      return `已选中 ${this.selectedText.length} 字`;
+    }
+    return "";
+  }
+
+  private buildThinkingStatus(): string {
+    if (this.toolStatusLabel) return this.toolStatusLabel;
+    const ctx = this.buildContextSummary();
+    if (ctx) {
+      return `正在理解上下文（${ctx}）…`;
+    }
+    return "正在理解上下文与记忆…";
+  }
+
+  private buildInputBox(placeholder: string, showLeadingStar: boolean): HTMLElement {
+    const inputRow = document.createElement("div");
+    inputRow.className = "inline-ai-input-box";
+
+    if (showLeadingStar) {
+      const starWrap = document.createElement("span");
+      starWrap.className = "inline-ai-star-wrap";
+      starWrap.innerHTML = MORNING_STAR_SVG;
+      inputRow.appendChild(starWrap);
+    }
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "inline-ai-input";
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", "行内 AI 协同指令");
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.close();
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (!value) {
+          if (this.status === "ready" && !this.diffStaged && this.draftText.trim()) {
+            this.applyDraft();
+          }
+          return;
+        }
+        input.value = "";
+        this.submit(value, "custom");
+      }
+    });
+    this.inputEl = input;
+
+    const sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "inline-ai-send";
+    sendBtn.setAttribute("aria-label", "发送");
+    sendBtn.innerHTML = SEND_ARROW_SVG;
+    sendBtn.addEventListener("click", () => {
+      const value = input.value.trim();
+      if (!value) return;
+      input.value = "";
+      this.submit(value, "custom");
+    });
+
+    inputRow.appendChild(input);
+    inputRow.appendChild(sendBtn);
+    return inputRow;
   }
 
   private render(): void {
     this.el.innerHTML = "";
+    this.inputEl = null;
     this.previewTextEl = null;
     this.toolStatusEl = null;
     this.elapsedEl = null;
 
-    // 1. Context Anchor Header
-    const header = document.createElement("div");
-    header.className = "inline-ai-header";
-
-    const anchorInfo = document.createElement("div");
-    anchorInfo.className = "inline-ai-anchor";
-    anchorInfo.innerHTML = MORNING_STAR_SVG;
-    const label = document.createElement("span");
-    label.className = "inline-ai-anchor-text";
-    label.textContent = this.buildHeaderLabel();
-    anchorInfo.appendChild(label);
-
-    const escBtn = document.createElement("button");
-    escBtn.type = "button";
-    escBtn.className = "inline-ai-esc";
-    escBtn.textContent = "Esc";
-    escBtn.title = "关闭行内协作";
-    escBtn.addEventListener("click", () => this.close());
-
-    header.appendChild(anchorInfo);
-    header.appendChild(escBtn);
-    this.el.appendChild(header);
-
-    // 2. Stitch Screen 10 4-Stage In-Canvas Drafting Block (Waiting / Drafting / Review)
+    // Stitch Screen 03 & Screen 10: No heavy floating dialog box.
+    // 1. Direct-to-Canvas In-Place Block (Stages 01 / 02 / 03 / Error)
     if (this.status !== "idle") {
-      const preview = document.createElement("div");
-      preview.className = "inline-ai-preview";
-
       if (this.status === "error") {
+        const errBox = document.createElement("div");
+        errBox.className = "inline-ai-stage-box inline-ai-stage-error";
         const err = document.createElement("p");
         err.className = "inline-ai-error";
         err.textContent = this.errorMessage;
-        preview.appendChild(err);
+        errBox.appendChild(err);
+        this.el.appendChild(errBox);
       } else {
         const stageBox = document.createElement("div");
         stageBox.className = "inline-ai-stage-box";
@@ -375,8 +411,7 @@ export class InlineAIController {
           const dot = document.createElement("span");
           dot.className = "qmx-dot-breathe";
           const txt = document.createElement("span");
-          txt.textContent =
-            this.toolStatusLabel || "正在理解上下文、记忆与关联知识…";
+          txt.textContent = this.buildThinkingStatus();
           this.toolStatusEl = txt;
           left.appendChild(dot);
           left.appendChild(txt);
@@ -443,146 +478,158 @@ export class InlineAIController {
           }
         }
 
-        preview.appendChild(stageBox);
+        this.el.appendChild(stageBox);
       }
+    }
+
+    // 2. Lightweight Floating Control Strip Anchored Below (Stitch 03 & 10)
+    const strip = document.createElement("div");
+    strip.className = "inline-ai-strip";
+
+    if (this.status === "idle") {
+      // Stage 00 (Idle): Compact inner input box + whisper-quiet quick presets & Esc
+      const promptPlaceholder =
+        this.selectedText.length > 0
+          ? `针对选中的 ${this.selectedText.length} 字下达指令，如：润色、精简、改写…`
+          : "告诉启明星你想写什么，如：续写下文、更克制、转为对比表…";
+      strip.appendChild(this.buildInputBox(promptPlaceholder, true));
+
+      const bar = document.createElement("div");
+      bar.className = "inline-ai-strip-row";
+
+      const quickList = document.createElement("div");
+      quickList.className = "inline-ai-quick-actions";
+      for (const chip of QUICK_SLASH_CHIPS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "inline-ai-quick-btn";
+        btn.textContent = chip.label;
+        btn.addEventListener("click", () => {
+          this.submit(PRESET_DEFAULT_LABELS[chip.preset], chip.preset);
+        });
+        quickList.appendChild(btn);
+      }
+
+      const rightMeta = document.createElement("div");
+      rightMeta.className = "inline-ai-strip-meta";
+      const ctx = this.buildContextSummary();
+      if (ctx) {
+        const ctxSpan = document.createElement("span");
+        ctxSpan.className = "inline-ai-context-hint";
+        ctxSpan.textContent = ctx;
+        rightMeta.appendChild(ctxSpan);
+      }
+      const escBtn = document.createElement("button");
+      escBtn.type = "button";
+      escBtn.className = "inline-ai-esc";
+      escBtn.textContent = "Esc";
+      escBtn.title = "关闭行内协作";
+      escBtn.addEventListener("click", () => this.close());
+      rightMeta.appendChild(escBtn);
+
+      bar.appendChild(quickList);
+      bar.appendChild(rightMeta);
+      strip.appendChild(bar);
+    } else if (this.status === "streaming") {
+      // Stage 01 & 02: Single-line stop/discard strip (no disabled input clutter)
+      const bar = document.createElement("div");
+      bar.className = "inline-ai-strip-row";
 
       const actions = document.createElement("div");
       actions.className = "inline-ai-actions";
 
-      if (this.status === "streaming") {
-        const stopBtn = document.createElement("button");
-        stopBtn.type = "button";
-        stopBtn.className = "inline-ai-btn inline-ai-btn-secondary";
-        stopBtn.textContent = "停止";
-        stopBtn.addEventListener("click", () => {
-          this.cancelActiveIfNeeded();
-          this.stopElapsedTimer();
-          this.status = this.draftText.trim() ? "ready" : "idle";
-          this.render();
-        });
-        actions.appendChild(stopBtn);
-
-        const discardBtn = document.createElement("button");
-        discardBtn.type = "button";
-        discardBtn.className = "inline-ai-btn inline-ai-btn-ghost";
-        discardBtn.textContent = "丢弃";
-        discardBtn.addEventListener("click", () => this.close());
-        actions.appendChild(discardBtn);
-      } else {
-        if (this.diffStaged) {
-          const doneBtn = document.createElement("button");
-          doneBtn.type = "button";
-          doneBtn.className = "inline-ai-btn inline-ai-btn-primary";
-          doneBtn.textContent = "完成审阅";
-          doneBtn.addEventListener("click", () => this.close());
-          actions.appendChild(doneBtn);
-        } else if (this.status === "ready" && this.draftText.trim()) {
-          const applyBtn = document.createElement("button");
-          applyBtn.type = "button";
-          applyBtn.className = "inline-ai-btn inline-ai-btn-primary";
-          applyBtn.textContent =
-            this.anchorTo > this.anchorFrom ? "替换选区 ↵" : "保留 ↵";
-          applyBtn.addEventListener("click", () => this.applyDraft());
-          actions.appendChild(applyBtn);
-        }
-
-        if (this.lastInstruction) {
-          const retryBtn = document.createElement("button");
-          retryBtn.type = "button";
-          retryBtn.className = "inline-ai-btn inline-ai-btn-secondary";
-          retryBtn.textContent = "重写";
-          retryBtn.addEventListener("click", () => {
-            if (this.history.length >= 2) {
-              this.history = this.history.slice(0, -2);
-            }
-            this.submit(this.lastInstruction, this.lastPreset);
-          });
-          actions.appendChild(retryBtn);
-        }
-
-        const discardBtn = document.createElement("button");
-        discardBtn.type = "button";
-        discardBtn.className = "inline-ai-btn inline-ai-btn-ghost";
-        discardBtn.textContent = "丢弃";
-        discardBtn.addEventListener("click", () => this.close());
-        actions.appendChild(discardBtn);
-      }
-
-      preview.appendChild(actions);
-      this.el.appendChild(preview);
-    }
-
-    // 3. Follow-up Prompt Input & Slash Quick Actions
-    const composer = document.createElement("div");
-    composer.className = "inline-ai-composer";
-
-    const inputRow = document.createElement("div");
-    inputRow.className = "inline-ai-input-row";
-
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "inline-ai-input";
-    input.placeholder =
-      this.status === "ready"
-        ? "继续追问，或输入 / 切换生成指令…"
-        : "告诉启明星你想写什么，或点击下方快捷指令…";
-    input.setAttribute("aria-label", "行内 AI 协同指令");
-    input.disabled = this.status === "streaming";
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        this.close();
-        return;
-      }
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        const value = input.value.trim();
-        if (!value) {
-          if (this.status === "ready" && !this.diffStaged && this.draftText.trim()) {
-            this.applyDraft();
-          }
-          return;
-        }
-        input.value = "";
-        this.submit(value, "custom");
-      }
-    });
-    this.inputEl = input;
-
-    const sendBtn = document.createElement("button");
-    sendBtn.type = "button";
-    sendBtn.className = "inline-ai-send";
-    sendBtn.setAttribute("aria-label", "发送");
-    sendBtn.disabled = this.status === "streaming";
-    sendBtn.innerHTML = SEND_ARROW_SVG;
-    sendBtn.addEventListener("click", () => {
-      const value = input.value.trim();
-      if (!value) return;
-      input.value = "";
-      this.submit(value, "custom");
-    });
-
-    inputRow.appendChild(input);
-    inputRow.appendChild(sendBtn);
-    composer.appendChild(inputRow);
-
-    const chips = document.createElement("div");
-    chips.className = "inline-ai-chips";
-    for (const chip of QUICK_SLASH_CHIPS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "inline-ai-chip";
-      btn.textContent = chip.label;
-      btn.disabled = this.status === "streaming";
-      btn.addEventListener("click", () => {
-        this.submit(PRESET_DEFAULT_LABELS[chip.preset], chip.preset);
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "inline-ai-btn inline-ai-btn-secondary";
+      stopBtn.textContent = "停止";
+      stopBtn.addEventListener("click", () => {
+        this.cancelActiveIfNeeded();
+        this.stopElapsedTimer();
+        this.status = this.draftText.trim() ? "ready" : "idle";
+        this.render();
       });
-      chips.appendChild(btn);
-    }
-    composer.appendChild(chips);
-    this.el.appendChild(composer);
+      actions.appendChild(stopBtn);
 
+      if (this.draftText) {
+        const discardBtn = document.createElement("button");
+        discardBtn.type = "button";
+        discardBtn.className = "inline-ai-btn inline-ai-btn-ghost";
+        discardBtn.textContent = "丢弃";
+        discardBtn.addEventListener("click", () => this.close());
+        actions.appendChild(discardBtn);
+      }
+
+      const escBtn = document.createElement("button");
+      escBtn.type = "button";
+      escBtn.className = "inline-ai-esc";
+      escBtn.textContent = this.draftText ? "Esc 取消" : "Esc";
+      escBtn.addEventListener("click", () => this.close());
+
+      bar.appendChild(actions);
+      bar.appendChild(escBtn);
+      strip.appendChild(bar);
+    } else {
+      // Stage 03 (Ready / Error): Action row + compact follow-up input (EXACT Stitch 03 & 10)
+      const bar = document.createElement("div");
+      bar.className = "inline-ai-strip-row";
+
+      const actions = document.createElement("div");
+      actions.className = "inline-ai-actions";
+
+      if (this.diffStaged) {
+        const doneBtn = document.createElement("button");
+        doneBtn.type = "button";
+        doneBtn.className = "inline-ai-btn inline-ai-btn-primary";
+        doneBtn.textContent = "完成审阅";
+        doneBtn.addEventListener("click", () => this.close());
+        actions.appendChild(doneBtn);
+      } else if (this.status === "ready" && this.draftText.trim()) {
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.className = "inline-ai-btn inline-ai-btn-primary";
+        applyBtn.textContent =
+          this.anchorTo > this.anchorFrom ? "替换选区 ↵" : "保留 ↵";
+        applyBtn.addEventListener("click", () => this.applyDraft());
+        actions.appendChild(applyBtn);
+      }
+
+      if (this.lastInstruction) {
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "inline-ai-btn inline-ai-btn-secondary";
+        retryBtn.textContent = "重写";
+        retryBtn.addEventListener("click", () => {
+          if (this.history.length >= 2) {
+            this.history = this.history.slice(0, -2);
+          }
+          this.submit(this.lastInstruction, this.lastPreset);
+        });
+        actions.appendChild(retryBtn);
+      }
+
+      const discardBtn = document.createElement("button");
+      discardBtn.type = "button";
+      discardBtn.className = "inline-ai-btn inline-ai-btn-ghost";
+      discardBtn.textContent = "丢弃";
+      discardBtn.addEventListener("click", () => this.close());
+      actions.appendChild(discardBtn);
+
+      const escBtn = document.createElement("button");
+      escBtn.type = "button";
+      escBtn.className = "inline-ai-esc";
+      escBtn.textContent = "Esc";
+      escBtn.addEventListener("click", () => this.close());
+
+      bar.appendChild(actions);
+      bar.appendChild(escBtn);
+      strip.appendChild(bar);
+
+      strip.appendChild(
+        this.buildInputBox("继续微调，如：更克制、转为对比表…", false)
+      );
+    }
+
+    this.el.appendChild(strip);
     this.el.classList.remove("hidden");
   }
 
