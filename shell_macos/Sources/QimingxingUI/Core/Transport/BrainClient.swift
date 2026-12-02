@@ -1,6 +1,28 @@
 import AVFoundation
 import Foundation
 
+/// Exponential backoff policy for Brain WebSocket reconnection.
+public struct ReconnectPolicy: Sendable, Equatable {
+    public let baseDelay: TimeInterval
+    public let maxDelay: TimeInterval
+    public private(set) var attempt: Int = 0
+
+    public init(baseDelay: TimeInterval = 1.0, maxDelay: TimeInterval = 5.0) {
+        self.baseDelay = max(0.05, baseDelay)
+        self.maxDelay = max(self.baseDelay, maxDelay)
+    }
+
+    public mutating func nextDelay() -> TimeInterval {
+        attempt += 1
+        let exponent = min(attempt - 1, 30)
+        return min(maxDelay, baseDelay * pow(2.0, Double(exponent)))
+    }
+
+    public mutating func reset() {
+        attempt = 0
+    }
+}
+
 @MainActor
 final class BrainClient: ObservableObject {
     @Published var phase: AppConnectionPhase = .starting
@@ -52,7 +74,7 @@ final class BrainClient: ObservableObject {
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
-    private var reconnectAttempt = 0
+    private var reconnectPolicy = ReconnectPolicy()
     private var reconnectTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var turnAckTask: Task<Void, Never>?
@@ -174,8 +196,7 @@ final class BrainClient: ObservableObject {
         turnAckTask?.cancel()
         turnAckTask = nil
         reconnectTask?.cancel()
-        reconnectAttempt += 1
-        let delay = min(5.0, pow(2.0, Double(reconnectAttempt - 1)))
+        let delay = reconnectPolicy.nextDelay()
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self, !Task.isCancelled, self.shouldRun else { return }
@@ -375,7 +396,7 @@ final class BrainClient: ObservableObject {
         switch type {
         case "system.welcome":
             phase = .connected
-            reconnectAttempt = 0
+            reconnectPolicy.reset()
             activeProfile = (payload["active_profile"] as? String) ?? activeProfile
             if let rawProfs = payload["profiles"] as? [[String: Any]] {
                 profiles = rawProfs.map {

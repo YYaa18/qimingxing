@@ -459,6 +459,9 @@ class NoopPlatformAdapter(LocalPlatformAdapter):
 class MacOSLocalAdapter(LocalPlatformAdapter):
     """macOS local fallback isolating native subprocess calls (pbpaste / osascript / open)."""
 
+    def __init__(self, *, runner: Optional[OsaScriptRunner] = None) -> None:
+        self._runner = runner
+
     async def invoke(
         self,
         capability: str,
@@ -571,7 +574,9 @@ class MacOSLocalAdapter(LocalPlatformAdapter):
         app_hint: str,
         timeout_sec: float = 5.0,
     ) -> Tuple[bool, str, str]:
-        rc, out, err = await run_osascript(script, argv, timeout_sec=timeout_sec)
+        rc, out, err = await run_osascript(
+            script, argv, timeout_sec=timeout_sec, runner=self._runner
+        )
         if rc == 0:
             return True, out, ""
         combined = err or out

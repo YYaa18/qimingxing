@@ -1,25 +1,14 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from brain.config import DEFAULT_BLOCKED_TITLE_KEYWORDS, AppConfig
 from brain.platform.adapters import (
-    _JXA_BROWSER_TABS,
-    _JXA_CALENDAR_CREATE,
-    _JXA_CALENDAR_LIST,
-    _JXA_MAIL_DRAFT,
-    _JXA_MAIL_SEARCH,
-    _JXA_NOTES_CREATE,
-    _JXA_NOTES_SEARCH,
-    _JXA_REMINDERS_LIST,
-    _JXA_REMINDERS_MUTATE,
     HostCapabilityResult,
+    MacOSLocalAdapter,
     OsaScriptRunner,
-    format_macos_automation_error as _format_automation_error,
-    run_osascript,
 )
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
@@ -102,24 +91,9 @@ def filter_browser_tabs(
     return kept, filtered_count
 
 
-class _MacOSJxaToolBase(Tool):
+class _MacOSCapabilityToolBase(Tool):
     def __init__(self, *, runner: Optional[OsaScriptRunner] = None) -> None:
         self._runner = runner
-
-    async def _run_jxa(
-        self,
-        script: str,
-        argv: Sequence[str],
-        *,
-        app_hint: str,
-        timeout_sec: float = 5.0,
-    ) -> Tuple[bool, str]:
-        rc, out, err = await run_osascript(
-            script, argv, timeout_sec=timeout_sec, runner=self._runner
-        )
-        if rc != 0:
-            return False, _format_automation_error(err or out, app_hint)
-        return True, out
 
     async def _invoke_capability(
         self,
@@ -127,48 +101,16 @@ class _MacOSJxaToolBase(Tool):
         capability: str,
         args: Dict[str, Any],
         *,
-        legacy_script: str,
-        legacy_argv: Sequence[str],
         app_hint: str,
-        expect_list: bool,
     ) -> HostCapabilityResult:
-        """Dispatch via explicit test runner override, else HostCapabilityBroker.
+        """Dispatch via HostCapabilityBroker (or injected test adapter runner).
 
         Always redacts error messages inside brain/ per SECURITY.md and ADR-0001.
         """
         if self._runner is not None:
-            ok, raw = await self._run_jxa(
-                legacy_script,
-                legacy_argv,
-                app_hint=app_hint,
-            )
-            if not ok:
-                return HostCapabilityResult(
-                    ok=False,
-                    error_code="execution_failed",
-                    error_message=ctx.config.redact_secrets(raw),
-                    source="local",
-                )
-            try:
-                parsed = json.loads(raw or ("[]" if expect_list else "{}"))
-            except json.JSONDecodeError:
-                parsed = [] if expect_list else {}
-            if expect_list:
-                items = parsed if isinstance(parsed, list) else []
-                return HostCapabilityResult(ok=True, data={"items": items}, source="local")
-            data = parsed if isinstance(parsed, dict) else {}
-            if data.get("ok") is False:
-                err_msg = str(data.get("error") or f"调用「{app_hint}」失败。")
-                return HostCapabilityResult(
-                    ok=False,
-                    data=data,
-                    error_code="execution_failed",
-                    error_message=ctx.config.redact_secrets(err_msg),
-                    source="local",
-                )
-            return HostCapabilityResult(ok=True, data=data, source="local")
-
-        res = await ctx.invoke_host_capability(capability, args)
+            res = await MacOSLocalAdapter(runner=self._runner).invoke(capability, args)
+        else:
+            res = await ctx.invoke_host_capability(capability, args)
         if not res.ok:
             safe_err = ctx.config.redact_secrets(
                 res.error_message or f"调用「{app_hint}」失败。"
@@ -199,7 +141,7 @@ class _MacOSJxaToolBase(Tool):
         )
 
 
-class MacOSNotesSearchTool(_MacOSJxaToolBase):
+class MacOSNotesSearchTool(_MacOSCapabilityToolBase):
     name = "macos_notes_search"
     description = "检索 macOS 备忘录（Apple Notes）中的笔记标题与正文（只读，4000 字符截断脱敏）。"
     parameters_schema = {
@@ -227,10 +169,7 @@ class MacOSNotesSearchTool(_MacOSJxaToolBase):
             ctx,
             "notes.search",
             {"query": query, "limit": limit},
-            legacy_script=_JXA_NOTES_SEARCH,
-            legacy_argv=[query, str(limit)],
             app_hint="备忘录 (Notes)",
-            expect_list=True,
         )
         if not res.ok:
             return self._error_result(res, "备忘录检索失败")
@@ -252,7 +191,7 @@ class MacOSNotesSearchTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSNotesCreateTool(_MacOSJxaToolBase):
+class MacOSNotesCreateTool(_MacOSCapabilityToolBase):
     name = "macos_notes_create"
     description = "在 macOS 备忘录（Apple Notes）中新建一条笔记（需经审批确认）。"
     parameters_schema = {
@@ -299,10 +238,7 @@ class MacOSNotesCreateTool(_MacOSJxaToolBase):
             ctx,
             "notes.create",
             {"title": title, "body": body, "folder": folder},
-            legacy_script=_JXA_NOTES_CREATE,
-            legacy_argv=[title, body, folder],
             app_hint="备忘录 (Notes)",
-            expect_list=False,
         )
         if not res.ok:
             return self._error_result(res, "写入备忘录失败")
@@ -314,7 +250,7 @@ class MacOSNotesCreateTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSCalendarListTool(_MacOSJxaToolBase):
+class MacOSCalendarListTool(_MacOSCapabilityToolBase):
     name = "macos_calendar_list"
     description = "查询 macOS 日历（Calendar）未来 N 天内的日程安排（默认 7 天，只读）。"
     parameters_schema = {
@@ -342,10 +278,7 @@ class MacOSCalendarListTool(_MacOSJxaToolBase):
             ctx,
             "calendar.list",
             {"days": days, "calendar_name": cal_name},
-            legacy_script=_JXA_CALENDAR_LIST,
-            legacy_argv=[str(days), cal_name],
             app_hint="日历 (Calendar)",
-            expect_list=True,
         )
         if not res.ok:
             return self._error_result(res, "日历查询失败")
@@ -372,7 +305,7 @@ class MacOSCalendarListTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSCalendarCreateTool(_MacOSJxaToolBase):
+class MacOSCalendarCreateTool(_MacOSCapabilityToolBase):
     name = "macos_calendar_create"
     description = "在 macOS 日历（Calendar）中新建日程事件（需经审批确认）。"
     parameters_schema = {
@@ -431,10 +364,7 @@ class MacOSCalendarCreateTool(_MacOSJxaToolBase):
                 "calendar_name": cal_name,
                 "description": desc,
             },
-            legacy_script=_JXA_CALENDAR_CREATE,
-            legacy_argv=[title, start_iso, end_iso, cal_name, desc],
             app_hint="日历 (Calendar)",
-            expect_list=False,
         )
         if not res.ok:
             return self._error_result(res, "创建日程失败")
@@ -446,7 +376,7 @@ class MacOSCalendarCreateTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSRemindersListTool(_MacOSJxaToolBase):
+class MacOSRemindersListTool(_MacOSCapabilityToolBase):
     name = "macos_reminders_list"
     description = "列出 macOS 提醒事项（Reminders）中的未完成待办（只读）。"
     parameters_schema = {
@@ -474,10 +404,7 @@ class MacOSRemindersListTool(_MacOSJxaToolBase):
             ctx,
             "reminders.list",
             {"list_name": list_name, "limit": limit},
-            legacy_script=_JXA_REMINDERS_LIST,
-            legacy_argv=[list_name, str(limit)],
             app_hint="提醒事项 (Reminders)",
-            expect_list=True,
         )
         if not res.ok:
             return self._error_result(res, "提醒事项查询失败")
@@ -501,7 +428,7 @@ class MacOSRemindersListTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSRemindersCreateTool(_MacOSJxaToolBase):
+class MacOSRemindersCreateTool(_MacOSCapabilityToolBase):
     name = "macos_reminders_create"
     description = "在 macOS 提醒事项（Reminders）中新建待办或勾选完成已有待办（需经审批确认）。"
     parameters_schema = {
@@ -565,10 +492,7 @@ class MacOSRemindersCreateTool(_MacOSJxaToolBase):
                 "due_iso": due_iso,
                 "notes": notes,
             },
-            legacy_script=_JXA_REMINDERS_MUTATE,
-            legacy_argv=[action, title, list_name, due_iso, notes],
             app_hint="提醒事项 (Reminders)",
-            expect_list=False,
         )
         if not res.ok:
             return self._error_result(res, "操作提醒事项失败")
@@ -580,7 +504,7 @@ class MacOSRemindersCreateTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSBrowserTabsTool(_MacOSJxaToolBase):
+class MacOSBrowserTabsTool(_MacOSCapabilityToolBase):
     name = "macos_browser_tabs"
     description = (
         "读取当前打开的 Safari / Chrome / Arc 浏览器标签页标题与 URL；"
@@ -615,10 +539,7 @@ class MacOSBrowserTabsTool(_MacOSJxaToolBase):
             ctx,
             "browser.tabs",
             {"browser": browser},
-            legacy_script=_JXA_BROWSER_TABS,
-            legacy_argv=[browser],
             app_hint="浏览器 (Safari/Chrome/Arc)",
-            expect_list=True,
         )
         if not res.ok:
             return self._error_result(res, "读取浏览器标签页失败")
@@ -649,7 +570,7 @@ class MacOSBrowserTabsTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSMailSearchTool(_MacOSJxaToolBase):
+class MacOSMailSearchTool(_MacOSCapabilityToolBase):
     name = "macos_mail_search"
     description = "只读检索 macOS 邮件（Mail.app）收件箱近期邮件摘要（4000 字符截断并强制脱敏）。"
     parameters_schema = {
@@ -677,10 +598,7 @@ class MacOSMailSearchTool(_MacOSJxaToolBase):
             ctx,
             "mail.search",
             {"query": query, "limit": limit},
-            legacy_script=_JXA_MAIL_SEARCH,
-            legacy_argv=[query, str(limit)],
             app_hint="邮件 (Mail)",
-            expect_list=True,
         )
         if not res.ok:
             return self._error_result(res, "邮件检索失败")
@@ -703,7 +621,7 @@ class MacOSMailSearchTool(_MacOSJxaToolBase):
         )
 
 
-class MacOSMailDraftTool(_MacOSJxaToolBase):
+class MacOSMailDraftTool(_MacOSCapabilityToolBase):
     name = "macos_mail_draft"
     description = (
         "在 macOS 邮件（Mail.app）中创建本地可见草稿窗口供用户人工审阅；"
@@ -756,10 +674,7 @@ class MacOSMailDraftTool(_MacOSJxaToolBase):
             ctx,
             "mail.draft",
             {"to": to_addr, "subject": subject, "body": body, "cc": cc_addr},
-            legacy_script=_JXA_MAIL_DRAFT,
-            legacy_argv=[to_addr, subject, body, cc_addr],
             app_hint="邮件 (Mail)",
-            expect_list=False,
         )
         if not res.ok:
             return self._error_result(res, "创建邮件草稿失败")

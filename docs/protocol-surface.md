@@ -31,7 +31,13 @@
       "reminders.list",
       "reminders.mutate",
       "clipboard.read",
-      "desktop.action"
+      "desktop.action",
+      "desktop.get_selection",
+      "browser.tabs",
+      "notes.search",
+      "notes.create",
+      "mail.search",
+      "mail.draft"
     ],
     "surfaces": ["live_doc"]
   }
@@ -145,7 +151,7 @@
 2. 若当前编辑器实时 `doc_revision != base_revision`，返回 `ok=false, error_code="conflict"`（并在 `data.current_revision` 返回最新修订号）；
 3. 逐个校验 hunk（全量校验通过才挂起，保持原子性）：
    - `mode == "append"`：无需 `old_text`，挂起在文档末尾新增块；
-   - `mode == "replace"` / `"insert_after"`：要求 `old_text` 非空；先在当前用户选区范围内匹配，未命中则在全文匹配——仅当命中 **唯一 1 处** 时定位成功；命中 0 处返回 `anchor_not_found`，命中 ≥2 处返回 `anchor_ambiguous`。
+   - `mode == "replace"` / `"insert_after"`：要求 `old_text` 非空；先在当前用户选区范围内匹配，未命中则在全文匹配（同时支持直接匹配从 `wiki_read` 复制的带 Markdown 格式的多行文本）——仅当命中 **唯一 1 处** 时定位成功；命中 0 处返回 `anchor_not_found`，命中 ≥2 处返回 `anchor_ambiguous`。
 
 ### 4.3 `host → brain`：`surface.action_result`
 
@@ -190,14 +196,19 @@
 
 ---
 
-## 5. Wiki HTTP 持久化契约（Loopback-Only）
+## 5. Wiki HTTP 持久化、行内 AI 与多模态资产契约（Loopback-Only）
 
 ### 5.1 `GET /api/wiki/page?path=...`（增量扩展）
 
 在既有返回 JSON 基础上新增字段：
 - `revision`: `string`（12 位正文 SHA-256 摘要，与第 3 节完全一致）。
 
-### 5.2 `PUT /api/wiki/page`（新增）
+### 5.2 `POST /api/wiki/page`（新建活文档）
+
+请求体：`{"title": "...", "kind": "doc", "markdown": "", "tags": [], "origin": "user"}`。
+- 自动生成 CJK 友好 slug，写入带 frontmatter 的 `.md` 文件并刷新索引，返回 `201 Created` 与完整页面 JSON（含 `path` 与 `revision`）。
+
+### 5.3 `PUT /api/wiki/page`（乐观锁保存）
 
 请求体：
 
@@ -215,6 +226,21 @@
 - 服务端计算当前磁盘正文修订号：若传入 `base_revision` 且与磁盘不一致，返回 **HTTP `409 Conflict`**（`{"detail": "Revision conflict", "current_revision": "..."}`），拒绝覆盖。
 - 校验通过后无损合并原 YAML frontmatter（保留 `private`、自定义元数据等所有字段），原子写回 `.md` 文件并立即刷新 SQLite FTS 与 `[[wikilink]]` 索引，返回更新后的完整页面 JSON（含新 `revision`）。
 
+### 5.4 `DELETE /api/wiki/page?path=...`（安全删除）
+
+校验路径位于 `WikiStore` 根目录内后删除对应 `.md` 文件，并同步清理 SQLite FTS 与 `[[wikilink]]` 索引。
+
+### 5.5 `POST /api/wiki/inline-assist`（文档内流式行内 AI）
+
+以 `text/event-stream`（SSE）流式返回文档内行内 AI 协作结果，复用与 QuickEntry 对等的记忆、上下文与工具闭环：
+- 请求体：`{"doc_path", "doc_title", "markdown", "selected_text", "instruction", "preset", "history": [{"role", "content"}]}`。
+- 流式事件类型：`meta`（模型与上下文元信息）、`status`（工具执行进度）、`chunk`（正文增量文本）、`done`（完成汇总与用量）、`error`（错误说明）。
+
+### 5.6 多模态本地资产（`POST /api/wiki/asset` & `GET /api/wiki/asset/{asset_name}`）
+
+- `POST /api/wiki/asset`：支持 `multipart/form-data`（`file` 字段）或 JSON（`{"filename", "data_base64"}`），校验扩展名与大小后落盘至 `wiki/assets/`，返回 `201 Created` 与资产路径。
+- `GET /api/wiki/asset/{asset_name}`：Loopback-Only 静态媒体回源，供活文档编辑器离线渲染图片、音频与本地视频块。
+
 ---
 
 ## 6. `WKWebView` ↔ Swift Bridge 契约（`editor_web/`）
@@ -222,17 +248,31 @@
 为保证 macOS `WKWebView` 与未来 Windows `WebView2` 100% 复用同一编辑器前端包，定义极简 JSON 消息通道：
 
 ### Swift → JS（`window.QMXEditor.receive(message)`）
-- `editor.load`: `{doc_path, title, markdown, revision, theme, read_only}`
+- `editor.load`: `{doc_path, title, markdown, revision, theme, read_only, asset_base_url?}`
+- `editor.mark_saved`: `{revision}`（持久化成功后同步前端已保存修订号，清除 `dirty` 状态）
 - `editor.stage_diff`: `{request_id, proposal_id, doc_path, base_revision, summary, hunks}`
 - `editor.clear_diff`: `{proposal_id?}`
 - `editor.focus_heading`: `{heading}`
 - `editor.set_theme`: `{theme: "light" | "dark"}`
 - `editor.set_source_mode`: `{enabled: bool}`
+- `editor.insert_media`: `{kind: "image" | "audio" | "video" | "link", src, title?}`
+- `editor.open_media_popover`: `{kind}`（从宿主顶栏按钮打开编辑器内多媒体插入弹层）
+- `editor.open_inline_ai`: `{preset?, auto_run?}`（唤起原地四阶段行内 AI 协同块）
+- `editor.inline_ai_meta`: `{request_id, ...}`
+- `editor.inline_ai_status`: `{request_id, status, label}`
+- `editor.inline_ai_chunk`: `{request_id, text}`
+- `editor.inline_ai_done`: `{request_id, ...}`
+- `editor.inline_ai_error`: `{request_id, message}`
 
 ### JS → Swift（`window.webkit.messageHandlers.qmxEditor.postMessage(message)`）
 - `editor.ready`: `{}`
 - `editor.context_changed`: `{doc_path, doc_title, doc_revision, dirty, heading_path, selection, surrounding_excerpt}`
 - `editor.save_requested`: `{doc_path, markdown, revision}`（手动 `⌘S` 或去抖自动保存 / 接受 Diff 后触发）
 - `editor.diff_result`: `{request_id, ok, status, data, error_code, error_message}`
-- `editor.ask_ai`: `{doc_path, doc_title, doc_revision, selected_text, prompt_preset}`（来自 Bubble Menu「✨ 让启明星改写 / 润色 / 总结」）
+- `editor.ask_ai`: `{doc_path, doc_title, doc_revision, selected_text, prompt_preset}`（转发选中上下文至 QuickEntry 或行内 AI）
+- `editor.inline_ai_request`: `{request_id, doc_path, doc_title, markdown, selected_text, instruction, preset, history}`
+- `editor.inline_ai_cancel`: `{request_id}`
+- `editor.pick_media`: `{kind}`（唤起原生文件选择器挑选本地图片/音频/视频）
+- `editor.upload_asset`: `{filename, data_base64}`（粘贴或拖拽文件时由宿主上传至 `POST /api/wiki/asset`）
 - `editor.open_wikilink`: `{target}`（点击 `[[wikilink]]` Chip 跳转到目标 Wiki 页）
+- `editor.open_external_url`: `{url}`（点击外链由宿主安全交由系统默认浏览器打开）

@@ -430,7 +430,7 @@ enum GhostWriteEngine {
         ) == .success
     }
 
-    private static func normalizeSelectionText(_ text: String) -> String {
+    static func normalizeSelectionText(_ text: String) -> String {
         text
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\r\n", with: "\n")

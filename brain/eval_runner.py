@@ -377,7 +377,8 @@ async def _dispatch_checker(
                 await backend.close()
 
     if checker == "macos_osascript_safety":
-        from brain.tools.macos_apps import MacOSNotesSearchTool, run_osascript
+        from brain.platform.adapters import run_osascript
+        from brain.tools.macos_apps import MacOSNotesSearchTool
 
         seen_argv: List[str] = []
         seen_script: List[str] = []

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Sequence, Tuple
 
 from brain.config import AppConfig
+from brain.platform.adapters import run_osascript
 from brain.tools.base import ToolExecutionContext
 from brain.tools.macos_apps import (
     MacOSBrowserTabsTool,
@@ -17,7 +18,6 @@ from brain.tools.macos_apps import (
     MacOSNotesSearchTool,
     MacOSRemindersCreateTool,
     MacOSRemindersListTool,
-    run_osascript,
 )
 
 

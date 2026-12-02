@@ -65,33 +65,89 @@ final class ProcessSupervisor: ObservableObject {
                 : dataDir.appendingPathComponent("config.yaml")
         }
 
+        self.appVersion = Self.resolveAppVersion(
+            appDir: appDir,
+            bundleInfo: Bundle.main.infoDictionary,
+            fallback: "1.9.0"
+        )
+    }
+
+    nonisolated static func resolveAppVersion(
+        appDir: URL,
+        bundleInfo: [String: Any]?,
+        fallback: String = "1.9.0"
+    ) -> String {
         let versionURL = appDir.appendingPathComponent("version.txt")
         if let ver = try? String(contentsOf: versionURL, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !ver.isEmpty {
-            self.appVersion = ver
-        } else {
-            self.appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.9.0"
+            return ver
         }
+        if let shortVer = bundleInfo?["CFBundleShortVersionString"] as? String,
+           !shortVer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return shortVer.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return fallback
     }
 
-    private static func discoverDevRepoRoot() -> URL {
+    nonisolated static func discoverDevRepoRoot(
+        envRoot: String? = ProcessInfo.processInfo.environment["QIMINGXING_ROOT"],
+        cwd: String = FileManager.default.currentDirectoryPath,
+        bundleURL: URL = Bundle.main.bundleURL,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL {
         var candidates: [URL] = []
-        if let envRoot = ProcessInfo.processInfo.environment["QIMINGXING_ROOT"] {
+        if let envRoot, !envRoot.isEmpty {
             candidates.append(URL(fileURLWithPath: envRoot))
         }
-        candidates.append(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
-        var cursor = Bundle.main.bundleURL
+        candidates.append(URL(fileURLWithPath: cwd))
+        var cursor = bundleURL
         for _ in 0..<8 {
             candidates.append(cursor)
             cursor = cursor.deletingLastPathComponent()
         }
         for c in candidates {
-            if FileManager.default.fileExists(atPath: c.appendingPathComponent("brain/main.py").path) {
+            if fileExists(c.appendingPathComponent("brain/main.py").path) {
                 return c
             }
         }
-        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        return URL(fileURLWithPath: cwd)
+    }
+
+    nonisolated static func resolveBaseEnvironment(
+        baseEnv: [String: String],
+        appDir: URL,
+        configFile: URL,
+        host: String,
+        port: Int,
+        appVersion: String
+    ) -> [String: String] {
+        var env = baseEnv
+        let httpBase = "http://\(host):\(port)"
+        let wsURL = "ws://\(host):\(port)/ws"
+        env["QIMINGXING_CONFIG"] = env["QIMINGXING_CONFIG"] ?? configFile.path
+        env["PYTHONPATH"] = appDir.path
+        env["PYTHONNOUSERSITE"] = "1"
+        // The app bundle is code-signed; never let Python write __pycache__
+        // into Resources or the signature becomes invalid after first launch.
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["QIMINGXING_HOST"] = host
+        env["QIMINGXING_PORT"] = String(port)
+        env["QIMINGXING_HTTP_BASE"] = httpBase
+        env["QIMINGXING_WS_URL"] = wsURL
+        env["QIMINGXING_APP_VERSION"] = appVersion
+        let curPath = env["PATH"] ?? "/usr/bin:/bin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(curPath)"
+        return env
+    }
+
+    nonisolated static func crashRestartDelay(crashCount: Int, maxRestarts: Int = 3) -> TimeInterval? {
+        guard crashCount >= 1, crashCount <= maxRestarts else { return nil }
+        return pow(2.0, Double(crashCount - 1))
+    }
+
+    nonisolated static func healthPollIntervalNanoseconds(elapsed: TimeInterval) -> UInt64 {
+        elapsed < 2.0 ? 50_000_000 : 250_000_000
     }
 
     func startAll(onReady: @escaping @MainActor () -> Void) async {
@@ -138,21 +194,14 @@ final class ProcessSupervisor: ObservableObject {
     }
 
     private func baseEnvironment() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        env["QIMINGXING_CONFIG"] = env["QIMINGXING_CONFIG"] ?? configFile.path
-        env["PYTHONPATH"] = appDir.path
-        env["PYTHONNOUSERSITE"] = "1"
-        // The app bundle is code-signed; never let Python write __pycache__
-        // into Resources or the signature becomes invalid after first launch.
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["QIMINGXING_HOST"] = host
-        env["QIMINGXING_PORT"] = String(port)
-        env["QIMINGXING_HTTP_BASE"] = httpBase
-        env["QIMINGXING_WS_URL"] = wsURL
-        env["QIMINGXING_APP_VERSION"] = appVersion
-        let curPath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(curPath)"
-        return env
+        Self.resolveBaseEnvironment(
+            baseEnv: ProcessInfo.processInfo.environment,
+            appDir: appDir,
+            configFile: configFile,
+            host: host,
+            port: port,
+            appVersion: appVersion
+        )
     }
 
     private func launchBrain() {
@@ -174,8 +223,7 @@ final class ProcessSupervisor: ObservableObject {
                 if self.brainProcess === terminated {
                     self.brainProcess = nil
                     self.brainCrashCount += 1
-                    if self.brainCrashCount <= 3 {
-                        let delay = pow(2.0, Double(self.brainCrashCount - 1))
+                    if let delay = Self.crashRestartDelay(crashCount: self.brainCrashCount) {
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                         self.launchBrain()
                     } else {
@@ -212,8 +260,7 @@ final class ProcessSupervisor: ObservableObject {
                 if self.sensesProcess === terminated {
                     self.sensesProcess = nil
                     self.sensesCrashCount += 1
-                    if self.sensesCrashCount <= 3 {
-                        let delay = pow(2.0, Double(self.sensesCrashCount - 1))
+                    if let delay = Self.crashRestartDelay(crashCount: self.sensesCrashCount) {
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                         self.launchSenses()
                     }
@@ -277,9 +324,9 @@ final class ProcessSupervisor: ObservableObject {
                 return false
             }
             // Poll fast during the expected cold-start window, then back off.
-            let interval: UInt64 = Date().timeIntervalSince(started) < 2.0
-                ? 50_000_000
-                : 250_000_000
+            let interval = Self.healthPollIntervalNanoseconds(
+                elapsed: Date().timeIntervalSince(started)
+            )
             try? await Task.sleep(nanoseconds: interval)
         }
         return false
