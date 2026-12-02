@@ -169,6 +169,34 @@ enum UIPreviewDumper {
         )
         render(qeEmpty, size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight), to: outputDir.appendingPathComponent("quick_entry_empty.png"))
 
+        // 1b. Quick Entry Model Picker Drawer (Stitch Screen 17)
+        let modelDrawerClient = BrainClient(
+            httpBase: "http://127.0.0.1:18790",
+            wsURLString: "ws://127.0.0.1:18790/ws",
+            appVersion: "1.8.0",
+            desktopActions: desktop,
+            audioPlayer: audio
+        )
+        modelDrawerClient.phase = .connected
+        modelDrawerClient.activeProfile = "routed_chat"
+        modelDrawerClient.profiles = [
+            ProfileMeta(name: "routed_chat", label: "Google Gemini · gemini-4-hydrogen", provider: "gemini", model: "gemini-4-hydrogen", supportsVision: true, contextWindow: 1_048_576, isLocal: false),
+            ProfileMeta(name: "model_deepseek_deepseek_chat", label: "DeepSeek · deepseek-chat", provider: "openai", model: "deepseek-chat", supportsVision: false, contextWindow: 65_536, isLocal: false),
+            ProfileMeta(name: "model_deepseek_deepseek_reasoner", label: "DeepSeek · deepseek-reasoner", provider: "openai", model: "deepseek-reasoner", supportsVision: false, contextWindow: 65_536, isLocal: false),
+            ProfileMeta(name: "model_gemini_gemini_4_flash", label: "Google Gemini · gemini-4-flash", provider: "gemini", model: "gemini-4-flash", supportsVision: true, contextWindow: 1_048_576, isLocal: false),
+            ProfileMeta(name: "model_gemini_gemini_3_pro", label: "Google Gemini · gemini-3-pro", provider: "gemini", model: "gemini-3-pro", supportsVision: true, contextWindow: 1_048_576, isLocal: false),
+            ProfileMeta(name: "model_local_qwen", label: "Ollama · Qwen 2.5 32B (MLX)", provider: "openai", model: "qwen2.5:32b", supportsVision: false, contextWindow: 32_768, isLocal: true)
+        ]
+        let qeModelDrawer = QuickEntryRootView(
+            brainClient: modelDrawerClient,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputState1,
+            onClose: {},
+            previewShowModelDrawer: true
+        )
+        render(qeModelDrawer, size: CGSize(width: QuickEntryLayout.chatWidth, height: 300), to: outputDir.appendingPathComponent("quick_entry_model_drawer.png"))
+
         // 2. Quick Entry (expanded two-column Spotlight)
         client.messages = [
             ChatEntry(id: "u1", turnId: "t1", isUser: true, meta: "我", text: "帮我写一个 Python 快速检查端口占用的脚本"),
@@ -990,7 +1018,8 @@ enum UIPreviewDumper {
         // 6. Workspace
         let workspaceView = WorkspaceRootView(store: workspaceStore, brainClient: client)
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))
-        render(workspaceView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
+        let workspaceRichView = WorkspaceRootView(store: workspaceStore, brainClient: client, initialFilter: .conversations)
+        render(workspaceRichView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
 
         let wikiPages = [
             WikiPageSummary(

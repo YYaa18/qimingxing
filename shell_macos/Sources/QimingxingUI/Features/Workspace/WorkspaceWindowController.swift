@@ -139,11 +139,27 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
-        win.setContentSize(NSSize(width: 920, height: 620))
+        win.setContentSize(Self.preferredWindowSize(for: NSScreen.main?.visibleFrame))
         win.minSize = NSSize(width: 820, height: 540)
         win.center()
         win.isReleasedWhenClosed = false
         win.delegate = self
         self.window = win
+    }
+
+    /// Adaptive flagship window sizing from `design-tokens.json` v2.1.0:
+    /// default 1200x780, scaling up to 78%x80% of visible screen (capped at 1360x880).
+    static func preferredWindowSize(for visibleFrame: NSRect?) -> NSSize {
+        guard let visible = visibleFrame, visible.width > 0, visible.height > 0 else {
+            return NSSize(width: 1200, height: 780)
+        }
+        let maxW = max(820, visible.width - 40)
+        let maxH = max(540, visible.height - 40)
+        let targetW = min(1360, max(1200, visible.width * 0.78))
+        let targetH = min(880, max(780, visible.height * 0.80))
+        return NSSize(
+            width: min(targetW, maxW).rounded(),
+            height: min(targetH, maxH).rounded()
+        )
     }
 }

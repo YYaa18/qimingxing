@@ -814,15 +814,15 @@ private struct HoldToApproveButton: View {
         let label = reduceMotion ? "允许高危操作" : "长按允许"
 
         ZStack {
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                 .fill(QMXTheme.primaryFill.opacity(0.84))
 
             GeometryReader { geo in
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                     .fill(QMXTheme.primaryFill)
                     .frame(width: max(0, geo.size.width * fillFraction))
             }
-            .clipShape(Capsule(style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
 
             HStack(spacing: 6) {
                 Text(label)
@@ -832,13 +832,13 @@ private struct HoldToApproveButton: View {
             .padding(.horizontal, 18)
         }
         .frame(minWidth: 136)
-        .frame(height: 36)
+        .frame(height: 34)
         .fixedSize(horizontal: true, vertical: true)
         .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
         )
-        .contentShape(Capsule(style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
         .scaleEffect(reduceMotion ? 1.0 : (driver.isHolding ? 0.97 : 1.0))
         .animation(.easeOut(duration: 0.12), value: driver.isHolding)
         .gesture(
@@ -876,16 +876,17 @@ private struct ApprovalButton: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isPrimary ? QMXTheme.primaryText : QMXTheme.textPrimary)
                 .frame(minWidth: 104)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .background(
-                    Capsule(style: .continuous)
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                         .fill(isPrimary ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
                 )
                 .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .strokeBorder(isPrimary ? .clear : QMXTheme.borderSubtle, lineWidth: 0.75)
                 )
         }
         .buttonStyle(TactileButtonStyle(haptic: haptic))
+        .tint(QMXTheme.accent)
     }
 }

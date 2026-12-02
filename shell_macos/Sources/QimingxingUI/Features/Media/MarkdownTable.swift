@@ -466,65 +466,60 @@ struct InlineMarkdownTableView: View {
     @State private var copied = false
 
     private var cellFontSize: CGFloat {
-        max(11.5, min(13.5, fontSize - 2.5))
+        max(12.5, min(13.5, fontSize - 1.5))
+    }
+
+    private func inlineMarkdownText(_ raw: String) -> Text {
+        if raw.contains("*") || raw.contains("`") || raw.contains("_") || raw.contains("[") {
+            let options = AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+            if let attr = try? AttributedString(markdown: raw, options: options) {
+                return Text(attr)
+            }
+        }
+        return Text(raw)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 4) {
             headerBar
 
-            Divider().opacity(0.45)
-
             ZStack(alignment: .bottom) {
-                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
                     GridRow {
-                        ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
-                            Text(header)
-                                .font(.system(size: cellFontSize, weight: .semibold))
-                                .foregroundStyle(QMXTheme.textPrimary)
+                        ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
+                            inlineMarkdownText(header)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.textTertiary)
                                 .lineLimit(2)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(QMXTheme.surfaceRaised.opacity(0.85))
-                                .overlay(alignment: .trailing) {
-                                    if colIndex + 1 < headers.count {
-                                        Rectangle()
-                                            .fill(QMXTheme.hairline)
-                                            .frame(width: 0.5)
-                                    }
-                                }
                         }
+                    }
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(QMXTheme.borderSubtle)
+                            .frame(height: 0.75)
                     }
 
                     ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                         GridRow {
                             ForEach(Array(headers.indices), id: \.self) { colIndex in
                                 let value = colIndex < row.count ? row[colIndex] : ""
-                                Text(value)
+                                inlineMarkdownText(value)
                                     .font(.system(size: cellFontSize))
-                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .foregroundStyle(colIndex == 0 ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                                     .lineLimit(3)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5.5)
+                                    .padding(.vertical, 8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        rowIndex % 2 == 1
-                                            ? Color.primary.opacity(0.025)
-                                            : Color.clear
-                                    )
-                                    .overlay(alignment: .top) {
-                                        Rectangle()
-                                            .fill(QMXTheme.hairline)
-                                            .frame(height: 0.5)
-                                    }
-                                    .overlay(alignment: .trailing) {
-                                        if colIndex + 1 < headers.count {
-                                            Rectangle()
-                                                .fill(QMXTheme.hairline)
-                                                .frame(width: 0.5)
-                                        }
-                                    }
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if rowIndex + 1 < rows.count {
+                                Rectangle()
+                                    .fill(QMXTheme.hairline)
+                                    .frame(height: 0.5)
                             }
                         }
                     }
@@ -533,7 +528,7 @@ struct InlineMarkdownTableView: View {
 
                 if isTruncated {
                     LinearGradient(
-                        colors: [.clear, QMXTheme.surface.opacity(0.82)],
+                        colors: [.clear, QMXTheme.surface.opacity(0.88)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -543,30 +538,20 @@ struct InlineMarkdownTableView: View {
             }
 
             if isTruncated {
-                Divider().opacity(0.45)
                 truncationFooter
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(QMXTheme.surfaceMuted.opacity(0.22))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-        )
+        .padding(.vertical, 4)
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "tablecells")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(QMXTheme.textTertiary)
-            Text(title.isEmpty ? "表格" : title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .lineLimit(1)
+        HStack(spacing: 12) {
+            if !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 0)
 
             Button {
@@ -577,72 +562,62 @@ struct InlineMarkdownTableView: View {
                     }
                 }
             } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textTertiary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
+                Text(copied ? "已复制" : "复制表格")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(copied ? QMXTheme.success : QMXTheme.accent)
             }
             .buttonStyle(.plain)
-            .help(copied ? "已复制 TSV" : "复制 TSV")
+            .help(copied ? "已复制 TSV" : "复制表格数据")
 
             if !isStreaming, !QMXTheme.isHeadlessDump, !headers.isEmpty {
                 QMXDragOutHandle(payload: .table(title: title, columns: headers, rows: rows))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
             }
 
             if let onOpen {
                 Button(action: onOpen) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                    Text("放大查看 →")
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
                 .help("在媒体区放大")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(QMXTheme.surfaceRaised.opacity(0.6))
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder
     private var truncationFooter: some View {
         let labelText = isStreaming
             ? "已生成 \(totalRowCount) 行 · 在媒体区查看全部"
-            : "共 \(totalRowCount) 行 · 在媒体区查看全部"
+            : "共 \(totalRowCount) 行 · 预览完整表格 →"
         if let onOpen {
             Button(action: onOpen) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if isStreaming {
-                        GlobeSpinner(size: 11, color: QMXTheme.textTertiary)
+                        GlobeSpinner(size: 11, color: QMXTheme.accent)
                     }
                     Text(labelText)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textTertiary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.accent)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(QMXTheme.surfaceRaised.opacity(0.55))
+                .padding(.top, 6)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.5)
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Text(labelText)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(QMXTheme.surfaceRaised.opacity(0.55))
+            .padding(.top, 6)
         }
     }
 }

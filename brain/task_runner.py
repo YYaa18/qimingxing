@@ -25,7 +25,7 @@ from brain.memory.models import (
     new_session_id,
     new_work_id,
 )
-from brain.platform import HostCapabilityResult
+from brain.platform import HostCapabilityResult, SurfaceActionResult
 from brain.tools.base import ToolExecutionContext
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
@@ -35,6 +35,7 @@ from brain.worker import (
     artifact_ref,
     build_worker_registry,
     result_ref,
+    task_requests_visual_media,
     verify_delivery,
 )
 from brain.worker_bundle import (
@@ -83,6 +84,10 @@ HostCapabilityCallback = Callable[
     [str, str, Dict[str, Any], Optional[float], Optional[asyncio.Event]],
     Awaitable[HostCapabilityResult],
 ]
+SurfaceActionCallback = Callable[
+    [str, str, str, Dict[str, Any], Optional[float], Optional[asyncio.Event]],
+    Awaitable[SurfaceActionResult],
+]
 
 def friendly_failure_fallback(raw_error: str) -> str:
     """Never show raw provider errors or stack traces to the user."""
@@ -117,6 +122,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         on_request_approval: Optional[ApprovalCallback] = None,
         on_ask_user: Optional[AskUserCallback] = None,
         on_host_capability: Optional[HostCapabilityCallback] = None,
+        on_surface_action: Optional[SurfaceActionCallback] = None,
         on_task_state_changed: Optional[TaskStateCallback] = None,
         on_followup_acked: Optional[TaskFollowupCallback] = None,
         on_watchdog_alert: Optional[WatchdogAlertCallback] = None,
@@ -151,6 +157,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.on_request_approval = on_request_approval
         self.on_ask_user = on_ask_user
         self.on_host_capability = on_host_capability
+        self.on_surface_action = on_surface_action
         self.on_task_state_changed = on_task_state_changed
         self.on_followup_acked = on_followup_acked
         self.on_watchdog_alert = on_watchdog_alert
@@ -463,8 +470,19 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 if tool.name in ("bg_task_submit", "task_dispatch"):
                     continue
                 sub.register(tool)
-            return sub
-        return build_worker_registry(self.tool_registry, mandate.allowed_packs)
+        else:
+            sub = build_worker_registry(self.tool_registry, mandate.allowed_packs)
+        if (
+            record is not None
+            and "media_studio" not in mandate.allowed_packs
+            and sub.get("web_image_search") is not None
+            and not task_requests_visual_media(record.goal_prompt, record.title)
+        ):
+            # Factual web_research tasks (weather, news, reports) must not
+            # expose web_image_search, preventing preview models from emitting
+            # probe/stray image downloads that pollute task artifacts.
+            sub.unregister("web_image_search")
+        return sub
 
     def _resolve_bg_profile_name(self) -> Optional[str]:
         try:

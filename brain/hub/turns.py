@@ -588,6 +588,14 @@ class TurnStreamMixin:
             if attached_manifest:
                 extra_l3_sections.append(attached_manifest)
 
+            if getattr(self, "surface_broker", None) is not None:
+                surface_l3 = self.surface_broker.format_l3_context(
+                    preferred_client_id=conn.client_id,
+                    redact_fn=self.config.redact_secrets,
+                )
+                if surface_l3:
+                    extra_l3_sections.append(surface_l3)
+
             # Router-only capability routing context. Insert first so file OCR
             # or long attachment previews cannot truncate it away.
             extra_l3_sections.insert(0, build_capability_catalog())
@@ -865,6 +873,23 @@ class TurnStreamMixin:
                         cancel_event=cancel_event,
                     )
 
+                async def _on_surface_action(
+                    surface_type: str,
+                    action: str,
+                    args: Dict[str, Any],
+                    timeout_sec: Optional[float] = None,
+                ):
+                    await _drain_text_delta_buffer()
+                    return await self.invoke_surface_action(
+                        surface_type,
+                        action,
+                        args,
+                        turn_id=turn_id,
+                        preferred_client_id=conn.client_id,
+                        timeout_sec=timeout_sec,
+                        cancel_event=cancel_event,
+                    )
+
                 async def _on_ask_user(
                     question: str,
                     options: List[str],
@@ -893,6 +918,7 @@ class TurnStreamMixin:
                     on_ask_user=_on_ask_user,
                     on_ui_command=_on_ui_command,
                     on_host_capability=_on_host_capability,
+                    on_surface_action=_on_surface_action,
                     task_runner=self.task_runner,
                 )
                 loop_res = await self.tool_executor.run(

@@ -83,10 +83,11 @@ class ClientCapabilities(ProtocolModel):
     native_approvals: bool = False
     native_desktop: bool = False
     host_capabilities: List[str] = Field(default_factory=list)
+    surfaces: List[str] = Field(default_factory=list)
 
-    @field_validator("host_capabilities", mode="before")
+    @field_validator("host_capabilities", "surfaces", mode="before")
     @classmethod
-    def _normalize_host_capabilities(cls, value: Any) -> List[str]:
+    def _normalize_string_capabilities(cls, value: Any) -> List[str]:
         if value is None:
             return []
         if isinstance(value, str):
@@ -153,6 +154,8 @@ class ProfileInfo(ProtocolModel):
     provider: str
     model: str
     supports_vision: bool = False
+    context_window: int = 0
+    is_local: bool = False
 
 
 class SystemShortcutsSyncPayload(ProtocolModel):
@@ -603,6 +606,77 @@ class HostCapabilityResultPayload(ProtocolModel):
 
 
 # ---------------------------------------------------------------------------
+# surface.* payloads (additive Protocol v1.0 Collaborative Surfaces, ADR-0002)
+# ---------------------------------------------------------------------------
+
+SURFACE_ACTION_ERROR_CODES = (
+    "not_open",
+    "conflict",
+    "anchor_not_found",
+    "anchor_ambiguous",
+    "not_supported",
+    "timeout",
+    "host_disconnected",
+    "invalid_args",
+    "execution_failed",
+)
+
+SurfaceActionErrorCode = Literal[
+    "",
+    "not_open",
+    "conflict",
+    "anchor_not_found",
+    "anchor_ambiguous",
+    "not_supported",
+    "timeout",
+    "host_disconnected",
+    "invalid_args",
+    "execution_failed",
+]
+
+
+class SurfaceSelection(ProtocolModel):
+    from_pos: int = Field(default=0, alias="from")
+    to_pos: int = Field(default=0, alias="to")
+    selected_text: str = ""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+
+class SurfaceContextChangedPayload(ProtocolModel):
+    surface_id: str = "workspace_live_doc"
+    surface_type: str = "live_doc"
+    active: bool = True
+    doc_path: str = ""
+    doc_title: str = ""
+    doc_revision: str = ""
+    dirty: bool = False
+    heading_path: List[str] = Field(default_factory=list)
+    selection: Optional[SurfaceSelection] = None
+    surrounding_excerpt: str = ""
+
+
+class SurfaceActionPayload(ProtocolModel):
+    request_id: str
+    surface_type: str = "live_doc"
+    surface_id: str = "workspace_live_doc"
+    action: str
+    args: Dict[str, Any] = Field(default_factory=dict)
+    timeout_ms: int = Field(default=8000, ge=100, le=120000)
+
+
+class SurfaceActionResultPayload(ProtocolModel):
+    request_id: str
+    surface_type: str = "live_doc"
+    action: str = ""
+    ok: bool
+    status: str = ""
+    data: Dict[str, Any] = Field(default_factory=dict)
+    error_code: SurfaceActionErrorCode = ""
+    error_message: str = ""
+
+
+# ---------------------------------------------------------------------------
 # Registry & Helpers
 # ---------------------------------------------------------------------------
 
@@ -654,6 +728,9 @@ PAYLOAD_REGISTRY: Dict[str, Type[BaseModel]] = {
     "ui.set_state": UISetStatePayload,
     "host.capability_invoke": HostCapabilityInvokePayload,
     "host.capability_result": HostCapabilityResultPayload,
+    "surface.context_changed": SurfaceContextChangedPayload,
+    "surface.action": SurfaceActionPayload,
+    "surface.action_result": SurfaceActionResultPayload,
 }
 
 

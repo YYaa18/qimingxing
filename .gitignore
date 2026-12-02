@@ -23,3 +23,5 @@ design_redesign/
 
 # Generated L2 eval snapshots
 /evals/reports/
+node_modules/
+.stitch/designs/

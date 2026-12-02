@@ -27,6 +27,10 @@ class WikiIndexMixin:
         async with self._lock:
             conn = self._ensure_conn()
             self._sync_fts_entry(conn, str(path), "wiki", None)
+            conn.execute(
+                "DELETE FROM wiki_links WHERE src_path = ? OR dst_path = ?",
+                (str(path), str(path)),
+            )
             conn.commit()
 
     async def replace_wiki_links(

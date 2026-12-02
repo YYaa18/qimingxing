@@ -153,12 +153,22 @@ class ProfileConfig:
 
     def to_public(self) -> ProfileInfo:
         """Return safe public metadata without secret api_key."""
+        low_url = (self.base_url or "").lower()
+        low_pid = (self.provider_id or "").lower()
+        is_local = (
+            low_pid in ("local", "local_ollama", "ollama", "mlx", "lmstudio")
+            or "127.0.0.1" in low_url
+            or "localhost" in low_url
+            or "::1" in low_url
+        )
         return ProfileInfo(
             name=self.name,
             label=self.label,
             provider=self.provider,
             model=self.model,
             supports_vision=self.supports_vision,
+            context_window=self.context_window,
+            is_local=is_local,
         )
 
 

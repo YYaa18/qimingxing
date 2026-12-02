@@ -15,11 +15,65 @@ from brain.memory.models import tokenize_query_for_fts
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
-_SAFE_PAGE_ROOTS = ("topics", "Journal", "sources")
+_SAFE_PAGE_ROOTS = ("docs", "topics", "Journal", "sources")
+_ASSET_EXT_TYPES: Dict[str, str] = {
+    ".png": "image",
+    ".jpg": "image",
+    ".jpeg": "image",
+    ".gif": "image",
+    ".webp": "image",
+    ".svg": "image",
+    ".heic": "image",
+    ".mp3": "audio",
+    ".m4a": "audio",
+    ".wav": "audio",
+    ".ogg": "audio",
+    ".aac": "audio",
+    ".flac": "audio",
+    ".mp4": "video",
+    ".mov": "video",
+    ".webm": "video",
+    ".m4v": "video",
+}
+_MAX_ASSET_BYTES = 50 * 1024 * 1024
+
+
+def _kind_for_path(rel: str) -> str:
+    if rel.startswith("docs/"):
+        return "doc"
+    if rel.startswith("topics/"):
+        return "topic"
+    if rel.startswith("Journal/"):
+        return "journal"
+    return "source"
+
+
+def _origin(meta: Dict[str, Any], rel: str) -> str:
+    raw = str((meta or {}).get("origin") or "").strip().lower()
+    if raw in ("user", "ai"):
+        return raw
+    return "user" if rel.startswith("docs/") else "ai"
 
 
 def _now() -> float:
     return time.time()
+
+
+class RevisionConflictError(Exception):
+    """Raised when an optimistic-locked Wiki update does not match disk revision."""
+
+    def __init__(self, path: str, current_revision: str) -> None:
+        self.path = path
+        self.current_revision = current_revision
+        super().__init__(
+            f"Revision conflict on {path} (current_revision={current_revision})"
+        )
+
+
+def compute_body_revision(body: str) -> str:
+    """Return the canonical 12-char lowercase hex SHA-256 revision for body Markdown."""
+    normalized = str(body or "").replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
 
 
 def split_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
@@ -143,6 +197,7 @@ class WikiStore:
     ) -> List[Dict[str, Any]]:
         self.ensure()
         base = {
+            "doc": self.root / "docs",
             "topic": self.root / "topics",
             "journal": self.root / "Journal",
             "source": self.root / "sources",
@@ -171,6 +226,7 @@ class WikiStore:
                     "path": rel,
                     "title": _title(meta, body, path.stem),
                     "kind": str(kind).lower(),
+                    "origin": _origin(meta, rel),
                     "summary": _summary(meta, body),
                     "tags": tags,
                     "updated_at": updated,
@@ -244,7 +300,7 @@ class WikiStore:
                     "weight": link["weight"],
                 }
                 await self._enrich_neighbor(entry, other)
-                if other.startswith("topics/"):
+                if other.startswith(("topics/", "docs/")):
                     neighbors["topics"].append(entry)
                 elif other.startswith("sources/"):
                     neighbors["sources"].append(entry)
@@ -253,14 +309,12 @@ class WikiStore:
         return {
             "path": rel,
             "title": _title(meta, body, target.stem),
-            "kind": (
-                "topic"
-                if rel.startswith("topics/")
-                else "journal"
-                if rel.startswith("Journal/")
-                else "source"
-            ),
+            "kind": _kind_for_path(rel),
+            "origin": _origin(meta, rel),
+            "summary": _summary(meta, body),
+            "tags": _tags(meta),
             "markdown": body,
+            "revision": compute_body_revision(body),
             "raw": text,
             "frontmatter": meta,
             "private": bool(meta.get("private", False)),
@@ -286,7 +340,7 @@ class WikiStore:
                 scores[path] = score
         if not paths:
             lowered = query.lower()
-            for base in (self.root / "topics", self.root / "Journal", self.root / "sources"):
+            for base in (self.root / "docs", self.root / "topics", self.root / "Journal", self.root / "sources"):
                 if not base.exists():
                     continue
                 for path in base.rglob("*.md"):
@@ -316,6 +370,7 @@ class WikiStore:
                     "path": rel,
                     "title": page["title"],
                     "kind": page["kind"],
+                    "origin": page.get("origin", _origin({}, rel)),
                     "summary": " ".join(snippet.split())[:240],
                     "score": scores.get(rel, 0.0),
                 }
@@ -333,7 +388,7 @@ class WikiStore:
         out: List[Tuple[str, str, float]] = []
         seen: set[Tuple[str, str]] = set()
         for match in _LINK_RE.finditer(body or ""):
-            raw = match.group(1).strip()
+            raw = match.group(1).split("|", 1)[0].strip()
             if not raw or raw.startswith(("http://", "https://")):
                 continue
             if raw.startswith("skill:"):
@@ -381,7 +436,207 @@ class WikiStore:
             "path": rel,
             "title": _title(meta, clean_body, target.stem),
             "private": bool(meta.get("private", False)),
+            "revision": compute_body_revision(clean_body),
         }
+
+    async def update_page(
+        self,
+        path: str,
+        markdown: str,
+        *,
+        base_revision: Optional[str] = None,
+        title: Optional[str] = None,
+        tags: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
+        """Update an existing Wiki page body while preserving YAML frontmatter.
+
+        Enforces optimistic concurrency when `base_revision` is provided,
+        raising `RevisionConflictError` on mismatch.
+        """
+        self.ensure()
+        target = self._path(path, must_exist=True)
+        rel = self._relative(target)
+        existing_text = target.read_text(encoding="utf-8-sig")
+        meta, existing_body = split_frontmatter(existing_text)
+        current_revision = compute_body_revision(existing_body)
+
+        expected = str(base_revision or "").strip()
+        if expected and expected != current_revision:
+            raise RevisionConflictError(rel, current_revision)
+
+        updated_meta = dict(meta)
+        if title is not None:
+            clean_title = str(title).strip()
+            if clean_title:
+                updated_meta["title"] = clean_title
+        if tags is not None:
+            clean_tags = [str(t).strip() for t in tags if str(t).strip()]
+            if clean_tags:
+                updated_meta["tags"] = clean_tags
+            else:
+                updated_meta.pop("tags", None)
+
+        normalized_body = str(markdown or "").replace("\r\n", "\n").replace("\r", "\n")
+        clean_body = self._redact(normalized_body).strip()
+        clean_body = (clean_body + "\n") if clean_body else "\n"
+        self._atomic_write(target, render_frontmatter(updated_meta, clean_body))
+
+        if self.backend is not None:
+            if hasattr(self.backend, "upsert_wiki_page"):
+                await self.backend.upsert_wiki_page(
+                    rel, _title(updated_meta, clean_body, target.stem), clean_body
+                )
+            if hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, self._links(clean_body))
+        self._rebuild_index()
+        return await self.read_page(rel)
+
+    async def create_page(
+        self,
+        title: str = "",
+        *,
+        kind: str = "doc",
+        markdown: str = "",
+        tags: Optional[Sequence[str]] = None,
+        origin: str = "",
+    ) -> Dict[str, Any]:
+        """Create a new local Markdown page without overwriting existing files."""
+        self.ensure()
+        clean_kind = str(kind or "doc").strip().lower()
+        if clean_kind not in ("doc", "topic", "journal", "source"):
+            raise ValueError(f"Unsupported wiki kind: {clean_kind}")
+        clean_origin = str(origin or "").strip().lower()
+        if clean_origin not in ("user", "ai"):
+            clean_origin = "user" if clean_kind == "doc" else "ai"
+
+        clean_title = str(title or "").strip()
+        date_str = time.strftime("%Y-%m-%d", time.localtime(_now()))
+        year = date_str[:4]
+        month = date_str[5:7]
+
+        if clean_kind == "journal":
+            rel = f"Journal/{year}/{date_str}.md"
+            target = self._path(rel)
+            if target.exists():
+                return await self.read_page(rel)
+            heading = clean_title or date_str
+            body = str(markdown or "").strip() or f"# {heading}\n\n"
+            meta: Dict[str, Any] = {
+                "tags": list(tags) if tags else ["journal"],
+                "origin": clean_origin,
+            }
+            await self.write_page(rel, body, frontmatter=meta)
+            return await self.read_page(rel)
+
+        slug_words = re.findall(r"[a-z0-9\u4e00-\u9fff]+", clean_title.lower())
+        slug_base = "-".join(slug_words)[:40].strip("-")
+        if not slug_base:
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(_now()))
+            slug_base = f"doc-{stamp}"
+
+        if clean_kind == "doc":
+            prefix = "docs"
+        elif clean_kind == "source":
+            prefix = f"sources/{year}/{month}"
+        else:
+            prefix = "topics"
+        candidate = f"{prefix}/{slug_base}.md"
+        if self._path(candidate).exists():
+            suffix = hashlib.sha1(f"{slug_base}-{time.time_ns()}".encode("utf-8")).hexdigest()[:6]
+            candidate = f"{prefix}/{slug_base}-{suffix}.md"
+
+        heading = clean_title or "未命名文档"
+        body = str(markdown or "").strip() or f"# {heading}\n\n"
+        meta = {"origin": clean_origin}
+        clean_tags = [str(t).strip() for t in (tags or ()) if str(t).strip()]
+        if clean_tags:
+            meta["tags"] = clean_tags
+
+        await self.write_page(candidate, body, frontmatter=meta)
+        return await self.read_page(candidate)
+
+    async def delete_page(self, path: str) -> Dict[str, Any]:
+        """Delete a local Markdown page inside safe page roots and clean indexes."""
+        self.ensure()
+        target = self._path(path, must_exist=True)
+        rel = self._relative(target)
+        first_segment = rel.split("/", 1)[0]
+        if first_segment not in _SAFE_PAGE_ROOTS or target.suffix.lower() != ".md":
+            raise ValueError(f"不允许删除受保护路径: {rel}")
+        target.unlink()
+        if self.backend is not None:
+            if hasattr(self.backend, "delete_wiki_page"):
+                await self.backend.delete_wiki_page(rel)
+            elif hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, [])
+        self._rebuild_index()
+        return {"deleted": True, "path": rel}
+
+    def save_asset(self, filename: str, data: bytes) -> Dict[str, Any]:
+        """Persist an uploaded image/audio/video file safely under wiki/assets/."""
+        self.ensure()
+        if not data:
+            raise ValueError("上传的文件内容为空")
+        if len(data) > _MAX_ASSET_BYTES:
+            raise ValueError("文件大小超过 50MB 限制")
+
+        raw_name = Path(str(filename or "file").strip()).name
+        ext = Path(raw_name).suffix.lower()
+        media_type = _ASSET_EXT_TYPES.get(ext)
+        if not media_type:
+            raise ValueError(f"不支持的多媒体格式: {ext or '(无扩展名)'}")
+
+        stem_words = re.findall(r"[A-Za-z0-9_\u4e00-\u9fff]+", Path(raw_name).stem)
+        safe_stem = "-".join(stem_words)[:36].strip("-") or media_type
+        digest = hashlib.sha256(data).hexdigest()[:8]
+        date_prefix = time.strftime("%Y%m%d", time.localtime(_now()))
+        stored_name = f"{date_prefix}-{digest}-{safe_stem}{ext}"
+
+        assets_dir = (self.root / "assets").resolve()
+        target = (assets_dir / stored_name).resolve()
+        if assets_dir not in target.parents:
+            raise ValueError("非法资源路径")
+
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+        return {
+            "path": f"assets/{stored_name}",
+            "url": f"/api/wiki/asset/{stored_name}",
+            "media_type": media_type,
+            "filename": raw_name,
+            "size": len(data),
+        }
+
+    def resolve_asset(self, asset_name: str) -> Path:
+        """Resolve an asset file safely inside wiki/assets/ without path traversal."""
+        self.ensure()
+        clean = str(asset_name or "").strip().replace("\\", "/").lstrip("/")
+        if clean.startswith("assets/"):
+            clean = clean[len("assets/") :]
+        parts = [p for p in clean.split("/") if p]
+        if not parts or len(parts) > 2 or any(p in (".", "..") for p in parts):
+            raise ValueError("非法资源路径")
+        assets_dir = (self.root / "assets").resolve()
+        target = (assets_dir / Path(*parts)).resolve()
+        if assets_dir not in target.parents:
+            raise ValueError("资源路径越界")
+        probe = target
+        while probe != assets_dir:
+            if probe.is_symlink():
+                raise ValueError("资源路径包含符号链接")
+            probe = probe.parent
+        if not target.is_file():
+            raise FileNotFoundError(f"资源不存在: {asset_name}")
+        if target.suffix.lower() not in _ASSET_EXT_TYPES:
+            raise ValueError("不支持的资源类型")
+        return target
 
     async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
         target = self._path(path, must_exist=True)
@@ -457,6 +712,7 @@ class WikiStore:
     def _rebuild_index(self) -> None:
         lines = ["# Wiki", ""]
         for title, folder, kind in (
+            ("Docs", "docs", "doc"),
             ("Topics", "topics", "topic"),
             ("Journal", "Journal", "journal"),
             ("Sources", "sources", "source"),

@@ -48,6 +48,7 @@ final class BrainClient: ObservableObject {
     private let desktopActions: DesktopActions
     private let audioPlayer: AudioStreamPlayer
     private let hostCapabilityDispatcher: HostCapabilityDispatcher
+    let liveDocBridge: LiveDocSurfaceBridge
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -65,7 +66,8 @@ final class BrainClient: ObservableObject {
         appVersion: String,
         desktopActions: DesktopActions,
         audioPlayer: AudioStreamPlayer,
-        hostCapabilityDispatcher: HostCapabilityDispatcher? = nil
+        hostCapabilityDispatcher: HostCapabilityDispatcher? = nil,
+        liveDocBridge: LiveDocSurfaceBridge? = nil
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
@@ -78,6 +80,7 @@ final class BrainClient: ObservableObject {
                 DesktopHostCapabilityProvider(desktopActions: desktopActions)
             ]
         )
+        self.liveDocBridge = liveDocBridge ?? LiveDocSurfaceBridge()
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing
@@ -85,6 +88,9 @@ final class BrainClient: ObservableObject {
             let generated = UUID().uuidString
             UserDefaults.standard.set(generated, forKey: key)
             self.clientInstanceId = generated
+        }
+        self.liveDocBridge.onSendSurfaceContext = { [weak self] payload in
+            self?.sendSurfaceContextChanged(payload)
         }
     }
 
@@ -124,7 +130,8 @@ final class BrainClient: ObservableObject {
                 "native_approvals": true,
                 "native_desktop": true,
                 "audio_output": true,
-                "host_capabilities": hostCapabilityDispatcher.declaredCapabilities
+                "host_capabilities": hostCapabilityDispatcher.declaredCapabilities,
+                "surfaces": ["live_doc"]
             ]
         ]
     }
@@ -376,7 +383,9 @@ final class BrainClient: ObservableObject {
                         label: ($0["label"] as? String) ?? "",
                         provider: ($0["provider"] as? String) ?? "",
                         model: ($0["model"] as? String) ?? "",
-                        supportsVision: ($0["supports_vision"] as? Bool) ?? false
+                        supportsVision: ($0["supports_vision"] as? Bool) ?? false,
+                        contextWindow: ($0["context_window"] as? Int) ?? 0,
+                        isLocal: ($0["is_local"] as? Bool) ?? false
                     )
                 }
             }
@@ -425,11 +434,18 @@ final class BrainClient: ObservableObject {
         case "task.status":
             if let taskId = payload["task_id"] as? String, !taskId.isEmpty {
                 let existing = backgroundTasks.first(where: { $0.taskId == taskId })
+                let incomingStatus = (payload["status"] as? String) ?? "queued"
+                let rawPct = (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                let mergedPct = Self.monotonicTaskProgress(
+                    existing: existing,
+                    incomingStatus: incomingStatus,
+                    incomingPct: rawPct
+                )
                 let item = BackgroundTaskItem(
                     taskId: taskId,
                     title: (payload["title"] as? String) ?? existing?.title ?? taskId,
-                    status: (payload["status"] as? String) ?? "queued",
-                    progressPct: (payload["progress_pct"] as? Int) ?? 0,
+                    status: incomingStatus,
+                    progressPct: mergedPct,
                     currentStep: (payload["current_step"] as? String) ?? "",
                     resultSummary: (payload["result_summary"] as? String) ?? existing?.resultSummary ?? "",
                     artifactPath: (payload["artifact_path"] as? String) ?? existing?.artifactPath ?? "",
@@ -453,11 +469,18 @@ final class BrainClient: ObservableObject {
         case "task.state_changed":
             if let taskId = payload["task_id"] as? String, !taskId.isEmpty {
                 let existing = backgroundTasks.first(where: { $0.taskId == taskId })
+                let incomingStatus = (payload["status"] as? String) ?? existing?.status ?? "queued"
+                let rawPct = (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                let mergedPct = Self.monotonicTaskProgress(
+                    existing: existing,
+                    incomingStatus: incomingStatus,
+                    incomingPct: rawPct
+                )
                 let item = BackgroundTaskItem(
                     taskId: taskId,
                     title: (payload["title"] as? String) ?? existing?.title ?? taskId,
-                    status: (payload["status"] as? String) ?? existing?.status ?? "queued",
-                    progressPct: (payload["progress_pct"] as? Int) ?? existing?.progressPct ?? 0,
+                    status: incomingStatus,
+                    progressPct: mergedPct,
                     currentStep: (payload["current_step"] as? String) ?? existing?.currentStep ?? "",
                     resultSummary: existing?.resultSummary ?? "",
                     artifactPath: existing?.artifactPath ?? "",
@@ -671,6 +694,9 @@ final class BrainClient: ObservableObject {
         case "host.capability_invoke":
             handleHostCapabilityInvoke(payload, turnId: turnId)
 
+        case "surface.action":
+            handleSurfaceAction(payload, turnId: turnId)
+
         case "system.error":
             let msg = (payload["message"] as? String) ?? "发生未知错误"
             errorBannerText = msg
@@ -769,6 +795,48 @@ final class BrainClient: ObservableObject {
                     turnId: optionalTurnId
                 )
             }
+        }
+    }
+
+    func sendSurfaceContextChanged(_ payload: [String: Any]) {
+        sendEnvelope(type: "surface.context_changed", payload: payload)
+    }
+
+    private func handleSurfaceAction(_ payload: [String: Any], turnId: String) {
+        let requestId = (payload["request_id"] as? String) ?? ""
+        let surfaceType = (payload["surface_type"] as? String) ?? "live_doc"
+        let action = (payload["action"] as? String) ?? ""
+        guard !requestId.isEmpty, !action.isEmpty else { return }
+        let args = (payload["args"] as? [String: Any]) ?? [:]
+        let timeoutMs = (payload["timeout_ms"] as? Int) ?? 8000
+        let activeSocket = webSocketTask
+        let optionalTurnId: String? = turnId.isEmpty ? nil : turnId
+        let bridge = liveDocBridge
+
+        Task { @MainActor [weak self] in
+            let outcome: SurfaceActionOutcome
+            if surfaceType == "live_doc" {
+                outcome = await bridge.handleSurfaceAction(
+                    action: action,
+                    args: args,
+                    timeoutMs: timeoutMs
+                )
+            } else {
+                outcome = .failure(
+                    errorCode: "not_supported",
+                    message: "不支持的协同表面：\(surfaceType)"
+                )
+            }
+            guard let self, self.webSocketTask === activeSocket else { return }
+            self.sendEnvelope(
+                type: "surface.action_result",
+                payload: outcome.toResultPayload(
+                    requestId: requestId,
+                    surfaceType: surfaceType,
+                    action: action
+                ),
+                turnId: optionalTurnId
+            )
         }
     }
 
@@ -928,6 +996,30 @@ final class BrainClient: ObservableObject {
         )
     }
 
+    private nonisolated static let activeTaskStatuses: Set<String> = [
+        "planning", "running", "waiting_input", "waiting_approval", "verifying"
+    ]
+
+    nonisolated static func monotonicTaskProgress(
+        existing: BackgroundTaskItem?,
+        incomingStatus: String,
+        incomingPct: Int
+    ) -> Int {
+        let clamped = max(0, min(100, incomingPct))
+        if incomingStatus == "completed" {
+            return 100
+        }
+        if incomingStatus == "queued" {
+            return clamped
+        }
+        guard let existing,
+              activeTaskStatuses.contains(existing.status),
+              activeTaskStatuses.contains(incomingStatus) else {
+            return clamped
+        }
+        return max(existing.progressPct, clamped)
+    }
+
     // MARK: - HTTP REST APIs
 
     func refreshTasks() async {
@@ -935,13 +1027,22 @@ final class BrainClient: ObservableObject {
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
             if let obj = JSONHelper.dict(from: data), let list = obj["tasks"] as? [[String: Any]] {
+                let existingById = Dictionary(uniqueKeysWithValues: backgroundTasks.map { ($0.taskId, $0) })
                 backgroundTasks = list.compactMap { t in
                     guard let tid = t["task_id"] as? String else { return nil }
+                    let existing = existingById[tid]
+                    let incomingStatus = (t["status"] as? String) ?? "queued"
+                    let rawPct = (t["progress_pct"] as? Int) ?? existing?.progressPct ?? 0
+                    let mergedPct = Self.monotonicTaskProgress(
+                        existing: existing,
+                        incomingStatus: incomingStatus,
+                        incomingPct: rawPct
+                    )
                     return BackgroundTaskItem(
                         taskId: tid,
                         title: (t["title"] as? String) ?? tid,
-                        status: (t["status"] as? String) ?? "queued",
-                        progressPct: (t["progress_pct"] as? Int) ?? 0,
+                        status: incomingStatus,
+                        progressPct: mergedPct,
                         currentStep: (t["current_step"] as? String) ?? "",
                         resultSummary: (t["result_summary"] as? String) ?? "",
                         artifactPath: (t["artifact_path"] as? String) ?? "",
@@ -1074,6 +1175,7 @@ final class BrainClient: ObservableObject {
             path: path,
             title: (item["title"] as? String) ?? path,
             kind: (item["kind"] as? String) ?? "topic",
+            origin: item["origin"] as? String,
             summary: (item["summary"] as? String) ?? "",
             tags: (item["tags"] as? [String]) ?? [],
             updatedAt: Date(timeIntervalSince1970: updated),
@@ -1132,28 +1234,288 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    enum WikiSaveResult: Sendable {
+        case saved(WikiPageDetail)
+        case conflict(currentRevision: String)
+        case failed(String)
+    }
+
+    static func parseWikiPageDetail(from obj: [String: Any]) -> WikiPageDetail? {
+        guard let pagePath = obj["path"] as? String else { return nil }
+        let neighbors = obj["neighbors"] as? [String: Any] ?? [:]
+        return WikiPageDetail(
+            path: pagePath,
+            title: (obj["title"] as? String) ?? pagePath,
+            kind: (obj["kind"] as? String) ?? "topic",
+            origin: obj["origin"] as? String,
+            summary: (obj["summary"] as? String) ?? "",
+            tags: (obj["tags"] as? [String]) ?? [],
+            markdown: (obj["markdown"] as? String) ?? "",
+            revision: (obj["revision"] as? String) ?? "",
+            isPrivate: (obj["private"] as? Bool) ?? false,
+            fileURL: (obj["file_url"] as? String) ?? "",
+            topics: Self.wikiNeighbors(neighbors["topics"]),
+            sources: Self.wikiNeighbors(neighbors["sources"]),
+            pitfalls: Self.wikiNeighbors(neighbors["pitfalls"])
+        )
+    }
+
     func fetchWikiPage(path: String) async -> WikiPageDetail? {
         var components = URLComponents(string: "\(httpBase)/api/wiki/page")
         components?.queryItems = [URLQueryItem(name: "path", value: path)]
         guard let url = components?.url else { return nil }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
-            guard let obj = JSONHelper.dict(from: data),
-                  let pagePath = obj["path"] as? String else { return nil }
-            let neighbors = obj["neighbors"] as? [String: Any] ?? [:]
-            return WikiPageDetail(
-                path: pagePath,
-                title: (obj["title"] as? String) ?? pagePath,
-                kind: (obj["kind"] as? String) ?? "topic",
-                markdown: (obj["markdown"] as? String) ?? "",
-                isPrivate: (obj["private"] as? Bool) ?? false,
-                fileURL: (obj["file_url"] as? String) ?? "",
-                topics: Self.wikiNeighbors(neighbors["topics"]),
-                sources: Self.wikiNeighbors(neighbors["sources"]),
-                pitfalls: Self.wikiNeighbors(neighbors["pitfalls"])
+            guard let obj = JSONHelper.dict(from: data) else { return nil }
+            return Self.parseWikiPageDetail(from: obj)
+        } catch {
+            return nil
+        }
+    }
+
+    func saveWikiPage(
+        path: String,
+        markdown: String,
+        baseRevision: String,
+        title: String? = nil,
+        tags: [String]? = nil
+    ) async -> WikiSaveResult {
+        guard let url = URL(string: "\(httpBase)/api/wiki/page") else {
+            return .failed("保存地址无效")
+        }
+        var body: [String: Any] = [
+            "path": path,
+            "markdown": markdown,
+            "base_revision": baseRevision,
+        ]
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["title"] = title
+        }
+        if let tags {
+            body["tags"] = tags
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 409 {
+                let obj = JSONHelper.dict(from: data) ?? [:]
+                let currentRev = (obj["current_revision"] as? String) ?? ""
+                return .conflict(currentRevision: currentRev)
+            }
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data),
+                  let updated = Self.parseWikiPageDetail(from: obj)
+            else {
+                let obj = JSONHelper.dict(from: data) ?? [:]
+                let detail = (obj["detail"] as? String) ?? "HTTP \(status)"
+                return .failed(detail)
+            }
+            return .saved(updated)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    func createWikiPage(
+        title: String = "",
+        kind: String = "doc",
+        markdown: String = "",
+        tags: [String]? = nil,
+        origin: String = ""
+    ) async -> WikiPageDetail? {
+        guard let url = URL(string: "\(httpBase)/api/wiki/page") else { return nil }
+        var body: [String: Any] = [
+            "title": title,
+            "kind": kind,
+            "markdown": markdown,
+        ]
+        if !origin.isEmpty {
+            body["origin"] = origin
+        }
+        if let tags {
+            body["tags"] = tags
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data)
+            else { return nil }
+            return Self.parseWikiPageDetail(from: obj)
+        } catch {
+            return nil
+        }
+    }
+
+    struct WikiUploadedAsset: Sendable {
+        let path: String
+        let url: String
+        let mediaType: String
+        let filename: String
+    }
+
+    var wikiAssetBaseURL: String {
+        "\(httpBase)/api/wiki/asset"
+    }
+
+    func uploadWikiAsset(filename: String, dataBase64: String) async -> WikiUploadedAsset? {
+        guard let url = URL(string: "\(httpBase)/api/wiki/asset") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(
+            withJSONObject: [
+                "filename": filename,
+                "data_base64": dataBase64,
+            ]
+        )
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status),
+                  let obj = JSONHelper.dict(from: data),
+                  let path = obj["path"] as? String
+            else { return nil }
+            return WikiUploadedAsset(
+                path: path,
+                url: (obj["url"] as? String) ?? "",
+                mediaType: (obj["media_type"] as? String) ?? "image",
+                filename: (obj["filename"] as? String) ?? filename
             )
         } catch {
             return nil
+        }
+    }
+
+    func uploadWikiAsset(fileURL: URL) async -> WikiUploadedAsset? {
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return nil }
+        let b64 = data.base64EncodedString()
+        return await uploadWikiAsset(filename: fileURL.lastPathComponent, dataBase64: b64)
+    }
+
+    func deleteWikiPage(path: String) async -> Bool {
+        var components = URLComponents(string: "\(httpBase)/api/wiki/page")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else { return false }
+            if let obj = JSONHelper.dict(from: data), let deleted = obj["deleted"] as? Bool {
+                return deleted
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Streams an ephemeral in-document AI assist response via SSE with full
+    /// QuickEntry-parity context (L1/L2/skills/recent session + tools) without
+    /// polluting the main conversation thread history.
+    func streamInlineAssist(
+        docPath: String,
+        docTitle: String,
+        markdown: String,
+        selectedText: String,
+        instruction: String,
+        preset: String,
+        history: [[String: String]],
+        onMeta: (@MainActor (Int, Int, Int, Bool) -> Void)? = nil,
+        onStatus: (@MainActor (String, String, String) -> Void)? = nil,
+        onChunk: @escaping @MainActor (String) -> Void,
+        onDone: @escaping @MainActor (String, Bool) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) async {
+        guard let url = URL(string: "\(httpBase)/api/wiki/inline-assist") else {
+            onError("行内协作服务地址无效。")
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let payload: [String: Any] = [
+            "doc_path": docPath,
+            "doc_title": docTitle,
+            "markdown": markdown,
+            "selected_text": selectedText,
+            "instruction": instruction,
+            "preset": preset,
+            "history": history,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                onError("行内协作服务返回 HTTP \(status)")
+                return
+            }
+            var accumulated = ""
+            var finished = false
+            for try await rawLine in bytes.lines {
+                if Task.isCancelled { return }
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let data = jsonStr.data(using: .utf8),
+                      let obj = JSONHelper.dict(from: data),
+                      let type = obj["type"] as? String
+                else { continue }
+
+                switch type {
+                case "meta":
+                    let facts = (obj["facts_count"] as? Int) ?? 0
+                    let memories = (obj["memories_count"] as? Int) ?? 0
+                    let wiki = (obj["wiki_count"] as? Int) ?? 0
+                    let tools = (obj["tools_enabled"] as? Bool) ?? false
+                    onMeta?(facts, memories, wiki, tools)
+                case "status":
+                    let st = (obj["status"] as? String) ?? "running"
+                    let tool = (obj["tool"] as? String) ?? ""
+                    let label = (obj["label"] as? String) ?? ""
+                    onStatus?(st, tool, label)
+                case "delta":
+                    if let chunk = obj["text"] as? String, !chunk.isEmpty {
+                        accumulated += chunk
+                        onChunk(chunk)
+                    }
+                case "done":
+                    finished = true
+                    let finalText = (obj["text"] as? String) ?? accumulated
+                    let diffStaged = (obj["diff_staged"] as? Bool) ?? false
+                    onDone(finalText, diffStaged)
+                    return
+                case "error":
+                    finished = true
+                    let msg = (obj["message"] as? String) ?? "行内协作生成失败。"
+                    onError(msg)
+                    return
+                default:
+                    break
+                }
+            }
+            if !finished && !Task.isCancelled {
+                onDone(accumulated, false)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled {
+                onError(error.localizedDescription)
+            }
         }
     }
 

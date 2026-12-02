@@ -5,7 +5,7 @@ import XCTest
 /// If this target ever needs to move to a library, keep this assertion.
 final class ModuleSmokeTests: XCTestCase {
     func testDesignTokensAreReachableFromTests() {
-        XCTAssertEqual(QMXTheme.cardRadius, 14)
-        XCTAssertEqual(QMXTheme.controlRadius, 9)
+        XCTAssertEqual(QMXTheme.cardRadius, 10)
+        XCTAssertEqual(QMXTheme.controlRadius, 7)
     }
 }

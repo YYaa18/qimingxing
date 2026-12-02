@@ -4,16 +4,73 @@ import XCTest
 final class WorkspaceWikiTests: XCTestCase {
     func testKnowledgeFiltersAndKinds() {
         XCTAssertEqual(
+            WorkspaceFilter.userWorkspaceFilters,
+            [.docs, .sheets, .artifacts]
+        )
+        XCTAssertEqual(
+            WorkspaceFilter.aiActivityFilters,
+            [.today, .conversations, .tasks]
+        )
+        XCTAssertEqual(
             WorkspaceFilter.knowledgeFilters,
             [.journal, .topics, .sources]
         )
+        XCTAssertTrue(WorkspaceFilter.docs.isDocumentBacked)
+        XCTAssertFalse(WorkspaceFilter.docs.isKnowledge)
+        XCTAssertTrue(WorkspaceFilter.sheets.isPlaceholder)
         XCTAssertTrue(WorkspaceFilter.journal.isKnowledge)
         XCTAssertTrue(WorkspaceFilter.topics.isKnowledge)
         XCTAssertTrue(WorkspaceFilter.sources.isKnowledge)
         XCTAssertFalse(WorkspaceFilter.tasks.isKnowledge)
+        XCTAssertEqual(WorkspaceFilter.docs.wikiKind, "doc")
         XCTAssertEqual(WorkspaceFilter.journal.wikiKind, "journal")
         XCTAssertEqual(WorkspaceFilter.topics.wikiKind, "topic")
         XCTAssertEqual(WorkspaceFilter.sources.wikiKind, "source")
+    }
+
+    func testFileOriginTagsDistinguishUserAndAI() {
+        let userDoc = WikiPageSummary(
+            path: "docs/plan.md",
+            title: "季度规划",
+            kind: "doc",
+            origin: "user",
+            summary: "",
+            tags: [],
+            updatedAt: Date(timeIntervalSince1970: 0),
+            isPrivate: false,
+            linkCount: 0
+        )
+        XCTAssertEqual(userDoc.originLabel, "人工创建")
+        XCTAssertFalse(userDoc.isAIOrigin)
+
+        let aiDoc = WikiPageSummary(
+            path: "docs/summary.md",
+            title: "调研总结",
+            kind: "doc",
+            origin: "ai",
+            summary: "",
+            tags: [],
+            updatedAt: Date(timeIntervalSince1970: 0),
+            isPrivate: false,
+            linkCount: 0
+        )
+        XCTAssertEqual(aiDoc.originLabel, "AI 产出")
+        XCTAssertTrue(aiDoc.isAIOrigin)
+
+        let aiArtifact = WorkspaceItem(
+            id: "art_1",
+            kind: .artifact,
+            title: "report.pdf",
+            prompt: "",
+            body: "",
+            status: "ready",
+            progress: 100,
+            path: "/tmp/report.pdf",
+            createdAt: Date(timeIntervalSince1970: 0),
+            updatedAt: Date(timeIntervalSince1970: 0)
+        )
+        XCTAssertEqual(aiArtifact.originLabel, "AI 产出")
+        XCTAssertTrue(aiArtifact.isAIOrigin)
     }
 
     func testWikiPageSummaryAndNeighborIdentity() {

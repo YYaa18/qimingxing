@@ -13,6 +13,7 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var wikiLoading = false
     @Published private(set) var wikiError = ""
     @Published private(set) var wikiHistory: [String] = []
+    @Published private(set) var wikiSaveState: WikiSaveState = .idle
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
@@ -166,11 +167,17 @@ final class WorkspaceStore: ObservableObject {
 
     func loadWikiCounts() async {
         guard let brainClient else { return }
+        async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
         async let journal = brainClient.fetchWikiIndex(kind: "journal")
         async let sources = brainClient.fetchWikiIndex(kind: "source")
-        let (t, j, s) = await (topics, journal, sources)
-        wikiCounts = ["topic": t.count, "journal": j.count, "source": s.count]
+        let (d, t, j, s) = await (docs, topics, journal, sources)
+        wikiCounts = [
+            "doc": d.count,
+            "topic": t.count,
+            "journal": j.count,
+            "source": s.count,
+        ]
     }
 
     func loadWiki(kind: String) async {
@@ -223,9 +230,110 @@ final class WorkspaceStore: ObservableObject {
         if let page = await brainClient.fetchWikiPage(path: path) {
             wikiPage = page
             wikiError = ""
+            wikiSaveState = .idle
         } else {
             wikiError = "无法读取 Wiki 页面：\(path)"
         }
+    }
+
+    func setWikiDirty(_ dirty: Bool) {
+        if dirty {
+            if case .saving = wikiSaveState { return }
+            if case .conflict = wikiSaveState { return }
+            wikiSaveState = .dirty
+        } else if wikiSaveState == .dirty {
+            wikiSaveState = .saved
+        }
+    }
+
+    func saveWikiPage(path: String, markdown: String) async {
+        guard let brainClient, let current = wikiPage, current.path == path else { return }
+        wikiSaveState = .saving
+        let result = await brainClient.saveWikiPage(
+            path: path,
+            markdown: markdown,
+            baseRevision: current.revision
+        )
+        switch result {
+        case .saved(let updated):
+            brainClient.liveDocBridge.markSaved(revision: updated.revision)
+            wikiPage = updated
+            wikiSaveState = .saved
+            if let idx = wikiPages.firstIndex(where: { $0.path == updated.path }) {
+                let existing = wikiPages[idx]
+                wikiPages[idx] = WikiPageSummary(
+                    path: existing.path,
+                    title: updated.title,
+                    kind: existing.kind,
+                    origin: updated.origin,
+                    summary: updated.summary.isEmpty ? existing.summary : updated.summary,
+                    tags: updated.tags.isEmpty ? existing.tags : updated.tags,
+                    updatedAt: Date(),
+                    isPrivate: updated.isPrivate,
+                    linkCount: existing.linkCount
+                )
+            }
+        case .conflict(let currentRevision):
+            wikiSaveState = .conflict(currentRevision: currentRevision)
+        case .failed(let message):
+            wikiSaveState = .failed(message)
+        }
+    }
+
+    func createWikiPage(
+        title: String = "",
+        kind: String = "doc",
+        markdown: String = "",
+        origin: String = ""
+    ) async -> WikiPageDetail? {
+        guard let brainClient else { return nil }
+        wikiLoading = true
+        defer { wikiLoading = false }
+        guard let created = await brainClient.createWikiPage(
+            title: title,
+            kind: kind,
+            markdown: markdown,
+            origin: origin
+        ) else {
+            wikiError = "新建文档失败，请确认 Brain 服务在线。"
+            return nil
+        }
+        if let current = wikiPage?.path, !current.isEmpty, current != created.path {
+            wikiHistory.append(current)
+        }
+        wikiPage = created
+        wikiError = ""
+        wikiSaveState = .idle
+        let pages = await brainClient.fetchWikiIndex(kind: kind)
+        wikiPages = pages
+        await loadWikiCounts()
+        return created
+    }
+
+    @discardableResult
+    func deleteWikiPage(path: String, kind: String) async -> Bool {
+        guard let brainClient else { return false }
+        let ok = await brainClient.deleteWikiPage(path: path)
+        guard ok else {
+            wikiError = "删除文档失败，请确认 Brain 服务在线。"
+            return false
+        }
+        wikiPages.removeAll { $0.path == path }
+        wikiHistory.removeAll { $0 == path }
+        if wikiPage?.path == path {
+            wikiPage = nil
+            wikiSaveState = .idle
+            if let nextPath = wikiPages.first?.path {
+                await openWikiPage(nextPath)
+            }
+        }
+        await loadWikiCounts()
+        return true
+    }
+
+    func reloadCurrentWikiPage() async {
+        guard let path = wikiPage?.path, !path.isEmpty else { return }
+        await openWikiPage(path)
     }
 
     func wikiBack() async {
@@ -244,7 +352,9 @@ final class WorkspaceStore: ObservableObject {
                 path: page.path,
                 title: page.title,
                 kind: page.kind,
+                origin: page.origin,
                 markdown: page.markdown,
+                revision: page.revision,
                 isPrivate: value,
                 fileURL: page.fileURL,
                 topics: page.topics,

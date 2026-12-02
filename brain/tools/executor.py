@@ -96,14 +96,14 @@ class ToolExecutor:
             if on_text_delta is not None:
                 await on_text_delta(tok)
 
-        async def _on_search_status(status: str) -> None:
-            label = "正在联网检索…" if status == "running" else "联网检索完成"
-            await ctx.emit_status(status, "gemini_web_search", label, None, None)
-
         stopped_reason = "completed"
         circuit_broken = False
         step_idx = 1
         meta_exemptions = 0
+
+        async def _on_search_status(status: str) -> None:
+            label = "正在联网检索…" if status == "running" else "联网检索完成"
+            await ctx.emit_status(status, "gemini_web_search", label, step_idx, limit)
 
         while step_idx <= limit:
             if ctx.is_cancelled():

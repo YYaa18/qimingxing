@@ -20,8 +20,8 @@ class OpenQimingxingUITool(Tool):
     name = "open_qimingxing_ui"
     description = (
         "打开或切换启明星自己的界面组件。用户说“打开工作区 / 看看我的工作区 / "
-        "打开设置 / 唤起输入框”时，必须调用本工具；不要用 shell、Finder、文件系统或 "
-        "其他应用去推断工作区路径。action 取值：open_workspace（在聊天框右侧展开简易工作区）、"
+        "打开某篇知识库文档 / 打开设置 / 唤起输入框”时，必须调用本工具；不要用 shell、Finder、文件系统或 "
+        "其他应用去推断工作区路径。action 取值：open_workspace（打开工作区，可选传 doc_path 直接在活文档工作台打开指定 Wiki 页）、"
         "detach_workspace（把工作区拆分为独立窗口）、close_workspace（收起侧翼）、"
         "open_settings（设置，可选 tab）、"
         "open_quick_entry（快速输入框）。"
@@ -44,6 +44,14 @@ class OpenQimingxingUITool(Tool):
             "tab": {
                 "type": "string",
                 "description": "可选，仅 open_settings 使用，例如 general / routing。",
+            },
+            "doc_path": {
+                "type": "string",
+                "description": "可选，仅 open_workspace 使用；传入 Wiki 相对路径（如 topics/foo.md）可直接打开对应活文档。",
+            },
+            "focus_heading": {
+                "type": "string",
+                "description": "可选，配合 doc_path 定位到文档内的指定章节标题。",
             },
         },
         "required": ["action"],
@@ -74,6 +82,41 @@ class OpenQimingxingUITool(Tool):
                 summary="界面操作无效",
                 status="error",
             )
+
+        doc_path = str(arguments.get("doc_path") or "").strip()
+        focus_heading = str(arguments.get("focus_heading") or "").strip()
+        if action == "open_workspace" and doc_path:
+            surface_res = await ctx.invoke_surface_action(
+                "live_doc",
+                "doc.open",
+                {"doc_path": doc_path, "focus_heading": focus_heading},
+            )
+            if surface_res.ok:
+                return ToolResult(
+                    ok=True,
+                    output=f"已在活文档工作台打开 `{doc_path}`。",
+                    summary=f"已打开活文档 {doc_path}",
+                    metadata={
+                        "action": action,
+                        "doc_path": doc_path,
+                        "surface_status": surface_res.status or "opened",
+                    },
+                )
+            if surface_res.error_code != "not_supported":
+                err = ctx.config.redact_secrets(
+                    surface_res.error_message or surface_res.error_code or "打开文档失败"
+                )
+                return ToolResult(
+                    ok=False,
+                    output=f"打开活文档 `{doc_path}` 失败：{err}",
+                    summary="打开活文档失败",
+                    status="error",
+                    metadata={
+                        "action": action,
+                        "doc_path": doc_path,
+                        "error_code": surface_res.error_code,
+                    },
+                )
 
         args: Dict[str, Any] = {}
         tab = str(arguments.get("tab") or "").strip()

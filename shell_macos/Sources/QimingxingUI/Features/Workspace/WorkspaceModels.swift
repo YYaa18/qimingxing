@@ -50,12 +50,29 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var sandboxUsed: Bool? = nil
     var blockReason: String? = nil
     var watchdogReason: String? = nil
+    var origin: String? = nil
+
+    var effectiveOrigin: String {
+        if let origin, origin == "user" || origin == "ai" {
+            return origin
+        }
+        return kind == .note ? "user" : "ai"
+    }
+
+    var originLabel: String {
+        effectiveOrigin == "user" ? "人工创建" : "AI 产出"
+    }
+
+    var isAIOrigin: Bool {
+        effectiveOrigin == "ai"
+    }
 }
 
 struct WikiPageSummary: Identifiable, Equatable, Sendable {
     let path: String
     let title: String
     let kind: String
+    let origin: String
     let summary: String
     let tags: [String]
     let updatedAt: Date
@@ -63,6 +80,40 @@ struct WikiPageSummary: Identifiable, Equatable, Sendable {
     let linkCount: Int
 
     var id: String { path }
+
+    var originLabel: String {
+        origin == "user" ? "人工创建" : "AI 产出"
+    }
+
+    var isAIOrigin: Bool {
+        origin != "user"
+    }
+
+    init(
+        path: String,
+        title: String,
+        kind: String,
+        origin: String? = nil,
+        summary: String,
+        tags: [String],
+        updatedAt: Date,
+        isPrivate: Bool,
+        linkCount: Int
+    ) {
+        self.path = path
+        self.title = title
+        self.kind = kind
+        if let origin, origin == "user" || origin == "ai" {
+            self.origin = origin
+        } else {
+            self.origin = path.hasPrefix("docs/") ? "user" : "ai"
+        }
+        self.summary = summary
+        self.tags = tags
+        self.updatedAt = updatedAt
+        self.isPrivate = isPrivate
+        self.linkCount = linkCount
+    }
 }
 
 struct WikiNeighborItem: Identifiable, Equatable, Sendable {
@@ -96,16 +147,71 @@ struct WikiNeighborItem: Identifiable, Equatable, Sendable {
     }
 }
 
+enum WikiSaveState: Equatable, Sendable {
+    case idle
+    case dirty
+    case saving
+    case saved
+    case conflict(currentRevision: String)
+    case failed(String)
+}
+
 struct WikiPageDetail: Equatable, Sendable {
     let path: String
     let title: String
     let kind: String
+    let origin: String
+    let summary: String
+    let tags: [String]
     let markdown: String
+    let revision: String
     let isPrivate: Bool
     let fileURL: String
     let topics: [WikiNeighborItem]
     let sources: [WikiNeighborItem]
     let pitfalls: [WikiNeighborItem]
+
+    var originLabel: String {
+        origin == "user" ? "人工创建" : "AI 产出"
+    }
+
+    var isAIOrigin: Bool {
+        origin != "user"
+    }
+
+    init(
+        path: String,
+        title: String,
+        kind: String,
+        origin: String? = nil,
+        summary: String = "",
+        tags: [String] = [],
+        markdown: String,
+        revision: String = "",
+        isPrivate: Bool,
+        fileURL: String,
+        topics: [WikiNeighborItem],
+        sources: [WikiNeighborItem],
+        pitfalls: [WikiNeighborItem]
+    ) {
+        self.path = path
+        self.title = title
+        self.kind = kind
+        if let origin, origin == "user" || origin == "ai" {
+            self.origin = origin
+        } else {
+            self.origin = path.hasPrefix("docs/") ? "user" : "ai"
+        }
+        self.summary = summary
+        self.tags = tags
+        self.markdown = markdown
+        self.revision = revision
+        self.isPrivate = isPrivate
+        self.fileURL = fileURL
+        self.topics = topics
+        self.sources = sources
+        self.pitfalls = pitfalls
+    }
 }
 
 /// Drops a tag selection when the current result set no longer contains it.

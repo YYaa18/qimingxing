@@ -259,4 +259,85 @@ final class UXOverhaulTests: XCTestCase {
             "Tall expanded card caused QuickEntryRootView to exceed screen height cap: \(host.fittingSize.height)"
         )
     }
+
+    func testProfileMetaStripsVendorPrefixAndFormatsCapabilityTag() {
+        let gemini = ProfileMeta(
+            name: "routed_chat",
+            label: "Google Gemini · gemini-4-hydrogen",
+            provider: "gemini",
+            model: "gemini-4-hydrogen",
+            supportsVision: true,
+            contextWindow: 1_048_576,
+            isLocal: false
+        )
+        XCTAssertEqual(gemini.displayModelName, "gemini-4-hydrogen")
+        XCTAssertEqual(gemini.capabilityTag, "1M · 多模态")
+
+        let reasoner = ProfileMeta(
+            name: "model_deepseek_deepseek_reasoner",
+            label: "DeepSeek · deepseek-reasoner",
+            provider: "openai",
+            model: "deepseek-reasoner",
+            supportsVision: false,
+            contextWindow: 65_536,
+            isLocal: false
+        )
+        XCTAssertEqual(reasoner.displayModelName, "deepseek-reasoner")
+        XCTAssertEqual(reasoner.capabilityTag, "64K · 推理")
+
+        let flash = ProfileMeta(
+            name: "model_gemini_gemini_4_flash",
+            label: "Google Gemini · gemini-4-flash",
+            provider: "gemini",
+            model: "gemini-4-flash",
+            supportsVision: true,
+            contextWindow: 1_048_576,
+            isLocal: false
+        )
+        XCTAssertEqual(flash.displayModelName, "gemini-4-flash")
+        XCTAssertEqual(flash.capabilityTag, "1M · 快速")
+
+        let local = ProfileMeta(
+            name: "model_local_qwen",
+            label: "Ollama · Qwen 2.5 32B (MLX)",
+            provider: "openai",
+            model: "qwen2.5:32b",
+            supportsVision: false,
+            contextWindow: 32_768,
+            isLocal: true
+        )
+        XCTAssertEqual(local.displayModelName, "Qwen 2.5 32B (MLX)")
+        XCTAssertEqual(local.capabilityTag, "本地 · 离线")
+    }
+
+    func testMonotonicTaskProgressPreventsRegressionsWithinActiveRun() {
+        let running = BackgroundTaskItem(
+            taskId: "bg_1",
+            title: "呼和浩特明日天气",
+            status: "running",
+            progressPct: 62,
+            currentStep: "[2/3] 检索预警",
+            resultSummary: "",
+            artifactPath: "",
+            errorMessage: ""
+        )
+        // Stale lower percentage during same active run must never pull bar backwards
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "running", incomingPct: 13),
+            62
+        )
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "verifying", incomingPct: 90),
+            90
+        )
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "completed", incomingPct: 90),
+            100
+        )
+        // Re-queuing a task resets progress cleanly
+        XCTAssertEqual(
+            BrainClient.monotonicTaskProgress(existing: running, incomingStatus: "queued", incomingPct: 0),
+            0
+        )
+    }
 }

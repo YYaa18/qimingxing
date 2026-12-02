@@ -72,7 +72,13 @@ from brain.hub.approvals import ApprovalMixin
 from brain.hub.turns import TurnStreamMixin
 from brain.hub.media import MediaMixin
 from brain.hub.ui_state import UIStateMixin
-from brain.platform import HostCapabilityBroker, HostCapabilityResult, LocalPlatformAdapter
+from brain.platform import (
+    HostCapabilityBroker,
+    HostCapabilityResult,
+    LocalPlatformAdapter,
+    SurfaceActionResult,
+    SurfaceBroker,
+)
 from protocol.models import (
     AudioInputChunkPayload,
     AudioInputEndPayload,
@@ -104,6 +110,8 @@ from protocol.models import (
     RiskLevel,
     SensesCaptureRequestPayload,
     SourceRole,
+    SurfaceActionResultPayload,
+    SurfaceContextChangedPayload,
     SystemCaptureDonePayload,
     SystemCapturePreparePayload,
     SystemConfigSetPayload,
@@ -269,6 +277,9 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             clients_provider=lambda: self.clients.values(),
             local_adapter=local_platform_adapter,
         )
+        self.surface_broker = SurfaceBroker(
+            clients_provider=lambda: self.clients.values(),
+        )
         self._conn_seq = 0
         self.privacy_mode: PrivacyMode = self.config.privacy.default_mode
         self.senses_platform: str = "unknown"
@@ -322,6 +333,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         }
         conn.disconnected = True
         self.host_broker.on_client_disconnected(conn.client_id)
+        self.surface_broker.on_client_disconnected(conn.client_id)
 
         instance_id = conn.client_instance_id
         if (
@@ -500,7 +512,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                     self.senses_permissions = PermissionStatus.model_validate(perms)
                 self.senses_permission_hint = str(raw_payload.get("permission_hint", ""))
             logger.info(
-                "Handshake hello: client=%s role=%s type=%s name=%s platform=%s audio_out=%s auto_hide=%s host_caps=%d",
+                "Handshake hello: client=%s role=%s type=%s name=%s platform=%s audio_out=%s auto_hide=%s host_caps=%d surfaces=%d",
                 conn.client_id,
                 conn.role,
                 conn.client_type,
@@ -509,6 +521,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 conn.capabilities.audio_output,
                 conn.capabilities.auto_hide,
                 len(conn.capabilities.host_capabilities),
+                len(conn.capabilities.surfaces),
             )
             await self._send_welcome(conn)
             await self._send_privacy_state(conn)
@@ -634,6 +647,14 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
 
         if isinstance(payload, HostCapabilityResultPayload):
             self.host_broker.handle_result(payload, client_id=conn.client_id)
+            return
+
+        if isinstance(payload, SurfaceContextChangedPayload):
+            self.surface_broker.update_context(conn.client_id, payload)
+            return
+
+        if isinstance(payload, SurfaceActionResultPayload):
+            self.surface_broker.handle_result(payload, client_id=conn.client_id)
             return
 
         if isinstance(payload, InputCancelPayload):
@@ -1059,6 +1080,47 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
     ) -> HostCapabilityResult:
         return await self.invoke_host_capability(
             capability,
+            args,
+            turn_id=task_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
+    async def invoke_surface_action(
+        self,
+        surface_type: str,
+        action: str,
+        args: Optional[Dict[str, Any]] = None,
+        *,
+        surface_id: str = "workspace_live_doc",
+        turn_id: Optional[str] = None,
+        preferred_client_id: Optional[str] = None,
+        timeout_sec: Optional[float] = None,
+        cancel_event: Optional[asyncio.Event] = None,
+    ) -> SurfaceActionResult:
+        return await self.surface_broker.invoke_action(
+            surface_type,
+            action,
+            args,
+            surface_id=surface_id,
+            turn_id=turn_id,
+            preferred_client_id=preferred_client_id,
+            timeout_sec=timeout_sec,
+            cancel_event=cancel_event,
+        )
+
+    async def invoke_background_surface_action(
+        self,
+        task_id: str,
+        surface_type: str,
+        action: str,
+        args: Dict[str, Any],
+        timeout_sec: Optional[float] = None,
+        cancel_event: Optional[asyncio.Event] = None,
+    ) -> SurfaceActionResult:
+        return await self.invoke_surface_action(
+            surface_type,
+            action,
             args,
             turn_id=task_id,
             timeout_sec=timeout_sec,

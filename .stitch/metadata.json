@@ -1,0 +1,182 @@
+{
+  "projectId": "12669618342539363563",
+  "title": "Qimingxing Desktop Workbench (Warm Morning Paper v2.1)",
+  "updatedAt": "2026-12-02T13:20:06.246408Z",
+  "tokensFile": "design-tokens.json",
+  "designSystem": {
+    "assetId": "assets/canvas_node_node_mcp-ds-node-assets1102733204978141809",
+    "displayName": "Qimingxing (启明星) — Warm Morning Paper",
+    "version": "2.1.0",
+    "colorMode": "LIGHT_AND_DARK",
+    "headlineFont": "SF_PRO_PINGFANG",
+    "bodyFont": "SF_PRO_PINGFANG",
+    "primaryColor": "#1C1B18",
+    "accentColor": "#2F4F7F",
+    "warningColor": "#B87333",
+    "roundness": "ROUND_SEVEN"
+  },
+  "screens": [
+    {
+      "id": "node_12222238834528172674",
+      "slug": "01-live-doc-workbench",
+      "category": "workspace_core",
+      "title": "活文档工作台 · Live Document Workbench",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024
+    },
+    {
+      "id": "node_11203123917726494245",
+      "slug": "02-long-thread-conversation",
+      "category": "workspace_core",
+      "title": "长对话工作台 · Long-Thread Conversation",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024
+    },
+    {
+      "id": "node_12145402412110562187",
+      "slug": "03-focus-mode",
+      "category": "workspace_core",
+      "title": "专注写作与协同模式 · Focus Mode",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1706
+    },
+    {
+      "id": "node_3964534131471626188",
+      "slug": "04-task-artifact-detail",
+      "category": "workspace_core",
+      "title": "后台任务与产物详情 · Background Task & Artifact Detail",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024
+    },
+    {
+      "id": "node_14870184791371232885",
+      "slug": "05-today-hub",
+      "category": "workspace_secondary",
+      "title": "今天工作区首页 · Today Hub",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_10665519316996893606",
+      "slug": "06-artifacts-and-sources",
+      "category": "workspace_secondary",
+      "title": "产物库与来源库 · Artifacts & Sources",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_16557621764332989403",
+      "slug": "07-daily-journal",
+      "category": "workspace_secondary",
+      "title": "日记 · Daily Journal",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_2131336278260307966",
+      "slug": "08-topic-library",
+      "category": "workspace_secondary",
+      "title": "主题库 · Topic Library",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_17808475334974634389",
+      "slug": "09-tables-placeholder",
+      "category": "workspace_secondary",
+      "title": "表格工作台（待开发）· Tables Placeholder",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "id": "node_11460387850232513427",
+      "slug": "10-inline-ai-lifecycle",
+      "category": "editor_interaction",
+      "title": "行内 AI 协作全链路状态 · 等待 / 生成 / 待确认 / 落盘",
+      "deviceType": "DESKTOP",
+      "width": 780,
+      "height": 837
+    },
+    {
+      "id": "node_8904383401654287191",
+      "slug": "11-slash-menu-plan-b-dual-pane",
+      "category": "editor_interaction",
+      "title": "斜杠菜单方案 B · 左右联动预览双面板",
+      "deviceType": "DESKTOP",
+      "width": 520,
+      "height": 342
+    },
+    {
+      "id": "node_18065479682301340811",
+      "slug": "12-slash-menu-plan-b-preview-atlas",
+      "category": "editor_interaction",
+      "title": "斜杠菜单方案 B · 其余 6 项右侧微缩预览图集",
+      "deviceType": "DESKTOP",
+      "width": 780,
+      "height": 520
+    },
+    {
+      "id": "node_123223615523040105",
+      "slug": "13-continue-chat-plan-b",
+      "category": "editor_interaction",
+      "title": "继续对话方案 B · 追问芯片 + 精炼输入舱",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 180
+    },
+    {
+      "id": "node_4346167757325829368",
+      "slug": "14-quick-entry-current-baseline",
+      "category": "quick_entry",
+      "title": "QuickEntry 现状 · 悬浮快问浮窗 (760pt)",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 716
+    },
+    {
+      "id": "node_8761474849777157071",
+      "slug": "15-quick-entry-redesign-final",
+      "category": "quick_entry",
+      "title": "QuickEntry 重构终版 · 晨雾暖纸 + 拂晓深靛 (1A+2B+3B+4B)",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 582
+    },
+    {
+      "id": "node_15893407966077434133",
+      "slug": "16-quick-entry-1a-files-drawer",
+      "category": "quick_entry",
+      "title": "QuickEntry 1A 展开态参考 · 多文件管理抽屉",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 270
+    },
+    {
+      "id": "node_10338313184665746490",
+      "slug": "17-quick-entry-model-picker-drawer",
+      "category": "quick_entry",
+      "title": "QuickEntry 模型选择展开态参考 · 全宽双列抽屉",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 205
+    },
+    {
+      "id": "node_14401495567757821697",
+      "slug": "18-system-settings",
+      "category": "settings",
+      "title": "系统设置 · Settings",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024
+    }
+  ]
+}

@@ -15,6 +15,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "cancel_task",
     "clipboard_read",
     "doc_inspect",
+    "doc_propose_diff",
     "finder_get_selection",
     "generate_image",
     "list_tasks",
@@ -85,6 +86,7 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_neighbors",
         "journal_append",
         "wiki_compile",
+        "doc_propose_diff",
         "skill_discover",
         "skill_load",
     },
@@ -152,6 +154,49 @@ def build_router_registry(
         elif include_mcp and name.startswith("mcp__"):
             registry.register(tool)
     return registry
+
+
+_VISUAL_MEDIA_ZH_KEYWORDS = (
+    "图片",
+    "配图",
+    "找图",
+    "搜图",
+    "找几张图",
+    "看图",
+    "照片",
+    "壁纸",
+    "实拍",
+    "海报",
+    "封面图",
+    "插图",
+    "头像",
+    "美图",
+    "图集",
+    "风景图",
+    "长什么样",
+    "长啥样",
+    "外观图",
+    "参考图",
+    "素材图",
+    "画一张",
+    "画一幅",
+    "生成图",
+    "生图",
+)
+_VISUAL_MEDIA_EN_RE = re.compile(
+    r"\b(?:images?|photos?|pictures?|wallpapers?|illustrations?|posters?|thumbnails?|visuals?|web_image_search|generate_image)\b",
+    re.IGNORECASE,
+)
+
+
+def task_requests_visual_media(goal_prompt: str, title: str = "") -> bool:
+    """Return True only when the task explicitly asks for photos/visual assets."""
+    combined = f"{title or ''}\n{goal_prompt or ''}".strip()
+    if not combined:
+        return False
+    if any(kw in combined for kw in _VISUAL_MEDIA_ZH_KEYWORDS):
+        return True
+    return bool(_VISUAL_MEDIA_EN_RE.search(combined))
 
 
 def build_worker_registry(

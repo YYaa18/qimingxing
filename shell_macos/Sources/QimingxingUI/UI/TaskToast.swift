@@ -23,166 +23,58 @@ struct TaskToastBannerView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var outerCornerRadius: CGFloat { 24 }
-    private var innerCornerRadius: CGFloat { 20 }
-
-    private var badgeTopColor: Color {
-        switch style {
-        case .success:
-            return Color(red: 0.30, green: 0.90, blue: 0.49)
-        case .warning:
-            return Color(red: 1.00, green: 0.71, blue: 0.24)
-        case .error:
-            return Color(red: 1.00, green: 0.44, blue: 0.42)
-        case .info:
-            return Color(red: 0.36, green: 0.78, blue: 1.00)
-        }
-    }
-
-    private var badgeBottomColor: Color {
-        switch style {
-        case .success:
-            return Color(red: 0.09, green: 0.75, blue: 0.31)
-        case .warning:
-            return Color(red: 0.95, green: 0.49, blue: 0.11)
-        case .error:
-            return Color(red: 0.87, green: 0.22, blue: 0.24)
-        case .info:
-            return Color(red: 0.11, green: 0.52, blue: 0.98)
-        }
-    }
-
     private var badgeSymbolName: String {
         switch style {
         case .success: return "checkmark"
         case .warning, .error: return "exclamationmark"
-        case .info: return "sparkles"
+        case .info: return "info"
         }
-    }
-
-    private var badgeShadowColor: Color {
-        badgeBottomColor.opacity(isDark ? 0.42 : 0.36)
     }
 
     var body: some View {
+        // Warm Morning Paper + Dawn Indigo editorial toast (unified with v2.1.0)
         ZStack {
-            // Outer Liquid Glass rim
-            RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous)
-                .fill(.clear)
-                .background(outerBackdrop)
-                .clipShape(RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous))
-                .overlay(outerSpecularRim)
+            RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous)
+                .fill(QMXTheme.surface)
+                .shadow(color: Color.black.opacity(isDark ? 0.42 : 0.12), radius: 14, y: 6)
 
-            // Inner frosted glass card inset by 4pt for the double-bezel specular depth
-            ZStack {
-                RoundedRectangle(cornerRadius: innerCornerRadius, style: .continuous)
-                    .fill(innerSurfaceGradient)
-                    .overlay(innerSpecularRim)
-
-                contentLayout
-                    .padding(.leading, 18)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 12)
-            }
-            .padding(4)
+            contentLayout
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+        )
         .frame(width: TaskToastController.bannerSize.width, height: TaskToastController.bannerSize.height)
         .onHover { hovering in
             onHoverChanged?(hovering)
         }
     }
 
-    @ViewBuilder
-    private var outerBackdrop: some View {
-        if QMXTheme.isHeadlessDump {
-            LinearGradient(
-                colors: isDark
-                    ? [Color.white.opacity(0.14), Color.white.opacity(0.08)]
-                    : [Color.white.opacity(0.46), Color.white.opacity(0.32)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            ZStack {
-                VisualEffectBlur(
-                    material: .hudWindow,
-                    blendingMode: .behindWindow,
-                    state: .active,
-                    cornerRadius: outerCornerRadius
-                )
-                LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.08), Color.white.opacity(0.02)]
-                        : [Color.white.opacity(0.42), Color.white.opacity(0.18)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-        }
-    }
-
-    private var outerSpecularRim: some View {
-        RoundedRectangle(cornerRadius: outerCornerRadius, style: .continuous)
-            .strokeBorder(
-                LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.36), Color.white.opacity(0.12), Color.white.opacity(0.22)]
-                        : [Color.white.opacity(0.88), Color.white.opacity(0.45), Color.white.opacity(0.70)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 1.0
-            )
-    }
-
-    private var innerSurfaceGradient: LinearGradient {
-        LinearGradient(
-            colors: isDark
-                ? [Color(red: 0.13, green: 0.15, blue: 0.19).opacity(0.66), Color(red: 0.10, green: 0.12, blue: 0.16).opacity(0.56)]
-                : [Color.white.opacity(0.54), Color.white.opacity(0.34)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
-    private var innerSpecularRim: some View {
-        RoundedRectangle(cornerRadius: innerCornerRadius, style: .continuous)
-            .strokeBorder(
-                LinearGradient(
-                    colors: isDark
-                        ? [Color.white.opacity(0.26), Color.white.opacity(0.07), Color.white.opacity(0.14)]
-                        : [Color.white.opacity(0.85), Color.white.opacity(0.35), Color.white.opacity(0.65)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.9
-            )
-    }
-
     private var contentLayout: some View {
-        HStack(alignment: .center, spacing: 15) {
+        HStack(alignment: .center, spacing: 12) {
             iconBadge
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title.isEmpty ? "后台任务" : title)
-                    .font(.system(size: 17.5, weight: .bold))
-                    .foregroundStyle(isDark ? Color.white.opacity(0.96) : Color(red: 0.08, green: 0.08, blue: 0.09))
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if !message.isEmpty {
                     Text(message)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(isDark ? Color.white.opacity(0.70) : Color.black.opacity(0.58))
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(QMXTheme.textSecondary)
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(alignment: .trailing, spacing: 0) {
+            VStack(alignment: .trailing, spacing: 6) {
                 dismissButton
-                Spacer(minLength: 6)
                 if let actionTitle, !actionTitle.isEmpty {
                     actionPillButton(title: actionTitle)
                 }
@@ -191,50 +83,41 @@ struct TaskToastBannerView: View {
     }
 
     private var iconBadge: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [badgeTopColor, badgeBottomColor],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .shadow(color: badgeShadowColor, radius: 7, x: 0, y: 3)
-
-            Circle()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.0
-                )
-
+        let fg: Color = {
+            switch style {
+            case .success: return QMXTheme.success
+            case .warning: return QMXTheme.warning
+            case .error: return QMXTheme.danger
+            case .info: return QMXTheme.accent
+            }
+        }()
+        let bg: Color = {
+            switch style {
+            case .success: return QMXTheme.successSoft
+            case .warning: return QMXTheme.warningSoft
+            case .error: return QMXTheme.dangerSoft
+            case .info: return QMXTheme.accentSoft
+            }
+        }()
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(bg)
             Image(systemName: badgeSymbolName)
-                .font(.system(size: 21, weight: .bold))
-                .foregroundStyle(.white)
-                .shadow(color: Color.black.opacity(0.14), radius: 1, x: 0, y: 1)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(fg)
         }
-        .frame(width: 48, height: 48)
+        .frame(width: 34, height: 34)
     }
 
     private var dismissButton: some View {
         Button(action: onClose) {
             HStack(spacing: 4) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                 Text("关闭")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12))
             }
-            .foregroundStyle(
-                isDark
-                    ? Color.white.opacity(isCloseHovered ? 0.88 : 0.56)
-                    : Color.black.opacity(isCloseHovered ? 0.80 : 0.52)
-            )
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .foregroundStyle(isCloseHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -246,32 +129,17 @@ struct TaskToastBannerView: View {
     private func actionPillButton(title: String) -> some View {
         Button(action: onOpen) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isDark ? Color.white.opacity(0.95) : Color(red: 0.14, green: 0.14, blue: 0.16))
-                .padding(.horizontal, 14)
-                .frame(height: 28)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(QMXTheme.accent)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
                 .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            isDark
-                                ? Color.white.opacity(isActionHovered ? 0.22 : 0.15)
-                                : Color.white.opacity(isActionHovered ? 0.90 : 0.74)
-                        )
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(isActionHovered ? QMXTheme.accentSoft : QMXTheme.listSurface)
                 )
                 .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            isDark
-                                ? Color.white.opacity(0.24)
-                                : Color.white.opacity(0.90),
-                            lineWidth: 0.8
-                        )
-                )
-                .shadow(
-                    color: Color.black.opacity(isDark ? 0.25 : 0.08),
-                    radius: 4,
-                    x: 0,
-                    y: 2
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)

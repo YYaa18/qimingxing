@@ -39,13 +39,19 @@ struct SettingsRootView: View {
     @State private var remindersGranted = PermissionGuideHelper.isGranted(.reminders)
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider().opacity(0.5)
-            detail
+        // Stitch Screen 18 (Settings.html): Standalone macOS Preferences Window
+        // with top titlebar + centered preference tabs + warm archival paper body + 40pt footer
+        VStack(spacing: 0) {
+            preferencesHeader
+            Divider().opacity(0.65)
+            detailBody
+            Divider().opacity(0.6)
+            footer
+                .background(QMXTheme.listSurface)
         }
         .frame(minWidth: 760, minHeight: 520)
-        .background(QMXTheme.window)
+        .background(QMXTheme.surface)
+        .tint(QMXTheme.accent)
         .onAppear {
             refreshSystemPermissionStatuses()
             Task { await store.loadTodayUsage(brainClient: brainClient) }
@@ -103,151 +109,152 @@ struct SettingsRootView: View {
         providerPendingRemoval = nil
     }
 
-    private var sidebar: some View {
-        ZStack {
-            VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
-            VStack(alignment: .leading, spacing: 0) {
-                brand
-                navSection("核心设置", items: [.general, .routing, .voicePrivacy])
-                navSection("知识与能力", items: [.knowledge, .skills, .workerProfiles])
-                navSection("系统与扩展", items: [.shortcuts, .browser, .mcp])
-                Spacer(minLength: 0)
-            }
+    private static let orderedPreferenceTabs: [SettingsSection] = [
+        .general, .routing, .knowledge, .skills, .workerProfiles, .voicePrivacy, .shortcuts, .browser, .mcp
+    ]
+
+    private func shortTabTitle(for section: SettingsSection) -> String {
+        switch section {
+        case .general: return "通用"
+        case .routing: return "模型路由"
+        case .knowledge: return "知识与后台"
+        case .skills: return "技能"
+        case .workerProfiles: return "Worker"
+        case .voicePrivacy: return "语音隐私"
+        case .shortcuts: return "快捷键"
+        case .browser: return "浏览器"
+        case .mcp: return "MCP"
         }
-        .frame(width: 210)
     }
 
-    private var detail: some View {
-        ZStack {
-            VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
-            VStack(spacing: 0) {
-                detailHeader
-                if store.selectedSection == .skills {
-                    SkillsSettingsPane(
-                        brainClient: brainClient,
-                        previewSnapshot: previewSkills,
-                        previewTasks: previewScheduledTasks,
-                        previewTab: previewSkillsTab,
-                        focusSkillID: $store.pendingSkillFocus
-                    )
-                } else if store.selectedSection == .workerProfiles {
-                    WorkerProfileSettingsPane(
-                        brainClient: brainClient,
-                        desktopActions: desktopActions,
-                        previewProfiles: previewWorkerProfiles,
-                        previewDetail: previewWorkerProfileDetail,
-                        previewConfig: previewWorkerProfileConfig,
-                        previewOptions: previewWorkerProfileOptions
-                    )
-                } else {
-                    Form {
-                        switch store.selectedSection {
-                        case .general: generalPane
-                        case .routing: routingPane
-                        case .voicePrivacy: voicePrivacyPane
-                        case .knowledge: knowledgePane
-                        case .skills: EmptyView()
-                        case .workerProfiles: EmptyView()
-                        case .shortcuts: shortcutsPane
-                        case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
-                        case .mcp: mcpPane
-                        }
-                    }
-                    .formStyle(.grouped)
-                    .scrollContentBackground(.hidden)
-                    .environment(\.defaultMinListRowHeight, 38)
+    private var preferencesHeader: some View {
+        VStack(spacing: 10) {
+            // Top macOS Titlebar Row (traffic-light clearance on left, centered title, ⌘, on right)
+            ZStack {
+                HStack(spacing: 6) {
+                    MorningStarMark(size: 13, color: QMXTheme.textPrimary)
+                    Text("启明星设置")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
                 }
 
-                Divider().opacity(0.5)
-                footer
+                HStack {
+                    Spacer()
+                    HStack(spacing: 10) {
+                        HStack(spacing: 5) {
+                            StatusDot(color: brainClient.phase == .connected ? QMXTheme.success : QMXTheme.warning, size: 6)
+                            Text(brainClient.phase == .connected ? "已连接" : "重连中")
+                                .font(.system(size: 12))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                        }
+                        Text("⌘ ,")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                }
             }
-        }
-    }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
 
-    private var brand: some View {
-        HStack(spacing: 8) {
-            MorningStarMark(size: 16, color: QMXTheme.textPrimary)
-            Text("启明星")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(QMXTheme.textPrimary)
-            Text("设置")
-                .font(.system(size: 11))
-                .foregroundStyle(QMXTheme.textTertiary)
-            Spacer()
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 38)
-        .padding(.bottom, 14)
-        .help("启明星 v\(supervisor.appVersion)")
-    }
-
-    private func navSection(_ title: String, items: [SettingsSection]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(QMXTheme.textTertiary)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
-
-            ForEach(items) { item in
-                navButton(item)
+            // Centered macOS Preference Tabs (Stitch Screen 18)
+            HStack(spacing: 4) {
+                ForEach(Self.orderedPreferenceTabs) { section in
+                    preferenceTabButton(section)
+                }
             }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 8)
+        .background(QMXTheme.window)
     }
 
-    private func navButton(_ item: SettingsSection) -> some View {
-        let selected = store.selectedSection == item
+    private func preferenceTabButton(_ section: SettingsSection) -> some View {
+        let selected = store.selectedSection == section
         return Button {
-            store.selectedSection = item
+            store.selectedSection = section
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.iconName)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                    .frame(width: 18, alignment: .center)
-                Text(item.title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 40)
-            .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .strokeBorder(selected ? QMXTheme.hairline : .clear, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
+            Text(shortTabTitle(for: section))
+                .font(.system(size: 12, weight: selected ? .medium : .regular))
+                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(selected ? QMXTheme.surface : .clear)
+                        .shadow(color: selected ? Color.black.opacity(0.04) : .clear, radius: 1.5, y: 0.5)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(section.subtitle)
     }
 
-    private var detailHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(store.selectedSection.title)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                Text(store.selectedSection.subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textSecondary)
+    @ViewBuilder
+    private var detailBody: some View {
+        switch store.selectedSection {
+        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    switch store.selectedSection {
+                    case .general: generalEditorialPane
+                    case .knowledge: knowledgeEditorialPane
+                    case .voicePrivacy: voicePrivacyEditorialPane
+                    case .shortcuts: shortcutsEditorialPane
+                    case .mcp: mcpEditorialPane
+                    default: EmptyView()
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.vertical, 26)
+                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            Spacer()
-            HStack(spacing: 6) {
-                StatusDot(color: brainClient.phase == .connected ? QMXTheme.success : QMXTheme.warning, size: 6)
-                Text(brainClient.phase == .connected ? "已连接" : "重连中")
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textSecondary)
+            .scrollIndicators(.hidden)
+            .background(QMXTheme.surface)
+
+        case .skills:
+            SkillsSettingsPane(
+                brainClient: brainClient,
+                previewSnapshot: previewSkills,
+                previewTasks: previewScheduledTasks,
+                previewTab: previewSkillsTab,
+                focusSkillID: $store.pendingSkillFocus
+            )
+            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(QMXTheme.surface)
+
+        case .workerProfiles:
+            WorkerProfileSettingsPane(
+                brainClient: brainClient,
+                desktopActions: desktopActions,
+                previewProfiles: previewWorkerProfiles,
+                previewDetail: previewWorkerProfileDetail,
+                previewConfig: previewWorkerProfileConfig,
+                previewOptions: previewWorkerProfileOptions
+            )
+            .background(QMXTheme.surface)
+
+        case .routing, .browser:
+            Form {
+                if store.selectedSection == .routing {
+                    routingPane
+                } else {
+                    BrowserSettingsPane(brainClient: brainClient, store: store)
+                }
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 40)
+            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(QMXTheme.surface)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 10)
     }
 
     private var showsSaveFooterButton: Bool {
@@ -258,25 +265,29 @@ struct SettingsRootView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock")
-                .font(.system(size: 11))
+        HStack(spacing: 12) {
+            Text("启明星 macOS v\(supervisor.appVersion) · 本地优先")
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(QMXTheme.textTertiary)
+                .lineLimit(1)
+
+            Spacer()
+
             Text(
                 store.statusMessage.isEmpty
-                    ? (showsSaveFooterButton ? "仅本机私密存储（密钥已脱敏）" : "当前页更改即时生效，无需手动保存")
+                    ? (store.selectedSection == .routing
+                        ? "密钥仅本机私密存储（已脱敏）"
+                        : (showsSaveFooterButton ? "点击右侧「保存更改」写入本地配置" : "所有配置实时写入本地磁盘"))
                     : store.statusMessage
             )
-            .font(.system(size: 11))
+            .font(.system(size: 12))
             .foregroundStyle(
                 store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
                     ? QMXTheme.danger
-                    : QMXTheme.textSecondary
+                    : QMXTheme.textTertiary
             )
-            .lineLimit(2)
-            Spacer()
-            Button("关闭", action: onClose)
-                .buttonStyle(showsSaveFooterButton ? .qmxSecondary : .qmxProminent)
+            .lineLimit(1)
+
             if showsSaveFooterButton {
                 Button {
                     Task { await saveAll() }
@@ -285,7 +296,7 @@ struct SettingsRootView: View {
                         if store.isSaving {
                             ProgressView().scaleEffect(0.55)
                         }
-                        Text(store.isSaving ? "保存中" : "保存")
+                        Text(store.isSaving ? "保存中" : "保存更改")
                     }
                 }
                 .buttonStyle(.qmxProminent)
@@ -293,78 +304,183 @@ struct SettingsRootView: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.vertical, 12)
+        .frame(height: 40)
+    }
+
+    // MARK: - Editorial Settings Helpers (Stitch Screen 18)
+
+    private func editorialSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 18.5, weight: .semibold))
+                .foregroundStyle(QMXTheme.textPrimary)
+            VStack(alignment: .leading, spacing: 0) {
+                Divider().opacity(0.65)
+                content()
+                Divider().opacity(0.65)
+            }
+        }
+    }
+
+    private func editorialRow<Control: View>(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            control()
+        }
+        .padding(.vertical, 13)
+    }
+
+    private func flatSegmentedPicker<T: Hashable>(
+        selection: Binding<T>,
+        options: [(label: String, value: T)]
+    ) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = selection.wrappedValue == option.value
+                Button {
+                    selection.wrappedValue = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSelected ? QMXTheme.surface : .clear)
+                                .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(isSelected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .fill(QMXTheme.listSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+        )
     }
 
     // MARK: - Panes
 
-    private var generalPane: some View {
+    private var generalEditorialPane: some View {
         Group {
-            Section("运行与外观") {
-                Picker("外观主题", selection: $appearanceModeRaw) {
-                    ForEach(QMXAppearanceMode.allCases) { mode in
-                        Text(mode.label).tag(mode.rawValue)
+            editorialSection("运行与外观") {
+                editorialRow(
+                    title: "外观主题",
+                    subtitle: "「浅色」呈现晨雾暖纸，「深色」呈现低蓝光炭墨"
+                ) {
+                    flatSegmentedPicker(
+                        selection: $appearanceModeRaw,
+                        options: QMXAppearanceMode.allCases.map { ($0.label, $0.rawValue) }
+                    )
+                    .onChange(of: appearanceModeRaw) { newValue in
+                        QMXAppearanceMode.apply(QMXAppearanceMode(rawValue: newValue) ?? .system)
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(minHeight: 40)
-                .onChange(of: appearanceModeRaw) { newValue in
-                    QMXAppearanceMode.apply(QMXAppearanceMode(rawValue: newValue) ?? .system)
-                }
+                Divider().opacity(0.55)
 
-                Toggle("开机自动启动启明星", isOn: $store.launchAtLogin)
-                    .onChange(of: store.launchAtLogin) { enabled in
-                        if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
-                            if enabled {
-                                try? SMAppService.mainApp.register()
-                            } else {
-                                try? SMAppService.mainApp.unregister()
+                editorialRow(
+                    title: "开机自动启动启明星",
+                    subtitle: "登录 macOS 时静默驻留菜单栏，随时 ⌥Space 唤起"
+                ) {
+                    Toggle("", isOn: $store.launchAtLogin)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: store.launchAtLogin) { enabled in
+                            if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
+                                if enabled {
+                                    try? SMAppService.mainApp.register()
+                                } else {
+                                    try? SMAppService.mainApp.unregister()
+                                }
                             }
                         }
-                    }
-                    .frame(minHeight: 40)
+                }
+                Divider().opacity(0.55)
 
-                Toggle("状态提示音", isOn: $store.earconsEnabled)
-                    .frame(minHeight: 40)
-                Toggle(isOn: $dragShakeEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("拖拽文件时晃动鼠标唤出托盘")
-                        Text("开启后，在 Finder 等应用中拖起文件并左右快速晃动鼠标，将在屏边自动弹出投喂托盘")
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
+                editorialRow(
+                    title: "状态提示音",
+                    subtitle: "语音收音、任务完成等关键节点播放轻提示音"
+                ) {
+                    Toggle("", isOn: $store.earconsEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                 }
-                .onChange(of: dragShakeEnabled) { enabled in
-                    NotificationCenter.default.post(name: .qmxDragShakeSettingChanged, object: enabled)
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "拖拽文件时晃动鼠标唤出托盘",
+                    subtitle: "在 Finder 中拖起文件并左右快速晃动鼠标，将在屏边弹出投喂托盘"
+                ) {
+                    Toggle("", isOn: $dragShakeEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: dragShakeEnabled) { enabled in
+                            NotificationCenter.default.post(name: .qmxDragShakeSettingChanged, object: enabled)
+                        }
                 }
-                .padding(.vertical, 2)
             }
 
-            Section("回答显示") {
-                Picker("回答字体大小", selection: $answerFontSize) {
-                    Text("小 · 14").tag(14.0)
-                    Text("标准 · 16").tag(16.0)
-                    Text("大 · 18").tag(18.0)
-                    Text("特大 · 20").tag(20.0)
+            editorialSection("回答显示") {
+                editorialRow(title: "回答字体大小") {
+                    flatSegmentedPicker(
+                        selection: $answerFontSize,
+                        options: [
+                            ("小 · 14", 14.0),
+                            ("标准 · 16", 16.0),
+                            ("大 · 18", 18.0),
+                            ("特大 · 20", 20.0),
+                        ]
+                    )
                 }
-                .pickerStyle(.segmented)
-                .frame(minHeight: 40)
+                Divider().opacity(0.55)
 
-                Text("启明星支持 Markdown 排版、行内代码与表格速览。")
-                    .font(.system(size: answerFontSize))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 6)
-                    .help("回答在 Quick Entry 中的显示字号")
+                HStack {
+                    Text("启明星支持 Markdown 排版、行内代码与表格速览。")
+                        .font(.system(size: answerFontSize))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.vertical, 12)
+                Divider().opacity(0.55)
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("回答超过 \(answerMaxLines) 行后固定高度")
-                            .font(.system(size: 13))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
                         Spacer()
                         Text("滚动查看")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                     Slider(
@@ -375,91 +491,84 @@ struct SettingsRootView: View {
                         in: 5...80
                     )
                 }
-                .padding(.vertical, 4)
-                .help("不超过该行数时完整展示；超过后固定高度并允许滚动。")
+                .padding(.vertical, 12)
             }
 
-            Section("通知与提示") {
-                Toggle("显示应用内毛玻璃提示弹窗", isOn: $inAppToastEnabled)
-                    .frame(minHeight: 38)
-
-                Toggle(isOn: $nativeNotificationsEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("同步推送 macOS 原生系统通知")
-                        Text("通过通知中心横幅推送结果与权限提醒，点击「查看结果」可直接回到启明星")
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
+            editorialSection("通知与提示") {
+                editorialRow(title: "显示应用内提示弹窗") {
+                    Toggle("", isOn: $inAppToastEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                 }
-                .padding(.vertical, 2)
+                Divider().opacity(0.55)
 
-                HStack(spacing: 10) {
-                    StatusDot(
-                        color: desktopActions.notificationAuthState.isReady
-                            ? QMXTheme.success
-                            : (desktopActions.notificationAuthState == .denied ? QMXTheme.warning : QMXTheme.textTertiary),
-                        size: 7
-                    )
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("macOS 通知权限")
-                            .font(.system(size: 13))
-                        Text(desktopActions.notificationAuthState.displayLabel)
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-                    Spacer()
-                    Button("测试通知") {
-                        TaskToastController.shared.show(
-                            title: "已原位替换",
-                            message: "内容已写回目标应用选区 · 通知样式与系统横幅测试",
-                            style: .success,
-                            actionTitle: "查看结果",
-                            route: .quickEntry,
-                            mirrorToSystem: true
-                        ) {
-                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
-                        }
-                    }
-                    .buttonStyle(.qmxSecondary)
+                editorialRow(
+                    title: "同步推送 macOS 原生系统通知",
+                    subtitle: "通过通知中心横幅推送结果与权限提醒，点击「查看结果」可回到启明星"
+                ) {
+                    Toggle("", isOn: $nativeNotificationsEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
 
-                    if desktopActions.notificationAuthState == .notDetermined {
-                        Button("请求权限") {
-                            desktopActions.requestNotificationAuthorization()
-                        }
-                        .buttonStyle(.qmxProminent)
-                    } else {
-                        Button("通知设置") {
-                            desktopActions.openSystemNotificationSettings()
+                editorialRow(
+                    title: "macOS 通知权限",
+                    subtitle: desktopActions.notificationAuthState.displayLabel
+                ) {
+                    HStack(spacing: 8) {
+                        Button("测试通知") {
+                            TaskToastController.shared.show(
+                                title: "已原位替换",
+                                message: "内容已写回目标应用选区 · 通知样式与系统横幅测试",
+                                style: .success,
+                                actionTitle: "查看结果",
+                                route: .quickEntry,
+                                mirrorToSystem: true
+                            ) {
+                                NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                            }
                         }
                         .buttonStyle(.qmxSecondary)
+
+                        if desktopActions.notificationAuthState == .notDetermined {
+                            Button("请求权限") {
+                                desktopActions.requestNotificationAuthorization()
+                            }
+                            .buttonStyle(.qmxProminent)
+                        } else {
+                            Button("通知设置") {
+                                desktopActions.openSystemNotificationSettings()
+                            }
+                            .buttonStyle(.qmxSecondary)
+                        }
                     }
                 }
-                .padding(.vertical, 2)
             }
 
-            Section("系统权限") {
+            editorialSection("系统权限与日志") {
                 HStack(spacing: 14) {
-                    DraggableAppBundleIcon(size: 44)
-                        .frame(width: 44, height: 44)
-                        .padding(6)
+                    DraggableAppBundleIcon(size: 40)
+                        .frame(width: 40, height: 40)
+                        .padding(5)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(QMXTheme.surfaceRaised)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(QMXTheme.listSurface)
                                 .allowsHitTesting(false)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(QMXTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                 .allowsHitTesting(false)
                         )
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text("拖放「启明星」图标到系统设置即可授权")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("按住左侧应用图标，直接拖入系统设置的「辅助功能」或「屏幕录制」列表中；也可点击右侧「拖放授权」打开置顶引导卡片")
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text("按住左侧应用图标拖入系统设置，或点击下方「拖放授权」打开引导")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textSecondary)
                     }
                     Spacer()
                     Button("刷新") {
@@ -467,7 +576,8 @@ struct SettingsRootView: View {
                     }
                     .buttonStyle(.qmxSecondary)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 12)
+                Divider().opacity(0.55)
 
                 permissionStatusRow(
                     title: "辅助功能（原位替换 / 划词）",
@@ -476,6 +586,8 @@ struct SettingsRootView: View {
                 ) {
                     PermissionGuideController.shared.show(for: .accessibility, openSettings: true)
                 }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
 
                 permissionStatusRow(
                     title: "屏幕录制（圈选看屏 / 截屏）",
@@ -484,15 +596,14 @@ struct SettingsRootView: View {
                 ) {
                     PermissionGuideController.shared.show(for: .screenRecording, openSettings: true)
                 }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
 
                 permissionStatusRow(
                     title: "麦克风与语音识别",
                     granted: microphoneGranted && speechGranted,
                     actionTitle: (microphoneGranted && speechGranted) ? "已就绪" : "请求授权"
                 ) {
-                    // macOS only lists an app under 隐私与安全性 → 麦克风 after it
-                    // has actually asked. Merely opening the settings pane
-                    // leaves an un-requested app invisible there.
                     Task { @MainActor in
                         var micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
                         if !micOK, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -513,6 +624,8 @@ struct SettingsRootView: View {
                         }
                     }
                 }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
 
                 permissionStatusRow(
                     title: "日历与提醒事项（EventKit）",
@@ -553,25 +666,16 @@ struct SettingsRootView: View {
                         }
                     }
                 }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
 
-                HStack {
-                    Text("运行日志")
-                        .font(.system(size: 13))
-                    Spacer()
+                editorialRow(title: "运行日志") {
                     Button("在访达中打开") {
                         desktopActions.openLogsDirectory()
                     }
                     .buttonStyle(.qmxSecondary)
                 }
-                .frame(minHeight: 40)
-
-                if !brainClient.permissionHint.isEmpty {
-                    Text(brainClient.permissionHint)
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.warning)
-                }
             }
-
         }
     }
 
@@ -609,100 +713,149 @@ struct SettingsRootView: View {
         .frame(minHeight: 38)
     }
 
-    private var knowledgePane: some View {
+    private var knowledgeEditorialPane: some View {
         Group {
-            Section("本地知识库（LLM Wiki）") {
-                Toggle("启用本地知识库（LLM Wiki）", isOn: $store.wikiEnabled)
-                    .frame(minHeight: 40)
-                    .help("Wiki 以本地 Markdown 为唯一事实来源，SQLite 索引可随时重建；私密页不参与自动召回。")
-                Toggle("后台任务完成后自动沉淀主题页与日记", isOn: $store.wikiAutoCompile)
-                    .disabled(!store.wikiEnabled)
-                    .frame(minHeight: 40)
-
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("存储目录")
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        Text(store.wikiRootDir.isEmpty ? "默认（应用支持目录）" : store.wikiRootDir)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer(minLength: 8)
-                    Button("更改目录…") {
-                        chooseWikiDirectory()
-                    }
-                    .buttonStyle(.qmxSecondary)
-                    .disabled(!store.wikiEnabled)
-                    Button("在访达中打开") {
-                        openWikiDirectory()
-                    }
-                    .buttonStyle(.qmxSecondary)
-                    .disabled(store.wikiRootDir.isEmpty)
+            editorialSection("本地知识库（LLM Wiki）") {
+                editorialRow(
+                    title: "启用本地知识库（LLM Wiki）",
+                    subtitle: "以本地 Markdown 为唯一事实来源，SQLite 索引可随时重建；私密页不参与自动召回"
+                ) {
+                    Toggle("", isOn: $store.wikiEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
                 }
-                .frame(minHeight: 44)
-
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "后台任务完成后自动沉淀主题页与日记",
+                    subtitle: "自动汇总每日脉络、主题双链与研报产物"
+                ) {
+                    Toggle("", isOn: $store.wikiAutoCompile)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(!store.wikiEnabled)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "知识库主数据目录",
+                    subtitle: store.wikiRootDir.isEmpty ? "默认（应用支持目录）" : store.wikiRootDir
+                ) {
+                    HStack(spacing: 8) {
+                        Button("更改目录…") {
+                            chooseWikiDirectory()
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        .disabled(!store.wikiEnabled)
+                        Button("在访达中打开") {
+                            openWikiDirectory()
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        .disabled(store.wikiRootDir.isEmpty)
+                    }
+                }
+                Divider().opacity(0.55)
                 DisclosureGroup("沉淀与召回门槛") {
-                    settingThresholdRow(
-                        "读取导航最低 Noul",
-                        value: $store.wikiReadMinNoul,
-                        range: 0.30...1.0,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
-                    settingThresholdRow(
-                        "自动沉淀最低 Noul",
-                        value: $store.wikiWriteMinNoul,
-                        range: 0.30...1.0,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
-                    settingThresholdRow(
-                        "写入日记最低 Noul",
-                        value: $store.wikiJournalMinNoul,
-                        range: 0.30...1.0,
-                        step: 0.05,
-                        format: "%.2f"
-                    )
+                    VStack(spacing: 8) {
+                        settingThresholdRow(
+                            "读取导航最低 Noul",
+                            value: $store.wikiReadMinNoul,
+                            range: 0.30...1.0,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                        settingThresholdRow(
+                            "自动沉淀最低 Noul",
+                            value: $store.wikiWriteMinNoul,
+                            range: 0.30...1.0,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                        settingThresholdRow(
+                            "写入日记最低 Noul",
+                            value: $store.wikiJournalMinNoul,
+                            range: 0.30...1.0,
+                            step: 0.05,
+                            format: "%.2f"
+                        )
+                    }
+                    .padding(.top, 8)
                 }
-                .font(.system(size: 12))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .padding(.vertical, 12)
                 .disabled(!store.wikiEnabled)
             }
 
-            Section("后台任务认知引擎") {
-                Toggle("重启后自动恢复中断的后台任务", isOn: $store.autoResumeTasks)
-                    .frame(minHeight: 40)
-                    .help("开启时只读/排队任务从检查点续跑；写操作中断后仍会转为等待审批，绝不静默重放。关闭时所有中断任务保持挂起。")
-                Toggle("任务执行前自动规划（Planner）", isOn: $store.planEnabled)
-                    .frame(minHeight: 40)
-                    .help("先产出可核对的步骤计划，执行中允许按证据显式重规划。")
-                Toggle("交付前独立语义验收（Critic）", isOn: $store.criticEnabled)
-                    .frame(minHeight: 40)
-                    .help("用确定性检查 + 独立 Critic 验收交付；不通过时最多触发有限返工。")
-                Toggle("只读工具并行执行", isOn: $store.parallelReadonlyTools)
-                    .frame(minHeight: 40)
-                    .help("同一批只读工具并行，写工具仍串行并保持有序回写。")
-                Toggle("启用停滞看门狗（Watchdog）", isOn: $store.watchdogEnabled)
-                    .frame(minHeight: 40)
-                    .help("长时间无进展时先做一次低成本停滞判断，再决定继续、重规划或中止。")
+            editorialSection("后台任务认知引擎") {
+                editorialRow(
+                    title: "重启后自动恢复中断的后台任务",
+                    subtitle: "只读/排队任务从检查点续跑；写操作中断后仍转为等待审批，绝不静默重放"
+                ) {
+                    Toggle("", isOn: $store.autoResumeTasks)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "任务执行前自动规划（Planner）",
+                    subtitle: "先产出可核对的步骤计划，执行中允许按证据显式重规划"
+                ) {
+                    Toggle("", isOn: $store.planEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "交付前独立语义验收（Critic）",
+                    subtitle: "用确定性检查与独立验收核对交付，不通过时自动触发有限返工"
+                ) {
+                    Toggle("", isOn: $store.criticEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "只读工具并行执行",
+                    subtitle: "同一批只读工具并行提速，写工具仍串行保持有序回写"
+                ) {
+                    Toggle("", isOn: $store.parallelReadonlyTools)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "启用停滞看门狗（Watchdog）",
+                    subtitle: "长时间无进展时做一次低成本停滞判断，再决定继续、重规划或中止"
+                ) {
+                    Toggle("", isOn: $store.watchdogEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
             }
 
-            Section("Python 代码沙箱（python_sandbox）") {
-                Toggle("启用本地 Python 数据分析沙箱", isOn: $store.sandboxEnabled)
-                    .frame(minHeight: 40)
-                Toggle("强制 macOS Seatbelt 内核隔离（fail-closed）", isOn: $store.sandboxUseSeatbelt)
-                    .disabled(!store.sandboxEnabled)
-                    .frame(minHeight: 40)
-                Text("开启后拒绝联网与越界读取；若系统隔离不可用则直接拦截，绝不降级裸跑。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+            editorialSection("Python 代码沙箱（python_sandbox）") {
+                editorialRow(
+                    title: "启用本地 Python 数据分析沙箱",
+                    subtitle: "隔离执行数据分析与文档处理脚本"
+                ) {
+                    Toggle("", isOn: $store.sandboxEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "强制 macOS Seatbelt 内核隔离（fail-closed）",
+                    subtitle: "开启后拒绝联网与越界读取；若系统隔离不可用则直接拦截，绝不降级裸跑"
+                ) {
+                    Toggle("", isOn: $store.sandboxUseSeatbelt)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(!store.sandboxEnabled)
+                }
             }
 
-            Section("今日用量概览") {
+            editorialSection("今日用量概览") {
                 todayUsageCard
+                    .padding(.vertical, 12)
             }
         }
     }
@@ -1468,46 +1621,71 @@ struct SettingsRootView: View {
         )
     }
 
-    private var voicePrivacyPane: some View {
+    private var voicePrivacyEditorialPane: some View {
         Group {
-            Section("隐私") {
-                Picker("隐私模式", selection: $store.privacyMode) {
-                    Text("关闭").tag("off")
-                    Text("仅窗口信息").tag("meta_only")
-                    Text("按需看屏").tag("full_on_demand")
+            editorialSection("隐私模式") {
+                editorialRow(
+                    title: "桌面上下文感知级别",
+                    subtitle: "控制启明星读取当前窗口标题或按需截屏的边界"
+                ) {
+                    flatSegmentedPicker(
+                        selection: $store.privacyMode,
+                        options: [
+                            ("关闭", "off"),
+                            ("仅窗口信息", "meta_only"),
+                            ("按需看屏", "full_on_demand"),
+                        ]
+                    )
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 320)
-                .frame(minHeight: 40)
             }
 
-            Section("语音") {
-                Toggle("启用语音输入与播报", isOn: $store.audioEnabled)
-                    .frame(minHeight: 40)
-                Toggle("朗读回答", isOn: Binding(
-                    get: { brainClient.ttsEnabled },
-                    set: { brainClient.setTTSEnabled($0) }
-                ))
-                .frame(minHeight: 40)
-                .help("关闭后会停止当前播报，并静音后续回答；语音输入不受影响。")
+            editorialSection("语音输入与播报") {
+                editorialRow(
+                    title: "启用语音输入与播报",
+                    subtitle: "开启后支持长按快捷键说话（PTT）与语音回复"
+                ) {
+                    Toggle("", isOn: $store.audioEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "朗读回答",
+                    subtitle: "关闭后会立即停止当前播报，并静音后续回答；语音输入不受影响"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { brainClient.ttsEnabled },
+                        set: { brainClient.setTTSEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
             }
         }
     }
 
-    private var shortcutsPane: some View {
-        Section {
+    private var shortcutsEditorialPane: some View {
+        editorialSection("全局与壳内快捷键") {
+            Text("点击右侧按钮即可录制新快捷键，按 Esc 取消录制；修改后点击底部「保存更改」生效。")
+                .font(.system(size: 12))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .padding(.vertical, 10)
+            Divider().opacity(0.55)
             shortcutRow("呼出对话", value: $store.chatInputHotkey, defaultValue: "option+space")
+            Divider().opacity(0.55)
             shortcutRow("按住说话（PTT）", value: $store.pttHotkey, defaultValue: "right_option", allowSingleModifier: true)
+            Divider().opacity(0.55)
             shortcutRow("光标处插入", value: $store.insertAtCursorHotkey, defaultValue: "option+i")
+            Divider().opacity(0.55)
             shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "option+d")
+            Divider().opacity(0.55)
             shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "option+shift+space")
+            Divider().opacity(0.55)
             shortcutRow("打开工作区", value: $store.workspaceHotkey, defaultValue: "option+w")
+            Divider().opacity(0.55)
             shortcutRow("打开设置", value: $store.settingsHotkey, defaultValue: "option+k")
+            Divider().opacity(0.55)
             shortcutRow("紧急停止", value: $store.cancelHotkey, defaultValue: "option+esc")
-        } header: {
-            Text("点击按钮即可录制新快捷键；Esc 取消录制")
-                .font(.system(size: 11))
-                .foregroundStyle(QMXTheme.textTertiary)
         }
     }
 
@@ -1530,68 +1708,60 @@ struct SettingsRootView: View {
         .frame(minHeight: 40)
     }
 
-    private var mcpPane: some View {
-        Section {
-            HStack {
-                Text("已挂载 \(store.mcpServers.count) 个服务")
-                    .font(.system(size: 13))
-                Spacer()
-                Button("刷新") {
-                    Task { store.mcpServers = await brainClient.fetchMCPServers() }
-                }
-                .buttonStyle(.qmxSecondary)
-            }
-            .frame(minHeight: 40)
-
-            if store.mcpServers.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("当前未配置第三方 MCP Server")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                    Text("可在 config.yaml 的 mcp.servers 中配置 stdio / SSE / HTTP 服务，保存配置并点击右上角「刷新」即可挂载。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+    private var mcpEditorialPane: some View {
+        editorialSection("MCP 外部服务扩展") {
+            editorialRow(
+                title: "已挂载 \(store.mcpServers.count) 个 MCP 服务",
+                subtitle: "支持在 config.yaml 的 mcp.servers 中配置 stdio / SSE / HTTP 服务"
+            ) {
+                HStack(spacing: 8) {
                     Button("打开配置文件") {
                         NSWorkspace.shared.activateFileViewerSelecting([supervisor.configFile])
                     }
                     .buttonStyle(.qmxSecondary)
+                    Button("刷新") {
+                        Task { store.mcpServers = await brainClient.fetchMCPServers() }
+                    }
+                    .buttonStyle(.qmxSecondary)
                 }
-                .padding(.vertical, 6)
+            }
+
+            if store.mcpServers.isEmpty {
+                Divider().opacity(0.55)
+                Text("当前未配置第三方 MCP Server。编辑配置文件保存后点击「刷新」即可挂载。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.vertical, 14)
             } else {
                 ForEach(store.mcpServers) { srv in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(srv.name) · \(srv.transport)")
-                                .font(.system(size: 13, weight: .medium))
-                            Text(srv.error.isEmpty ? srv.status : "\(srv.status) \(srv.error)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        if srv.authMode == "oauth" {
-                            Button(srv.hasOAuthToken ? "重新授权" : "授权") {
-                                Task {
-                                    let (_, msg, authURL) = await brainClient.authorizeMCPServer(name: srv.name)
-                                    store.statusMessage = msg
-                                    if let authURL, let u = URL(string: authURL) {
-                                        NSWorkspace.shared.open(u)
+                    Divider().opacity(0.55)
+                    editorialRow(
+                        title: "\(srv.name) · \(srv.transport)",
+                        subtitle: srv.error.isEmpty ? srv.status : "\(srv.status) \(srv.error)"
+                    ) {
+                        HStack(spacing: 8) {
+                            if srv.authMode == "oauth" {
+                                Button(srv.hasOAuthToken ? "重新授权" : "授权") {
+                                    Task {
+                                        let (_, msg, authURL) = await brainClient.authorizeMCPServer(name: srv.name)
+                                        store.statusMessage = msg
+                                        if let authURL, let u = URL(string: authURL) {
+                                            NSWorkspace.shared.open(u)
+                                        }
+                                        store.mcpServers = await brainClient.fetchMCPServers()
                                     }
+                                }
+                                .buttonStyle(.qmxSecondary)
+                            }
+                            Button("移除") {
+                                Task {
+                                    await brainClient.deleteMCPServer(name: srv.name)
                                     store.mcpServers = await brainClient.fetchMCPServers()
                                 }
                             }
-                            .buttonStyle(.qmxSecondary)
+                            .buttonStyle(.qmxDestructive)
                         }
-                        Button("移除") {
-                            Task {
-                                await brainClient.deleteMCPServer(name: srv.name)
-                                store.mcpServers = await brainClient.fetchMCPServers()
-                            }
-                        }
-                        .buttonStyle(.qmxDestructive)
                     }
-                    .frame(minHeight: 40)
                 }
             }
         }
