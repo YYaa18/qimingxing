@@ -310,6 +310,27 @@ final class WorkspaceStore: ObservableObject {
         return created
     }
 
+    @discardableResult
+    func deleteWikiPage(path: String, kind: String) async -> Bool {
+        guard let brainClient else { return false }
+        let ok = await brainClient.deleteWikiPage(path: path)
+        guard ok else {
+            wikiError = "删除文档失败，请确认 Brain 服务在线。"
+            return false
+        }
+        wikiPages.removeAll { $0.path == path }
+        wikiHistory.removeAll { $0 == path }
+        if wikiPage?.path == path {
+            wikiPage = nil
+            wikiSaveState = .idle
+            if let nextPath = wikiPages.first?.path {
+                await openWikiPage(nextPath)
+            }
+        }
+        await loadWikiCounts()
+        return true
+    }
+
     func reloadCurrentWikiPage() async {
         guard let path = wikiPage?.path, !path.isEmpty else { return }
         await openWikiPage(path)
@@ -331,6 +352,7 @@ final class WorkspaceStore: ObservableObject {
                 path: page.path,
                 title: page.title,
                 kind: page.kind,
+                origin: page.origin,
                 markdown: page.markdown,
                 revision: page.revision,
                 isPrivate: value,

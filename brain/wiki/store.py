@@ -533,6 +533,23 @@ class WikiStore:
         await self.write_page(candidate, body, frontmatter=meta)
         return await self.read_page(candidate)
 
+    async def delete_page(self, path: str) -> Dict[str, Any]:
+        """Delete a local Markdown page inside safe page roots and clean indexes."""
+        self.ensure()
+        target = self._path(path, must_exist=True)
+        rel = self._relative(target)
+        first_segment = rel.split("/", 1)[0]
+        if first_segment not in _SAFE_PAGE_ROOTS or target.suffix.lower() != ".md":
+            raise ValueError(f"不允许删除受保护路径: {rel}")
+        target.unlink()
+        if self.backend is not None:
+            if hasattr(self.backend, "delete_wiki_page"):
+                await self.backend.delete_wiki_page(rel)
+            elif hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, [])
+        self._rebuild_index()
+        return {"deleted": True, "path": rel}
+
     async def set_private(self, path: str, private: bool) -> Dict[str, Any]:
         target = self._path(path, must_exist=True)
         text = target.read_text(encoding="utf-8-sig")

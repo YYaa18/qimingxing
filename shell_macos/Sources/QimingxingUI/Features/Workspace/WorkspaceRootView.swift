@@ -84,6 +84,14 @@ struct WorkspaceRootView: View {
     @State private var showAllEarlierTurnsThreadID: String? = nil
     @State private var copiedTurnID: String? = nil
     @State private var promotingTurnID: String? = nil
+    @State private var hoveredWikiPath: String? = nil
+    @State private var pendingDeleteDoc: PendingDeleteDoc? = nil
+
+    private struct PendingDeleteDoc: Identifiable, Equatable {
+        let path: String
+        let title: String
+        var id: String { path }
+    }
 
     init(
         store: WorkspaceStore,
@@ -160,6 +168,36 @@ struct WorkspaceRootView: View {
         }
         .onDisappear {
             brainClient.liveDocBridge.sendClearContext()
+        }
+        .alert(
+            "删除文档？",
+            isPresented: Binding(
+                get: { pendingDeleteDoc != nil },
+                set: { if !$0 { pendingDeleteDoc = nil } }
+            ),
+            presenting: pendingDeleteDoc
+        ) { target in
+            Button("取消", role: .cancel) {
+                pendingDeleteDoc = nil
+            }
+            Button("删除", role: .destructive) {
+                let path = target.path
+                let kind = filter.isDocumentBacked ? filter.wikiKind : "doc"
+                pendingDeleteDoc = nil
+                Task {
+                    let deleted = await store.deleteWikiPage(path: path, kind: kind)
+                    if deleted {
+                        if let nextPath = store.wikiPage?.path {
+                            selectedID = nextPath
+                        } else {
+                            selectedID = nil
+                            brainClient.liveDocBridge.sendClearContext()
+                        }
+                    }
+                }
+            }
+        } message: { target in
+            Text("将永久删除本地文件「\(target.title)」(\(target.path))，此操作不可撤销。")
         }
     }
 
@@ -481,54 +519,87 @@ struct WorkspaceRootView: View {
 
     private func wikiRow(_ page: WikiPageSummary) -> some View {
         let selected = selectedID == page.path
-        return Button {
-            selectedID = page.path
-            Task { await store.openWikiPage(page.path) }
-        } label: {
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: filter.icon)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
-                    .frame(width: 18)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(page.title)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if page.isPrivate {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
-                    }
-                    Text(page.summary.isEmpty ? page.path : page.summary)
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        originBadge(page.originLabel, isAI: page.isAIOrigin)
-                        if !page.tags.isEmpty {
-                            Text(page.tags.prefix(2).joined(separator: " · "))
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textTertiary)
+        let hovered = hoveredWikiPath == page.path
+        return HStack(alignment: .top, spacing: 6) {
+            Button {
+                selectedID = page.path
+                Task { await store.openWikiPage(page.path) }
+            } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: filter.icon)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .frame(width: 18)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(page.title)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(QMXTheme.textPrimary)
                                 .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if page.isPrivate {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                            }
+                        }
+                        Text(page.summary.isEmpty ? page.path : page.summary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            originBadge(page.originLabel, isAI: page.isAIOrigin)
+                            if !page.tags.isEmpty {
+                                Text(page.tags.prefix(2).joined(separator: " · "))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if hovered || selected {
+                Button {
+                    pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("删除文档")
+                .accessibilityLabel("删除文档")
+                .padding(.top, 1)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .fill(selected ? QMXTheme.surfaceRaised : (hovered ? QMXTheme.surfaceRaised.opacity(0.45) : .clear))
+        )
+        .onHover { inside in
+            if inside {
+                hoveredWikiPath = page.path
+            } else if hoveredWikiPath == page.path {
+                hoveredWikiPath = nil
+            }
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+            } label: {
+                Label("删除文档…", systemImage: "trash")
+            }
+        }
     }
 
     private var timeline: some View {
@@ -1336,6 +1407,12 @@ struct WorkspaceRootView: View {
                     }
                     Button("复制 Markdown 原文") {
                         copyToPasteboard(page.markdown)
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+                    } label: {
+                        Label("删除文档…", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis")

@@ -1304,6 +1304,25 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func deleteWikiPage(path: String) async -> Bool {
+        var components = URLComponents(string: "\(httpBase)/api/wiki/page")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else { return false }
+            if let obj = JSONHelper.dict(from: data), let deleted = obj["deleted"] as? Bool {
+                return deleted
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Streams an ephemeral in-document AI assist response via SSE without
     /// polluting the main conversation thread history.
     func streamInlineAssist(

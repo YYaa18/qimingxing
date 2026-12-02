@@ -210,6 +210,24 @@ def build_wiki_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=500, detail="Wiki create failed.") from exc
         return JSONResponse(created, status_code=201)
 
+    @router.delete("/api/wiki/page")
+    async def wiki_page_delete(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Wiki is loopback-only.")
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        try:
+            result = await _store().delete_page(path)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Wiki delete failed.") from exc
+        return JSONResponse(result)
+
     @router.post("/api/wiki/inline-assist")
     async def wiki_inline_assist(request: Request) -> StreamingResponse:
         client_host = request.client.host if request.client else ""

@@ -320,6 +320,22 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
     assert origins_by_path[u_payload["path"]] == "user"
     assert origins_by_path[ai_doc.json()["path"]] == "ai"
 
+    # DELETE /api/wiki/page deletes safely, updates index, rejects protected paths
+    bad_del = client.delete("/api/wiki/page", params={"path": "index.md"})
+    assert bad_del.status_code == 400
+    escape_del = client.delete("/api/wiki/page", params={"path": "../secret.md"})
+    assert escape_del.status_code == 400
+
+    ok_del = client.delete("/api/wiki/page", params={"path": u_payload["path"]})
+    assert ok_del.status_code == 200
+    assert ok_del.json() == {"deleted": True, "path": u_payload["path"]}
+
+    # Deleting again returns 404, and index no longer lists deleted doc
+    missing_del = client.delete("/api/wiki/page", params={"path": u_payload["path"]})
+    assert missing_del.status_code == 404
+    after_docs = client.get("/api/wiki/index", params={"kind": "doc"}).json()["items"]
+    assert all(item["path"] != u_payload["path"] for item in after_docs)
+
 
 def test_wiki_inline_assist_sse_streams_deltas(tmp_path: Path) -> None:
     store = WikiStore(WikiConfig(enabled=True, root_dir=str(tmp_path)))
