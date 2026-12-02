@@ -82,6 +82,7 @@ struct WorkspaceRootView: View {
     @State private var isListCollapsed = false
     @State private var showNeighborsDrawer = false
     @State private var expandedTurnIDs: Set<String> = []
+    @State private var expandedTurnSourcesIDs: Set<String> = []
     @State private var showEarlierIndexThreadID: String? = nil
     @State private var showAllEarlierTurnsThreadID: String? = nil
     @State private var threadFollowUpText = ""
@@ -761,50 +762,78 @@ struct WorkspaceRootView: View {
         return Button {
             selectedID = entry.id
         } label: {
-            HStack(alignment: .top, spacing: 9) {
-                Text(timeLabel(entry.updatedAt))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .frame(width: 38, alignment: .leading)
-                    .padding(.top, 2)
-
-                Image(systemName: entryIcon(entry))
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
-                    .frame(width: 18)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+            Group {
+                if case .item(let item) = entry, item.kind == .task {
+                    // Stitch Screen 04: 6px status dot + full-width title + mono status/time
+                    HStack(alignment: .top, spacing: 9) {
+                        Circle()
+                            .fill(taskStatusColor(item.status))
+                            .frame(width: 6, height: 6)
+                            .padding(.top, 6)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.title)
+                                .font(.system(size: 13.5, weight: selected ? .medium : .regular))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(
+                                item.status == "completed"
+                                    ? "已完成 · \(timeLabel(item.updatedAt))"
+                                    : "\(statusLabel(item.status)) · \(item.progress)%"
+                            )
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                } else {
+                    // Stitch Screen 02 & 05: top kind/time meta + full-width title + quiet preview
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if case .item(let item) = entry, item.kind == .artifact {
+                                originBadge(item.originLabel, isAI: item.isAIOrigin)
+                            } else {
+                                Text(entryKindLabel(entry))
+                                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
+                            }
+                            Spacer(minLength: 4)
+                            Text(timeLabel(entry.updatedAt))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .monospacedDigit()
+                        }
                         Text(entryTitle(entry))
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13.5, weight: selected ? .medium : .regular))
                             .foregroundStyle(QMXTheme.textPrimary)
                             .lineLimit(1)
-                        if case .item(let item) = entry, item.kind == .artifact {
-                            Spacer(minLength: 4)
-                            originBadge(item.originLabel, isAI: item.isAIOrigin)
-                        }
+                        Text(entrySubtitle(entry))
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
                     }
-                    Text(entrySubtitle(entry))
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(1)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 54)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                     .fill(selected ? QMXTheme.surfaceRaised : .clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .strokeBorder(selected ? QMXTheme.hairline : .clear, lineWidth: 0.5)
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func entryKindLabel(_ entry: WorkspaceEntry) -> String {
+        switch entry {
+        case .thread(let thread):
+            return "长对话 · \(thread.turnCount) 轮"
+        case .item(let item):
+            return item.kind.label
+        }
     }
 
     private func entryIcon(_ entry: WorkspaceEntry) -> String {
@@ -1016,7 +1045,6 @@ struct WorkspaceRootView: View {
         let recentTurns = shouldFoldEarlier ? Array(thread.turns[splitIndex...]) : thread.turns
         let isEarlierIndexOpen = showEarlierIndexThreadID == thread.id
         let allEarlierExpanded = showAllEarlierTurnsThreadID == thread.id
-        let displayTitle = threadDisplayTitle(thread)
 
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
@@ -1096,12 +1124,6 @@ struct WorkspaceRootView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(displayTitle)
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 22)
-
                         // Stitch Screen 02: State C ultra-quiet single-line fold -> State A borderless hairline index
                         if !earlierTurns.isEmpty {
                             VStack(alignment: .leading, spacing: 0) {
@@ -1229,37 +1251,49 @@ struct WorkspaceRootView: View {
         ]
         let canSend = !threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !brainClient.isGenerating
+        let activeModelName: String = {
+            if let match = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile }) {
+                return match.label.isEmpty ? match.name : match.label
+            }
+            return brainClient.activeProfile.isEmpty ? "默认模型" : brainClient.activeProfile
+        }()
 
         return VStack(spacing: 0) {
             Divider().opacity(0.55)
             VStack(alignment: .leading, spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(suggestions, id: \.self) { chip in
-                            Button {
-                                submitThreadFollowUp(chip)
-                            } label: {
-                                Text("↳ \(chip)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(QMXTheme.textSecondary)
-                                    .fixedSize()
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 24)
-                                    .background(
-                                        Capsule().fill(QMXTheme.listSurface)
-                                    )
-                                    .overlay(
-                                        Capsule().strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                                    )
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestions, id: \.self) { chip in
+                                Button {
+                                    submitThreadFollowUp(chip)
+                                } label: {
+                                    Text("↳ \(chip)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(QMXTheme.textSecondary)
+                                        .fixedSize()
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 24)
+                                        .background(
+                                            Capsule().fill(QMXTheme.listSurface)
+                                        )
+                                        .overlay(
+                                            Capsule().strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(brainClient.isGenerating)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(brainClient.isGenerating)
                         }
                     }
+                    Text("/ 引用")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .fixedSize()
                 }
 
                 VStack(spacing: 0) {
-                    TextField("继续追问，延续当前对话上下文…", text: $threadFollowUpText)
+                    TextField("继续追问，或输入 / 引用主题与文件…", text: $threadFollowUpText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 14.5))
                         .foregroundStyle(QMXTheme.textPrimary)
@@ -1272,25 +1306,80 @@ struct WorkspaceRootView: View {
                     Divider().opacity(0.55)
 
                     HStack(spacing: 8) {
-                        Text(brainClient.activeProfile.isEmpty ? "启明星默认模型" : brainClient.activeProfile)
-                            .font(.system(size: 12, design: .monospaced))
+                        Text("延续当前对话上下文")
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
+
                         Spacer()
+
                         if brainClient.isGenerating {
                             ProgressView()
                                 .controlSize(.mini)
                         }
+
+                        if !brainClient.profiles.isEmpty {
+                            Menu {
+                                ForEach(brainClient.profiles) { profile in
+                                    Button {
+                                        brainClient.setActiveProfile(profile.name)
+                                    } label: {
+                                        let label = profile.label.isEmpty ? profile.name : profile.label
+                                        if profile.name == brainClient.activeProfile {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text("\(activeModelName) ▾")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                        } else {
+                            Text(activeModelName)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+
+                        Button {
+                            NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
+                        } label: {
+                            Image(systemName: "mic")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("语音输入")
+
+                        Button {
+                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                        } label: {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("通过快问附带文件继续提问")
+
                         Button {
                             submitThreadFollowUp(threadFollowUpText)
                         } label: {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(canSend ? Color.white : QMXTheme.textTertiary)
+                                .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
                                 .frame(width: 24, height: 24)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(canSend ? QMXTheme.accent : QMXTheme.surfaceRaised)
+                                        .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -1462,24 +1551,22 @@ struct WorkspaceRootView: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     if hasAnswer {
-                        HStack(spacing: 8) {
-                            MorningStarMark(size: 12, color: QMXTheme.accent)
-                            Text("启明星")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(QMXTheme.textSecondary)
+                        // Stitch Screen 02: Quiet borderless actions tucked top-right (no "+ 启明星" badge, no gray box)
+                        HStack(spacing: 12) {
                             Spacer()
-
                             Button {
                                 Task { await promoteTurnToLiveDoc(turn) }
                             } label: {
-                                Label(
-                                    isPromoting ? "正在沉淀…" : "沉淀为活文档",
-                                    systemImage: "doc.badge.plus"
-                                )
-                                .font(.system(size: 12, weight: .medium))
+                                HStack(spacing: 4) {
+                                    Image(systemName: "doc.badge.plus")
+                                        .font(.system(size: 11.5, weight: .regular))
+                                    Text(isPromoting ? "正在沉淀…" : "沉淀为活文档")
+                                        .font(.system(size: 12, weight: .medium))
+                                }
                                 .foregroundStyle(QMXTheme.accent)
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.qmxSecondary)
+                            .buttonStyle(.plain)
                             .disabled(isPromoting)
                             .help("把这轮回答一键转为可编辑的本地活文档")
 
@@ -1490,10 +1577,12 @@ struct WorkspaceRootView: View {
                                     if copiedTurnID == turn.id { copiedTurnID = nil }
                                 }
                             } label: {
-                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(isCopied ? "已复制" : "复制")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(isCopied ? QMXTheme.success : QMXTheme.textSecondary)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.qmxIcon)
+                            .buttonStyle(.plain)
                             .help("复制本轮回答")
                         }
                     }
@@ -1529,21 +1618,91 @@ struct WorkspaceRootView: View {
                             )
                         }
                     }
-                    if let sources = turn.sources, !sources.isEmpty {
-                        SourceChipsView(sources: sources)
-                    }
-                    if let media = turn.media {
-                        let stripMedia = qmxMediaWithoutInlineTables(
-                            media, answer: turn.body, cards: turn.cards ?? []
+                    let turnSources = turn.sources ?? []
+                    let turnStripMedia = qmxMediaWithoutInlineTables(
+                        turn.media ?? [], answer: turn.body, cards: turn.cards ?? []
+                    )
+                    if !turnSources.isEmpty || !turnStripMedia.isEmpty {
+                        threadTurnSourcesFold(
+                            turnID: turn.id,
+                            sources: turnSources,
+                            media: turnStripMedia
                         )
-                        if !stripMedia.isEmpty {
-                            MediaStripView(media: stripMedia, mode: .expanded, contextTitle: "工作区")
-                        }
                     }
                 }
                 .padding(.horizontal, 4)
             }
         }
+    }
+
+    private func threadTurnSourcesFold(
+        turnID: String,
+        sources: [SourceItem],
+        media: [MediaItem]
+    ) -> some View {
+        let isOpen = expandedTurnSourcesIDs.contains(turnID)
+        var parts: [String] = []
+        if !sources.isEmpty { parts.append("参考 \(sources.count) 处来源") }
+        if !media.isEmpty { parts.append("附 \(media.count) 项媒体") }
+        let summary = parts.joined(separator: " · ")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Divider().opacity(0.6)
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        if isOpen {
+                            _ = expandedTurnSourcesIDs.remove(turnID)
+                        } else {
+                            _ = expandedTurnSourcesIDs.insert(turnID)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "link")
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text("\(summary) \(isOpen ? "▴" : "▾")")
+                            .font(.system(size: 12))
+                            .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textSecondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if let firstMedia = media.first {
+                    Button {
+                        MediaViewerLauncher.open(
+                            items: media,
+                            selectedID: firstMedia.mediaId,
+                            title: firstMedia.title.isEmpty ? "对话附件" : firstMedia.title,
+                            contextLabel: "工作区",
+                            prefersLargeWindow: firstMedia.isMarkdownTable
+                        )
+                    } label: {
+                        Text(firstMedia.isMarkdownTable ? "预览大表 →" : "查看附件 →")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !sources.isEmpty {
+                        SourceChipsView(sources: sources)
+                    }
+                    if !media.isEmpty {
+                        MediaStripView(media: media, mode: .expanded, contextTitle: "工作区")
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.top, 4)
     }
 
     private func promoteTurnToLiveDoc(_ turn: WorkspaceItem) async {
@@ -2206,24 +2365,24 @@ struct WorkspaceRootView: View {
     }
 
     private func itemDetail(_ item: WorkspaceItem) -> some View {
-        VStack(spacing: 0) {
+        let dirTarget = (item.bundlePath?.isEmpty == false) ? (item.bundlePath ?? "") : item.path
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 focusModeToggleButton
-                Image(systemName: item.kind.icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                Text(item.kind.label)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                Text("·")
-                    .foregroundStyle(QMXTheme.textTertiary)
-                Text(dateLabel(item.updatedAt))
+                Text("\(item.kind == .task ? "后台任务" : item.kind.label) · \(dateLabel(item.updatedAt))")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
                 if item.kind == .artifact {
                     originBadge(item.originLabel, isAI: item.isAIOrigin)
                 }
                 Spacer()
+                if (item.kind == .task || item.kind == .artifact), !dirTarget.isEmpty {
+                    Button("打开产物目录") {
+                        _ = DesktopActions().revealPath(dirTarget)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
             }
             .padding(.horizontal, 20)
             .frame(height: QMXTheme.topbarHeight)
@@ -2231,7 +2390,7 @@ struct WorkspaceRootView: View {
             Divider().opacity(0.6)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 22) {
                     Text(item.title)
                         .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(QMXTheme.textPrimary)
@@ -2242,7 +2401,7 @@ struct WorkspaceRootView: View {
                 .padding(.horizontal, 36)
                 .padding(.top, 28)
                 .padding(.bottom, 48)
-                .frame(maxWidth: QMXTheme.readingMaxWidthCeiling, alignment: .leading)
+                .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .scrollIndicators(.hidden)
@@ -2291,92 +2450,80 @@ struct WorkspaceRootView: View {
             }
 
         case .task:
-            if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
-                Button {
-                    filter = .topics
-                    selectedID = wikiPath
-                    Task { await store.openWikiPage(wikiPath) }
-                } label: {
-                    Label(
-                        "已沉淀至主题：\(item.wikiTopicTitle ?? wikiPath) →",
-                        systemImage: "books.vertical"
-                    )
-                    .font(.system(size: 11.5, weight: .medium))
-                }
-                .buttonStyle(.qmxSecondary)
-            }
-
-            HStack(spacing: 8) {
-                Text(statusLabel(item.status))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(taskStatusColor(item.status))
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(
-                        Capsule().fill(taskStatusColor(item.status).opacity(0.12))
-                    )
-                Text("\(item.progress)%")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-                if item.sandboxUsed == true {
-                    Label("沙箱隔离", systemImage: "lock.shield")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(Capsule().fill(QMXTheme.surfaceMuted))
-                }
-                Spacer(minLength: 0)
-            }
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(QMXTheme.surfaceMuted).frame(height: 2)
-                    Capsule()
-                        .fill(taskStatusColor(item.status))
-                        .frame(width: max(2, geo.size.width * CGFloat(item.progress) / 100.0), height: 2)
-                }
-            }
-            .frame(height: 2)
-
+            // Stitch Screen 04: Option B Dawn Indigo 3-Segment Micro-Track (zero pill soup)
             taskPhaseTrajectory(item)
 
-            if let reason = taskInterceptionReason(item) {
-                HStack(alignment: .top, spacing: 9) {
-                    Image(systemName: "exclamationmark.shield.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(QMXTheme.warning)
-                        .padding(.top, 1)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.status == "failed" ? "任务已安全中止" : "已拦截，等待你的下一步")
-                            .font(.system(size: 11.5, weight: .semibold))
+            // Understated Knowledge Promotion Margin Note (Option B)
+            if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
+                HStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Text("知识沉淀")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text("/")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.borderSubtle)
+                        Text("已自动并入主题「\(item.wikiTopicTitle ?? wikiPath)」")
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(QMXTheme.textPrimary)
-                        Text(reason)
-                            .font(.system(size: 11))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
                     }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 8)
+                    Button("查看活文档 →") {
+                        filter = .topics
+                        selectedID = wikiPath
+                        Task { await store.openWikiPage(wikiPath) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.accent)
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(QMXTheme.warning.opacity(0.10))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(QMXTheme.warning.opacity(0.35), lineWidth: 0.5)
-                )
+                .padding(.leading, 14)
+                .padding(.vertical, 3)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(QMXTheme.accent.opacity(0.55))
+                        .frame(width: 2)
+                }
+            }
+
+            if let reason = taskInterceptionReason(item) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.status == "failed" ? "任务已安全中止" : "已拦截 · 等待你的下一步")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(QMXTheme.warning)
+                    Text(reason)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 14)
+                .padding(.vertical, 4)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(QMXTheme.warning.opacity(0.75))
+                        .frame(width: 2)
+                }
             }
 
             if !item.body.isEmpty {
-                Text(item.body)
-                    .font(.system(size: 13))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .qmxCard(fill: QMXTheme.surfaceRaised)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("执行结论")
+                        .font(.system(size: 18.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    MarkdownMessageView(
+                        text: item.body,
+                        inlineMaxColumns: 4,
+                        fontSize: 15,
+                        onOpenTable: { table in
+                            store.openCardTable(
+                                table,
+                                media: item.media,
+                                contextTitle: "任务产物"
+                            )
+                        }
+                    )
+                }
             }
             if let media = item.media, !media.isEmpty {
                 MediaStripView(media: media, mode: .expanded, contextTitle: "任务产物")
@@ -2384,13 +2531,6 @@ struct WorkspaceRootView: View {
             artifactActions(item)
 
         case .artifact:
-            Text(item.path)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .textSelection(.enabled)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .qmxCard(fill: QMXTheme.surfaceRaised)
             artifactActions(item)
         }
     }
@@ -2399,18 +2539,82 @@ struct WorkspaceRootView: View {
     private func artifactActions(_ item: WorkspaceItem) -> some View {
         let bundlePath = item.bundlePath ?? ""
         if !item.path.isEmpty || !bundlePath.isEmpty {
-            HStack(spacing: 8) {
-                if !bundlePath.isEmpty {
-                    Button("打开产物文件夹") { _ = DesktopActions().revealPath(bundlePath) }
-                        .buttonStyle(.qmxSecondary)
+            let fileURL = URL(fileURLWithPath: item.path.isEmpty ? bundlePath : item.path)
+            let fileName = fileURL.lastPathComponent
+            let extLabel = fileURL.pathExtension.isEmpty ? "目录" : fileURL.pathExtension.uppercased()
+
+            // Stitch Screen 04: Native macOS Deliverables Hairline Table (Option B)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("交付产物")
+                    .font(.system(size: 18.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("文件名称")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Spacer()
+                        Text("格式")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .frame(width: 52, alignment: .leading)
+                        Text("操作")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .frame(width: 172, alignment: .trailing)
+                    }
+                    .padding(.vertical, 8)
+                    Divider().opacity(0.7)
+
+                    HStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: item.path.isEmpty ? "folder" : "doc.text")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                            Text(fileName)
+                                .font(.system(size: 13.5, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        Text(extLabel)
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .frame(width: 52, alignment: .leading)
+                        HStack(spacing: 10) {
+                            if !item.path.isEmpty {
+                                Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(QMXTheme.accent)
+                                Button("复制") { _ = DesktopActions().copyFile(item.path) }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                            }
+                            Button("在访达中显示") {
+                                _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                        }
+                        .fixedSize()
+                        .frame(width: 172, alignment: .trailing)
+                    }
+                    .padding(.vertical, 10)
+                    Divider().opacity(0.55)
                 }
+
                 if !item.path.isEmpty {
-                    Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
-                        .buttonStyle(.qmxSecondary)
-                    Button("复制文件") { _ = DesktopActions().copyFile(item.path) }
-                        .buttonStyle(.qmxSecondary)
-                    Button("在访达中显示") { _ = DesktopActions().revealPath(item.path) }
-                        .buttonStyle(.qmxSecondary)
+                    Text(item.path)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
                 }
             }
         }
@@ -2534,57 +2738,58 @@ struct WorkspaceRootView: View {
 
     private func taskPhaseTrajectory(_ item: WorkspaceItem) -> some View {
         let current = taskPhaseIndex(item)
-        return HStack(spacing: 7) {
-            taskPhaseNode("规划", index: 0, current: current)
-            taskPhaseConnector(done: current > 0)
-            taskPhaseNode("执行", index: 1, current: current)
-            taskPhaseConnector(done: current > 1)
-            taskPhaseNode(
-                "验收",
-                index: 2,
-                current: current,
-                reworkCount: item.reworkCount ?? 0
-            )
-            Spacer(minLength: 0)
+        let isCompleted = item.status == "completed"
+        let rework = item.reworkCount ?? 0
+        var metaParts = [statusLabel(item.status), "\(item.progress)%"]
+        if item.sandboxUsed == true {
+            metaParts.append("沙箱隔离")
         }
-        .padding(.top, 2)
-    }
 
-    private func taskPhaseNode(
-        _ title: String,
-        index: Int,
-        current: Int,
-        reworkCount: Int = 0
-    ) -> some View {
-        let done = current > index
-        let active = current == index
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(done ? QMXTheme.success : (active ? QMXTheme.accent : QMXTheme.surfaceMuted))
-                .frame(width: 6, height: 6)
-                .overlay(
-                    Circle().strokeBorder(
-                        active ? QMXTheme.accent.opacity(0.35) : .clear,
-                        lineWidth: 2
-                    )
-                )
-            Text(title)
-                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
-                .foregroundStyle(
-                    done || active ? QMXTheme.textSecondary : QMXTheme.textTertiary
-                )
-            if reworkCount > 0 && index == 2 {
-                Text("返工 ×\(reworkCount)")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.warning)
+        return VStack(alignment: .leading, spacing: 8) {
+            // Stitch Screen 04 Option B: 3-Segment Dawn Indigo Micro-Track
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(current >= 0 ? QMXTheme.accent.opacity(isCompleted ? 0.35 : (current > 0 ? 0.35 : 0.85)) : QMXTheme.surfaceMuted)
+                    .frame(height: 2)
+                Capsule()
+                    .fill(current >= 1 ? QMXTheme.accent.opacity(isCompleted ? 0.60 : (current > 1 ? 0.60 : 0.90)) : QMXTheme.surfaceMuted)
+                    .frame(height: 2)
+                Capsule()
+                    .fill(current >= 2 ? QMXTheme.accent : QMXTheme.surfaceMuted)
+                    .frame(height: 2)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(spacing: 12) {
+                    Text("01 规划")
+                        .font(.system(size: 12, weight: current == 0 ? .medium : .regular))
+                        .foregroundStyle(current == 0 ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .fixedSize()
+                    Text("02 执行")
+                        .font(.system(size: 12, weight: current == 1 ? .medium : .regular))
+                        .foregroundStyle(current == 1 ? QMXTheme.accent : (current > 1 ? QMXTheme.textSecondary : QMXTheme.textTertiary))
+                        .fixedSize()
+                    HStack(spacing: 5) {
+                        Text(isCompleted ? "03 验收完成" : "03 验收")
+                            .font(.system(size: 12, weight: current >= 2 ? .medium : .regular))
+                            .foregroundStyle(current >= 2 ? QMXTheme.accent : QMXTheme.textTertiary)
+                            .fixedSize()
+                        if rework > 0 {
+                            Text("返工 ×\(rework)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(QMXTheme.warning)
+                                .fixedSize()
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(metaParts.joined(separator: " · "))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
         }
-    }
-
-    private func taskPhaseConnector(done: Bool) -> some View {
-        Rectangle()
-            .fill(done ? QMXTheme.success.opacity(0.6) : QMXTheme.hairline)
-            .frame(width: 24, height: 1)
     }
 
     private func taskInterceptionReason(_ item: WorkspaceItem) -> String? {

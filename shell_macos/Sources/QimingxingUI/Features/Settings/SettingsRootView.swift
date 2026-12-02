@@ -126,7 +126,18 @@ struct SettingsRootView: View {
             VStack(spacing: 0) {
                 detailHeader
                 Divider().opacity(0.55)
-                if store.selectedSection == .skills {
+                if store.selectedSection == .general {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 28) {
+                            generalEditorialPane
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: 740, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                } else if store.selectedSection == .skills {
                     SkillsSettingsPane(
                         brainClient: brainClient,
                         previewSnapshot: previewSkills,
@@ -146,7 +157,7 @@ struct SettingsRootView: View {
                 } else {
                     Form {
                         switch store.selectedSection {
-                        case .general: generalPane
+                        case .general: EmptyView()
                         case .routing: routingPane
                         case .voicePrivacy: voicePrivacyPane
                         case .knowledge: knowledgePane
@@ -305,7 +316,377 @@ struct SettingsRootView: View {
         .frame(height: 40)
     }
 
+    // MARK: - Editorial Settings Helpers (Stitch Screen 18)
+
+    private func editorialSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 18.5, weight: .semibold))
+                .foregroundStyle(QMXTheme.textPrimary)
+            VStack(spacing: 0) {
+                Divider().opacity(0.65)
+                content()
+                Divider().opacity(0.65)
+            }
+        }
+    }
+
+    private func editorialRow<Control: View>(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            control()
+        }
+        .padding(.vertical, 13)
+    }
+
+    private func flatSegmentedPicker<T: Hashable>(
+        selection: Binding<T>,
+        options: [(label: String, value: T)]
+    ) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = selection.wrappedValue == option.value
+                Button {
+                    selection.wrappedValue = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(isSelected ? QMXTheme.surface : .clear)
+                                .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(isSelected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .fill(QMXTheme.listSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+        )
+    }
+
     // MARK: - Panes
+
+    private var generalEditorialPane: some View {
+        Group {
+            editorialSection("运行与外观") {
+                editorialRow(
+                    title: "外观主题",
+                    subtitle: "「浅色」呈现晨雾暖纸，「深色」呈现低蓝光炭墨"
+                ) {
+                    flatSegmentedPicker(
+                        selection: $appearanceModeRaw,
+                        options: QMXAppearanceMode.allCases.map { ($0.label, $0.rawValue) }
+                    )
+                    .onChange(of: appearanceModeRaw) { newValue in
+                        QMXAppearanceMode.apply(QMXAppearanceMode(rawValue: newValue) ?? .system)
+                    }
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "开机自动启动启明星",
+                    subtitle: "登录 macOS 时静默驻留菜单栏，随时 ⌥Space 唤起"
+                ) {
+                    Toggle("", isOn: $store.launchAtLogin)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: store.launchAtLogin) { enabled in
+                            if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
+                                if enabled {
+                                    try? SMAppService.mainApp.register()
+                                } else {
+                                    try? SMAppService.mainApp.unregister()
+                                }
+                            }
+                        }
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "状态提示音",
+                    subtitle: "语音收音、任务完成等关键节点播放轻提示音"
+                ) {
+                    Toggle("", isOn: $store.earconsEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "拖拽文件时晃动鼠标唤出托盘",
+                    subtitle: "在 Finder 中拖起文件并左右快速晃动鼠标，将在屏边弹出投喂托盘"
+                ) {
+                    Toggle("", isOn: $dragShakeEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .onChange(of: dragShakeEnabled) { enabled in
+                            NotificationCenter.default.post(name: .qmxDragShakeSettingChanged, object: enabled)
+                        }
+                }
+            }
+
+            editorialSection("回答显示") {
+                editorialRow(title: "回答字体大小") {
+                    flatSegmentedPicker(
+                        selection: $answerFontSize,
+                        options: [
+                            ("小 · 14", 14.0),
+                            ("标准 · 16", 16.0),
+                            ("大 · 18", 18.0),
+                            ("特大 · 20", 20.0),
+                        ]
+                    )
+                }
+                Divider().opacity(0.55)
+
+                HStack {
+                    Text("启明星支持 Markdown 排版、行内代码与表格速览。")
+                        .font(.system(size: answerFontSize))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.vertical, 12)
+                Divider().opacity(0.55)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("回答超过 \(answerMaxLines) 行后固定高度")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Spacer()
+                        Text("滚动查看")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(answerMaxLines) },
+                            set: { answerMaxLines = Int($0.rounded()) }
+                        ),
+                        in: 5...80
+                    )
+                }
+                .padding(.vertical, 12)
+            }
+
+            editorialSection("通知与提示") {
+                editorialRow(title: "显示应用内提示弹窗") {
+                    Toggle("", isOn: $inAppToastEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "同步推送 macOS 原生系统通知",
+                    subtitle: "通过通知中心横幅推送结果与权限提醒，点击「查看结果」可回到启明星"
+                ) {
+                    Toggle("", isOn: $nativeNotificationsEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "macOS 通知权限",
+                    subtitle: desktopActions.notificationAuthState.displayLabel
+                ) {
+                    HStack(spacing: 8) {
+                        Button("测试通知") {
+                            TaskToastController.shared.show(
+                                title: "已原位替换",
+                                message: "内容已写回目标应用选区 · 通知样式与系统横幅测试",
+                                style: .success,
+                                actionTitle: "查看结果",
+                                route: .quickEntry,
+                                mirrorToSystem: true
+                            ) {
+                                NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                            }
+                        }
+                        .buttonStyle(.qmxSecondary)
+
+                        if desktopActions.notificationAuthState == .notDetermined {
+                            Button("请求权限") {
+                                desktopActions.requestNotificationAuthorization()
+                            }
+                            .buttonStyle(.qmxProminent)
+                        } else {
+                            Button("通知设置") {
+                                desktopActions.openSystemNotificationSettings()
+                            }
+                            .buttonStyle(.qmxSecondary)
+                        }
+                    }
+                }
+            }
+
+            editorialSection("系统权限与日志") {
+                HStack(spacing: 14) {
+                    DraggableAppBundleIcon(size: 40)
+                        .frame(width: 40, height: 40)
+                        .padding(5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(QMXTheme.listSurface)
+                                .allowsHitTesting(false)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(QMXTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                .allowsHitTesting(false)
+                        )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("拖放「启明星」图标到系统设置即可授权")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text("按住左侧应用图标拖入系统设置，或点击下方「拖放授权」打开引导")
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                    }
+                    Spacer()
+                    Button("刷新") {
+                        refreshSystemPermissionStatuses()
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                .padding(.vertical, 12)
+                Divider().opacity(0.55)
+
+                permissionStatusRow(
+                    title: "辅助功能（原位替换 / 划词）",
+                    granted: accessibilityGranted,
+                    actionTitle: accessibilityGranted ? "已就绪" : "拖放授权"
+                ) {
+                    PermissionGuideController.shared.show(for: .accessibility, openSettings: true)
+                }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
+
+                permissionStatusRow(
+                    title: "屏幕录制（圈选看屏 / 截屏）",
+                    granted: screenRecordingGranted,
+                    actionTitle: screenRecordingGranted ? "已就绪" : "拖放授权"
+                ) {
+                    PermissionGuideController.shared.show(for: .screenRecording, openSettings: true)
+                }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
+
+                permissionStatusRow(
+                    title: "麦克风与语音识别",
+                    granted: microphoneGranted && speechGranted,
+                    actionTitle: (microphoneGranted && speechGranted) ? "已就绪" : "请求授权"
+                ) {
+                    Task { @MainActor in
+                        var micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                        if !micOK, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                            micOK = await AVCaptureDevice.requestAccess(for: .audio)
+                        }
+                        var speechOK = SFSpeechRecognizer.authorizationStatus() == .authorized
+                        if !speechOK, SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                            let status = await withCheckedContinuation { continuation in
+                                SFSpeechRecognizer.requestAuthorization { authStatus in
+                                    continuation.resume(returning: authStatus)
+                                }
+                            }
+                            speechOK = (status == .authorized)
+                        }
+                        refreshSystemPermissionStatuses()
+                        if !(micOK && speechOK) {
+                            PermissionGuideHelper.openSystemSettings(for: micOK ? .speechRecognition : .microphone)
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
+
+                permissionStatusRow(
+                    title: "日历与提醒事项（EventKit）",
+                    granted: calendarsGranted && remindersGranted,
+                    actionTitle: (calendarsGranted && remindersGranted) ? "已就绪" : "预授权"
+                ) {
+                    Task { @MainActor in
+                        let store = EKEventStore()
+                        var calOK = PermissionGuideHelper.isGranted(.calendars)
+                        if !calOK, EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+                            if #available(macOS 14.0, *) {
+                                calOK = (try? await store.requestFullAccessToEvents()) ?? false
+                            } else {
+                                calOK = (try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+                                    store.requestAccess(to: .event) { granted, err in
+                                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: granted) }
+                                    }
+                                }) ?? false
+                            }
+                            if calOK { store.reset() }
+                        }
+                        var remOK = PermissionGuideHelper.isGranted(.reminders)
+                        if !remOK, EKEventStore.authorizationStatus(for: .reminder) == .notDetermined {
+                            if #available(macOS 14.0, *) {
+                                remOK = (try? await store.requestFullAccessToReminders()) ?? false
+                            } else {
+                                remOK = (try? await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+                                    store.requestAccess(to: .reminder) { granted, err in
+                                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: granted) }
+                                    }
+                                }) ?? false
+                            }
+                            if remOK { store.reset() }
+                        }
+                        refreshSystemPermissionStatuses()
+                        if !(calOK && remOK) {
+                            PermissionGuideHelper.openSystemSettings(for: calOK ? .reminders : .calendars)
+                        }
+                    }
+                }
+                .padding(.vertical, 10)
+                Divider().opacity(0.55)
+
+                editorialRow(title: "运行日志") {
+                    Button("在访达中打开") {
+                        desktopActions.openLogsDirectory()
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+            }
+        }
+    }
 
     private var generalPane: some View {
         Group {
