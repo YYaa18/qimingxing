@@ -110,7 +110,7 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Phase 1c-2a (Implemented, this iteration)**: CSV/XLSX import & export; `POST /api/sheet/import` + `GET /api/sheet/export`; `memory_fts` sheet rows (`item_type='sheet'`) and cell `[[wikilink]]` links (`relation='sheet_wikilink'`).
 - **Phase 1c-2b (Implemented, this iteration)**: `sheet_web` AI proposal drawer with per-proposal Accept/Reject; host bridge `sheet.proposals` / `sheet.refresh_proposals` / `sheet.apply_proposal` / `sheet.reject_proposal`; accepting a proposal calls the proposal apply API and reloads the table.
 - **Phase 2a (Implemented, this iteration)**: `SheetScriptStore` for `sheets/<slug>.scripts/` + `sheets/_recipes/`; `sheet_script_save` / `sheet_run_script`; Seatbelt execution against a read-only snapshot; `output_diff.json` validation into proposals; script/recipe HTTP list/save/run; `sheet_web` Script Runner drawer with column-signature matching.
-- **Phase 2b (Pending)**: true multi-script batch selection, parameter editing UI, chart/summary preview, and recipe promotion from a table script.
+- **Phase 2b (Implemented, this iteration)**: multi-select batch queue for scripts/recipes, per-script parameter editors, `sheet.promote_script` host message and `POST /api/sheet/scripts/promote`, and result preview with `summary_text`, `chart_count`, and up to 3 inline chart images (PNG/JPEG/WebP/SVG data URLs, 1 MB total cap) rendered in the Script Runner drawer.
 - **Phase 3 (Multi-View Renderers on Shared `.qtable.json` Model)**: pure frontend view renderers over the same canonical table schema: Kanban Swimlane (Screen 11), Gantt Timeline (Screen 12), Summary Dashboard (Screen 13), and Gallery & Lineage (Screen 14).
 
 ## Consequences

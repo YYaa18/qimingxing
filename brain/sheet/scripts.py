@@ -227,6 +227,29 @@ class SheetScriptStore:
             recipe_slug=directory.name,
         )
 
+    def promote_script(
+        self,
+        sheet_path: str,
+        script_id: str,
+        *,
+        recipe_slug: str = "",
+        expected_columns: Optional[Sequence[str]] = None,
+    ) -> SheetScript:
+        self.ensure()
+        script = self.read_script(sheet_path, script_id)
+        return self.save_recipe(
+            recipe_slug or script.script_id,
+            name=script.name,
+            code=script.code,
+            expected_columns=(
+                list(expected_columns)
+                if expected_columns is not None
+                else script.expected_columns
+            ),
+            parameters=script.parameters,
+            description=script.description,
+        )
+
     def list_recipes(self) -> List[SheetScript]:
         root = (self.root / "_recipes").resolve()
         if not root.is_dir():

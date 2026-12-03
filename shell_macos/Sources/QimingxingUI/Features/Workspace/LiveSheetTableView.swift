@@ -31,7 +31,8 @@ struct WorkspaceSmartTablePane: View {
     let onApplyProposal: @MainActor (String) async -> (Bool, String)
     let onRejectProposal: @MainActor (String) async -> (Bool, String)
     let onFetchScripts: @MainActor (String) async -> [String: Any]
-    let onRunScript: @MainActor (String, String, String, String) async -> [String: Any]
+    let onRunScript: @MainActor (String, String, String, String, [String: Any]) async -> [String: Any]
+    let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -49,6 +50,7 @@ struct WorkspaceSmartTablePane: View {
                 onRejectProposal: onRejectProposal,
                 onFetchScripts: onFetchScripts,
                 onRunScript: onRunScript,
+                onPromoteScript: onPromoteScript,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -98,7 +100,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onApplyProposal: @MainActor (String) async -> (Bool, String)
     let onRejectProposal: @MainActor (String) async -> (Bool, String)
     let onFetchScripts: @MainActor (String) async -> [String: Any]
-    let onRunScript: @MainActor (String, String, String, String) async -> [String: Any]
+    let onRunScript: @MainActor (String, String, String, String, [String: Any]) async -> [String: Any]
+    let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -220,6 +223,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 let recipeSlug = (dict["recipe_slug"] as? String) ?? ""
                 let path = (parent.payload["sheet_path"] as? String) ?? ""
                 let revision = (parent.payload["revision"] as? String) ?? ""
+                let parameters = (dict["parameters"] as? [String: Any]) ?? [:]
                 guard !path.isEmpty, !scriptId.isEmpty || !recipeSlug.isEmpty else {
                     return
                 }
@@ -229,7 +233,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         path,
                         revision,
                         scriptId,
-                        recipeSlug
+                        recipeSlug,
+                        parameters
                     )
                     if result["message"] == nil {
                         result["message"] = (result["output"] as? String)
@@ -239,6 +244,29 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                     self.parent.bridge.sendScriptResult(result)
                     if (result["ok"] as? Bool) == true {
                         self.requestProposals()
+                    }
+                }
+            case "sheet.promote_script":
+                let scriptId = (dict["script_id"] as? String) ?? ""
+                let recipeSlug = (dict["recipe_slug"] as? String) ?? ""
+                let expectedColumns = (dict["expected_columns"] as? [String]) ?? []
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                guard !path.isEmpty, !scriptId.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onPromoteScript(
+                        path,
+                        scriptId,
+                        recipeSlug,
+                        expectedColumns
+                    )
+                    self.parent.bridge.sendScriptResult([
+                        "ok": result.0,
+                        "message": result.1,
+                        "metadata": ["action": "promote"],
+                    ])
+                    if result.0 {
+                        self.requestScripts()
                     }
                 }
             case "sheet.apply_proposal":

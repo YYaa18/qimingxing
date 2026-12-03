@@ -1369,7 +1369,8 @@ final class BrainClient: ObservableObject {
         path: String,
         baseRevision: String,
         scriptId: String,
-        recipeSlug: String
+        recipeSlug: String,
+        parameters: [String: Any] = [:]
     ) async -> [String: Any] {
         guard let url = URL(string: "\(httpBase)/api/sheet/run_script") else {
             return ["ok": false, "message": "接口地址无效"]
@@ -1380,6 +1381,7 @@ final class BrainClient: ObservableObject {
             "script_id": scriptId,
             "recipe_slug": recipeSlug,
             "timeout_sec": 60,
+            "parameters": parameters,
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
             return ["ok": false, "message": "脚本参数无法序列化"]
@@ -1403,6 +1405,41 @@ final class BrainClient: ObservableObject {
             return result
         } catch {
             return ["ok": false, "message": error.localizedDescription]
+        }
+    }
+
+    func promoteSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String,
+        expectedColumns: [String]
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts/promote") else {
+            return (false, "接口地址无效")
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "script_id": scriptId,
+            "recipe_slug": recipeSlug,
+            "expected_columns": expectedColumns,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "配方参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已升级为复用配方")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "升级配方失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
         }
     }
 

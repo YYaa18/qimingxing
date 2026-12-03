@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import tempfile
@@ -572,6 +573,10 @@ class SheetRunScriptTool(Tool):
             "script_id": {"type": "string"},
             "recipe_slug": {"type": "string"},
             "timeout_sec": {"type": "integer", "minimum": 1, "maximum": 60},
+            "parameters": {
+                "type": "object",
+                "description": "覆盖脚本/配方默认参数的键值对象",
+            },
         },
         "required": ["sheet_path"],
     }
@@ -637,13 +642,17 @@ class SheetRunScriptTool(Tool):
 
         work_dir = Path(tempfile.mkdtemp(prefix="qmx_sheet_script_"))
         snapshot_path = work_dir / "snapshot.json"
+        parameters = dict(script.parameters)
+        overrides = arguments.get("parameters")
+        if isinstance(overrides, dict):
+            parameters.update(overrides)
         snapshot = {
             "sheet_path": table.path,
             "title": table.title,
             "revision": table.revision,
             "columns": table.columns,
             "rows": table.rows,
-            "parameters": script.parameters,
+            "parameters": parameters,
         }
         snapshot_path.write_text(
             json.dumps(snapshot, ensure_ascii=False),
@@ -736,6 +745,38 @@ class SheetRunScriptTool(Tool):
                 ops=ops,
                 summary=str(diff.get("summary") or f"脚本 {script.name} 生成的修改"),
             )
+            image_paths = [
+                path
+                for path in output_files
+                if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".svg"}
+            ]
+            chart_count = len(image_paths)
+            charts: list[Dict[str, Any]] = []
+            chart_bytes = 0
+            for path in image_paths[:3]:
+                if chart_bytes >= 1_000_000:
+                    break
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    continue
+                if chart_bytes + len(data) > 1_000_000:
+                    continue
+                chart_bytes += len(data)
+                suffix = path.suffix.lower()
+                mime = {
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".webp": "image/webp",
+                    ".svg": "image/svg+xml",
+                }.get(suffix, "application/octet-stream")
+                charts.append(
+                    {
+                        "name": path.name,
+                        "data_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}",
+                    }
+                )
             return ToolResult(
                 ok=True,
                 output=(
@@ -751,6 +792,11 @@ class SheetRunScriptTool(Tool):
                     "ops_count": len(ops),
                     "script_id": script.script_id,
                     "script_kind": script.kind,
+                    "script_name": script.name,
+                    "parameters": parameters,
+                    "summary_text": str(diff.get("summary") or ""),
+                    "chart_count": chart_count,
+                    "charts": charts,
                     "summaries": summaries,
                 },
             )

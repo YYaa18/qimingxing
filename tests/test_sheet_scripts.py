@@ -54,6 +54,57 @@ with open(os.path.join(out_dir, "output_diff.json"), "w", encoding="utf-8") as h
         ensure_ascii=False,
     )
 """
+PARAM_SCRIPT = """
+import json
+import os
+
+with open(json.loads(os.environ["QMX_INPUT_PATHS"])[0], encoding="utf-8") as handle:
+    snapshot = json.load(handle)
+label = str(snapshot.get("parameters", {}).get("label", ""))
+out_dir = os.environ["QMX_OUT_DIR"]
+with open(os.path.join(out_dir, "output_diff.json"), "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "summary": label,
+            "ops": [
+                {
+                    "op": "update_cells",
+                    "cells": [{"row_id": "r1", "column_id": "name", "value": label or "乙"}],
+                }
+            ],
+        },
+        handle,
+        ensure_ascii=False,
+    )
+"""
+CHART_SCRIPT = """
+import base64
+import json
+import os
+
+out_dir = os.environ["QMX_OUT_DIR"]
+with open(os.path.join(out_dir, "output_diff.json"), "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "summary": "生成图表",
+            "ops": [
+                {
+                    "op": "update_cells",
+                    "cells": [{"row_id": "r1", "column_id": "name", "value": "乙"}],
+                }
+            ],
+        },
+        handle,
+        ensure_ascii=False,
+    )
+with open(os.path.join(out_dir, "chart.png"), "wb") as handle:
+    handle.write(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lYQ9WQAAAABJRU5ErkJggg=="
+        )
+    )
+"""
+
 
 
 async def _setup(tmp_path: Path):
@@ -97,6 +148,18 @@ def test_script_store_saves_lists_and_matches_recipes(tmp_path: Path) -> None:
         "weekly"
     ]
     assert scripts.match_recipes(["名称"]) == []
+
+    promoted = scripts.promote_script(
+        "projects.qtable.json",
+        "mark_rows",
+        recipe_slug="mark_rows_recipe",
+        expected_columns=["名称"],
+    )
+    assert promoted.kind == "recipe"
+    assert [item.recipe_slug for item in scripts.match_recipes(["名称", "金额"])] == [
+        "weekly",
+        "mark_rows_recipe",
+    ]
 
     with pytest.raises(SheetScriptError):
         scripts.read_script("projects.qtable.json", "../escape")
@@ -159,6 +222,59 @@ async def test_sheet_script_save_blocks_unsafe_code(tmp_path: Path) -> None:
     assert result.status == "blocked"
 
 
+@pytest.mark.asyncio
+async def test_sheet_run_script_passes_parameters(tmp_path: Path) -> None:
+    store, backend, _cfg, ctx, table = await _setup(tmp_path)
+    scripts = SheetScriptStore(tmp_path / "wiki" / "sheets")
+    scripts.save_script(
+        "projects.qtable.json",
+        "label",
+        name="标记",
+        code=PARAM_SCRIPT,
+        expected_columns=["名称"],
+        parameters={"label": "默认"},
+    )
+    result = await SheetRunScriptTool().execute(
+        {
+            "sheet_path": table.path,
+            "base_revision": table.revision,
+            "script_id": "label",
+            "parameters": {"label": "高风险"},
+            "timeout_sec": 20,
+        },
+        ctx,
+    )
+    assert result.ok is True, result.output
+    proposals = await backend.list_sheet_proposals(table.path)
+    assert proposals[0]["summary"] == "高风险"
+    assert store.read_table(table.path).rows[0]["name"] == "甲"
+
+
+@pytest.mark.asyncio
+async def test_sheet_run_script_returns_chart_preview(tmp_path: Path) -> None:
+    _store, _backend, _cfg, ctx, table = await _setup(tmp_path)
+    scripts = SheetScriptStore(tmp_path / "wiki" / "sheets")
+    scripts.save_script(
+        "projects.qtable.json",
+        "chart",
+        name="出图",
+        code=CHART_SCRIPT,
+        expected_columns=["名称"],
+    )
+    result = await SheetRunScriptTool().execute(
+        {
+            "sheet_path": table.path,
+            "base_revision": table.revision,
+            "script_id": "chart",
+            "timeout_sec": 20,
+        },
+        ctx,
+    )
+    assert result.ok is True, result.output
+    assert result.metadata["chart_count"] == 1
+    assert result.metadata["charts"][0]["data_url"].startswith("data:image/png;base64,")
+
+
 def _client(tmp_path: Path, backend: SQLiteMemoryStore) -> TestClient:
     cfg = AppConfig(wiki=WikiConfig(enabled=True, root_dir=str(tmp_path / "wiki")))
     app = FastAPI()
@@ -178,8 +294,6 @@ def _client(tmp_path: Path, backend: SQLiteMemoryStore) -> TestClient:
     )
     app.include_router(build_sheet_router(deps=deps))
     return TestClient(app)
-
-
 @pytest.mark.asyncio
 async def test_sheet_script_http_list_and_run(tmp_path: Path) -> None:
     store, backend, _cfg, _ctx, table = await _setup(tmp_path)
@@ -210,3 +324,15 @@ async def test_sheet_script_http_list_and_run(tmp_path: Path) -> None:
     assert run.json()["ok"] is True
     assert run.json()["metadata"]["proposal_id"]
     assert store.read_table(table.path).rows[0]["name"] == "甲"
+
+    promoted = client.post(
+        "/api/sheet/scripts/promote",
+        json={
+            "path": table.path,
+            "script_id": "rename",
+            "recipe_slug": "rename_recipe",
+            "expected_columns": ["名称"],
+        },
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["recipe"]["recipe_slug"] == "rename_recipe"

@@ -138,12 +138,21 @@ extension WorkspaceRootView {
                     onFetchScripts: { path in
                         await brainClient.fetchSheetScripts(path: path)
                     },
-                    onRunScript: { path, revision, scriptId, recipeSlug in
+                    onRunScript: { path, revision, scriptId, recipeSlug, parameters in
                         await brainClient.runSheetScript(
                             path: path,
                             baseRevision: revision,
                             scriptId: scriptId,
-                            recipeSlug: recipeSlug
+                            recipeSlug: recipeSlug,
+                            parameters: parameters
+                        )
+                    },
+                    onPromoteScript: { path, scriptId, recipeSlug, expectedColumns in
+                        await brainClient.promoteSheetScript(
+                            path: path,
+                            scriptId: scriptId,
+                            recipeSlug: recipeSlug,
+                            expectedColumns: expectedColumns
                         )
                     },
                     onProposalApplied: {

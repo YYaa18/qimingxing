@@ -79,6 +79,20 @@ let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
 let scriptBusyKey = "";
+const selectedScriptKeys = new Set<string>();
+const scriptParameterValues: Record<string, Record<string, string>> = {};
+let scriptLastResult = "";
+let scriptCharts: string[] = [];
+let batchQueue: Array<{
+  key: string;
+  kind: "script" | "recipe";
+  script: SheetScriptInfo;
+}> = [];
+let batchRunning = false;
+let batchSuccess = 0;
+let batchFailed = 0;
+let batchCurrentKey = "";
+let batchNotes: string[] = [];
 let contextTimer: number | undefined;
 let searchTimer: number | undefined;
 let toastTimer: number | undefined;
@@ -224,6 +238,18 @@ function loadPayload(next: SheetPayload): void {
   proposalBusyId = "";
   scriptPayload = { scripts: [], recipes: [] };
   scriptBusyKey = "";
+  scriptLastResult = "";
+  scriptCharts = [];
+  selectedScriptKeys.clear();
+  for (const key of Object.keys(scriptParameterValues)) {
+    delete scriptParameterValues[key];
+  }
+  batchQueue = [];
+  batchRunning = false;
+  batchSuccess = 0;
+  batchFailed = 0;
+  batchCurrentKey = "";
+  batchNotes = [];
   scriptsButton.textContent = "脚本配方";
   updateProposalsButton();
   if (activeDrawer === "proposals" || activeDrawer === "scripts") closeDrawers();
@@ -485,22 +511,112 @@ function requestScripts(): void {
   postToHost({ type: "sheet.refresh_scripts", sheet_path: payload.sheet_path });
 }
 
+function makeScriptKey(script: SheetScriptInfo, kind: "script" | "recipe"): string {
+  return `${kind}:${kind === "recipe" ? script.recipe_slug : script.script_id}`;
+}
+
+function parameterInputValue(script: SheetScriptInfo, key: string, name: string): string {
+  const override = scriptParameterValues[key]?.[name];
+  if (override !== undefined) return override;
+  const value = script.parameters[name];
+  if (value === undefined || value === null) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function scriptParametersFor(script: SheetScriptInfo, key: string): Record<string, unknown> {
+  const values = scriptParameterValues[key] ?? {};
+  const result: Record<string, unknown> = {};
+  for (const name of Object.keys(script.parameters ?? {})) {
+    const defaultValue = script.parameters[name];
+    if (values[name] === undefined) {
+      result[name] = defaultValue;
+      continue;
+    }
+    const raw = values[name];
+    if (typeof defaultValue === "number") {
+      const parsed = Number(raw);
+      result[name] = Number.isFinite(parsed) ? parsed : raw;
+    } else if (typeof defaultValue === "boolean") {
+      result[name] = raw === "true" || raw === "1";
+    } else if (defaultValue !== null && typeof defaultValue === "object") {
+      try {
+        result[name] = JSON.parse(raw);
+      } catch {
+        result[name] = raw;
+      }
+    } else {
+      result[name] = raw;
+    }
+  }
+  return result;
+}
+
 function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
-  const key = kind === "recipe" ? script.recipe_slug : script.script_id;
-  const busy = scriptBusyKey === `${kind}:${key}`;
+  const key = makeScriptKey(script, kind);
+  const scriptKey = kind === "recipe" ? script.recipe_slug : script.script_id;
+  const busy = scriptBusyKey === key || batchCurrentKey === key;
+  const selected = selectedScriptKeys.has(key);
+  const paramNames = Object.keys(script.parameters ?? {});
+  const params = paramNames.length
+    ? `<details class="script-params-wrap">
+         <summary>参数 (${paramNames.length})</summary>
+         <div class="script-params">
+           ${paramNames
+             .map(
+               (name) => `<label class="script-param">
+                 <span>${escapeText(name)}</span>
+                 <input type="text" data-param-script="${escapeText(key)}" data-param-name="${escapeText(
+                   name
+                 )}" value="${escapeText(parameterInputValue(script, key, name))}" />
+               </label>`
+             )
+             .join("")}
+         </div>
+       </details>`
+    : "";
   return `
-    <div class="script-row">
+    <div class="script-row${selected ? " is-selected" : ""}">
+      <input class="script-select" type="checkbox" data-select-key="${escapeText(
+        key
+      )}"${selected ? " checked" : ""}${batchRunning ? " disabled" : ""} aria-label="选择脚本" />
       <div class="script-info">
-        <div class="script-name">${escapeText(script.name || key)}</div>
+        <div class="script-name">${escapeText(script.name || scriptKey)}</div>
         <div class="script-meta">${escapeText(scriptSignature(script))}</div>
         ${script.description ? `<div class="script-description">${escapeText(script.description)}</div>` : ""}
+        ${params}
       </div>
-      <button class="script-run" type="button" ${
-        kind === "recipe"
-          ? `data-run-recipe="${escapeText(script.recipe_slug)}"`
-          : `data-run-script="${escapeText(script.script_id)}"`
-      }${busy ? " disabled" : ""}>${busy ? "运行中…" : "运行"}</button>
+      <div class="script-actions">
+        ${
+          kind === "script"
+            ? `<button class="script-promote" type="button" data-promote-script="${escapeText(
+                script.script_id
+              )}"${busy ? " disabled" : ""}>升级为配方</button>`
+            : ""
+        }
+        <button class="script-run" type="button" ${
+          kind === "recipe"
+            ? `data-run-recipe="${escapeText(script.recipe_slug)}"`
+            : `data-run-script="${escapeText(script.script_id)}"`
+        }${busy ? " disabled" : ""}>${busy ? "运行中…" : "运行"}</button>
+      </div>
     </div>`;
+}
+
+function extractChartImages(metadata: Record<string, unknown>): string[] {
+  const raw = metadata.charts;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) =>
+      item && typeof item === "object"
+        ? (item as { data_url?: unknown }).data_url
+        : null
+    )
+    .filter(
+      (value): value is string =>
+        typeof value === "string" && value.startsWith("data:image/")
+    )
+    .slice(0, 3);
 }
 
 function renderScripts(): void {
@@ -510,6 +626,22 @@ function renderScripts(): void {
       <span class="sheet-drawer-subtitle">${scriptPayload.scripts.length + scriptPayload.recipes.length} 个</span>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>`;
+  const batchBar =
+    selectedScriptKeys.size > 0 || batchRunning
+      ? `<div class="script-batch-bar">
+           <span>已选 ${selectedScriptKeys.size} 项${
+             batchRunning
+               ? ` · 运行中（成功 ${batchSuccess} / 失败 ${batchFailed}）`
+               : ""
+           }</span>
+           <button class="script-batch-run" type="button" data-run-batch${
+             batchRunning ? " disabled" : ""
+           }>批量运行</button>
+           <button class="script-batch-clear" type="button" data-clear-scripts${
+             batchRunning ? " disabled" : ""
+           }>清空</button>
+         </div>`
+      : "";
   const sections: string[] = [];
   if (scriptPayload.scripts.length > 0) {
     sections.push(`
@@ -525,8 +657,22 @@ function renderScripts(): void {
         ${scriptPayload.recipes.map((item) => scriptRow(item, "recipe")).join("")}
       </div>`);
   }
+  const charts = scriptCharts.length
+    ? `<div class="script-charts">${scriptCharts
+        .map(
+          (src, index) =>
+            `<img src="${escapeText(src)}" alt="脚本图表 ${index + 1}" loading="lazy" />`
+        )
+        .join("")}</div>`
+    : "";
+  const lastResult =
+    scriptLastResult || charts
+      ? `<div class="script-last-result">${
+          scriptLastResult ? `<div>${escapeText(scriptLastResult)}</div>` : ""
+        }${charts}</div>`
+      : "";
   const body = sections.length
-    ? `${sections.join("")}
+    ? `${batchBar}${lastResult}${sections.join("")}
        <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>
        <div class="script-hint">脚本在 Seatbelt 沙箱中运行，结果会进入 AI 提案队列。</div>`
     : `<div class="ai-empty">当前表还没有保存的脚本或匹配配方。</div>
@@ -545,10 +691,10 @@ function toggleScriptsPanel(): void {
   requestScripts();
 }
 
-function runScript(scriptKey: string, kind: "script" | "recipe"): void {
-  if (!payload || !scriptKey || scriptBusyKey) return;
-  scriptBusyKey = `${kind}:${scriptKey}`;
-  renderScripts();
+function postRunScript(script: SheetScriptInfo, kind: "script" | "recipe"): void {
+  if (!payload) return;
+  const key = makeScriptKey(script, kind);
+  const scriptKey = kind === "recipe" ? script.recipe_slug : script.script_id;
   postToHost({
     type: "sheet.run_script",
     sheet_path: payload.sheet_path,
@@ -557,6 +703,85 @@ function runScript(scriptKey: string, kind: "script" | "recipe"): void {
       ? { recipe_slug: scriptKey }
       : { script_id: scriptKey }),
     timeout_sec: 60,
+    parameters: scriptParametersFor(script, key),
+  });
+}
+
+function runScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || !scriptKey || scriptBusyKey || batchRunning) return;
+  const script = (kind === "recipe" ? scriptPayload.recipes : scriptPayload.scripts).find(
+    (item) => (kind === "recipe" ? item.recipe_slug : item.script_id) === scriptKey
+  );
+  if (!script) return;
+  scriptBusyKey = makeScriptKey(script, kind);
+  scriptLastResult = "";
+  scriptCharts = [];
+  renderScripts();
+  postRunScript(script, kind);
+}
+
+function runSelectedScripts(): void {
+  if (!payload || batchRunning) return;
+  const items: Array<{
+    key: string;
+    kind: "script" | "recipe";
+    script: SheetScriptInfo;
+  }> = [];
+  for (const script of scriptPayload.scripts) {
+    const key = makeScriptKey(script, "script");
+    if (selectedScriptKeys.has(key)) items.push({ key, kind: "script", script });
+  }
+  for (const script of scriptPayload.recipes) {
+    const key = makeScriptKey(script, "recipe");
+    if (selectedScriptKeys.has(key)) items.push({ key, kind: "recipe", script });
+  }
+  if (items.length === 0) {
+    toast("先选择要运行的脚本或配方");
+    return;
+  }
+  batchQueue = items;
+  batchRunning = true;
+  batchSuccess = 0;
+  batchFailed = 0;
+  batchCurrentKey = "";
+  batchNotes = [];
+  scriptLastResult = "";
+  scriptCharts = [];
+  selectedScriptKeys.clear();
+  renderScripts();
+  runNextBatchItem();
+}
+
+function runNextBatchItem(): void {
+  if (!batchRunning) return;
+  const item = batchQueue.shift();
+  if (!item) {
+    batchRunning = false;
+    batchCurrentKey = "";
+    scriptLastResult = [
+      `批量完成：成功 ${batchSuccess} / 失败 ${batchFailed}`,
+      ...batchNotes,
+    ].join("\n");
+    renderScripts();
+    toast(scriptLastResult);
+    requestProposals();
+    return;
+  }
+  batchCurrentKey = item.key;
+  renderScripts();
+  postRunScript(item.script, item.kind);
+}
+
+function promoteScript(script: SheetScriptInfo): void {
+  if (!payload || scriptBusyKey || batchRunning) return;
+  scriptBusyKey = `promote:${script.script_id}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.promote_script",
+    sheet_path: payload.sheet_path,
+    script_id: script.script_id,
+    recipe_slug: script.script_id,
+    expected_columns: script.expected_columns,
   });
 }
 
@@ -644,16 +869,52 @@ function bindToolbar(): void {
 
   scriptPanelEl.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-run-script],[data-run-recipe],[data-refresh-scripts]"
+      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script]"
     );
     if (!target) return;
     if (target.dataset.runScript) {
       runScript(target.dataset.runScript, "script");
     } else if (target.dataset.runRecipe) {
       runScript(target.dataset.runRecipe, "recipe");
+    } else if (target.dataset.promoteScript) {
+      const script = scriptPayload.scripts.find(
+        (item) => item.script_id === target.dataset.promoteScript
+      );
+      if (script) promoteScript(script);
+    } else if (target.hasAttribute("data-run-batch")) {
+      runSelectedScripts();
+    } else if (target.hasAttribute("data-clear-scripts")) {
+      selectedScriptKeys.clear();
+      renderScripts();
     } else if (target.hasAttribute("data-refresh-scripts")) {
       requestScripts();
     }
+  });
+
+  scriptPanelEl.addEventListener("change", (event) => {
+    const input = (event.target as HTMLElement).closest<HTMLInputElement>(
+      "[data-select-key]"
+    );
+    if (!input) return;
+    const key = input.dataset.selectKey ?? "";
+    if (!key) return;
+    if (input.checked) selectedScriptKeys.add(key);
+    else selectedScriptKeys.delete(key);
+    renderScripts();
+  });
+
+  scriptPanelEl.addEventListener("input", (event) => {
+    const input = (event.target as HTMLElement).closest<HTMLInputElement>(
+      "[data-param-script]"
+    );
+    if (!input) return;
+    const key = input.dataset.paramScript ?? "";
+    const name = input.dataset.paramName ?? "";
+    if (!key || !name) return;
+    scriptParameterValues[key] = {
+      ...(scriptParameterValues[key] ?? {}),
+      [name]: input.value,
+    };
   });
 
   proposalPanelEl.addEventListener("click", (event) => {
@@ -766,20 +1027,62 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       }
       break;
     }
-    case "sheet.scripts":
+    case "sheet.scripts": {
       scriptPayload = {
         scripts: Array.isArray(message.scripts) ? message.scripts : [],
         recipes: Array.isArray(message.recipes) ? message.recipes : [],
       };
+      const available = new Set(
+        [
+          ...scriptPayload.scripts.map((item) => makeScriptKey(item, "script")),
+          ...scriptPayload.recipes.map((item) => makeScriptKey(item, "recipe")),
+        ]
+      );
+      for (const key of Array.from(selectedScriptKeys)) {
+        if (!available.has(key)) selectedScriptKeys.delete(key);
+      }
       updateScriptsButton();
       if (activeDrawer === "scripts") renderScripts();
       break;
-    case "sheet.script_result":
+    }
+    case "sheet.script_result": {
+      const metadata = message.metadata ?? {};
+      const action = String(metadata.action ?? "");
+      const summaryText = String(metadata.summary_text ?? "").trim();
+      const chartCount = Number(metadata.chart_count ?? 0);
+      const detail = summaryText
+        ? ` · ${summaryText}`
+        : chartCount > 0
+          ? ` · ${chartCount} 张图表`
+          : "";
+      if (action === "promote") {
+        scriptBusyKey = "";
+        scriptLastResult = message.message;
+        toast(message.message || "已升级为配方");
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
+      if (batchRunning) {
+        if (message.ok) batchSuccess += 1;
+        else batchFailed += 1;
+        scriptCharts = [...scriptCharts, ...extractChartImages(metadata)].slice(0, 6);
+        const note = `${message.message || (message.ok ? "脚本完成" : "脚本失败")}${detail}`;
+        batchNotes.push(note);
+        scriptLastResult = note;
+        batchCurrentKey = "";
+        if (activeDrawer === "scripts") renderScripts();
+        runNextBatchItem();
+        break;
+      }
       scriptBusyKey = "";
+      scriptCharts = extractChartImages(metadata);
+      scriptLastResult = `${message.message || (message.ok ? "脚本运行完成" : "脚本运行失败")}${detail}`;
       if (activeDrawer === "scripts") renderScripts();
-      toast(message.message || (message.ok ? "脚本运行完成" : "脚本运行失败"));
+      toast(scriptLastResult);
       if (message.ok) requestProposals();
       break;
+    }
     case "sheet.proposal_result":
       proposalBusyId = "";
       if (message.ok) {

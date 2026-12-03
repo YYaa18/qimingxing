@@ -122,4 +122,12 @@ export type OutgoingBridgeMessage =
       script_id?: string;
       recipe_slug?: string;
       timeout_sec?: number;
+      parameters?: Record<string, unknown>;
+    }
+  | {
+      type: "sheet.promote_script";
+      sheet_path: string;
+      script_id: string;
+      recipe_slug: string;
+      expected_columns: string[];
     };

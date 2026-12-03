@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, Response
 
 from brain.app.routes._deps import RouteDeps
 from brain.sheet.indexer import SheetIndexer
-from brain.sheet.scripts import SheetScriptStore
+from brain.sheet.scripts import SheetScriptError, SheetScriptStore
 from brain.tools.base import ToolExecutionContext
 from brain.tools.sheet_tools import SheetRunScriptTool, SheetScriptSaveTool
 from brain.sheet.store import (
@@ -317,6 +317,30 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             status_code=200 if result.ok else 400,
         )
 
+    @router.post("/api/sheet/scripts/promote")
+    async def sheet_script_promote(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        script_id = str(body.get("script_id") or "").strip()
+        if not path or not script_id:
+            raise HTTPException(status_code=400, detail="path and script_id are required.")
+        try:
+            recipe = _script_store().promote_script(
+                path,
+                script_id,
+                recipe_slug=str(body.get("recipe_slug") or "").strip(),
+                expected_columns=body.get("expected_columns") or None,
+            )
+        except (SheetScriptError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse({"recipe": _script_public(recipe)})
+
     @router.post("/api/sheet/run_script")
     async def sheet_run_script(request: Request) -> JSONResponse:
         _require_loopback(request)
@@ -333,6 +357,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "script_id": body.get("script_id") or "",
                 "recipe_slug": body.get("recipe_slug") or "",
                 "timeout_sec": body.get("timeout_sec") or 60,
+                "parameters": body.get("parameters") or {},
             },
             _tool_context(),
         )
