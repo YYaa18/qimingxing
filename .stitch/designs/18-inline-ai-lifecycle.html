@@ -1,0 +1,270 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>行内 AI 协作全链路状态 · 等待 / 生成 / 待确认 / 落盘</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    @keyframes qmx-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @keyframes qmx-pulse-dot {
+      0%, 100% { opacity: 0.35; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.1); }
+    }
+    @keyframes qmx-cursor {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    .qmx-shimmer-line {
+      background: linear-gradient(90deg, #EFECE6 25%, #FAF9F6 50%, #EFECE6 75%);
+      background-size: 200% 100%;
+      animation: qmx-shimmer 2.2s ease-in-out infinite;
+    }
+    .qmx-dot-breathe {
+      animation: qmx-pulse-dot 1.8s ease-in-out infinite;
+    }
+    .qmx-cursor {
+      animation: qmx-cursor 1.05s steps(1, end) infinite;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <div class="w-[780px] rounded-xl bg-surface-canvas border border-border p-lg flex flex-col gap-lg">
+
+    <!-- 阶段 1：等待首字响应（Thinking / Loading） -->
+    <section class="flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo tabular-nums">01</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-medium text-text-primary">等待首字响应 · 静谧呼吸 Loading</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">光标处先出现呼吸微点与暖纸微光，不弹窗遮挡正文</span>
+      </div>
+
+      <div class="pl-md border-l-2 border-accent-indigo/60 bg-accent-soft/25 rounded-r-md py-sm pr-md flex flex-col gap-sm">
+        <div class="flex items-center justify-between gap-md">
+          <div class="flex items-center gap-sm">
+            <span class="qmx-dot-breathe w-2 h-2 rounded-full bg-accent-indigo shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo">正在理解上下文与 4 个关联主题…</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums shrink-0">Sonnet 3.7 · 1.2s</span>
+        </div>
+        <div class="flex flex-col gap-xs pr-xl" aria-hidden="true">
+          <div class="qmx-shimmer-line h-3 rounded w-11/12"></div>
+          <div class="qmx-shimmer-line h-3 rounded w-8/12"></div>
+        </div>
+      </div>
+
+      <div class="rounded-lg bg-surface-list border border-border/80 px-md py-xs flex items-center justify-between">
+        <button type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-surface-subtle text-text-primary hover:bg-border transition-colors duration-fast">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">停止</span>
+        </button>
+        <div class="flex items-center gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-sm py-0.5 rounded bg-surface-subtle text-text-secondary">Sonnet 3.7 ▾</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="border-t border-border/60" aria-hidden="true"></div>
+
+    <!-- 阶段 2：原地写入正文（In-Canvas Drafting） -->
+    <section class="flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo tabular-nums">02</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-medium text-text-primary">原地写入正文 · 随正文排版直接长出</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">不再挤在对话框里，文字直接以正文行高落入文档</span>
+      </div>
+
+      <div class="pl-md border-l-2 border-accent-indigo/60 bg-accent-soft/30 rounded-r-md py-sm pr-md flex flex-col gap-sm">
+        <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary text-pretty">
+          本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用<span class="qmx-cursor inline-block w-1 h-5 bg-accent-indigo align-text-bottom ml-0.5 rounded-full" aria-hidden="true"></span>
+        </p>
+        <div class="flex items-center justify-between gap-md pt-xs">
+          <div class="flex items-center gap-sm">
+            <span class="qmx-dot-breathe w-2 h-2 rounded-full bg-accent-indigo shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo">正在检索 4 个主题与 3 个来源…</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">Sonnet 3.7 · 2.4s</span>
+        </div>
+      </div>
+
+      <div class="rounded-lg bg-surface-list border border-border/80 px-md py-xs flex items-center justify-between">
+        <div class="flex items-center gap-xs">
+          <button type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-surface-subtle text-text-primary hover:bg-border transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">停止</span>
+          </button>
+          <button type="button" class="inline-flex items-center justify-center h-7 px-sm rounded text-text-secondary hover:text-text-primary transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">丢弃</span>
+          </button>
+        </div>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc 取消</span>
+      </div>
+    </section>
+
+    <div class="border-t border-border/60" aria-hidden="true"></div>
+
+    <!-- 阶段 3：完成待确认与追问（Ready for Review） -->
+    <section class="flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo tabular-nums">03</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-medium text-text-primary">完成待确认 · 一键保留或继续微调</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">无需「复制/插入」，确认即保留，不满意可继续追问</span>
+      </div>
+
+      <div class="pl-md border-l-2 border-accent-indigo/60 bg-accent-soft/30 rounded-r-md py-sm pr-md">
+        <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary text-pretty">
+          本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用；与系统外挂方案相比，所有引用关系都在同一本地语义空间内实时落盘。
+        </p>
+      </div>
+
+      <div class="rounded-lg bg-surface-list border border-border/80 px-sm py-1.5 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-sm">
+          <div class="flex items-center gap-xs">
+            <button type="button" class="inline-flex items-center justify-center h-6 px-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">保留 ↵</span>
+            </button>
+            <button type="button" class="inline-flex items-center justify-center h-6 px-sm rounded bg-surface-subtle text-text-primary hover:bg-border transition-colors duration-fast">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">重写</span>
+            </button>
+            <button type="button" class="inline-flex items-center justify-center h-6 px-xs rounded text-text-secondary hover:text-text-primary transition-colors duration-fast">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">丢弃</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-xs">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-xs py-0.5 rounded bg-surface-subtle text-text-primary">Sonnet 3.7 ▾</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+          </div>
+        </div>
+        <div class="h-7 rounded-md bg-surface-canvas border border-border/70 pl-sm pr-1 flex items-center gap-xs">
+          <input type="text" placeholder="继续微调，如：更克制、转为对比表…" aria-label="继续微调" class="flex-1 bg-transparent border-none p-0 text-body-sm font-body text-text-primary placeholder:text-text-tertiary focus:ring-0">
+          <button type="button" aria-label="发送微调" class="inline-flex items-center justify-center w-5 h-5 rounded bg-accent-soft text-accent-indigo hover:bg-accent-indigo hover:text-on-primary transition-colors duration-fast shrink-0">
+            <svg class="w-3 h-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 12V4M4.5 7.5L8 4l3.5 3.5"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div class="border-t border-border/60" aria-hidden="true"></div>
+
+    <!-- 阶段 4：保留落盘（Accepted into Document） -->
+    <section class="flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-secondary tabular-nums">04</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-medium text-text-primary">保留落盘 · 退隐为纯正文档</span>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">底纹与控制条完全退隐，还原温暖纸面秩序</span>
+      </div>
+
+      <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary text-pretty">
+        本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用；与系统外挂方案相比，所有引用关系都在同一本地语义空间内实时落盘。
+      </p>
+    </section>
+
+  </div>
+
+
+</body></html>

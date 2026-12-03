@@ -1,0 +1,217 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>启明星 · 系统设置（独立窗口）</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface-subtle text-text-primary font-body antialiased selection:bg-accent-soft selection:text-text-primary">
+  <div class="min-h-screen w-full flex items-center justify-center px-xl py-2xl bg-surface-subtle">
+
+    <!-- Standalone macOS Preferences Window (780px) -->
+    <div class="w-full max-w-[780px] rounded-xl bg-surface-canvas border border-border overflow-hidden flex flex-col">
+
+      <!-- macOS Window Titlebar & Segmented Toolbar -->
+      <header class="bg-surface-window border-b border-border px-md pt-sm pb-sm flex flex-col gap-sm select-none">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-sm">
+            <svg width="44" height="12" viewBox="0 0 44 12" fill="none" aria-hidden="true">
+              <circle cx="6" cy="6" r="5" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5"></circle>
+              <circle cx="22" cy="6" r="5" fill="#FEBC2E" stroke="#D89E24" stroke-width="0.5"></circle>
+              <circle cx="38" cy="6" r="5" fill="#28C840" stroke="#1AAB29" stroke-width="0.5"></circle>
+            </svg>
+          </div>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-medium text-text-primary">启明星设置</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">⌘ ,</span>
+        </div>
+
+        <!-- macOS Preference Tabs -->
+        <nav class="flex items-center justify-center gap-xs" role="tablist" aria-label="设置面板">
+          <button type="button" role="tab" aria-selected="true" class="px-md py-1 rounded bg-surface-canvas border border-border text-text-primary font-medium transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">通用与模型</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="px-md py-1 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">本地目录与索引</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="px-md py-1 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">快捷键与 QuickEntry</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="px-md py-1 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">隐私与数据</span>
+          </button>
+        </nav>
+      </header>
+
+      <!-- Settings Content Body -->
+      <main class="px-xl py-xl flex flex-col gap-xl bg-surface-canvas">
+
+        <!-- Section 1: Model Routing -->
+        <section class="flex flex-col gap-sm">
+          <h1 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary">默认模型路由</h1>
+          <div class="divide-y divide-border/70 border-t border-b border-border/70">
+            <div class="py-md flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-text-primary font-medium">QuickEntry 与文档行内协作</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">用于 ⌥Space 快速提问与文档内 ⌘J / /ai 协作</span>
+              </div>
+              <select aria-label="QuickEntry 与文档行内协作模型" class="h-8 rounded bg-surface-list border border-border px-sm text-label-sm font-label text-text-primary focus:border-accent-indigo focus:ring-0">
+                <option selected>Sonnet 3.7</option>
+                <option>Opus 4</option>
+                <option>Qwen 2.5 (本地 Ollama)</option>
+              </select>
+            </div>
+
+            <div class="py-md flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-text-primary font-medium">后台研究与日记汇总</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">自动沉淀每日脉络、主题双链与研报产物</span>
+              </div>
+              <select aria-label="后台研究模型" class="h-8 rounded bg-surface-list border border-border px-sm text-label-sm font-label text-text-primary focus:border-accent-indigo focus:ring-0">
+                <option selected>Sonnet 3.7</option>
+                <option>DeepSeek R1</option>
+                <option>Qwen 2.5 (本地 Ollama)</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2: Workspace & System Integration -->
+        <section class="flex flex-col gap-sm">
+          <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary">本地工作区与系统集成</h2>
+          <div class="divide-y divide-border/70 border-t border-b border-border/70">
+            <div class="py-md flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-text-primary font-medium">全局唤起 QuickEntry 悬浮窗</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">在任意 macOS 应用中随时呼出快问框</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-sm py-1 rounded bg-surface-list border border-border text-text-primary tabular-nums">⌥ Space</span>
+            </div>
+
+            <div class="py-md flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-text-primary font-medium">工作区主数据目录</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">~/Documents/Qimingxing</span>
+              </div>
+              <button type="button" class="h-7 px-md rounded bg-surface-list border border-border text-label-sm font-label text-text-primary hover:bg-surface-subtle transition-colors duration-fast">更改目录…</button>
+            </div>
+
+            <div class="py-md flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-md" class="font-body text-body-md text-text-primary font-medium">同步 macOS 系统日历 (EventKit)</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">仅在本地「今天」视图读取日程，不上传任何日历事件</span>
+              </div>
+              <button type="button" role="switch" aria-checked="true" aria-label="同步 macOS 系统日历" class="w-9 h-5 rounded-full bg-accent-indigo p-0.5 flex justify-end transition-colors duration-fast">
+                <span class="w-4 h-4 rounded-full bg-surface-canvas block"></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- Quiet Footer -->
+      <footer class="h-[40px] px-xl bg-surface-list border-t border-border/70 flex items-center justify-between">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">启明星 macOS v2.1.0 · 本地优先</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">所有配置实时写入本地磁盘</span>
+      </footer>
+
+    </div>
+
+  </div>
+
+
+</body></html>

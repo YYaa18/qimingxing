@@ -1,0 +1,718 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>启明星 · 专注写作与协同模式</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    @keyframes qmx-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @keyframes qmx-pulse-dot {
+      0%, 100% { opacity: 0.35; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.1); }
+    }
+    @keyframes qmx-cursor {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+    .qmx-shimmer-line {
+      background: linear-gradient(90deg, #EFECE6 25%, #FAF9F6 50%, #EFECE6 75%);
+      background-size: 200% 100%;
+      animation: qmx-shimmer 2.2s ease-in-out infinite;
+    }
+    .qmx-dot-breathe {
+      animation: qmx-pulse-dot 1.8s ease-in-out infinite;
+    }
+    .qmx-cursor {
+      animation: qmx-cursor 1.05s steps(1, end) infinite;
+    }
+  </style>
+</head>
+<body class="bg-surface-window text-text-primary font-body antialiased selection:bg-accent-soft selection:text-text-primary">
+  <div class="min-h-screen w-full flex bg-surface-window">
+
+    <!-- 1. Left Navigation Rail (204px · Sidebar Option B) -->
+    <aside class="w-[204px] shrink-0 min-h-screen bg-surface-window border-r border-border flex flex-col select-none">
+      <!-- Top Brand Header (44px) -->
+      <div class="h-[44px] px-md flex items-center justify-between shrink-0">
+        <svg width="44" height="12" viewBox="0 0 44 12" fill="none" aria-hidden="true">
+          <circle cx="6" cy="6" r="5" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5"></circle>
+          <circle cx="22" cy="6" r="5" fill="#FEBC2E" stroke="#D89E24" stroke-width="0.5"></circle>
+          <circle cx="38" cy="6" r="5" fill="#28C840" stroke="#1AAB29" stroke-width="0.5"></circle>
+        </svg>
+        <div class="flex items-center gap-xs">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-semibold text-text-primary">工作区</span>
+          <button type="button" aria-label="收起侧栏" class="w-6 h-6 rounded hover:bg-surface-subtle flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+              <path d="M6 2.5v11"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Jump / Search Trigger -->
+      <div class="px-sm pb-xs">
+        <button type="button" class="w-full h-7 px-sm rounded-md bg-surface-canvas/75 hover:bg-surface-canvas border border-border/70 flex items-center justify-between text-text-tertiary transition-colors duration-fast">
+          <span class="flex items-center gap-xs">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"></circle>
+              <path d="M10.5 10.5L13.5 13.5"></path>
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">跳转或搜索…</span>
+          </span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">⌘K</span>
+        </button>
+      </div>
+
+      <!-- Navigation Groups -->
+      <nav class="flex-1 px-sm py-xs flex flex-col gap-md" aria-label="主导航">
+        <!-- 分区 1: 用户工作区 -->
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">用户工作区</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span>
+          </div>
+          <a href="#" aria-current="page" class="flex items-center justify-between px-sm py-1.5 rounded-md bg-surface-canvas border border-border/70 shadow-sm text-text-primary font-medium">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0 text-accent-indigo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+                <path d="M9.5 2.5V6H13M5.5 8.5h5M5.5 11h3.5"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">文档</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo tabular-nums">12</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-tertiary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="1.5"></rect>
+                <path d="M2 6.5h12M6 6.5V13M10 6.5V13"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">表格</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-tertiary">待开发</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2L13.5 5v6L8 14 2.5 11V5L8 2Z"></path>
+                <path d="M2.5 5L8 8l5.5-3M8 8v6"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">产物</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">8</span>
+          </a>
+        </div>
+
+        <!-- 分区 2: AI 沉淀 -->
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">AI 沉淀</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span>
+          </div>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="3"></circle>
+                <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">今天</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">3</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6l-3.5 2.5V4Z"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">对话</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">14</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.5"></circle>
+                <path d="M8 5v3l2 1.5"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">任务</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">6</span>
+          </a>
+
+          <div class="my-1 border-t border-border/70"></div>
+
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="3" width="11" height="10.5" rx="1.5"></rect>
+                <path d="M2.5 6.5h11M5.5 1.8v2.2M10.5 1.8v2.2"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">日记</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">12</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"></path>
+                <path d="M6 2.5v11"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">主题库</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">19</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6.5 9.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1 1"></path>
+                <path d="M9.5 6.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1-1"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">来源库</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">34</span>
+          </a>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- 2. Expansive Hero Paper Canvas (flex: 1, ~1264px wide, middle list collapsed) -->
+    <main class="flex-1 min-w-0 min-h-screen bg-surface-canvas flex flex-col justify-between">
+      <!-- Whisper-quiet 44px Topbar -->
+      <header class="h-[44px] px-md flex items-center justify-between border-b border-border/60 shrink-0">
+        <div class="flex items-center gap-sm">
+          <button data-component-id="button-icon-active" data-component-type="button" data-component-variant="icon" type="button" aria-label="展开列表 (⌘\)" class="inline-flex items-center justify-center w-7 h-7 rounded bg-accent-soft text-accent-indigo transition-colors duration-fast">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+              <path d="M6 2.5v11"></path>
+            </svg>
+          </button>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">docs/ai-native-suite.md</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-secondary">人工创建</span>
+          <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: #B87333;" title="有未保存更改" aria-label="有未保存更改"></span>
+        </div>
+
+        <div class="flex items-center gap-xs">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="源码模式" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3M9 3.5l-2 9"></path>
+            </svg>
+          </button>
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="本地隐私锁定" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1.5"></rect>
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path>
+            </svg>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast ml-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">协作</span>
+          </button>
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="更多操作" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3.5" cy="8" r="1.1"></circle>
+              <circle cx="8" cy="8" r="1.1"></circle>
+              <circle cx="12.5" cy="8" r="1.1"></circle>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Centered Reading/Writing Column (max-w 780px, generous open paper margins) -->
+      <article class="flex-1 overflow-y-auto px-xl py-2xl">
+        <div class="max-w-[780px] mx-auto flex flex-col gap-lg">
+          <h1 data-design-text-token="display-lg" class="font-headline text-display-lg text-text-primary">AI Native 桌面套件设计原则</h1>
+
+          <section class="flex flex-col gap-md">
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary mt-xs">一、以自有数据表面替代系统外挂</h2>
+            <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary">
+              传统的桌面端 AI 工具往往以全局快捷键浮窗或侧边栏外挂的形态存在，每一次唤起都意味着上下文的重新建立与割裂。真正面向深度思考者的工作台，应当拥有独立且稳定的本地数据表面，让对话、文档与执行产物在同一个语义空间内自然流转。
+            </p>
+
+            <!-- Second paragraph with highlighted sentence & floating Bubble Menu -->
+            <div class="relative">
+              <!-- Floating Bubble Menu (#1C1B18 dark ink bar, 8px radius, 32px height) -->
+              <div role="toolbar" aria-label="文本编辑浮动栏" class="inline-flex items-center h-[32px] px-xs rounded-md bg-primary text-on-primary shadow-md mb-xs">
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">润色</span>
+                </button>
+                <span class="w-px h-3.5 bg-on-primary/20" aria-hidden="true"></span>
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">精简</span>
+                </button>
+                <span class="w-px h-3.5 bg-on-primary/20" aria-hidden="true"></span>
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">改写</span>
+                </button>
+                <span class="w-px h-3.5 bg-on-primary/20" aria-hidden="true"></span>
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast font-bold">
+                  <span data-design-text-token="label-sm" class="font-headline text-label-sm font-bold">B</span>
+                </button>
+                <span class="w-px h-3.5 bg-on-primary/20" aria-hidden="true"></span>
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast italic">
+                  <span data-design-text-token="label-sm" class="font-headline text-label-sm italic">I</span>
+                </button>
+                <span class="w-px h-3.5 bg-on-primary/20" aria-hidden="true"></span>
+                <button type="button" class="px-sm h-6 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">链接</span>
+                </button>
+              </div>
+
+              <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary">
+                当用户沉浸在长文写作中时，界面应当主动退后，仅保留温暖的纸面与克制的排版秩序。
+                <mark class="bg-accent-soft text-text-primary px-0.5 rounded-sm">以自有数据表面替代系统外挂，才能让每一次思考都沉淀为可检索、可演进的长期资产。</mark>
+                所有的辅助能力都应通过局部选区按需触发，而非用常驻的输入框打断阅读呼吸。
+              </p>
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-md">
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary mt-xs">二、安静的保存与渐进式披露</h2>
+            <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary">
+              本地优先应用不需要用刺眼的绿色徽章反复强调“已保存”。当文档处于稳定状态时，保存指示应当完全隐身；仅在存在未落盘变更的瞬间，于路径旁呈现一枚 6px 的暖琥珀微点，静默而可靠。<span class="font-mono text-accent-indigo font-medium ml-1">/ai</span>
+            </p>
+
+            <!-- Notion-Style Direct-to-Canvas Streaming Prose (No heavy dialog box) -->
+            <div id="ai-stream-prose" class="pl-md border-l-2 border-accent-indigo/60 bg-accent-soft/30 rounded-r-md py-sm pr-md flex flex-col gap-sm">
+              <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary text-pretty">
+                <span id="ai-stream-text">本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用</span><span id="ai-stream-cursor" class="qmx-cursor inline-block w-1 h-5 bg-accent-indigo align-text-bottom ml-0.5 rounded-full" aria-hidden="true"></span>
+              </p>
+
+              <!-- Graceful Thinking / Waiting Shimmer (Visible during initial wait or next-paragraph generation) -->
+              <div id="ai-loading-indicator" class="flex flex-col gap-sm pt-xs">
+                <div class="flex items-center justify-between gap-md">
+                  <div class="flex items-center gap-sm">
+                    <span class="qmx-dot-breathe w-2 h-2 rounded-full bg-accent-indigo shrink-0" aria-hidden="true"></span>
+                    <span id="ai-loading-status" data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo">正在检索 4 个主题与 3 个来源…</span>
+                  </div>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums shrink-0">Sonnet 3.7 · 1.8s</span>
+                </div>
+                <div class="flex flex-col gap-xs pr-xl" aria-hidden="true">
+                  <div class="qmx-shimmer-line h-3 rounded w-11/12"></div>
+                  <div class="qmx-shimmer-line h-3 rounded w-7/12"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lightweight Floating Control Strip Anchored Below Streamed Prose -->
+            <div role="region" aria-label="AI 协同控制条" class="w-full rounded-lg bg-surface-list border border-border/80 px-sm py-1.5 flex flex-col gap-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-sm">
+                <!-- Left: Direct In-Place Accept / Regenerate / Discard -->
+                <div class="flex items-center gap-xs">
+                  <button type="button" onclick="acceptStreamedProse()" class="inline-flex items-center justify-center h-6 px-sm rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">保留 ↵</span>
+                  </button>
+                  <button type="button" onclick="setAiCollabState(&#39;loading&#39;)" class="inline-flex items-center justify-center h-6 px-sm rounded bg-surface-subtle text-text-primary hover:bg-border transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">重写</span>
+                  </button>
+                  <button type="button" class="inline-flex items-center justify-center h-6 px-xs rounded text-text-secondary hover:text-text-primary transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">丢弃</span>
+                  </button>
+                </div>
+
+                <!-- Right: Model Picker + Esc -->
+                <div class="flex items-center gap-xs">
+                  <button type="button" onclick="toggleFocusModelDrawer()" class="inline-flex items-center gap-1 px-xs py-0.5 rounded bg-surface-subtle hover:bg-border/60 text-text-primary transition-colors duration-fast">
+                    <span id="focus-model-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm">Sonnet 3.7</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">▾</span>
+                  </button>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+                </div>
+              </div>
+
+              <!-- Optional Inline 2-Column Model Selector Drawer (Hidden by default) -->
+              <div id="focus-model-drawer" class="hidden grid-cols-2 gap-sm p-sm rounded-md bg-surface-canvas border border-border/80">
+                <button type="button" onclick="selectFocusModel(&#39;Sonnet 3.7&#39;)" class="text-left px-sm py-xs rounded bg-accent-soft/60 text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium block">Sonnet 3.7</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary block">均衡写作与长文润色</span>
+                </button>
+                <button type="button" onclick="selectFocusModel(&#39;Opus 4&#39;)" class="text-left px-sm py-xs rounded hover:bg-surface-subtle text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium block">Opus 4</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary block">深度架构推演与重构</span>
+                </button>
+                <button type="button" onclick="selectFocusModel(&#39;DeepSeek R1&#39;)" class="text-left px-sm py-xs rounded hover:bg-surface-subtle text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium block">DeepSeek R1</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary block">复杂逻辑与技术校验</span>
+                </button>
+                <button type="button" onclick="selectFocusModel(&#39;Qwen 2.5 (本地)&#39;)" class="text-left px-sm py-xs rounded hover:bg-surface-subtle text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium block">Qwen 2.5 (本地)</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary block">离线隐私模式 · Ollama</span>
+                </button>
+              </div>
+
+              <!-- Compact Follow-up Input -->
+              <div class="h-7 rounded-md bg-surface-canvas border border-border/70 pl-sm pr-1 flex items-center gap-xs">
+                <input type="text" placeholder="继续微调，如：更克制、转为对比表…" aria-label="继续微调" class="flex-1 bg-transparent border-none p-0 text-body-sm font-body text-text-primary placeholder:text-text-tertiary focus:ring-0">
+                <button type="button" aria-label="发送微调" class="inline-flex items-center justify-center w-5 h-5 rounded bg-accent-soft text-accent-indigo hover:bg-accent-indigo hover:text-on-primary transition-colors duration-fast shrink-0">
+                  <svg class="w-3 h-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8 12V4M4.5 7.5L8 4l3.5 3.5"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section 3: Multimedia & Local File Reference Blocks -->
+          <section class="flex flex-col gap-lg pt-sm">
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary mt-xs">三、多模态内容块与本地引用</h2>
+
+            <p data-design-text-token="body-lg" class="font-body text-body-lg text-text-primary">
+              除纯文本段落外，编辑器支持通过 <span class="font-mono text-accent-indigo font-medium">/</span> 指令或拖拽直接插入图片、视频链接、音频与本地文件引用。例如在正文行内引用
+              <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-surface-subtle hover:bg-border/60 text-text-primary border border-border/70 align-baseline transition-colors duration-fast">
+                <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"></path>
+                  <path d="M9.5 2.5v3h3"></path>
+                </svg>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">Qimingxing-Spec-v2.pdf · p.14</span>
+              </button>
+              时，仅以克制的行内胶囊呈现，不打断阅读行高。
+            </p>
+
+            <!-- 1. Image Block (Editorial Figure + Hover Action Strip + Caption) -->
+            <figure class="group flex flex-col gap-xs">
+              <div class="relative rounded-md overflow-hidden border border-border/80 bg-surface-list">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrC5UfM8j9azt-jZ9oHitfBnoh_Re2oMcyfvCgpiaWNnporKkdpqCXOihMfig9ZvdfR-doO9yN5h_qrE6XFRCc782jykaiJkzjIpg_27a83l3fm35hP7iZy-V6KfYyCVQj69XepbdYz0EaKgSXEJJ4L86e0oqDCgDfWc64825tt34n8971y4YDh-aU_T5E9jtqqv-73UBsdWeGuGLcdb11xoHT_Fu0dMqynI7Bn0c9kUV6_olabK2mzuglR58e4aOCpVqXolTw" alt="本地 SQLite、AI 引擎与活文档三端流转架构图" class="w-full h-[320px] object-cover block" data-stitch-original-src="75e457d47371a04c===../../images/focus_architecture_diagram.jpg">
+                <!-- Quiet Top-Right Hover Toolbar -->
+                <div class="absolute top-sm right-sm inline-flex items-center gap-1 px-xs py-0.5 rounded-md bg-primary/85 text-on-primary shadow-sm opacity-90 group-hover:opacity-100 transition-opacity duration-fast">
+                  <button type="button" class="px-sm py-0.5 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">宽幅</span>
+                  </button>
+                  <span class="w-px h-3 bg-on-primary/20" aria-hidden="true"></span>
+                  <button type="button" class="px-sm py-0.5 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">AI 识图</span>
+                  </button>
+                  <span class="w-px h-3 bg-on-primary/20" aria-hidden="true"></span>
+                  <button type="button" class="px-sm py-0.5 rounded-sm hover:bg-primary-hover transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">原图</span>
+                  </button>
+                </div>
+              </div>
+              <figcaption class="flex items-center justify-between gap-md px-0.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">图 1：本地 SQLite 索引、AI 推理层与活文档双向同步结构</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums shrink-0">1440×810 · 本地图片</span>
+              </figcaption>
+            </figure>
+
+            <!-- 2. Video Link Card (Compact Horizontal Media Card) -->
+            <div role="region" aria-label="视频链接卡片" class="rounded-lg bg-surface-list border border-border/80 p-sm flex items-center gap-md hover:border-border transition-colors duration-fast">
+              <div class="relative w-[176px] h-[100px] rounded-md overflow-hidden bg-surface-subtle shrink-0">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBj-UrXYhX-EsqTSJ5DLlVCppu6DkvVMtWDVLvUMkYLvbXoMb0kIPvUlV3p0zmWY45j-ESDXhYHmjI0KFUnCLT50_Z65mVVs4yQgTlyJjqMW4wsZ9GkIVwHa78FzMO2G07SGndTVhdo-pyynXuUUSkDBgjFysZO_HR0ZxXk-S1fZaxOohjjLYCW7Lc8uwajlTVvSSjpUEqWiZ7iv2UifQNTN20sdlookD8fD9PK-qR7T-Kqed0-ICQlbFYx9Q" alt="WWDC 2025 SwiftData 本地增量索引演讲封面" class="w-full h-full object-cover block" data-stitch-original-src="7ddd6e057e71e97c===../../images/focus_video_poster.jpg">
+                <button type="button" aria-label="播放视频" class="absolute inset-0 m-auto w-8 h-8 rounded-full bg-primary/85 text-on-primary flex items-center justify-center hover:bg-primary transition-colors duration-fast">
+                  <svg class="w-3.5 h-3.5 ml-0.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M4.5 3.5l8 4.5-8 4.5V3.5z"></path>
+                  </svg>
+                </button>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-primary/80 text-on-primary">14:28</span>
+              </div>
+              <div class="flex-1 min-w-0 flex flex-col gap-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo tabular-nums">youtube.com</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">· 视频链接</span>
+                </div>
+                <div data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">WWDC 2025：macOS 本地优先应用与增量索引架构实践</div>
+                <div data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate">重点片段 04:12 — FTS5 词法分词与异步后台落盘策略</div>
+                <div class="flex items-center gap-sm pt-1">
+                  <button type="button" class="px-sm py-0.5 rounded bg-surface-subtle hover:bg-border/60 text-text-primary transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">提取要点</span>
+                  </button>
+                  <button type="button" class="px-sm py-0.5 rounded text-text-secondary hover:text-text-primary transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">在浏览器打开</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Audio Block (Inline Waveform Player + Optional Transcript Snippet) -->
+            <div role="region" aria-label="音频播放器" class="rounded-lg bg-surface-list border border-border/80 px-md py-sm flex flex-col gap-sm">
+              <div class="flex items-center gap-md">
+                <button type="button" aria-label="播放录音" class="w-8 h-8 rounded-full bg-primary text-on-primary hover:bg-primary-hover flex items-center justify-center shrink-0 transition-colors duration-fast">
+                  <svg class="w-3.5 h-3.5 ml-0.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M4.5 3.5l8 4.5-8 4.5V3.5z"></path>
+                  </svg>
+                </button>
+                <div class="flex-1 min-w-0 flex flex-col gap-1">
+                  <div class="flex items-center justify-between gap-sm">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">产品架构晨会录音 · 2026-12-02.m4a</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums shrink-0">03:18 / 12:45</span>
+                  </div>
+                  <!-- Static Tactile Waveform SVG (Dawn Indigo played / Border unplayed) -->
+                  <svg class="w-full max-w-[360px] h-4" viewBox="0 0 240 16" fill="none" aria-hidden="true">
+                    <rect x="0" y="4" width="3" height="8" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="6" y="1" width="3" height="14" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="12" y="3" width="3" height="10" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="18" y="0" width="3" height="16" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="24" y="2" width="3" height="12" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="30" y="4" width="3" height="8" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="36" y="1" width="3" height="14" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="42" y="0" width="3" height="16" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="48" y="3" width="3" height="10" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="54" y="2" width="3" height="12" rx="1.5" fill="#2F4F7F"></rect>
+                    <rect x="60" y="5" width="3" height="6" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="66" y="2" width="3" height="12" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="72" y="0" width="3" height="16" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="78" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="84" y="1" width="3" height="14" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="90" y="3" width="3" height="10" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="96" y="2" width="3" height="12" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="102" y="5" width="3" height="6" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="108" y="1" width="3" height="14" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="114" y="3" width="3" height="10" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="120" y="0" width="3" height="16" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="126" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="132" y="2" width="3" height="12" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="138" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="144" y="1" width="3" height="14" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="150" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="156" y="5" width="3" height="6" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="162" y="3" width="3" height="10" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="168" y="2" width="3" height="12" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="174" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="180" y="1" width="3" height="14" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="186" y="3" width="3" height="10" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="192" y="5" width="3" height="6" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="198" y="2" width="3" height="12" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="204" y="4" width="3" height="8" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="210" y="3" width="3" height="10" rx="1.5" fill="#E5E2DC"></rect>
+                    <rect x="216" y="5" width="3" height="6" rx="1.5" fill="#E5E2DC"></rect>
+                  </svg>
+                </div>
+                <div class="flex items-center gap-xs shrink-0">
+                  <button type="button" class="px-sm py-0.5 rounded bg-surface-subtle hover:bg-border/60 text-text-secondary transition-colors duration-fast">
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">1.0×</span>
+                  </button>
+                  <button type="button" class="px-sm py-0.5 rounded bg-surface-subtle hover:bg-border/60 text-text-primary transition-colors duration-fast">
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm">转写</span>
+                  </button>
+                </div>
+              </div>
+              <div class="border-t border-border/60 pt-xs flex items-baseline gap-sm">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo tabular-nums shrink-0">[03:14]</span>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">
+                  “所有本地音频转写都在后台静默完成，不弹窗打断写作，完成后直接附在原音频块下方可检索。”
+                </p>
+              </div>
+            </div>
+
+            <!-- 4. Block File Reference Card (Local Attachment) -->
+            <div role="region" aria-label="本地文件引用卡片" class="rounded-lg bg-surface-list border border-border/80 px-md py-sm flex items-center justify-between gap-md hover:border-border transition-colors duration-fast">
+              <div class="flex items-center gap-md min-w-0">
+                <div class="w-9 h-9 rounded-md bg-surface-subtle border border-border/60 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4 text-accent-indigo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4.5 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"></path>
+                    <path d="M9.5 2.5v3h3"></path>
+                    <path d="M5.5 8.5h5M5.5 11h3.5"></path>
+                  </svg>
+                </div>
+                <div class="min-w-0 flex flex-col">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">Qimingxing-Local-Index-Benchmark.pdf</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">PDF · 2.4 MB · 本地来源库 · 已被 3 篇文档引用</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-xs shrink-0">
+                <button type="button" class="px-sm py-1 rounded bg-surface-subtle hover:bg-border/60 text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">快速预览</span>
+                </button>
+                <button type="button" class="px-sm py-1 rounded text-text-secondary hover:text-text-primary transition-colors duration-fast">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">在访达中显示</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </article>
+
+      <!-- Quiet 36px Bottom Footer Strip -->
+      <footer class="h-[36px] px-lg bg-surface-list border-t border-border flex items-center shrink-0">
+        <button type="button" class="flex items-center gap-xs text-text-secondary hover:text-text-primary transition-colors duration-fast">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">关联：4 主题 · 3 来源 · 1 避坑</span>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 6.5L8 10l3.5-3.5"></path>
+          </svg>
+        </button>
+      </footer>
+    </main>
+
+  </div>
+
+  <script>
+    function toggleFocusModelDrawer() {
+      const drawer = document.getElementById('focus-model-drawer');
+      if (!drawer) return;
+      const isHidden = drawer.classList.contains('hidden');
+      if (isHidden) {
+        drawer.classList.remove('hidden');
+        drawer.classList.add('grid');
+      } else {
+        drawer.classList.add('hidden');
+        drawer.classList.remove('grid');
+      }
+    }
+
+    function selectFocusModel(name) {
+      const label = document.getElementById('focus-model-label');
+      const drawer = document.getElementById('focus-model-drawer');
+      if (label) label.textContent = name;
+      if (drawer) {
+        const buttons = drawer.querySelectorAll('button');
+        buttons.forEach((btn) => {
+          const title = btn.querySelector('span')?.textContent?.trim();
+          if (title === name) {
+            btn.classList.add('bg-accent-soft/60');
+            btn.classList.remove('hover:bg-surface-subtle');
+          } else {
+            btn.classList.remove('bg-accent-soft/60');
+            btn.classList.add('hover:bg-surface-subtle');
+          }
+        });
+        drawer.classList.add('hidden');
+        drawer.classList.remove('grid');
+      }
+    }
+
+    function setAiCollabState(state) {
+      const proseText = document.getElementById('ai-stream-text');
+      const cursor = document.getElementById('ai-stream-cursor');
+      const loading = document.getElementById('ai-loading-indicator');
+      const status = document.getElementById('ai-loading-status');
+      const proseWrap = document.getElementById('ai-stream-prose');
+
+      document.querySelectorAll('[data-state-btn]').forEach((btn) => {
+        if (btn.getAttribute('data-state-btn') === state) {
+          btn.classList.add('bg-surface-canvas', 'text-text-primary', 'shadow-sm');
+          btn.classList.remove('text-text-secondary');
+        } else {
+          btn.classList.remove('bg-surface-canvas', 'text-text-primary', 'shadow-sm');
+          btn.classList.add('text-text-secondary');
+        }
+      });
+
+      if (!proseText || !cursor || !loading || !proseWrap) return;
+
+      if (state === 'loading') {
+        proseText.parentElement.classList.add('hidden');
+        loading.classList.remove('hidden');
+        if (status) status.textContent = '正在理解上下文与 4 个关联主题，准备写入…';
+        proseWrap.classList.add('bg-accent-soft/30', 'border-l-2', 'border-accent-indigo/60', 'pl-md');
+      } else if (state === 'streaming') {
+        proseText.parentElement.classList.remove('hidden');
+        proseText.textContent = '本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用';
+        cursor.classList.remove('hidden');
+        loading.classList.remove('hidden');
+        if (status) status.textContent = '正在检索 4 个主题与 3 个来源…';
+        proseWrap.classList.add('bg-accent-soft/30', 'border-l-2', 'border-accent-indigo/60', 'pl-md');
+      } else {
+        proseText.parentElement.classList.remove('hidden');
+        proseText.textContent = '本地索引与离线一致性决定了桌面工作台的可靠上限：当文档在无网络环境下被高频修改时，SQLite FTS5 会在后台异步队列中完成增量词法分词，确保毫秒级双链跳转与全文检索始终可用；与系统外挂方案相比，所有引用关系都在同一本地语义空间内实时落盘。';
+        cursor.classList.add('hidden');
+        loading.classList.add('hidden');
+        proseWrap.classList.add('bg-accent-soft/30', 'border-l-2', 'border-accent-indigo/60', 'pl-md');
+      }
+    }
+
+    function acceptStreamedProse() {
+      setAiCollabState('done');
+      const proseWrap = document.getElementById('ai-stream-prose');
+      if (proseWrap) {
+        proseWrap.classList.remove('bg-accent-soft/30', 'border-l-2', 'border-accent-indigo/60', 'pl-md');
+      }
+    }
+  </script>
+
+
+</body></html>

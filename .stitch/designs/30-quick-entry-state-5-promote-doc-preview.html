@@ -1,0 +1,211 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickEntry 状态 5 · 沉淀为活文档与双链插入预览态</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <!-- QuickEntry State 5: Save to Live Document with Bi-directional Link Preview (760pt) -->
+  <div class="w-[760px] rounded-xl bg-surface-canvas border border-border shadow-[0_24px_60px_rgba(28,27,24,0.12)] overflow-hidden flex flex-col">
+
+    <!-- 1. Compact Top Context Echo -->
+    <div class="px-lg py-sm bg-surface-list/70 border-b border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-sm min-w-0">
+        <svg class="w-4 h-4 text-text-primary shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 1L9.6 6.4L15 8L9.6 9.6L8 15L6.4 9.6L1 8L6.4 6.4L8 1Z"></path>
+        </svg>
+        <span class="font-label text-label-lg text-text-primary truncate">对比 @Q4渠道投放台账 和 @11月采购与合同台账 · 核对结果</span>
+      </div>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary shrink-0">Markdown + 嵌入表</span>
+    </div>
+
+    <!-- 2. Mode Switcher Bar (Save to Live Doc Active) -->
+    <div class="px-lg py-sm bg-surface-list border-b border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-xs">
+        <button type="button" class="px-sm py-1 rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm">沉淀为新智能表</button>
+        <button type="button" class="px-sm py-1 rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm">追加至现有表</button>
+        <button type="button" class="px-sm py-1 rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium">沉淀为活文档</button>
+      </div>
+      <button type="button" class="font-label text-label-sm text-text-secondary hover:text-text-primary">取消 ▾</button>
+    </div>
+
+    <!-- 3. Target Live Doc & Bi-directional Link Insertion Preview -->
+    <div class="px-xl py-md bg-surface-canvas flex flex-col gap-md">
+      <!-- Target Doc & Section Anchor Row -->
+      <div class="grid grid-cols-12 gap-md">
+        <div class="col-span-7 flex flex-col gap-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">目标活文档</span>
+          <button type="button" class="h-8 px-sm rounded border border-border bg-surface-list/60 hover:border-accent-indigo/50 flex items-center justify-between gap-sm text-left transition-colors duration-fast">
+            <span class="flex items-center gap-xs min-w-0">
+              <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+                <path d="M9.5 2.5V6H13"></path>
+              </svg>
+              <span class="font-body text-body-sm font-medium text-text-primary truncate">Q4 渠道复盘</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary truncate">docs/q4-channel-review.md</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo shrink-0">切换 ▾</span>
+          </button>
+        </div>
+
+        <div class="col-span-5 flex flex-col gap-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">插入位置</span>
+          <button type="button" class="h-8 px-sm rounded border border-accent-indigo/30 bg-accent-soft/60 flex items-center justify-between gap-sm text-left">
+            <span class="font-label text-label-sm font-medium text-accent-indigo truncate">## 异常渠道与续约风险 节末</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">▾</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bi-directional Link Insertion Preview Card -->
+      <div class="flex flex-col gap-xs">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium text-text-secondary">双链插入预览 · 活文档局部上下文</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-diff-add-text">+2 处反向双链</span>
+        </div>
+
+        <div class="p-md rounded-lg border border-border/80 bg-surface-list/40 flex flex-col gap-sm">
+          <!-- Existing Context Line -->
+          <div class="flex flex-col gap-1 text-text-tertiary">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">## 异常渠道与续约风险</span>
+            <p class="font-body text-body-sm text-text-secondary">本周需重点排查转化低于 1.20× 基线的投放渠道，并核对其代理商框架协议期限。</p>
+          </div>
+
+          <!-- Newly Inserted Block (Diff Add Accent) -->
+          <div class="pl-sm pr-sm py-sm rounded-r-md border-l-2 border-diff-add-text bg-diff-add-bg/65 flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-body text-body-sm font-semibold text-text-primary">### 小红书信息流 ROI 核对与续约提醒</span>
+              <span data-design-text-token="label-sm" class="px-1.5 py-0.5 rounded bg-diff-add-bg text-diff-add-text font-label text-label-sm font-medium">新增段落</span>
+            </div>
+            <p class="font-body text-body-sm text-text-primary leading-relaxed">
+              核对 <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm">[[Q4渠道投放台账]]</span> 与 <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm">[[11月采购与合同台账]]</span>：小红书信息流转化 ROI 仅 <span class="font-mono font-semibold text-diff-remove-text tabular-nums">0.84×</span>，对应代理商星辰传媒合同将于 <span class="font-mono font-medium tabular-nums">2026-12-10</span> 到期。
+            </p>
+            <div class="pt-0.5 flex items-center justify-between gap-sm">
+              <span data-design-text-token="mono-sm" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-canvas border border-border/80 font-mono text-mono-sm text-accent-indigo">嵌入活表摘要：[[Q4低效渠道对比 · 3行4列]]</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">随源表自动更新</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Row -->
+      <div class="pt-xs border-t border-border/70 flex items-center justify-between gap-md">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">写入后自动在两张源表中建立反向引用（Backlinks）</span>
+        <div class="flex items-center gap-sm shrink-0">
+          <button type="button" class="h-7 px-md rounded bg-surface-subtle hover:bg-border text-text-primary font-label text-label-sm font-medium transition-colors duration-fast">仅插入并留在此处</button>
+          <button type="button" class="h-7 px-md rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-sm font-medium transition-colors duration-fast">确认插入并打开活文档 →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. 4B Unified Compact Footer -->
+    <footer class="h-[48px] px-lg bg-surface-list border-t border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-xs">
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary">复制</button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <button type="button" class="px-sm h-7 rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium">沉淀为活文档 ▴</button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary">沉淀为智能表</button>
+      </div>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">⌘S 快速写入</span>
+    </footer>
+
+  </div>
+
+
+</body></html>

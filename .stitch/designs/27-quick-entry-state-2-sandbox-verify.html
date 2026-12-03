@@ -1,0 +1,212 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickEntry 状态 2 · 跨表沙箱核对与推理中</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <!-- QuickEntry State 2: Cross-Table Sandbox Execution & Reasoning (760pt) -->
+  <div class="w-[760px] rounded-xl bg-surface-canvas border border-border shadow-[0_24px_60px_rgba(28,27,24,0.12)] overflow-hidden flex flex-col">
+
+    <!-- 1. Top Input Bar (Locked Query with 2 @ Chips) -->
+    <div class="min-h-[64px] px-lg py-3 bg-surface-canvas border-b border-border/70 flex items-start gap-md shrink-0">
+      <svg class="w-4 h-4 mt-1 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M8 1L9.6 6.4L15 8L9.6 9.6L8 15L6.4 9.6L1 8L6.4 6.4L8 1Z"></path>
+      </svg>
+
+      <div class="flex-1 min-w-0 font-title text-title-lg font-normal text-text-primary leading-relaxed">
+        <span>对比</span>
+        <span class="inline-flex items-center gap-1 mx-1 px-2 py-0.5 rounded bg-accent-soft text-accent-indigo font-label text-label-lg font-medium align-middle">
+          <svg class="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect>
+            <path d="M2 6.5h12M6.5 6.5v7"></path>
+          </svg>
+          <span>@Q4渠道投放台账</span>
+        </span>
+        <span>和</span>
+        <span class="inline-flex items-center gap-1 mx-1 px-2 py-0.5 rounded bg-accent-soft text-accent-indigo font-label text-label-lg font-medium align-middle">
+          <svg class="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect>
+            <path d="M2 6.5h12M6.5 6.5v7"></path>
+          </svg>
+          <span>@11月采购与合同台账</span>
+        </span>
+        <span>，找出 ROI 最低的渠道并核对对应供应商合同是否快到期</span>
+      </div>
+
+      <span data-design-text-token="mono-sm" class="mt-1 px-sm py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-tertiary shrink-0">esc</span>
+    </div>
+
+    <!-- 2. 1A Silent Context Strip -->
+    <div class="h-[36px] px-lg bg-surface-list border-b border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-sm min-w-0">
+        <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect>
+          <path d="M2 6.5h12M6.5 6.5v7"></path>
+        </svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate">已跨表挂载 2 张智能表 · 免打开直读本地数据</span>
+      </div>
+
+      <div class="flex items-center gap-sm shrink-0">
+        <span data-design-text-token="mono-sm" class="inline-flex items-center px-sm py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm font-medium tabular-nums">2 项上下文 ▾</span>
+      </div>
+    </div>
+
+    <!-- 3. 2B Calm Execution & Sandbox Progress Stage -->
+    <div class="px-xl py-lg flex flex-col gap-md bg-surface-canvas">
+      <div class="flex items-center justify-between">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium text-text-secondary">正在本地核对跨表数据…</span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">已耗时 0.8s</span>
+      </div>
+
+      <div class="rounded-lg border border-border/80 bg-surface-list/50 divide-y divide-border/70">
+        <!-- Step 1: Done -->
+        <div class="px-md py-sm flex items-center justify-between gap-md">
+          <div class="flex items-center gap-sm min-w-0">
+            <svg class="w-3.5 h-3.5 text-success shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.5 8.5l3 3 6-6.5"></path>
+            </svg>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">直读本地表格：Q4渠道投放台账（42 行）与 11月采购与合同台账（18 行）</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums shrink-0">0.2s</span>
+        </div>
+
+        <!-- Step 2: Running in Seatbelt Sandbox -->
+        <div class="px-md py-sm flex items-center justify-between gap-md bg-accent-soft/35">
+          <div class="flex items-center gap-sm min-w-0">
+            <span class="w-2 h-2 rounded-full bg-accent-indigo shrink-0" aria-hidden="true"></span>
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm font-medium text-accent-indigo truncate">正在 Seatbelt 沙箱执行关联清洗脚本：渠道周报清洗 v2</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary truncate">JOIN key: 渠道名称 ↔ 关联渠道 · 禁网离线执行</span>
+            </div>
+          </div>
+          <span data-design-text-token="label-sm" class="px-sm py-0.5 rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium shrink-0">执行中</span>
+        </div>
+
+        <!-- Step 3: Pending -->
+        <div class="px-md py-sm flex items-center justify-between gap-md text-text-tertiary">
+          <div class="flex items-center gap-sm min-w-0">
+            <span class="w-2 h-2 rounded-full border border-text-tertiary shrink-0" aria-hidden="true"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-tertiary truncate">汇总低效渠道、到期合同对比表与跨工作区跳转索引</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary shrink-0">待生成</span>
+        </div>
+      </div>
+
+      <!-- Quiet Skeleton Hint -->
+      <div class="pt-xs flex items-center gap-sm text-text-tertiary">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">完成后可直接在此预览对比表，无需切入主工作区。</span>
+      </div>
+    </div>
+
+    <!-- 4. 4B Compact Footer (Running State) -->
+    <footer class="h-[48px] px-lg bg-surface-list border-t border-border/70 flex items-center justify-between gap-md shrink-0">
+      <button type="button" class="inline-flex items-center gap-1.5 h-7 px-md rounded bg-surface-subtle hover:bg-border text-text-primary font-label text-label-sm font-medium transition-colors duration-fast">
+        <span>停止核对</span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+      </button>
+
+      <div class="flex items-center gap-sm text-text-tertiary">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">DeepSeek-R1 · 本地沙箱联动</span>
+      </div>
+    </footer>
+
+  </div>
+
+
+</body></html>

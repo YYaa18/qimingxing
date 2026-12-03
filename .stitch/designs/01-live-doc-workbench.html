@@ -1,0 +1,491 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>启明星 · 用户工作区文档</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface-window text-text-primary font-body antialiased selection:bg-accent-soft selection:text-text-primary">
+  <div class="min-h-screen w-full flex bg-surface-window">
+
+    <!-- 1. Left Navigation Rail (204px · Sidebar Option B) -->
+    <aside class="w-[204px] shrink-0 min-h-screen bg-surface-window border-r border-border flex flex-col select-none">
+      <!-- Top Brand Header (44px) -->
+      <div class="h-[44px] px-md flex items-center justify-between shrink-0">
+        <svg width="44" height="12" viewBox="0 0 44 12" fill="none" aria-hidden="true">
+          <circle cx="6" cy="6" r="5" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5"></circle>
+          <circle cx="22" cy="6" r="5" fill="#FEBC2E" stroke="#D89E24" stroke-width="0.5"></circle>
+          <circle cx="38" cy="6" r="5" fill="#28C840" stroke="#1AAB29" stroke-width="0.5"></circle>
+        </svg>
+        <div class="flex items-center gap-xs">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-semibold text-text-primary">工作区</span>
+          <button type="button" aria-label="收起侧栏" class="w-6 h-6 rounded hover:bg-surface-subtle flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+              <path d="M6 2.5v11"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Jump / Search Trigger -->
+      <div class="px-sm pb-xs">
+        <button type="button" class="w-full h-7 px-sm rounded-md bg-surface-canvas/75 hover:bg-surface-canvas border border-border/70 flex items-center justify-between text-text-tertiary transition-colors duration-fast">
+          <span class="flex items-center gap-xs">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"></circle>
+              <path d="M10.5 10.5L13.5 13.5"></path>
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">跳转或搜索…</span>
+          </span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">⌘K</span>
+        </button>
+      </div>
+
+      <!-- Navigation Groups -->
+      <nav class="flex-1 px-sm py-xs flex flex-col gap-md" aria-label="主导航">
+        <!-- 分区 1: 用户工作区 -->
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">用户工作区</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span>
+          </div>
+          <a href="#" aria-current="page" class="flex items-center justify-between px-sm py-1.5 rounded-md bg-surface-canvas border border-border/70 shadow-sm text-text-primary font-medium">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0 text-accent-indigo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+                <path d="M9.5 2.5V6H13M5.5 8.5h5M5.5 11h3.5"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">文档</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo tabular-nums">12</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-tertiary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="1.5"></rect>
+                <path d="M2 6.5h12M6 6.5V13M10 6.5V13"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">表格</span>
+            </span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-tertiary">待开发</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2L13.5 5v6L8 14 2.5 11V5L8 2Z"></path>
+                <path d="M2.5 5L8 8l5.5-3M8 8v6"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">产物</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">8</span>
+          </a>
+        </div>
+
+        <!-- 分区 2: AI 沉淀 -->
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">AI 沉淀</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span>
+          </div>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="3"></circle>
+                <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">今天</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">3</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6l-3.5 2.5V4Z"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">对话</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">14</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.5"></circle>
+                <path d="M8 5v3l2 1.5"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">任务</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">6</span>
+          </a>
+
+          <div class="my-1 border-t border-border/70"></div>
+
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="3" width="11" height="10.5" rx="1.5"></rect>
+                <path d="M2.5 6.5h11M5.5 1.8v2.2M10.5 1.8v2.2"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">日记</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">12</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"></path>
+                <path d="M6 2.5v11"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">主题库</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">19</span>
+          </a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6.5 9.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1 1"></path>
+                <path d="M9.5 6.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1-1"></path>
+              </svg>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">来源库</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">34</span>
+          </a>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- 2. Middle Document List Column (256px) -->
+    <section class="w-[256px] shrink-0 min-h-screen bg-surface-list border-r border-border flex flex-col" aria-label="文档列表">
+      <!-- Top Search & Compose Row (44px) -->
+      <div class="h-[44px] px-sm flex items-center gap-xs border-b border-border/60 shrink-0">
+        <div class="flex-1 flex items-center gap-xs px-sm h-7 rounded bg-surface-subtle/70 border border-transparent focus-within:border-accent-indigo/50 focus-within:bg-surface-canvas transition-colors duration-fast">
+          <svg class="w-3.5 h-3.5 text-text-tertiary shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"></circle>
+            <path d="M10.5 10.5L13.5 13.5"></path>
+          </svg>
+          <input type="text" placeholder="搜索文档" aria-label="搜索文档" class="w-full bg-transparent border-none p-0 text-label-sm font-label text-text-primary placeholder:text-text-tertiary focus:ring-0">
+        </div>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="新建文档" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast shrink-0">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.5 2.5H4a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5"></path>
+            <path d="M11.5 2l2.5 2.5-5.5 5.5H6v-2.5L11.5 2Z"></path>
+          </svg>
+        </button>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="刷新列表" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast shrink-0">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 8a5 5 0 1 1-1.3-3.4"></path>
+            <path d="M13 2.5v2.5h-2.5"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Source Filter Bar -->
+      <div class="px-md pt-sm border-b border-border/60 shrink-0">
+        <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal" role="tablist" aria-label="来源筛选" class="flex items-center gap-md">
+          <button role="tab" aria-selected="true" class="pb-sm border-b-2 border-primary text-text-primary font-label text-label-sm font-medium">
+            <span data-design-text-token="label-sm">全部</span>
+          </button>
+          <button role="tab" aria-selected="false" class="pb-sm border-b-2 border-transparent text-text-secondary hover:text-text-primary font-label text-label-sm transition-colors duration-fast">
+            <span data-design-text-token="label-sm">人工创建</span>
+          </button>
+          <button role="tab" aria-selected="false" class="pb-sm border-b-2 border-transparent text-text-secondary hover:text-text-primary font-label text-label-sm transition-colors duration-fast">
+            <span data-design-text-token="label-sm">AI 产出</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Scannable List of Workspace Documents -->
+      <div class="flex-1 overflow-y-auto p-sm flex flex-col gap-1">
+        <!-- Active Document (AI 产出) -->
+        <div class="w-full text-left px-sm py-sm rounded-md bg-surface-subtle transition-colors duration-fast group">
+          <div class="flex items-center justify-between gap-xs mb-1">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <svg class="w-3.5 h-3.5 text-text-secondary shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary font-medium truncate">启明星桌面端演进路线</span>
+            </span>
+            <button type="button" aria-label="删除文档" class="text-text-tertiary hover:text-error opacity-0 group-hover:opacity-100 transition-opacity duration-fast shrink-0">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5v8.5h6V4.5"></path>
+              </svg>
+            </button>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate mb-1.5">从系统外挂转向自有工作台的三层架构</p>
+          <div class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo">AI 产出</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">14:20</span>
+          </div>
+        </div>
+
+        <!-- Document 2 (人工创建) -->
+        <div class="w-full text-left px-sm py-sm rounded-md hover:bg-surface-subtle/60 transition-colors duration-fast group">
+          <div class="flex items-center justify-between gap-xs mb-1">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <svg class="w-3.5 h-3.5 text-text-tertiary shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">Host Capability 桥接规范</span>
+            </span>
+            <button type="button" aria-label="删除文档" class="text-text-tertiary hover:text-error opacity-0 group-hover:opacity-100 transition-opacity duration-fast shrink-0">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5v8.5h6V4.5"></path>
+              </svg>
+            </button>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate mb-1.5">定义 Swift 原生宿主与沙箱的 12 项契约</p>
+          <div class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-secondary">人工创建</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">昨天</span>
+          </div>
+        </div>
+
+        <!-- Document 3 (人工创建) -->
+        <div class="w-full text-left px-sm py-sm rounded-md hover:bg-surface-subtle/60 transition-colors duration-fast group">
+          <div class="flex items-center justify-between gap-xs mb-1">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <svg class="w-3.5 h-3.5 text-text-tertiary shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">EventKit 权限迁移记录</span>
+            </span>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate mb-1.5">macOS Sequoia 日历与提醒事项授权路径</p>
+          <div class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-surface-subtle text-text-secondary">人工创建</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">11月29日</span>
+          </div>
+        </div>
+
+        <!-- Document 4 (AI 产出) -->
+        <div class="w-full text-left px-sm py-sm rounded-md hover:bg-surface-subtle/60 transition-colors duration-fast group">
+          <div class="flex items-center justify-between gap-xs mb-1">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <svg class="w-3.5 h-3.5 text-text-tertiary shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary truncate">工作区排版规范</span>
+            </span>
+          </div>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate mb-1.5">760px 纸面阅读尺度与 90/8/2 色彩纪律</p>
+          <div class="flex items-center justify-between gap-xs">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo">AI 产出</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">11月24日</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Hero Main Stage (flex: 1, #FFFDF9 warm archival paper) -->
+    <main class="flex-1 min-w-0 min-h-screen bg-surface-canvas flex flex-col justify-between">
+      <!-- Quiet 44px Single Top Toolbar -->
+      <header class="h-[44px] px-md flex items-center justify-between border-b border-border/60 shrink-0">
+        <div class="flex items-center gap-sm min-w-0">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="收起列表 (⌘\)" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="2"></rect>
+              <path d="M6 2.5v11"></path>
+            </svg>
+          </button>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums truncate">docs/desktop-roadmap.md</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo shrink-0">AI 产出</span>
+          <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color: #B87333;" title="有未保存更改" aria-label="有未保存更改"></span>
+        </div>
+
+        <div class="flex items-center gap-xs shrink-0">
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="源码模式" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3M9 3.5l-2 9"></path>
+            </svg>
+          </button>
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="本地隐私锁定" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1.5"></rect>
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"></path>
+            </svg>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast ml-xs">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">协作</span>
+          </button>
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="更多操作" class="inline-flex items-center justify-center w-7 h-7 rounded text-text-secondary hover:bg-surface-subtle hover:text-text-primary transition-colors duration-fast">
+            <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3.5" cy="8" r="1.1"></circle>
+              <circle cx="8" cy="8" r="1.1"></circle>
+              <circle cx="12.5" cy="8" r="1.1"></circle>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Centered Reading & Editing Column + Horizontally Aligned Reviewing Margin (pure #FFFDF9 paper) -->
+      <article class="flex-1 overflow-y-auto px-xl py-xl bg-surface-canvas">
+        <div class="max-w-[960px] mx-auto grid grid-cols-[minmax(0,680px)_240px] gap-x-xl gap-y-lg items-start">
+
+          <!-- Row 1: Title & Section 1 -->
+          <div class="flex flex-col gap-lg">
+            <h1 data-design-text-token="display-md" class="font-headline text-display-md text-text-primary">启明星桌面端演进路线</h1>
+
+            <section class="flex flex-col gap-md">
+              <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary mt-xs">一、从系统外挂转向自有工作台</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-text-primary">
+                早期版本依赖辅助功能与浮窗寄生在第三方应用之上，虽然启动路径短，但上下文极易破碎，无法沉淀长周期的知识结构。下一阶段我们将核心体验收敛到自有 macOS 原生工作台，通过
+                <a href="#" class="text-accent-indigo underline decoration-accent-indigo/40 underline-offset-4 hover:decoration-accent-indigo">[[Host Capability 桥接规范]]</a>
+                与
+                <a href="#" class="text-accent-indigo underline decoration-accent-indigo/40 underline-offset-4 hover:decoration-accent-indigo">[[EventKit 迁移]]</a>
+                把本地日程、对话与文档统一在同一套数据结构中。
+              </p>
+            </section>
+          </div>
+          <div aria-hidden="true"></div>
+
+          <!-- Row 2: Revised Paragraph + Horizontally Aligned Natural-Language Revision Summary -->
+          <section class="flex flex-col gap-md">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-text-primary">
+              在交互层面上，我们不再把 AI 对话框硬塞进文档底部，而是
+              <del class="bg-diff-remove-bg text-diff-remove-text line-through px-0.5 rounded-sm">保留一个常驻的悬浮聊天输入条以便随时提问，同时维持多色标签分类</del>
+              <ins class="bg-diff-add-bg text-diff-add-text no-underline px-0.5 rounded-sm border-b-2 border-accent-indigo/50">将文档编辑与长对话彻底解耦，仅在选中文本时提供克制的浮动润色条，保持纸面呼吸感</ins>
+              ，让阅读与写作回归印刷品般的专注秩序。
+            </p>
+          </section>
+
+          <aside class="pl-lg border-l border-border flex flex-col gap-sm pt-0.5" aria-label="修订建议">
+            <div class="flex items-center justify-between gap-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo font-medium">修订建议 · 1/1</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">14:18</span>
+            </div>
+
+            <p data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary leading-relaxed">
+              建议精简冗余描述：将「保留常驻悬浮聊天条」调整为「编辑与对话解耦，仅在选区提供浮动润色条」，突出纸面呼吸感。
+            </p>
+
+            <div class="flex items-center gap-xs pt-xs">
+              <button type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">接受</span>
+              </button>
+              <button type="button" class="inline-flex items-center justify-center h-7 px-md rounded bg-surface-subtle text-text-secondary hover:text-text-primary transition-colors duration-fast">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm">忽略</span>
+              </button>
+            </div>
+          </aside>
+
+          <!-- Row 3: Section 2 -->
+          <section class="flex flex-col gap-md">
+            <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary">二、Local-first 数据主权与渲染性能</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-text-primary">
+              所有主题笔记均以纯文本 Markdown 存储在本地沙箱目录，编辑器直接绑定文件系统变更事件。即使在离线或无模型服务环境下，检索、双链跳转与版本 diff 仍保持毫秒级响应。
+            </p>
+          </section>
+          <div aria-hidden="true"></div>
+
+        </div>
+      </article>
+
+      <!-- Bottom Collapsed Footer Strip (36px) -->
+      <footer class="h-[36px] px-lg bg-surface-list border-t border-border flex items-center shrink-0">
+        <button type="button" class="flex items-center gap-xs text-text-secondary hover:text-text-primary transition-colors duration-fast">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">关联：3 主题 · 2 来源 · 1 避坑</span>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 9.5L8 6l3.5 3.5"></path>
+          </svg>
+        </button>
+      </footer>
+    </main>
+
+  </div>
+
+
+</body></html>

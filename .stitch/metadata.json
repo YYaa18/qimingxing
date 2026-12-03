@@ -1,7 +1,7 @@
 {
   "projectId": "12669618342539363563",
   "title": "Qimingxing Desktop Workbench (Warm Morning Paper v2.1)",
-  "updatedAt": "2026-12-02T13:20:06.246408Z",
+  "updatedAt": "2026-12-03T04:25:32Z",
   "tokensFile": "design-tokens.json",
   "designSystem": {
     "assetId": "assets/canvas_node_node_mcp-ds-node-assets1102733204978141809",
@@ -23,7 +23,8 @@
       "title": "活文档工作台 · Live Document Workbench",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 1024
+      "height": 1024,
+      "localHtml": ".stitch/designs/01-live-doc-workbench.html"
     },
     {
       "id": "node_11203123917726494245",
@@ -32,7 +33,8 @@
       "title": "长对话工作台 · Long-Thread Conversation",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 1024
+      "height": 1024,
+      "localHtml": ".stitch/designs/02-long-thread-conversation.html"
     },
     {
       "id": "node_12145402412110562187",
@@ -41,7 +43,8 @@
       "title": "专注写作与协同模式 · Focus Mode",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 1706
+      "height": 1706,
+      "localHtml": ".stitch/designs/03-focus-mode.html"
     },
     {
       "id": "node_3964534131471626188",
@@ -50,7 +53,8 @@
       "title": "后台任务与产物详情 · Background Task & Artifact Detail",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 1024
+      "height": 1024,
+      "localHtml": ".stitch/designs/04-task-artifact-detail.html"
     },
     {
       "id": "node_14870184791371232885",
@@ -59,7 +63,8 @@
       "title": "今天工作区首页 · Today Hub",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 900
+      "height": 1024,
+      "localHtml": ".stitch/designs/05-today-hub.html"
     },
     {
       "id": "node_10665519316996893606",
@@ -68,7 +73,8 @@
       "title": "产物库与来源库 · Artifacts & Sources",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 900
+      "height": 1024,
+      "localHtml": ".stitch/designs/06-artifacts-and-sources.html"
     },
     {
       "id": "node_16557621764332989403",
@@ -77,7 +83,8 @@
       "title": "日记 · Daily Journal",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 900
+      "height": 1024,
+      "localHtml": ".stitch/designs/07-daily-journal.html"
     },
     {
       "id": "node_2131336278260307966",
@@ -86,97 +93,255 @@
       "title": "主题库 · Topic Library",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 900
+      "height": 1024,
+      "localHtml": ".stitch/designs/08-topic-library.html"
     },
     {
-      "id": "node_17808475334974634389",
-      "slug": "09-tables-placeholder",
-      "category": "workspace_secondary",
-      "title": "表格工作台（待开发）· Tables Placeholder",
+      "id": "node_4909882446176492879",
+      "slug": "09-smart-table-workbench",
+      "category": "smart_table",
+      "title": "智能表格工作台 · AI Smart Table Workbench",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 900
+      "height": 1024,
+      "localHtml": ".stitch/designs/09-smart-table-workbench.html"
+    },
+    {
+      "id": "node_14930960852269516339",
+      "slug": "10-smart-table-field-config",
+      "category": "smart_table",
+      "title": "多维表格 · 新增字段列配置浮层（AI 字段 / 公式 / 跨表关联）",
+      "deviceType": "DESKTOP",
+      "width": 960,
+      "height": 475,
+      "localHtml": ".stitch/designs/10-smart-table-field-config.html"
+    },
+    {
+      "id": "node_8650787517844459746",
+      "slug": "11-smart-table-kanban-view",
+      "category": "smart_table",
+      "title": "智能表格 · 看板泳道视图",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/11-smart-table-kanban-view.html"
+    },
+    {
+      "id": "node_8579624866811367281",
+      "slug": "12-smart-table-gantt-view",
+      "category": "smart_table",
+      "title": "智能表格 · 甘特时间线视图",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/12-smart-table-gantt-view.html"
+    },
+    {
+      "id": "node_4335992204287203414",
+      "slug": "13-smart-table-dashboard-view",
+      "category": "smart_table",
+      "title": "智能表格 · 汇总仪表盘视图",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/13-smart-table-dashboard-view.html"
+    },
+    {
+      "id": "node_6033481810180362663",
+      "slug": "14-smart-table-gallery-lineage-view",
+      "category": "smart_table",
+      "title": "智能表格 · 画廊与血缘视图",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/14-smart-table-gallery-lineage-view.html"
+    },
+    {
+      "id": "node_11106955010588915705",
+      "slug": "15-smart-table-record-inspector",
+      "category": "smart_table",
+      "title": "智能表格 · 卡片展开行详情抽屉",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/15-smart-table-record-inspector.html"
+    },
+    {
+      "id": "node_10726624116431763608",
+      "slug": "16-smart-table-script-recipe-runner",
+      "category": "smart_table",
+      "title": "智能表格 · 脚本配方批量执行面板",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/16-smart-table-script-recipe-runner.html"
+    },
+    {
+      "id": "node_8829389850655877306",
+      "slug": "17-smart-table-inline-ai-panel",
+      "category": "smart_table",
+      "title": "智能表格 · 协同 ⌘J 对话面板",
+      "deviceType": "DESKTOP",
+      "width": 1440,
+      "height": 1024,
+      "localHtml": ".stitch/designs/17-smart-table-inline-ai-panel.html"
     },
     {
       "id": "node_11460387850232513427",
-      "slug": "10-inline-ai-lifecycle",
+      "slug": "18-inline-ai-lifecycle",
       "category": "editor_interaction",
       "title": "行内 AI 协作全链路状态 · 等待 / 生成 / 待确认 / 落盘",
       "deviceType": "DESKTOP",
       "width": 780,
-      "height": 837
+      "height": 837,
+      "localHtml": ".stitch/designs/18-inline-ai-lifecycle.html"
     },
     {
       "id": "node_8904383401654287191",
-      "slug": "11-slash-menu-plan-b-dual-pane",
+      "slug": "19-slash-menu-plan-b-dual-pane",
       "category": "editor_interaction",
       "title": "斜杠菜单方案 B · 左右联动预览双面板",
       "deviceType": "DESKTOP",
       "width": 520,
-      "height": 342
+      "height": 342,
+      "localHtml": ".stitch/designs/19-slash-menu-plan-b-dual-pane.html"
     },
     {
       "id": "node_18065479682301340811",
-      "slug": "12-slash-menu-plan-b-preview-atlas",
+      "slug": "20-slash-menu-plan-b-preview-atlas",
       "category": "editor_interaction",
       "title": "斜杠菜单方案 B · 其余 6 项右侧微缩预览图集",
       "deviceType": "DESKTOP",
       "width": 780,
-      "height": 520
+      "height": 520,
+      "localHtml": ".stitch/designs/20-slash-menu-plan-b-preview-atlas.html"
     },
     {
       "id": "node_123223615523040105",
-      "slug": "13-continue-chat-plan-b",
+      "slug": "21-continue-chat-plan-b",
       "category": "editor_interaction",
       "title": "继续对话方案 B · 追问芯片 + 精炼输入舱",
       "deviceType": "DESKTOP",
       "width": 760,
-      "height": 180
-    },
-    {
-      "id": "node_4346167757325829368",
-      "slug": "14-quick-entry-current-baseline",
-      "category": "quick_entry",
-      "title": "QuickEntry 现状 · 悬浮快问浮窗 (760pt)",
-      "deviceType": "DESKTOP",
-      "width": 760,
-      "height": 716
+      "height": 180,
+      "localHtml": ".stitch/designs/21-continue-chat-plan-b.html"
     },
     {
       "id": "node_8761474849777157071",
-      "slug": "15-quick-entry-redesign-final",
+      "slug": "22-quick-entry-redesign-final",
       "category": "quick_entry",
       "title": "QuickEntry 重构终版 · 晨雾暖纸 + 拂晓深靛 (1A+2B+3B+4B)",
       "deviceType": "DESKTOP",
       "width": 760,
-      "height": 582
+      "height": 582,
+      "localHtml": ".stitch/designs/22-quick-entry-redesign-final.html"
     },
     {
       "id": "node_15893407966077434133",
-      "slug": "16-quick-entry-1a-files-drawer",
+      "slug": "23-quick-entry-1a-files-drawer",
       "category": "quick_entry",
       "title": "QuickEntry 1A 展开态参考 · 多文件管理抽屉",
       "deviceType": "DESKTOP",
       "width": 760,
-      "height": 270
+      "height": 270,
+      "localHtml": ".stitch/designs/23-quick-entry-1a-files-drawer.html"
     },
     {
       "id": "node_10338313184665746490",
-      "slug": "17-quick-entry-model-picker-drawer",
+      "slug": "24-quick-entry-model-picker-drawer",
       "category": "quick_entry",
       "title": "QuickEntry 模型选择展开态参考 · 全宽双列抽屉",
       "deviceType": "DESKTOP",
       "width": 760,
-      "height": 205
+      "height": 205,
+      "localHtml": ".stitch/designs/24-quick-entry-model-picker-drawer.html"
+    },
+    {
+      "id": "node_12065480222614208671",
+      "slug": "25-quick-entry-cross-workspace-qa",
+      "category": "quick_entry",
+      "title": "QuickEntry 跨工作区免打开问答与 @ 上下文引用态",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 549,
+      "localHtml": ".stitch/designs/25-quick-entry-cross-workspace-qa.html"
+    },
+    {
+      "id": "node_7382156421062215686",
+      "slug": "26-quick-entry-state-1-at-picker",
+      "category": "quick_entry",
+      "title": "QuickEntry 状态 1 · @ 工作区上下文选择器浮层",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 410,
+      "localHtml": ".stitch/designs/26-quick-entry-state-1-at-picker.html"
+    },
+    {
+      "id": "node_10262676749941875093",
+      "slug": "27-quick-entry-state-2-sandbox-verify",
+      "category": "quick_entry",
+      "title": "QuickEntry 状态 2 · 跨表沙箱核对与推理中",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 415,
+      "localHtml": ".stitch/designs/27-quick-entry-state-2-sandbox-verify.html"
+    },
+    {
+      "id": "node_229995153901806781",
+      "slug": "28-quick-entry-state-3-promote-drawer",
+      "category": "quick_entry",
+      "title": "QuickEntry 状态 3 · 沉淀为智能表 / 活文档确认抽屉",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 433,
+      "localHtml": ".stitch/designs/28-quick-entry-state-3-promote-drawer.html"
+    },
+    {
+      "id": "node_7979943858689714560",
+      "slug": "29-quick-entry-state-4-append-mapping",
+      "category": "quick_entry",
+      "title": "QuickEntry 状态 4 · 追加至现有表列映射预览态",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 503,
+      "localHtml": ".stitch/designs/29-quick-entry-state-4-append-mapping.html"
+    },
+    {
+      "id": "node_1765176040030861640",
+      "slug": "30-quick-entry-state-5-promote-doc-preview",
+      "category": "quick_entry",
+      "title": "QuickEntry 状态 5 · 沉淀为活文档与双链插入预览态",
+      "deviceType": "DESKTOP",
+      "width": 760,
+      "height": 503,
+      "localHtml": ".stitch/designs/30-quick-entry-state-5-promote-doc-preview.html"
     },
     {
       "id": "node_14401495567757821697",
-      "slug": "18-system-settings",
+      "slug": "31-system-settings",
       "category": "settings",
       "title": "系统设置 · Settings",
       "deviceType": "DESKTOP",
       "width": 1440,
-      "height": 1024
+      "height": 1024,
+      "localHtml": ".stitch/designs/31-system-settings.html"
+    },
+    {
+      "id": "node_17263266599642859712",
+      "slug": "32-swiftui-token-mapping-spec",
+      "category": "design_spec",
+      "title": "SwiftUI DesignSystem Token 映射规范 (v2.1.0)",
+      "deviceType": "DESKTOP",
+      "width": 960,
+      "height": 1256,
+      "localHtml": ".stitch/designs/32-swiftui-token-mapping-spec.html"
     }
-  ]
+  ],
+  "localDesigns": {
+    "path": ".stitch/designs",
+    "format": "DESIGN_V2_HTML",
+    "count": 32,
+    "selfContained": false,
+    "note": "Tailwind Play CDN and Google Fonts are external; HTML is authoritative for exact values, not offline rendering."
+  }
 }
