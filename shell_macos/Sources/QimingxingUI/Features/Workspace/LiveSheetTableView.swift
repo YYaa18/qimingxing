@@ -30,6 +30,8 @@ struct WorkspaceSmartTablePane: View {
     let onFetchProposals: @MainActor (String) async -> [[String: Any]]
     let onApplyProposal: @MainActor (String) async -> (Bool, String)
     let onRejectProposal: @MainActor (String) async -> (Bool, String)
+    let onFetchScripts: @MainActor (String) async -> [String: Any]
+    let onRunScript: @MainActor (String, String, String, String) async -> [String: Any]
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -45,6 +47,8 @@ struct WorkspaceSmartTablePane: View {
                 onFetchProposals: onFetchProposals,
                 onApplyProposal: onApplyProposal,
                 onRejectProposal: onRejectProposal,
+                onFetchScripts: onFetchScripts,
+                onRunScript: onRunScript,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -93,6 +97,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onFetchProposals: @MainActor (String) async -> [[String: Any]]
     let onApplyProposal: @MainActor (String) async -> (Bool, String)
     let onRejectProposal: @MainActor (String) async -> (Bool, String)
+    let onFetchScripts: @MainActor (String) async -> [String: Any]
+    let onRunScript: @MainActor (String, String, String, String) async -> [String: Any]
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -162,6 +168,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 themedPayload["theme"] = theme
                 parent.bridge.loadSheet(themedPayload)
                 requestProposals()
+                requestScripts()
             } else if theme != appliedTheme {
                 appliedTheme = theme
                 parent.bridge.setTheme(theme)
@@ -178,6 +185,16 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
             }
         }
 
+        private func requestScripts() {
+            let path = (parent.payload["sheet_path"] as? String) ?? ""
+            guard !path.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let payload = await self.parent.onFetchScripts(path)
+                self.parent.bridge.sendScripts(payload)
+            }
+        }
+
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
@@ -191,10 +208,39 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
             case "sheet.ready":
                 parent.bridge.markSheetReady()
                 requestProposals()
+                requestScripts()
             case "sheet.context_changed":
                 parent.bridge.sendContextChanged(dict)
             case "sheet.refresh_proposals":
                 requestProposals()
+            case "sheet.refresh_scripts":
+                requestScripts()
+            case "sheet.run_script":
+                let scriptId = (dict["script_id"] as? String) ?? ""
+                let recipeSlug = (dict["recipe_slug"] as? String) ?? ""
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let revision = (parent.payload["revision"] as? String) ?? ""
+                guard !path.isEmpty, !scriptId.isEmpty || !recipeSlug.isEmpty else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    var result = await self.parent.onRunScript(
+                        path,
+                        revision,
+                        scriptId,
+                        recipeSlug
+                    )
+                    if result["message"] == nil {
+                        result["message"] = (result["output"] as? String)
+                            ?? (result["summary"] as? String)
+                            ?? ""
+                    }
+                    self.parent.bridge.sendScriptResult(result)
+                    if (result["ok"] as? Bool) == true {
+                        self.requestProposals()
+                    }
+                }
             case "sheet.apply_proposal":
                 let proposalId = (dict["proposal_id"] as? String) ?? ""
                 guard !proposalId.isEmpty else { return }

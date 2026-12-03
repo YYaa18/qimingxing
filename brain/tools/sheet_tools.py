@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Dict
 
+from brain.sheet.scripts import SheetScriptError, SheetScriptStore
 from brain.sheet.store import (
     SheetNotFoundError,
     SheetPathError,
@@ -13,6 +16,7 @@ from brain.sheet.store import (
     SheetStoreError,
     SheetTable,
 )
+from brain.tools.python_sandbox import PythonSandboxTool, scan_python_code
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
@@ -23,6 +27,10 @@ _MAX_SCHEMA_COLUMNS = 80
 
 def _store(ctx: ToolExecutionContext) -> SheetStore:
     return SheetStore(Path(ctx.config.wiki.root_dir).expanduser() / "sheets")
+
+
+def _script_store(ctx: ToolExecutionContext) -> SheetScriptStore:
+    return SheetScriptStore(_store(ctx).root)
 
 
 def _redact(ctx: ToolExecutionContext, text: str) -> str:
@@ -456,4 +464,306 @@ class SheetProposeDiffTool(Tool):
         )
 
 
-__all__ = ["SheetProposeDiffTool", "SheetQueryTool", "SheetReadTool"]
+class SheetScriptSaveTool(Tool):
+    name = "sheet_script_save"
+    description = (
+        "保存可复用的智能表 Python 脚本或跨表配方。"
+        "表内脚本存到 sheets/<slug>.scripts/；配方存到 sheets/_recipes/ 并带 expected_columns 签名。"
+        "保存前会做静态 AST 安全预检；执行仍需 sheet_run_script。"
+    )
+    default_risk: RiskLevel = "confirm"
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "sheet_path": {"type": "string"},
+            "script_id": {
+                "type": "string",
+                "description": "脚本 ID；保存配方时作为 recipe_slug 使用",
+            },
+            "scope": {"type": "string", "enum": ["script", "recipe"]},
+            "name": {"type": "string"},
+            "description": {"type": "string"},
+            "code": {"type": "string"},
+            "expected_columns": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "parameters": {"type": "object"},
+        },
+        "required": ["sheet_path", "script_id", "name", "code"],
+    }
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        return "正在保存表格脚本…"
+
+    async def execute(
+        self,
+        arguments: Dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolResult:
+        sheet_path = str(arguments.get("sheet_path") or "").strip()
+        script_id = str(arguments.get("script_id") or "").strip()
+        scope = str(arguments.get("scope") or "script").strip().lower()
+        name = str(arguments.get("name") or "").strip()
+        code = str(arguments.get("code") or "")
+        if not sheet_path or not script_id or not code.strip():
+            return ToolResult(
+                ok=False,
+                output="sheet_path、script_id 与 code 不能为空",
+                status="error",
+            )
+        issues = scan_python_code(code)
+        if issues:
+            return ToolResult(
+                ok=False,
+                output="脚本静态安全预检拒绝：" + "；".join(issues[:5]),
+                summary="脚本预检拒绝",
+                status="blocked",
+            )
+        store = _script_store(ctx)
+        try:
+            saved = (
+                store.save_recipe(
+                    script_id,
+                    name=name or script_id,
+                    code=code,
+                    expected_columns=arguments.get("expected_columns") or [],
+                    parameters=arguments.get("parameters") or {},
+                    description=str(arguments.get("description") or ""),
+                )
+                if scope == "recipe"
+                else store.save_script(
+                    sheet_path,
+                    script_id,
+                    name=name or script_id,
+                    code=code,
+                    expected_columns=arguments.get("expected_columns") or [],
+                    parameters=arguments.get("parameters") or {},
+                    description=str(arguments.get("description") or ""),
+                )
+            )
+        except SheetScriptError as exc:
+            return ToolResult(ok=False, output=str(exc), status="error")
+        return ToolResult(
+            ok=True,
+            output=f"已保存{('配方' if scope == 'recipe' else '表格脚本')}「{saved.name}」。",
+            summary=f"已保存脚本 {saved.name}",
+            metadata={
+                "script_id": saved.script_id,
+                "kind": saved.kind,
+                "path": saved.path,
+                "name": saved.name,
+            },
+        )
+
+
+class SheetRunScriptTool(Tool):
+    name = "sheet_run_script"
+    description = (
+        "在 Seatbelt Python 沙箱中运行已保存的智能表脚本或配方，读取只读表格快照，"
+        "脚本必须把 op 列表写入 output_diff.json；结果会校验并转为待审阅提案，不直接写盘。"
+    )
+    default_risk: RiskLevel = "confirm"
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "sheet_path": {"type": "string"},
+            "base_revision": {"type": "string"},
+            "script_id": {"type": "string"},
+            "recipe_slug": {"type": "string"},
+            "timeout_sec": {"type": "integer", "minimum": 1, "maximum": 60},
+        },
+        "required": ["sheet_path"],
+    }
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        return "正在沙箱中运行表格脚本…"
+
+    async def execute(
+        self,
+        arguments: Dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolResult:
+        sheet_path = str(arguments.get("sheet_path") or "").strip()
+        script_id = str(arguments.get("script_id") or "").strip()
+        recipe_slug = str(arguments.get("recipe_slug") or "").strip()
+        base_revision = str(arguments.get("base_revision") or "").strip()
+        if not sheet_path:
+            return ToolResult(ok=False, output="sheet_path 不能为空", status="error")
+        if not script_id and not recipe_slug:
+            return ToolResult(
+                ok=False,
+                output="需要 script_id 或 recipe_slug",
+                status="error",
+            )
+        store = _store(ctx)
+        scripts = _script_store(ctx)
+        try:
+            table = store.read_table(sheet_path)
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            return ToolResult(ok=False, output=str(exc), status="error")
+        if base_revision and base_revision != table.revision:
+            return ToolResult(
+                ok=False,
+                output=f"表格修订号冲突：当前为 {table.revision}",
+                status="error",
+                metadata={"error_code": "conflict", "current_revision": table.revision},
+            )
+        try:
+            script = (
+                scripts.read_recipe(recipe_slug)
+                if recipe_slug
+                else scripts.read_script(sheet_path, script_id)
+            )
+        except SheetScriptError as exc:
+            return ToolResult(ok=False, output=str(exc), status="error")
+        if script.expected_columns:
+            available = {
+                str(column.get("name") or column.get("column_id") or "").casefold()
+                for column in table.columns
+            }
+            missing = [
+                name
+                for name in script.expected_columns
+                if name.casefold() not in available
+            ]
+            if missing:
+                return ToolResult(
+                    ok=False,
+                    output="配方缺少预期列：" + "、".join(missing),
+                    summary="配方列签名不匹配",
+                    status="error",
+                )
+
+        work_dir = Path(tempfile.mkdtemp(prefix="qmx_sheet_script_"))
+        snapshot_path = work_dir / "snapshot.json"
+        snapshot = {
+            "sheet_path": table.path,
+            "title": table.title,
+            "revision": table.revision,
+            "columns": table.columns,
+            "rows": table.rows,
+            "parameters": script.parameters,
+        }
+        snapshot_path.write_text(
+            json.dumps(snapshot, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        output_dir = ""
+        try:
+            sandbox = PythonSandboxTool(ctx.config.tools.python_sandbox)
+            result = await sandbox.execute(
+                {
+                    "code": script.code,
+                    "input_paths": [str(snapshot_path)],
+                    "timeout_sec": int(arguments.get("timeout_sec") or 60),
+                },
+                ctx,
+            )
+            output_dir = str(result.metadata.get("output_dir") or "")
+            if not result.ok:
+                return ToolResult(
+                    ok=False,
+                    output=f"脚本执行失败：{result.output}",
+                    summary="表格脚本执行失败",
+                    status=result.status,
+                    metadata=result.metadata,
+                )
+            output_files = [
+                Path(str(item)) for item in (result.metadata.get("output_files") or [])
+            ]
+            diff_path = next(
+                (path for path in output_files if path.name == "output_diff.json"),
+                None,
+            )
+            if diff_path is None and output_dir:
+                candidate = Path(output_dir) / "output_diff.json"
+                if candidate.is_file():
+                    diff_path = candidate
+            if diff_path is None or not diff_path.is_file():
+                return ToolResult(
+                    ok=False,
+                    output="脚本没有生成 output_diff.json。",
+                    summary="缺少脚本结果",
+                    status="error",
+                )
+            try:
+                diff = json.loads(diff_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                return ToolResult(
+                    ok=False,
+                    output=f"output_diff.json 无法解析: {exc}",
+                    status="error",
+                )
+            ops = diff.get("ops") if isinstance(diff, dict) else None
+            if not isinstance(ops, list) or not ops:
+                return ToolResult(
+                    ok=False,
+                    output="output_diff.json 缺少非空 ops 数组。",
+                    status="error",
+                )
+            try:
+                new_raw, summaries = store.apply_ops(
+                    sheet_path,
+                    ops,
+                    base_revision=table.revision,
+                )
+            except SheetRevisionConflict as exc:
+                return ToolResult(
+                    ok=False,
+                    output=f"脚本运行期间表格已被修改（当前 {exc.current_revision}）。",
+                    status="error",
+                    metadata={"error_code": "conflict", "current_revision": exc.current_revision},
+                )
+            except SheetStoreError as exc:
+                return ToolResult(
+                    ok=False,
+                    output=f"脚本输出校验失败: {exc}",
+                    status="error",
+                )
+            proposal_id = f"prop_{uuid.uuid4().hex[:12]}"
+            backend = ctx.memory_backend
+            if backend is None or not hasattr(backend, "create_sheet_proposal"):
+                return ToolResult(
+                    ok=False,
+                    output="当前运行环境没有可用的提案存储。",
+                    status="error",
+                )
+            await backend.create_sheet_proposal(
+                proposal_id=proposal_id,
+                sheet_path=sheet_path,
+                base_revision=table.revision,
+                ops=ops,
+                summary=str(diff.get("summary") or f"脚本 {script.name} 生成的修改"),
+            )
+            return ToolResult(
+                ok=True,
+                output=(
+                    f"脚本「{script.name}」完成，已生成 {len(ops)} 项修改提案"
+                    f"（proposal_id={proposal_id}）。"
+                ),
+                summary=f"脚本提案：{', '.join(summaries[:3])}",
+                metadata={
+                    "proposal_id": proposal_id,
+                    "sheet_path": sheet_path,
+                    "base_revision": table.revision,
+                    "new_revision": new_raw.get("revision"),
+                    "ops_count": len(ops),
+                    "script_id": script.script_id,
+                    "script_kind": script.kind,
+                    "summaries": summaries,
+                },
+            )
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            if output_dir:
+                shutil.rmtree(output_dir, ignore_errors=True)
+
+
+__all__ = [
+    "SheetProposeDiffTool",
+    "SheetQueryTool",
+    "SheetReadTool",
+    "SheetRunScriptTool",
+    "SheetScriptSaveTool",
+]

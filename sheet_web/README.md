@@ -51,6 +51,8 @@ Swift → JS (`window.QMXSheet.receive(message)`):
 - `sheet.set_read_only`: `{read_only}`
 - `sheet.proposals`: `{proposals: [{proposal_id, sheet_path, base_revision, summary, ops, created_at, expires_at, status}]}`
 - `sheet.proposal_result`: `{proposal_id, ok, message}`
+- `sheet.scripts`: `{scripts: [...], recipes: [...]}`
+- `sheet.script_result`: `{ok, message, metadata}`
 
 JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 
@@ -60,6 +62,8 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.refresh_proposals`: `{sheet_path}`
 - `sheet.apply_proposal`: `{proposal_id}`
 - `sheet.reject_proposal`: `{proposal_id}`
+- `sheet.refresh_scripts`: `{sheet_path}`
+- `sheet.run_script`: `{sheet_path, base_revision, script_id?, recipe_slug?, timeout_sec?}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
@@ -88,7 +92,8 @@ These are fixture-level numbers (generation + virtual render), not yet
 
 ## Scope notes
 
-The grid supports local search/sort/selection, row detail, field list, and an
-AI proposal drawer with per-proposal Accept/Reject. The Brain owns the write
-path (`PUT /api/sheet` + proposal APIs); direct cell editing is still future
-work.
+The grid supports local search/sort/selection, row detail, field list, an AI
+proposal drawer with per-proposal Accept/Reject, and a Script Runner drawer for
+persisted table scripts/recipes. The Brain owns the write/sandbox path
+(`PUT /api/sheet`, proposal APIs, `sheet_run_script`); direct cell editing is
+still future work.

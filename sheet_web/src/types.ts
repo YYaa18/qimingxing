@@ -1,4 +1,5 @@
 import type { SheetProposal } from "./proposals";
+import type { SheetScriptsPayload } from "./scripts";
 
 export type SheetColumnType =
   | "text"
@@ -92,6 +93,13 @@ export type IncomingBridgeMessage =
       proposal_id: string;
       ok: boolean;
       message: string;
+    }
+  | ({ type: "sheet.scripts" } & SheetScriptsPayload)
+  | {
+      type: "sheet.script_result";
+      ok: boolean;
+      message: string;
+      metadata: Record<string, unknown>;
     };
 
 export type OutgoingBridgeMessage =
@@ -105,4 +113,13 @@ export type OutgoingBridgeMessage =
     }
   | { type: "sheet.refresh_proposals"; sheet_path: string }
   | { type: "sheet.apply_proposal"; proposal_id: string }
-  | { type: "sheet.reject_proposal"; proposal_id: string };
+  | { type: "sheet.reject_proposal"; proposal_id: string }
+  | { type: "sheet.refresh_scripts"; sheet_path: string }
+  | {
+      type: "sheet.run_script";
+      sheet_path: string;
+      base_revision: string;
+      script_id?: string;
+      recipe_slug?: string;
+      timeout_sec?: number;
+    };

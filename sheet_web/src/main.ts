@@ -8,6 +8,11 @@ import {
   proposalOpLines,
   type SheetProposal,
 } from "./proposals";
+import {
+  scriptSignature,
+  type SheetScriptInfo,
+  type SheetScriptsPayload,
+} from "./scripts";
 import type {
   IncomingBridgeMessage,
   OutgoingBridgeMessage,
@@ -33,7 +38,7 @@ declare global {
   }
 }
 
-type DrawerKind = "row" | "fields" | "ai" | "proposals";
+type DrawerKind = "row" | "fields" | "ai" | "proposals" | "scripts";
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -49,6 +54,7 @@ const viewTabsEl = byId<HTMLElement>("view-tabs");
 const searchEl = byId<HTMLInputElement>("grid-search");
 const fieldsButton = byId<HTMLButtonElement>("fields-button");
 const proposalsButton = byId<HTMLButtonElement>("proposals-button");
+const scriptsButton = byId<HTMLButtonElement>("scripts-button");
 const aiButton = byId<HTMLButtonElement>("ai-button");
 const addRowButton = byId<HTMLButtonElement>("add-row-button");
 const largeTableNotice = byId<HTMLElement>("large-table-notice");
@@ -57,6 +63,7 @@ const rowDetailEl = byId<HTMLElement>("row-detail");
 const fieldPanelEl = byId<HTMLElement>("field-panel");
 const aiPanelEl = byId<HTMLElement>("ai-panel");
 const proposalPanelEl = byId<HTMLElement>("proposal-panel");
+const scriptPanelEl = byId<HTMLElement>("script-panel");
 const unsavedDot = byId<HTMLElement>("unsaved-dot");
 const saveLabel = byId<HTMLElement>("save-label");
 const revisionLabel = byId<HTMLElement>("revision-label");
@@ -70,6 +77,8 @@ let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
+let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
+let scriptBusyKey = "";
 let contextTimer: number | undefined;
 let searchTimer: number | undefined;
 let toastTimer: number | undefined;
@@ -213,8 +222,11 @@ function loadPayload(next: SheetPayload): void {
   readOnly = Boolean(next.read_only);
   proposals = [];
   proposalBusyId = "";
+  scriptPayload = { scripts: [], recipes: [] };
+  scriptBusyKey = "";
+  scriptsButton.textContent = "脚本配方";
   updateProposalsButton();
-  if (activeDrawer === "proposals") closeDrawers();
+  if (activeDrawer === "proposals" || activeDrawer === "scripts") closeDrawers();
   setTheme(next.theme ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
   titleEl.textContent = next.title || "智能表格";
@@ -458,6 +470,96 @@ function rejectProposal(proposalId: string): void {
   postToHost({ type: "sheet.reject_proposal", proposal_id: proposalId });
 }
 
+function updateScriptsButton(): void {
+  const total = scriptPayload.scripts.length + scriptPayload.recipes.length;
+  scriptsButton.textContent = total ? `脚本配方 · ${total}` : "脚本配方";
+  scriptsButton.classList.toggle("has-proposals", total > 0);
+}
+
+function requestScripts(): void {
+  if (!payload) return;
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能查看脚本配方");
+    return;
+  }
+  postToHost({ type: "sheet.refresh_scripts", sheet_path: payload.sheet_path });
+}
+
+function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
+  const key = kind === "recipe" ? script.recipe_slug : script.script_id;
+  const busy = scriptBusyKey === `${kind}:${key}`;
+  return `
+    <div class="script-row">
+      <div class="script-info">
+        <div class="script-name">${escapeText(script.name || key)}</div>
+        <div class="script-meta">${escapeText(scriptSignature(script))}</div>
+        ${script.description ? `<div class="script-description">${escapeText(script.description)}</div>` : ""}
+      </div>
+      <button class="script-run" type="button" ${
+        kind === "recipe"
+          ? `data-run-recipe="${escapeText(script.recipe_slug)}"`
+          : `data-run-script="${escapeText(script.script_id)}"`
+      }${busy ? " disabled" : ""}>${busy ? "运行中…" : "运行"}</button>
+    </div>`;
+}
+
+function renderScripts(): void {
+  const header = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">脚本配方</span>
+      <span class="sheet-drawer-subtitle">${scriptPayload.scripts.length + scriptPayload.recipes.length} 个</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>`;
+  const sections: string[] = [];
+  if (scriptPayload.scripts.length > 0) {
+    sections.push(`
+      <div class="script-section">
+        <div class="script-section-title">表内脚本</div>
+        ${scriptPayload.scripts.map((item) => scriptRow(item, "script")).join("")}
+      </div>`);
+  }
+  if (scriptPayload.recipes.length > 0) {
+    sections.push(`
+      <div class="script-section">
+        <div class="script-section-title">复用配方</div>
+        ${scriptPayload.recipes.map((item) => scriptRow(item, "recipe")).join("")}
+      </div>`);
+  }
+  const body = sections.length
+    ? `${sections.join("")}
+       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>
+       <div class="script-hint">脚本在 Seatbelt 沙箱中运行，结果会进入 AI 提案队列。</div>`
+    : `<div class="ai-empty">当前表还没有保存的脚本或匹配配方。</div>
+       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>`;
+  scriptPanelEl.innerHTML = `${header}<div class="drawer-body script-body">${body}</div>`;
+}
+
+function toggleScriptsPanel(): void {
+  if (!payload) return;
+  if (activeDrawer === "scripts") {
+    closeDrawers();
+    return;
+  }
+  renderScripts();
+  openDrawer("scripts");
+  requestScripts();
+}
+
+function runScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || !scriptKey || scriptBusyKey) return;
+  scriptBusyKey = `${kind}:${scriptKey}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.run_script",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    ...(kind === "recipe"
+      ? { recipe_slug: scriptKey }
+      : { script_id: scriptKey }),
+    timeout_sec: 60,
+  });
+}
+
 function openDrawer(kind: DrawerKind): void {
   activeDrawer = kind;
   const panels: Array<[DrawerKind, HTMLElement]> = [
@@ -465,6 +567,7 @@ function openDrawer(kind: DrawerKind): void {
     ["fields", fieldPanelEl],
     ["ai", aiPanelEl],
     ["proposals", proposalPanelEl],
+    ["scripts", scriptPanelEl],
   ];
   panels.forEach(([name, element]) => {
     const active = name === kind;
@@ -481,7 +584,7 @@ function openDrawer(kind: DrawerKind): void {
 
 function closeDrawers(): void {
   activeDrawer = null;
-  [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl].forEach((element) => {
+  [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl].forEach((element) => {
     element.classList.remove("is-open");
     element.setAttribute("aria-hidden", "true");
   });
@@ -536,7 +639,22 @@ function bindToolbar(): void {
 
   fieldsButton.addEventListener("click", toggleFieldsDrawer);
   proposalsButton.addEventListener("click", toggleProposalsPanel);
+  scriptsButton.addEventListener("click", toggleScriptsPanel);
   aiButton.addEventListener("click", toggleAiPanel);
+
+  scriptPanelEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-run-script],[data-run-recipe],[data-refresh-scripts]"
+    );
+    if (!target) return;
+    if (target.dataset.runScript) {
+      runScript(target.dataset.runScript, "script");
+    } else if (target.dataset.runRecipe) {
+      runScript(target.dataset.runRecipe, "recipe");
+    } else if (target.hasAttribute("data-refresh-scripts")) {
+      requestScripts();
+    }
+  });
 
   proposalPanelEl.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
@@ -648,6 +766,20 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       }
       break;
     }
+    case "sheet.scripts":
+      scriptPayload = {
+        scripts: Array.isArray(message.scripts) ? message.scripts : [],
+        recipes: Array.isArray(message.recipes) ? message.recipes : [],
+      };
+      updateScriptsButton();
+      if (activeDrawer === "scripts") renderScripts();
+      break;
+    case "sheet.script_result":
+      scriptBusyKey = "";
+      if (activeDrawer === "scripts") renderScripts();
+      toast(message.message || (message.ok ? "脚本运行完成" : "脚本运行失败"));
+      if (message.ok) requestProposals();
+      break;
     case "sheet.proposal_result":
       proposalBusyId = "";
       if (message.ok) {

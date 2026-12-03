@@ -124,6 +124,7 @@
 - 导入/导出：`POST /api/sheet/import`（multipart `file`，支持 csv/txt/xlsx/xlsm）与 `GET /api/sheet/export?path=...&format=csv|xlsx`（CSV 使用 UTF-8 BOM）。
 - 索引：保存/导入/提案落盘后更新 `memory_fts`（`item_type='sheet'`）与单元格 `[[wikilink]]`（`wiki_links.relation='sheet_wikilink'`）；wiki 重建索引不会清掉表格链接。
 - 提案审阅：`sheet_web` 通过宿主消息 `sheet.refresh_proposals` 拉取、`sheet.apply_proposal` / `sheet.reject_proposal` 处理；宿主分别调用 proposal list / apply / delete API，并在接受后重新下发 `sheet.load`。
+- 脚本/配方：`GET /api/sheet/scripts?path=...`、`POST /api/sheet/scripts`、`POST /api/sheet/run_script`。运行在 Seatbelt `python_sandbox` 中读取只读快照，脚本把 op 列表写入 `output_diff.json`，校验后进入提案队列。
 - `sheet_read` / `sheet_query` 默认 `risk=safe`、`concurrency_safe=True`；写路径工具（`sheet_propose_diff` / `sheet_run_script`）在后续阶段以 `confirm` 风险加入。
 
 ---
@@ -139,6 +140,8 @@
 | Phase 1c-1 | `PUT /api/sheet`、`sheet_propose_diff`、SQLite proposals、快照 | 已实现 |
 | Phase 1c-2a | CSV/XLSX 导入导出、FTS/wikilink 索引 | 已实现 |
 | Phase 1c-2b | `sheet_web` AI 提案审阅/接受/拒绝 UI + host 刷新/应用/拒绝桥接 | 已实现 |
+| Phase 2a | 持久化脚本/配方、`sheet_run_script` 沙箱、脚本配方面板 | 已实现 |
+| Phase 2b | 多脚本批量执行、参数编辑、图表/摘要预览、脚本升级配方 | 待实现 |
 | Phase 1c | `PUT /api/sheet`、`sheet_propose_diff`、SQLite proposals、快照、CSV/XLSX | 待实现 |
 | Phase 2 | 持久化脚本/配方、`sheet_run_script`、批量执行面板 | 待实现 |
 | Phase 3 | 看板/甘特/仪表盘/画廊视图 | 待实现 |

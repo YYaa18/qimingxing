@@ -135,6 +135,17 @@ extension WorkspaceRootView {
                     onRejectProposal: { proposalId in
                         await brainClient.rejectSheetProposal(proposalId: proposalId)
                     },
+                    onFetchScripts: { path in
+                        await brainClient.fetchSheetScripts(path: path)
+                    },
+                    onRunScript: { path, revision, scriptId, recipeSlug in
+                        await brainClient.runSheetScript(
+                            path: path,
+                            baseRevision: revision,
+                            scriptId: scriptId,
+                            recipeSlug: recipeSlug
+                        )
+                    },
                     onProposalApplied: {
                         guard let path = store.sheetPayload?["sheet_path"] as? String else {
                             return

@@ -39,6 +39,8 @@ _EXPECTED_ROUTER_TOOLS = {
     "sheet_propose_diff",
     "sheet_query",
     "sheet_read",
+    "sheet_run_script",
+    "sheet_script_save",
     "task_cancel",
     "task_dispatch",
     "task_followup",

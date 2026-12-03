@@ -96,6 +96,18 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         ])
     }
 
+    func sendScripts(_ payload: [String: Any]) {
+        var message = payload
+        message["type"] = "sheet.scripts"
+        sendToSheet(message)
+    }
+
+    func sendScriptResult(_ payload: [String: Any]) {
+        var message = payload
+        message["type"] = "sheet.script_result"
+        sendToSheet(message)
+    }
+
     func sendContextChanged(_ raw: [String: Any]) {
         if let sheetPath = raw["sheet_path"] as? String {
             activeSheetPath = sheetPath

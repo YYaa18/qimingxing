@@ -1353,6 +1353,59 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func fetchSheetScripts(path: String) async -> [String: Any] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/scripts")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return [:] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return JSONHelper.dict(from: data) ?? [:]
+        } catch {
+            return [:]
+        }
+    }
+
+    func runSheetScript(
+        path: String,
+        baseRevision: String,
+        scriptId: String,
+        recipeSlug: String
+    ) async -> [String: Any] {
+        guard let url = URL(string: "\(httpBase)/api/sheet/run_script") else {
+            return ["ok": false, "message": "接口地址无效"]
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+            "script_id": scriptId,
+            "recipe_slug": recipeSlug,
+            "timeout_sec": 60,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return ["ok": false, "message": "脚本参数无法序列化"]
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var result = JSONHelper.dict(from: data) ?? [:]
+            if status != 200 {
+                result["ok"] = false
+                if result["message"] == nil {
+                    result["message"] = (result["output"] as? String)
+                        ?? (result["detail"] as? String)
+                        ?? "脚本运行失败"
+                }
+            }
+            return result
+        } catch {
+            return ["ok": false, "message": error.localizedDescription]
+        }
+    }
+
     func rejectSheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
         guard let encoded = proposalId.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed

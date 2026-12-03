@@ -583,7 +583,8 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
 }
 
 .sheet-drawer.ai-panel,
-.sheet-drawer.proposal-panel {
+.sheet-drawer.proposal-panel,
+.sheet-drawer.script-panel {
   width: 380px;
 }
 
@@ -804,6 +805,92 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
 .proposal-refresh:hover {
   background: var(--surface);
   color: var(--fg);
+}
+
+/* --------------------------------------------------------------- Scripts */
+
+.script-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.script-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.script-section-title {
+  margin: 4px 0 4px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.script-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.script-row:last-child {
+  border-bottom: none;
+}
+
+.script-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.script-name {
+  color: var(--fg);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.script-meta {
+  margin-top: 2px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.script-description {
+  margin-top: 2px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.script-run {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.script-run:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.script-run:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.script-hint {
+  color: var(--fg-tertiary, var(--fg-subtle));
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 /* ---------------------------------------------------------------- AI panel */

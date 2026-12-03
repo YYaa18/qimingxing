@@ -10,6 +10,9 @@ from fastapi.responses import JSONResponse, Response
 
 from brain.app.routes._deps import RouteDeps
 from brain.sheet.indexer import SheetIndexer
+from brain.sheet.scripts import SheetScriptStore
+from brain.tools.base import ToolExecutionContext
+from brain.tools.sheet_tools import SheetRunScriptTool, SheetScriptSaveTool
 from brain.sheet.store import (
     MAX_TABLE_BYTES,
     SheetNotFoundError,
@@ -231,6 +234,116 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             headers={
                 "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
             },
+        )
+
+    def _script_store() -> SheetScriptStore:
+        return SheetScriptStore(_store().root)
+
+    def _tool_context() -> ToolExecutionContext:
+        return ToolExecutionContext(
+            turn_id=f"api_sheet_{time.time_ns()}",
+            session_id="api_sheet",
+            config=deps.config,
+            memory_backend=deps.backend,
+        )
+
+    def _script_public(script) -> Dict[str, Any]:
+        return {
+            "script_id": script.script_id,
+            "recipe_slug": script.recipe_slug,
+            "kind": script.kind,
+            "name": script.name,
+            "description": script.description,
+            "expected_columns": script.expected_columns,
+            "parameters": script.parameters,
+            "path": script.path,
+            "updated_at": script.updated_at,
+        }
+
+    @router.get("/api/sheet/scripts")
+    async def sheet_scripts(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        store = _store()
+        try:
+            table = store.read_table(path)
+            scripts = _script_store().list_scripts(path)
+            recipes = _script_store().match_recipes(
+                [
+                    str(column.get("name") or column.get("column_id") or "")
+                    for column in table.columns
+                ]
+            )
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(
+            {
+                "scripts": [_script_public(item) for item in scripts],
+                "recipes": [_script_public(item) for item in recipes],
+            }
+        )
+
+    @router.post("/api/sheet/scripts")
+    async def sheet_script_save(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        result = await SheetScriptSaveTool().execute(
+            {
+                "sheet_path": body.get("path") or "",
+                "script_id": body.get("script_id") or "",
+                "scope": body.get("scope") or "script",
+                "name": body.get("name") or "",
+                "description": body.get("description") or "",
+                "code": body.get("code") or "",
+                "expected_columns": body.get("expected_columns") or [],
+                "parameters": body.get("parameters") or {},
+            },
+            _tool_context(),
+        )
+        return JSONResponse(
+            {
+                "ok": result.ok,
+                "output": result.output,
+                "summary": result.summary,
+                "metadata": result.metadata,
+            },
+            status_code=200 if result.ok else 400,
+        )
+
+    @router.post("/api/sheet/run_script")
+    async def sheet_run_script(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        result = await SheetRunScriptTool().execute(
+            {
+                "sheet_path": body.get("path") or body.get("sheet_path") or "",
+                "base_revision": body.get("base_revision") or "",
+                "script_id": body.get("script_id") or "",
+                "recipe_slug": body.get("recipe_slug") or "",
+                "timeout_sec": body.get("timeout_sec") or 60,
+            },
+            _tool_context(),
+        )
+        return JSONResponse(
+            {
+                "ok": result.ok,
+                "output": result.output,
+                "summary": result.summary,
+                "metadata": result.metadata,
+            },
+            status_code=200 if result.ok else 400,
         )
 
     def _proposal_backend():
