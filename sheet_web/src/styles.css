@@ -578,6 +578,73 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
   cursor: pointer;
 }
 
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 2px 4px 2px 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--surface-list);
+}
+
+.attachment-open {
+  max-width: 180px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.attachment-size {
+  color: var(--fg-subtle);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.attachment-remove {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.attachment-empty {
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
+.detail-attachment-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 2px 0 6px 88px;
+}
+
+.detail-attachment-actions button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.detail-attachment-actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .cell-editor {
   width: 100%;
   height: 28px;
@@ -1898,6 +1965,25 @@ select.cell-editor {
   transition: border-color 120ms ease, transform 120ms ease;
 }
 
+.kanban-card[draggable="true"] {
+  cursor: grab;
+}
+
+.kanban-card[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.kanban-card.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.kanban-lane.is-drop-target {
+  background: var(--accent-soft);
+  outline: 1px dashed var(--accent);
+  outline-offset: -3px;
+}
+
 .kanban-card:hover,
 .kanban-card:focus-visible {
   border-color: var(--accent);
@@ -2149,7 +2235,15 @@ select.cell-editor {
   color: var(--accent);
   overflow: hidden;
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.gantt-bar.is-dragging {
+  z-index: 5;
+  cursor: grabbing;
+  box-shadow: var(--shadow-float);
 }
 
 .gantt-bar.tone-good {

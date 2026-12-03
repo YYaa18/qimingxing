@@ -1525,6 +1525,86 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func uploadSheetAsset(
+        fileURL: URL,
+        sheetPath: String
+    ) async -> (ok: Bool, message: String, asset: [String: Any]?) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/asset") else {
+            return (false, "接口地址无效", nil)
+        }
+        let accessing = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { fileURL.stopAccessingSecurityScopedResource() }
+        }
+        guard let fileData = try? Data(contentsOf: fileURL) else {
+            return (false, "无法读取所选附件", nil)
+        }
+        guard fileData.count <= 50 * 1024 * 1024 else {
+            return (false, "附件超过 50 MB 上限", nil)
+        }
+        let filename = fileURL.lastPathComponent
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ text: String) {
+            body.append(Data(text.utf8))
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"path\"\r\n\r\n")
+        append("\(sheetPath)\r\n")
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n")
+        append("Content-Type: application/octet-stream\r\n\r\n")
+        body.append(fileData)
+        append("\r\n")
+        append("--\(boundary)--\r\n")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "multipart/form-data; boundary=\(boundary)",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (true, "", obj)
+            }
+            return (
+                false,
+                (obj["detail"] as? String) ?? "上传附件失败",
+                nil
+            )
+        } catch {
+            return (false, error.localizedDescription, nil)
+        }
+    }
+
+    func downloadSheetAsset(
+        assetId: String
+    ) async -> (ok: Bool, message: String, data: Data) {
+        guard let encoded = assetId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/asset/\(encoded)") else {
+            return (false, "附件地址无效", Data())
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                return (false, "打开附件失败", Data())
+            }
+            return (true, "", data)
+        } catch {
+            return (false, error.localizedDescription, Data())
+        }
+    }
+
     func fetchSheetProposals(path: String) async -> [[String: Any]] {
         var components = URLComponents(string: "\(httpBase)/api/sheet/proposals")
         components?.queryItems = [URLQueryItem(name: "path", value: path)]

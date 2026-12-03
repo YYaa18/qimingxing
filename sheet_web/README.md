@@ -60,6 +60,8 @@ Swift → JS (`window.QMXSheet.receive(message)`):
 - `sheet.ai_error`: `{request_id, message}`
 - `sheet.save_result`: `{ok, message, revision}`
 - `sheet.ai_fill_result`: `{ok, message, proposal_id, filled}`
+- `sheet.attachment_picked`: `{ok, message, row_id, column_id, asset}`
+- `sheet.attachment_result`: `{ok, message}`
 
 JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 
@@ -75,6 +77,8 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.save_ops`: `{sheet_path, base_revision, ops}`
 - `sheet.ai_fill`: `{sheet_path, base_revision, column_id, row_ids, limit}`
 - `sheet.approve_script`: `{sheet_path, script_id?, recipe_slug?}`
+- `sheet.pick_attachment`: `{sheet_path, row_id, column_id}`
+- `sheet.open_attachment`: `{asset_id, name}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
@@ -108,8 +112,8 @@ search.
 
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~131 KB raw /
-  ~35 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~140 KB raw /
+  ~37 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
@@ -156,4 +160,9 @@ created, edited, and deleted through the view bar; configuration is written via
 hash-approved; externally edited scripts are blocked until the Approve action
 runs, and the drawer shows the latest run status/duration and run count.
 Annotated cells show a warm dot; the row detail drawer adds, lists, and deletes
-per-field notes through `annotate_cells` / `delete_annotation`.
+per-field notes through `annotate_cells` / `delete_annotation`. Attachment cells
+store local asset metadata; the native bridge uploads through
+`POST /api/sheet/asset`, lists chips with size/open/remove actions, and exports
+filenames instead of asset ids. Editable Kanban cards can be dragged across
+lanes, and Gantt bars can be dragged horizontally to shift their ISO date range;
+both commit through `update_cells` and refresh from the host.

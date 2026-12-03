@@ -463,6 +463,7 @@ export class VirtualSheetGrid {
     if (!row || !column) return;
     if (column.type === "formula" || column.type === "ai") return;
     if (column.type === "lookup" || column.type === "rollup") return;
+    if (column.type === "attachment") return;
     const value = row[columnId];
     if (column.type === "checkbox") {
       this.callbacks.onEditCell(rowId, columnId, !Boolean(value));

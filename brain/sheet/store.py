@@ -628,6 +628,7 @@ class SheetStore:
                 "relation",
                 "lookup",
                 "rollup",
+                "attachment",
             ):
                 if key in patch:
                     target[key] = patch[key]
@@ -934,6 +935,17 @@ class SheetStore:
         column: Dict[str, Any],
         value: Any,
     ) -> Any:
+        if str(column.get("type") or "") == "attachment":
+            items = value if isinstance(value, list) else [value]
+            names = []
+            for item in items:
+                if isinstance(item, dict):
+                    name = str(item.get("name") or item.get("asset_id") or "").strip()
+                    if name:
+                        names.append(name)
+                elif item is not None and str(item).strip():
+                    names.append(str(item).strip())
+            return "、".join(names)
         if str(column.get("type") or "") != "relation":
             return value
         column_id = str(column.get("column_id") or "")

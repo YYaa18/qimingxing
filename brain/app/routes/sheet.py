@@ -7,9 +7,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from brain.app.routes._deps import RouteDeps
+from brain.sheet.assets import MAX_ASSET_BYTES, SheetAssetError, SheetAssetStore
 from brain.sheet.ai_fill import (
     DEFAULT_AI_FILL_LIMIT,
     MAX_AI_FILL_ROWS,
@@ -375,6 +376,41 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             }
         )
 
+    @router.post("/api/sheet/asset")
+    async def sheet_asset_upload(
+        request: Request,
+        file: UploadFile = File(...),
+        path: str = Form(""),
+    ) -> JSONResponse:
+        _require_loopback(request)
+        data = await file.read()
+        if len(data) > MAX_ASSET_BYTES:
+            raise HTTPException(status_code=413, detail="Attachment is too large.")
+        try:
+            asset = _asset_store().save(
+                data,
+                file.filename or "attachment",
+                mime=file.content_type or "",
+                sheet_path=path,
+            )
+        except SheetAssetError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(asset.public(), status_code=201)
+
+    @router.get("/api/sheet/asset/{asset_id}")
+    async def sheet_asset_download(asset_id: str, request: Request) -> FileResponse:
+        _require_loopback(request)
+        try:
+            path, meta = _asset_store().read(asset_id)
+        except SheetAssetError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        filename = str(meta.get("name") or path.name)
+        return FileResponse(
+            path,
+            media_type=str(meta.get("mime") or "application/octet-stream"),
+            filename=filename,
+        )
+
     @router.post("/api/sheet/import")
     async def sheet_import(
         request: Request,
@@ -454,6 +490,9 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
             },
         )
+
+    def _asset_store() -> SheetAssetStore:
+        return SheetAssetStore(_store().root)
 
     def _script_store() -> SheetScriptStore:
         return SheetScriptStore(_store().root)

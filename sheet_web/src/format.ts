@@ -1,5 +1,5 @@
 import { DEFAULT_WIDTHS } from "./fixtures";
-import type { SheetColumn } from "./types";
+import type { SheetAttachment, SheetColumn } from "./types";
 
 export function rawCellText(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -12,6 +12,24 @@ export function rawCellText(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+export function attachmentItems(value: unknown): SheetAttachment[] {
+  const items = Array.isArray(value) ? value : value ? [value] : [];
+  return items
+    .map((item): SheetAttachment | null => {
+      if (!item || typeof item !== "object") return null;
+      const record = item as Record<string, unknown>;
+      const assetId = String(record.asset_id ?? "").trim();
+      if (!assetId) return null;
+      return {
+        asset_id: assetId,
+        name: String(record.name ?? assetId),
+        size: Number(record.size ?? 0) || 0,
+        mime: String(record.mime ?? ""),
+      };
+    })
+    .filter((item): item is SheetAttachment => Boolean(item));
 }
 
 export function formatCellValue(value: unknown, column: SheetColumn): string {
@@ -34,6 +52,10 @@ export function formatCellValue(value: unknown, column: SheetColumn): string {
     }
     case "multi_select":
       return Array.isArray(value) ? value.map(rawCellText).join("、") : rawCellText(value);
+    case "attachment":
+      return attachmentItems(value)
+        .map((item) => item.name)
+        .join("、");
     case "long_text": {
       const text = rawCellText(value);
       return text.length > 120 ? `${text.slice(0, 120)}…` : text;

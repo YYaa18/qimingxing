@@ -168,6 +168,20 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - The grid shows a warm dot on annotated cells; the row detail drawer lists notes under their field, adds notes through a column select + textarea, and deletes individual notes. All changes use `sheet.save_ops` with optimistic locking and the authoritative reload.
 - Boundary: annotations are free text only (no mentions/threads/attachments), and deleting a column does not remove its historical annotations until the row is normalized by the next canonical write.
 
+### 19. Attachment Cells & Local Assets
+
+- Attachment cells store an array of `{asset_id, name, size, mime}` objects. Files live under `sheets/.assets/<asset_id>/<safe-name>` with a metadata sidecar, a 50 MB cap, UUID ids and filename sanitization.
+- `POST /api/sheet/asset` uploads multipart bytes (loopback-only); `GET /api/sheet/asset/{asset_id}` serves the bytes with the stored MIME/name. The macOS bridge opens the native picker, uploads through `BrainClient`, and sends the asset metadata back to the web; opening downloads to a temp file and hands it to `NSWorkspace`.
+- The grid renders attachment names, the row drawer lists chips with size/open/remove actions, and adding/removing uses `update_cells` with the current row value. CSV/XLSX export writes attachment names rather than asset ids.
+- Boundary: assets are local-only, are not virus-scanned or content-previewed, and opening copies to a temp directory. There is no orphan-asset garbage collector yet; removal only detaches the asset from the cell.
+
+### 20. Kanban & Gantt Drag Interactions
+
+- Kanban cards are draggable when the surface is editable. Dropping a card on another lane writes the lane value to the view's group column through `update_cells`; select values stay strings, checkboxes become booleans, and multi-select lanes write a single-element array. Dropping onto the current lane/value is a no-op.
+- Gantt bars support horizontal pointer dragging. The pointer delta is mapped to days across the rendered month range, clamped to the range, and committed as ISO date values for the start/end columns through `update_cells`. If only one date column is configured, only that column is written. A short suppression window prevents the subsequent click from opening the row drawer.
+- Both interactions require an editable surface, reuse optimistic locking and the authoritative host reload, and never mutate in-memory rows directly. Visual drag state is local until save.
+- Boundary: no card multi-select/reorder, no lane reordering, no Gantt resize handles, dependency links, or undo grouping. Moving a bar shifts both dates but does not change duration.
+
 ## Phased Implementation Plan (Aligned with 32-Screen Stitch v2.1 Suite)
 
 - **Phase 0 (Completed, b9ea465)**: `WorkspaceRootView.swift` was split into `WorkspaceRootView.swift` plus six cohesive extension files (`+SidebarAndQuickJump`, `+Timeline`, `+ThreadDetail`, `+TodayAndEmptyStates`, `+TaskAndArtifactDetail`, `+WikiLiveDoc`). No further split is required.
@@ -191,6 +205,8 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Phase 4d (Implemented, this iteration)**: saved view CRUD and configuration. The web view bar adds new/manage actions; the view drawer edits name, presentation type, grouping/title/Gantt/measure columns and card fields; `set_view` upserts and `delete_view` removes through optimistic-locked `sheet.save_ops`, with the last view protected from deletion.
 - **Phase 4e (Implemented, this iteration)**: script hash approval and run history. Saving approves the content hash; external edits require `POST /api/sheet/scripts/approve`; unapproved scripts are blocked from running. Each run records status/duration/summary and the last 10 runs, surfaced in the Script Runner with an Approve action.
 - **Phase 4f (Implemented, this iteration)**: cell annotations. `annotate_cells` / `delete_annotation` are validated and optimistic-locked; the grid marks annotated cells and the row detail drawer adds, lists, and deletes notes per field.
+- **Phase 4g (Implemented, this iteration)**: attachment cells and local assets. A 50 MB-capped `.assets` store, loopback upload/download API, native file picker/upload/open bridge, attachment chips in the row drawer, and name-only CSV/XLSX export.
+- **Phase 4h (Implemented, this iteration)**: Kanban cross-lane drag and Gantt bar drag. Drops write group values and dragged bars write shifted ISO dates through `update_cells`, with range clamping, read-only guards, click suppression, and authoritative reload.
 
 ## Consequences
 

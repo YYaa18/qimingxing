@@ -184,6 +184,31 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         ])
     }
 
+    func sendAttachmentPicked(
+        ok: Bool,
+        message: String,
+        rowId: String,
+        columnId: String,
+        asset: [String: Any]?
+    ) {
+        sendToSheet([
+            "type": "sheet.attachment_picked",
+            "ok": ok,
+            "message": message,
+            "row_id": rowId,
+            "column_id": columnId,
+            "asset": asset as Any? ?? NSNull(),
+        ])
+    }
+
+    func sendAttachmentResult(ok: Bool, message: String) {
+        sendToSheet([
+            "type": "sheet.attachment_result",
+            "ok": ok,
+            "message": message,
+        ])
+    }
+
     func sendContextChanged(_ raw: [String: Any]) {
         if let sheetPath = raw["sheet_path"] as? String {
             activeSheetPath = sheetPath

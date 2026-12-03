@@ -299,6 +299,15 @@ extension WorkspaceRootView {
                             recipeSlug: recipeSlug
                         )
                     },
+                    onUploadAttachment: { fileURL, path in
+                        await brainClient.uploadSheetAsset(
+                            fileURL: fileURL,
+                            sheetPath: path
+                        )
+                    },
+                    onDownloadAttachment: { assetId in
+                        await brainClient.downloadSheetAsset(assetId: assetId)
+                    },
                     onProposalApplied: {
                         guard let path = store.sheetPayload?["sheet_path"] as? String else {
                             return

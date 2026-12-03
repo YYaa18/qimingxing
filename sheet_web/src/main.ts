@@ -1,7 +1,7 @@
 import "./styles.css";
 
 import { buildFixture } from "./fixtures";
-import { formatCellValue, rawCellText } from "./format";
+import { attachmentItems, formatCellValue, rawCellText } from "./format";
 import { VirtualSheetGrid } from "./grid";
 import {
   proposalHighlights,
@@ -104,6 +104,19 @@ let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let saveBusy = false;
 let aiFillBusy = "";
+let suppressAltClickUntil = 0;
+let ganttDrag: {
+  bar: HTMLElement;
+  track: HTMLElement;
+  pointerId: number;
+  startX: number;
+  startMs: number;
+  endMs: number;
+  rangeStart: number;
+  rangeEnd: number;
+  trackWidth: number;
+  moved: boolean;
+} | null = null;
 type ViewDraft = { mode: "add" | "edit"; viewId: string };
 let viewDraft: ViewDraft | null = null;
 type FieldDraft = { mode: "add" | "edit"; columnId: string };
@@ -495,7 +508,9 @@ function renderKanban(model: KanbanModel): string {
         .map(
           (card) => `<article class="kanban-card ${toneClass(card.tone)}" data-row-id="${escapeAttr(
             card.rowId
-          )}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(card.title)} 的详情">
+          )}" draggable="${readOnly ? "false" : "true"}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(
+            card.title
+          )} 的详情">
             <div class="kanban-card-top">
               <h3>${escapeText(card.title)}</h3>
               <span class="kanban-card-open">详情</span>
@@ -511,7 +526,9 @@ function renderKanban(model: KanbanModel): string {
           </article>`
         )
         .join("");
-      return `<section class="kanban-lane">
+      return `<section class="kanban-lane" data-kanban-lane data-group-column="${escapeAttr(
+        model.groupColumn.column_id
+      )}" data-group-value="${escapeAttr(lane.label)}">
         <header class="kanban-lane-header">
           <div class="kanban-lane-title">
             <span class="tone-dot ${toneClass(lane.tone)}"></span>
@@ -569,6 +586,10 @@ function renderGantt(model: GanttModel): string {
     model.todayPct === null
       ? ""
       : `<span class="gantt-today-marker" style="left:${model.todayPct.toFixed(2)}%"></span>`;
+  const rangeStart = model.months[0]?.startMs ?? 0;
+  const rangeEnd = model.months[model.months.length - 1]?.endMs ?? rangeStart;
+  const startColumnId = model.startColumn?.column_id ?? "";
+  const endColumnId = model.endColumn?.column_id ?? "";
   const groups = model.groups
     .map((group) => {
       const rows = group.rows
@@ -589,7 +610,9 @@ function renderGantt(model: GanttModel): string {
             }
             <button class="gantt-bar ${toneClass(row.tone)}" type="button" data-row-id="${escapeAttr(
               row.rowId
-            )}" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
+            )}" data-start-ms="${row.startMs}" data-end-ms="${
+              row.endMs
+            }" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
               2
             )}%" title="${escapeAttr(`${row.title} · ${row.detail}`)}">
               <span class="gantt-bar-title">${escapeText(row.title)}</span>
@@ -610,7 +633,11 @@ function renderGantt(model: GanttModel): string {
   return `<section class="gantt-view">
     ${truncatedNote(model.truncated ? "时间范围或记录较多，甘特仅显示前 300 行与 18 个月。" : "")}
     <div class="gantt-scroll">
-      <div class="gantt-grid" style="--month-count:${model.months.length}">
+      <div class="gantt-grid" data-range-start="${rangeStart}" data-range-end="${rangeEnd}" data-start-column="${escapeAttr(
+        startColumnId
+      )}" data-end-column="${escapeAttr(endColumnId)}" style="--month-count:${
+        model.months.length
+      }">
         <div class="gantt-corner">渠道与项目</div>
         <div class="gantt-months">${monthCells}${todayMarker}</div>
         ${groups}
@@ -870,12 +897,56 @@ function openRowDetail(rowId: string): void {
     : [];
   const fields = payload.schema.columns
     .map((column) => {
-      const value = formatDetailValue(row[column.column_id], column);
+      const rawValue = row[column.column_id];
+      const value = formatDetailValue(rawValue, column);
       const numeric =
         column.type === "number" ||
         column.type === "currency" ||
         column.type === "formula" ||
         column.type === "rollup";
+      if (column.type === "attachment") {
+        const attachments = attachmentItems(rawValue);
+        const items = attachments
+          .map(
+            (item, index) => `<span class="attachment-chip">
+              <button type="button" class="attachment-open" data-open-attachment="${escapeAttr(
+                item.asset_id
+              )}" data-attachment-name="${escapeAttr(item.name)}">${escapeText(
+                item.name
+              )}</button>
+              <span class="attachment-size">${escapeText(
+                formatFileSize(item.size ?? 0)
+              )}</span>
+              ${
+                readOnly
+                  ? ""
+                  : `<button type="button" class="attachment-remove" data-remove-attachment="${escapeAttr(
+                      row.row_id
+                    )}" data-attachment-column="${escapeAttr(
+                      column.column_id
+                    )}" data-attachment-index="${index}" aria-label="移除附件">×</button>`
+              }
+            </span>`
+          )
+          .join("");
+        return `<div class="detail-row">
+          <div class="detail-label">${escapeText(column.name)}</div>
+          <div class="detail-value">${
+            items || `<span class="attachment-empty">未添加附件</span>`
+          }</div>
+        </div>
+        ${
+          readOnly
+            ? ""
+            : `<div class="detail-attachment-actions">
+                 <button type="button" data-upload-attachment="${escapeAttr(
+                   row.row_id
+                 )}" data-attachment-column="${escapeAttr(
+                   column.column_id
+                 )}">+ 上传附件</button>
+               </div>`
+        }`;
+      }
       const annotations = rowAnnotations
         .map((item, index) => ({ item, index }))
         .filter(({ item }) => item.column_id === column.column_id)
@@ -943,6 +1014,13 @@ function openRowDetail(rowId: string): void {
   openDrawer("row");
 }
 
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function formatRelationValue(column: SheetColumn, value: unknown): string {
   const targets = payload?.relation_targets?.[column.column_id] ?? [];
   const ids = Array.isArray(value)
@@ -979,6 +1057,7 @@ const FIELD_TYPES = [
   "relation",
   "lookup",
   "rollup",
+  "attachment",
 ];
 
 function nextColumnId(): string {
@@ -2031,7 +2110,201 @@ function bindToolbar(): void {
     renderAltView();
   });
 
+  altViewRootEl.addEventListener("dragstart", (event) => {
+    if (readOnly) return;
+    const card = (event.target as HTMLElement).closest<HTMLElement>(".kanban-card");
+    if (!card) return;
+    const rowId = card.dataset.rowId ?? "";
+    if (!rowId) return;
+    card.classList.add("is-dragging");
+    event.dataTransfer?.setData("text/plain", rowId);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  });
+
+  altViewRootEl.addEventListener("dragend", () => {
+    altViewRootEl
+      .querySelectorAll(".is-dragging")
+      .forEach((node) => node.classList.remove("is-dragging"));
+    altViewRootEl
+      .querySelectorAll(".is-drop-target")
+      .forEach((node) => node.classList.remove("is-drop-target"));
+  });
+
+  altViewRootEl.addEventListener("dragover", (event) => {
+    if (readOnly) return;
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    lane.classList.add("is-drop-target");
+  });
+
+  altViewRootEl.addEventListener("dragleave", (event) => {
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    const related = event.relatedTarget as Node | null;
+    if (!related || !lane.contains(related)) lane.classList.remove("is-drop-target");
+  });
+
+  altViewRootEl.addEventListener("drop", (event) => {
+    if (readOnly) return;
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    event.preventDefault();
+    lane.classList.remove("is-drop-target");
+    const rowId =
+      event.dataTransfer?.getData("text/plain") ||
+      altViewRootEl.querySelector<HTMLElement>(".kanban-card.is-dragging")?.dataset
+        .rowId ||
+      "";
+    const columnId = lane.dataset.groupColumn ?? "";
+    const laneValue = lane.dataset.groupValue ?? "";
+    if (!rowId || !columnId || !payload) return;
+    const column = payload.schema.columns.find(
+      (item) => item.column_id === columnId
+    );
+    const row = payload.rows.find((item) => item.row_id === rowId);
+    if (!column || !row) return;
+    const current = row[columnId];
+    if (Array.isArray(current)) {
+      if (current.map((item) => String(item)).includes(laneValue)) return;
+    } else if (String(current ?? "") === laneValue) {
+      return;
+    }
+    let next: unknown = laneValue === "未填写" ? "" : laneValue;
+    if (column.type === "checkbox") next = laneValue === "已勾选";
+    else if (column.type === "multi_select") next = laneValue ? [laneValue] : [];
+    saveOps(
+      [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value: next }],
+        },
+      ],
+      `已移动到「${laneValue}」`
+    );
+    altViewRootEl
+      .querySelectorAll(".is-dragging")
+      .forEach((node) => node.classList.remove("is-dragging"));
+  });
+
+  altViewRootEl.addEventListener("pointerdown", (event) => {
+    if (readOnly || event.button !== 0) return;
+    const bar = (event.target as HTMLElement).closest<HTMLElement>(".gantt-bar");
+    if (!bar) return;
+    const track = bar.closest<HTMLElement>(".gantt-row-track");
+    const grid = bar.closest<HTMLElement>("[data-range-start]");
+    if (!track || !grid) return;
+    const startMs = Number(bar.dataset.startMs);
+    const endMs = Number(bar.dataset.endMs);
+    const rangeStart = Number(grid.dataset.rangeStart);
+    const rangeEnd = Number(grid.dataset.rangeEnd);
+    if (
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs) ||
+      !Number.isFinite(rangeStart) ||
+      !Number.isFinite(rangeEnd) ||
+      rangeEnd <= rangeStart
+    ) {
+      return;
+    }
+    ganttDrag = {
+      bar,
+      track,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startMs,
+      endMs,
+      rangeStart,
+      rangeEnd,
+      trackWidth: Math.max(1, track.getBoundingClientRect().width),
+      moved: false,
+    };
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("is-dragging");
+    event.preventDefault();
+  });
+
+  altViewRootEl.addEventListener("pointermove", (event) => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    if (!drag.moved && Math.abs(deltaX) < 3) return;
+    drag.moved = true;
+    const totalMs = drag.rangeEnd - drag.rangeStart;
+    const dayMs = 86_400_000;
+    const deltaDays = Math.round((deltaX / drag.trackWidth) * (totalMs / dayMs));
+    const duration = drag.endMs - drag.startMs;
+    let nextStart = drag.startMs + deltaDays * dayMs;
+    nextStart = Math.max(
+      drag.rangeStart,
+      Math.min(drag.rangeStart + totalMs - duration, nextStart)
+    );
+    const nextEnd = nextStart + duration;
+    drag.bar.style.left = `${(((nextStart - drag.rangeStart) / totalMs) * 100).toFixed(2)}%`;
+    drag.bar.style.width = `${Math.max(
+      0.8,
+      ((nextEnd - nextStart) / totalMs) * 100
+    ).toFixed(2)}%`;
+    drag.bar.dataset.pendingStartMs = String(nextStart);
+    drag.bar.dataset.pendingEndMs = String(nextEnd);
+  });
+
+  const finishGanttDrag = (event: PointerEvent): void => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    ganttDrag = null;
+    drag.bar.classList.remove("is-dragging");
+    try {
+      drag.bar.releasePointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture may already be released.
+    }
+    if (!drag.moved) return;
+    suppressAltClickUntil = Date.now() + 350;
+    const nextStart = Number(drag.bar.dataset.pendingStartMs);
+    const nextEnd = Number(drag.bar.dataset.pendingEndMs);
+    const grid = drag.bar.closest<HTMLElement>("[data-range-start]");
+    const startColumn = grid?.dataset.startColumn ?? "";
+    const endColumn = grid?.dataset.endColumn ?? "";
+    const rowId = drag.bar.dataset.rowId ?? "";
+    if (
+      !rowId ||
+      !startColumn ||
+      !payload ||
+      !Number.isFinite(nextStart) ||
+      !Number.isFinite(nextEnd)
+    ) {
+      return;
+    }
+    const date = (value: number): string =>
+      new Date(value).toISOString().slice(0, 10);
+    const cells =
+      endColumn && endColumn !== startColumn
+        ? [
+            { row_id: rowId, column_id: startColumn, value: date(nextStart) },
+            { row_id: rowId, column_id: endColumn, value: date(nextEnd) },
+          ]
+        : [{ row_id: rowId, column_id: startColumn, value: date(nextStart) }];
+    saveOps([{ op: "update_cells", cells }], "已调整时间");
+  };
+
+  altViewRootEl.addEventListener("pointerup", finishGanttDrag);
+  altViewRootEl.addEventListener("pointercancel", (event) => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    ganttDrag = null;
+    drag.bar.classList.remove("is-dragging");
+  });
+
   altViewRootEl.addEventListener("click", (event) => {
+    if (Date.now() < suppressAltClickUntil) return;
     const target = event.target as HTMLElement;
     if (target.closest("[data-toggle-lineage]")) {
       lineageOpen = !lineageOpen;
@@ -2196,6 +2469,55 @@ function bindToolbar(): void {
 
   rowDetailEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    const upload = target.closest<HTMLElement>("[data-upload-attachment]");
+    if (upload) {
+      const rowId = upload.dataset.uploadAttachment ?? "";
+      const columnId = upload.dataset.attachmentColumn ?? "";
+      if (!payload || !rowId || !columnId) return;
+      if (!hostAvailable) {
+        toast("需要桌面宿主连接才能选择附件");
+        return;
+      }
+      postToHost({
+        type: "sheet.pick_attachment",
+        sheet_path: payload.sheet_path,
+        row_id: rowId,
+        column_id: columnId,
+      });
+      return;
+    }
+    const open = target.closest<HTMLElement>("[data-open-attachment]");
+    if (open) {
+      const assetId = open.dataset.openAttachment ?? "";
+      if (!assetId) return;
+      postToHost({
+        type: "sheet.open_attachment",
+        asset_id: assetId,
+        name: open.dataset.attachmentName ?? assetId,
+      });
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-remove-attachment]");
+    if (remove) {
+      const rowId = remove.dataset.removeAttachment ?? "";
+      const columnId = remove.dataset.attachmentColumn ?? "";
+      const index = Number(remove.dataset.attachmentIndex ?? "-1");
+      const row = payload?.rows.find((item) => item.row_id === rowId);
+      if (!row || !columnId || !Number.isInteger(index) || index < 0) return;
+      const remaining = attachmentItems(row[columnId]).filter(
+        (_, itemIndex) => itemIndex !== index
+      );
+      saveOps(
+        [
+          {
+            op: "update_cells",
+            cells: [{ row_id: rowId, column_id: columnId, value: remaining }],
+          },
+        ],
+        "已移除附件"
+      );
+      return;
+    }
     const addAnnotation = target.closest<HTMLElement>("[data-add-annotation]");
     if (addAnnotation) {
       const rowId = addAnnotation.dataset.addAnnotation ?? "";
@@ -2730,6 +3052,42 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       } else {
         toast(message.message || "AI 列生成失败");
       }
+      break;
+    }
+    case "sheet.attachment_picked": {
+      if (!message.ok || !message.asset) {
+        toast(message.message || "上传附件失败");
+        break;
+      }
+      const row = payload?.rows.find((item) => item.row_id === message.row_id);
+      if (!row) break;
+      const column = payload?.schema.columns.find(
+        (item) => item.column_id === message.column_id
+      );
+      if (!column) break;
+      const current = attachmentItems(row[message.column_id]);
+      if (!current.some((item) => item.asset_id === message.asset?.asset_id)) {
+        current.push(message.asset);
+      }
+      saveOps(
+        [
+          {
+            op: "update_cells",
+            cells: [
+              {
+                row_id: message.row_id,
+                column_id: message.column_id,
+                value: current,
+              },
+            ],
+          },
+        ],
+        "已添加附件"
+      );
+      break;
+    }
+    case "sheet.attachment_result": {
+      toast(message.message || (message.ok ? "附件已打开" : "打开附件失败"));
       break;
     }
     case "sheet.proposal_result":

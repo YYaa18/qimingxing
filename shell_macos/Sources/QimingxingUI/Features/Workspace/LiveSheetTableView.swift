@@ -43,6 +43,15 @@ typealias SheetApproveScriptHandler = @MainActor (
     _ recipeSlug: String
 ) async -> (ok: Bool, message: String)
 
+typealias SheetUploadAttachmentHandler = @MainActor (
+    _ fileURL: URL,
+    _ sheetPath: String
+) async -> (ok: Bool, message: String, asset: [String: Any]?)
+
+typealias SheetDownloadAttachmentHandler = @MainActor (
+    _ assetId: String
+) async -> (ok: Bool, message: String, data: Data)
+
 typealias SheetAskAIHandler = @MainActor (
     _ requestId: String,
     _ sheetPath: String,
@@ -67,6 +76,8 @@ struct WorkspaceSmartTablePane: View {
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
     let onApproveScript: SheetApproveScriptHandler
+    let onUploadAttachment: SheetUploadAttachmentHandler
+    let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -89,6 +100,8 @@ struct WorkspaceSmartTablePane: View {
                 onSaveOps: onSaveOps,
                 onAIFill: onAIFill,
                 onApproveScript: onApproveScript,
+                onUploadAttachment: onUploadAttachment,
+                onDownloadAttachment: onDownloadAttachment,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -144,6 +157,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
     let onApproveScript: SheetApproveScriptHandler
+    let onUploadAttachment: SheetUploadAttachmentHandler
+    let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -363,6 +378,66 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         "message": result.1,
                         "metadata": ["action": "approve"],
                     ])
+                }
+            case "sheet.pick_attachment":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let rowId = (dict["row_id"] as? String) ?? ""
+                let columnId = (dict["column_id"] as? String) ?? ""
+                guard !path.isEmpty, !rowId.isEmpty, !columnId.isEmpty else {
+                    return
+                }
+                let panel = NSOpenPanel()
+                panel.title = "选择附件"
+                panel.canChooseFiles = true
+                panel.canChooseDirectories = false
+                panel.allowsMultipleSelection = false
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onUploadAttachment(url, path)
+                    self.parent.bridge.sendAttachmentPicked(
+                        ok: result.ok,
+                        message: result.message,
+                        rowId: rowId,
+                        columnId: columnId,
+                        asset: result.asset
+                    )
+                }
+            case "sheet.open_attachment":
+                let assetId = (dict["asset_id"] as? String) ?? ""
+                let name = (dict["name"] as? String) ?? ""
+                guard !assetId.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onDownloadAttachment(assetId)
+                    guard result.ok else {
+                        self.parent.bridge.sendAttachmentResult(
+                            ok: false,
+                            message: result.message
+                        )
+                        return
+                    }
+                    let directory = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("qmx_sheet_assets", isDirectory: true)
+                    try? FileManager.default.createDirectory(
+                        at: directory,
+                        withIntermediateDirectories: true
+                    )
+                    let safeName = URL(fileURLWithPath: name.isEmpty ? assetId : name)
+                        .lastPathComponent
+                    let target = directory.appendingPathComponent(
+                        safeName.isEmpty ? assetId : safeName
+                    )
+                    do {
+                        try result.data.write(to: target, options: .atomic)
+                        NSWorkspace.shared.open(target)
+                        self.parent.bridge.sendAttachmentResult(ok: true, message: "")
+                    } catch {
+                        self.parent.bridge.sendAttachmentResult(
+                            ok: false,
+                            message: error.localizedDescription
+                        )
+                    }
                 }
             case "sheet.refresh_scripts":
                 requestScripts()

@@ -84,6 +84,10 @@ _Avoid_: Auto-edit, silent migration, patch file
 A free-text note attached to a row + column (`row.annotations[]`), added/removed through `annotate_cells` / `delete_annotation`, and surfaced as a warm dot in the grid and notes in the row detail drawer.
 _Avoid_: Cell comment thread, spreadsheet note
 
+**Sheet Attachment**:
+A local file stored under `sheets/.assets/<asset_id>/` and referenced from an attachment cell by `{asset_id, name, size, mime}`; upload/open goes through loopback APIs and the native macOS bridge.
+_Avoid_: Embedded base64 blob, external URL-only cell
+
 **Context Ref**:
 A typed QuickEntry reference (`context_refs`) to a workspace artifact (table, document, recipe, topic, journal, source, artifact, or thread) that is validated server-side and injected as a bounded L3 summary.
 _Avoid_: Attachment, prompt prefix, file path

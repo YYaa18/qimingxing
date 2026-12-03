@@ -16,7 +16,15 @@ export type SheetColumnType =
   | "formula"
   | "relation"
   | "lookup"
-  | "rollup";
+  | "rollup"
+  | "attachment";
+
+export interface SheetAttachment {
+  asset_id: string;
+  name: string;
+  size?: number;
+  mime?: string;
+}
 
 export interface RelationTarget {
   row_id: string;
@@ -34,6 +42,7 @@ export interface SheetColumn {
   relation?: Record<string, unknown>;
   lookup?: Record<string, unknown>;
   rollup?: Record<string, unknown>;
+  attachment?: Record<string, unknown>;
 }
 
 export type SheetRenderMode = "table" | "kanban" | "gantt" | "dashboard" | "gallery";
@@ -156,7 +165,16 @@ export type IncomingBridgeMessage =
       message: string;
       proposal_id: string;
       filled: number;
-    };
+    }
+  | {
+      type: "sheet.attachment_picked";
+      ok: boolean;
+      message: string;
+      row_id: string;
+      column_id: string;
+      asset: SheetAttachment | null;
+    }
+  | { type: "sheet.attachment_result"; ok: boolean; message: string };
 
 export type OutgoingBridgeMessage =
   | { type: "sheet.ready" }
@@ -211,4 +229,15 @@ export type OutgoingBridgeMessage =
       sheet_path: string;
       script_id?: string;
       recipe_slug?: string;
+    }
+  | {
+      type: "sheet.pick_attachment";
+      sheet_path: string;
+      row_id: string;
+      column_id: string;
+    }
+  | {
+      type: "sheet.open_attachment";
+      asset_id: string;
+      name: string;
     };
