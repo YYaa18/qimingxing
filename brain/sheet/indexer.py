@@ -69,6 +69,15 @@ class SheetIndexer:
             logger.warning("Smart Table index update failed path=%s", table.path, exc_info=True)
 
     @staticmethod
+    async def remove_table(backend: Any, path: str) -> None:
+        if backend is None or not hasattr(backend, "delete_sheet_index"):
+            return
+        try:
+            await backend.delete_sheet_index(path)
+        except Exception:
+            logger.warning("Smart Table index delete failed path=%s", path, exc_info=True)
+
+    @staticmethod
     def _cell_text(value: Any) -> str:
         if value is None:
             return ""

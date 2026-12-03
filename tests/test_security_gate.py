@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from brain.artifact_store import ArtifactStore
 from brain.config import AppConfig, ProfileConfig, ShellToolConfig
+from brain.config_models import WikiConfig
 from brain.context_store import ContextStore
 from brain.llm_router import LLMRouter
 from brain.main import create_app
@@ -28,6 +29,7 @@ def _make_app(tmp_path: Path):
     )
     cfg.memory.sqlite_path = str(tmp_path / "memory.db")
     cfg.memory.extraction.enabled = False
+    cfg.wiki = WikiConfig(enabled=True, root_dir=str(tmp_path / "wiki"))
     return create_app(
         config=cfg,
         llm_router=LLMRouter(cfg),
@@ -88,6 +90,31 @@ def test_multipart_upload_still_allowed_for_artifacts(tmp_path: Path) -> None:
         )
         assert response.status_code == 200
         assert response.json()["artifact_id"]
+
+
+def test_multipart_upload_allowed_for_sheet_assets_and_import(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app) as client:
+        asset = client.post(
+            "/api/sheet/asset",
+            files={"file": ("验收附件.txt", b"attachment", "text/plain")},
+            data={"path": "验收.qtable.json"},
+        )
+        assert asset.status_code == 201, asset.text
+        assert asset.json()["name"] == "验收附件.txt"
+
+        imported = client.post(
+            "/api/sheet/import",
+            files={
+                "file": (
+                    "rows.csv",
+                    "名称,金额\n甲,1\n".encode("utf-8"),
+                    "text/csv",
+                )
+            },
+        )
+        assert imported.status_code == 201, imported.text
+        assert imported.json()["row_count"] == 1
 
 
 def test_oauth_callback_top_level_navigation_is_allowed(tmp_path: Path) -> None:

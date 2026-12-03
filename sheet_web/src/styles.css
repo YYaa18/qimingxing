@@ -239,6 +239,89 @@ textarea {
   color: var(--accent);
 }
 
+.view-filter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.view-filter-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--fg-subtle);
+  font-size: 11.5px;
+}
+
+.view-filter-heading button {
+  padding: 1px 5px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#view-filter-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.view-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 84px 1fr 18px;
+  align-items: center;
+  gap: 4px;
+}
+
+.view-filter-row select,
+.view-filter-row input {
+  min-width: 0;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: var(--surface-list);
+  color: var(--fg);
+  font-size: 11px;
+  outline: none;
+}
+
+.view-filter-row button {
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+
+.view-sort-row {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.view-sort-row select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
 .toolbar-spacer {
   flex: 1;
 }
@@ -304,6 +387,17 @@ textarea {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.toolbar-icon {
+  width: 28px;
+  padding: 0;
+  font-size: 14px;
+}
+
+.toolbar-button:disabled {
+  cursor: default;
+  opacity: 0.38;
 }
 
 .large-table-notice {
@@ -718,6 +812,10 @@ select.cell-editor {
 .grid-cell.is-selected {
   background: var(--selection-bg);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.grid-cell.is-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .grid-cell.is-proposed {
@@ -1311,7 +1409,9 @@ select.cell-editor {
 
 .script-run,
 .script-promote,
-.script-approve {
+.script-approve,
+.script-edit,
+.script-delete {
   flex: 0 0 auto;
   height: 26px;
   padding: 0 10px;
@@ -1322,6 +1422,57 @@ select.cell-editor {
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.script-edit,
+.script-delete {
+  height: 24px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-subtle);
+}
+
+.script-delete {
+  color: var(--diff-remove-text);
+}
+
+.script-new {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.script-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-list);
+}
+
+.script-code {
+  width: 100%;
+  min-height: 180px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
 }
 
 .script-approve {

@@ -32,6 +32,9 @@ extension WorkspaceRootView {
                 .accessibilityLabel("刷新智能表列表")
 
                 Menu {
+                    Button("新建空白表…") {
+                        Task { @MainActor in await createSheetWithPrompt() }
+                    }
                     Button("导入 CSV / XLSX…") {
                         isImportingSheet = true
                     }
@@ -42,6 +45,11 @@ extension WorkspaceRootView {
                     .disabled(sheetListExportPath == nil)
                     Button("导出当前表为 XLSX…") {
                         Task { @MainActor in await exportSheet(format: "xlsx") }
+                    }
+                    .disabled(sheetListExportPath == nil)
+                    Divider()
+                    Button("删除当前表…") {
+                        Task { @MainActor in await deleteCurrentSheet() }
                     }
                     .disabled(sheetListExportPath == nil)
                 } label: {
@@ -299,6 +307,23 @@ extension WorkspaceRootView {
                             recipeSlug: recipeSlug
                         )
                     },
+                    onSaveScript: { path, scriptId, name, code, description, expectedColumns in
+                        await brainClient.saveSheetScript(
+                            path: path,
+                            scriptId: scriptId,
+                            name: name,
+                            code: code,
+                            description: description,
+                            expectedColumns: expectedColumns
+                        )
+                    },
+                    onDeleteScript: { path, scriptId, recipeSlug in
+                        await brainClient.deleteSheetScript(
+                            path: path,
+                            scriptId: scriptId,
+                            recipeSlug: recipeSlug
+                        )
+                    },
                     onUploadAttachment: { fileURL, path in
                         await brainClient.uploadSheetAsset(
                             fileURL: fileURL,
@@ -383,6 +408,62 @@ extension WorkspaceRootView {
             }
         }
         return types
+    }
+
+    @MainActor
+    private func createSheetWithPrompt() async {
+        let alert = NSAlert()
+        alert.messageText = "新建空白智能表"
+        alert.informativeText = "会创建一张包含「名称」文本列的空表。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "表格名称"
+        field.stringValue = "未命名表格"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = await brainClient.createSheet(title: title)
+        guard result.ok else {
+            showSheetTransfer(result.message, isError: true)
+            return
+        }
+        await store.loadSheetIndex()
+        selectedID = result.path
+        await store.loadSheet(path: result.path)
+        showSheetTransfer("已创建「\(title)」", isError: false)
+    }
+
+    @MainActor
+    private func deleteCurrentSheet() async {
+        guard let path = sheetListExportPath else {
+            showSheetTransfer("先选择一张智能表再删除", isError: true)
+            return
+        }
+        let title =
+            store.sheetSummaries.first(where: { $0.path == path })?.title ?? path
+        let alert = NSAlert()
+        alert.messageText = "删除智能表「\(title)」？"
+        alert.informativeText = "文件会移入 sheets/.trash，仍可在磁盘上手动恢复。"
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let result = await brainClient.deleteSheet(path: path)
+        guard result.ok else {
+            showSheetTransfer(result.message, isError: true)
+            return
+        }
+        await store.loadSheetIndex()
+        if selectedID == path {
+            selectedID = store.sheetSummaries.first?.path
+        }
+        if (store.sheetPayload?["sheet_path"] as? String) == path {
+            store.clearSheet()
+        }
+        if let next = selectedID {
+            await store.loadSheet(path: next)
+        }
+        showSheetTransfer("已删除「\(title)」", isError: false)
     }
 
     @MainActor

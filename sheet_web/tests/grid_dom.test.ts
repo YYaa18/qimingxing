@@ -128,6 +128,23 @@ describe("VirtualSheetGrid", () => {
     expect(root.querySelector(".cell-editor")).toBeNull();
   });
 
+  it("commits a select edit on change", () => {
+    const { root, grid, onEditCell } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    const cell = root.querySelector<HTMLElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="status"]'
+    );
+    cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const select = root.querySelector<HTMLSelectElement>("select.cell-editor");
+    expect(select).not.toBeNull();
+
+    select!.value = "已完成";
+    select!.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onEditCell).toHaveBeenCalledWith("r000001", "status", "已完成");
+    expect(root.querySelector(".cell-editor")).toBeNull();
+  });
+
   it("does not open an editor in read-only mode", () => {
     const { root, grid, onEditCell } = mount();
     grid.setData({ ...buildFixture(10, 8), read_only: true });

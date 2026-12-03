@@ -38,6 +38,7 @@ import type {
   SheetRow,
   SheetSelection,
   SheetView,
+  SheetFilter,
 } from "./types";
 
 declare global {
@@ -73,6 +74,8 @@ const renderModeContextEl = byId<HTMLElement>("render-mode-context");
 const gridRootEl = byId<HTMLElement>("grid-root");
 const altViewRootEl = byId<HTMLElement>("alt-view-root");
 const searchEl = byId<HTMLInputElement>("grid-search");
+const undoButton = byId<HTMLButtonElement>("undo-button");
+const redoButton = byId<HTMLButtonElement>("redo-button");
 const fieldsButton = byId<HTMLButtonElement>("fields-button");
 const proposalsButton = byId<HTMLButtonElement>("proposals-button");
 const scriptsButton = byId<HTMLButtonElement>("scripts-button");
@@ -103,6 +106,17 @@ let activeDrawer: DrawerKind | null = null;
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let saveBusy = false;
+type HistoryEntry = {
+  label: string;
+  undoOps: Array<Record<string, unknown>>;
+  redoOps: Array<Record<string, unknown>>;
+};
+let undoStack: HistoryEntry[] = [];
+let redoStack: HistoryEntry[] = [];
+let pendingHistory: {
+  entry: HistoryEntry;
+  mode: "push" | "undo" | "redo";
+} | null = null;
 let aiFillBusy = "";
 let suppressAltClickUntil = 0;
 let ganttDrag: {
@@ -119,6 +133,15 @@ let ganttDrag: {
 } | null = null;
 type ViewDraft = { mode: "add" | "edit"; viewId: string };
 let viewDraft: ViewDraft | null = null;
+type ScriptDraft = {
+  mode: "add" | "edit";
+  scriptId: string;
+  name: string;
+  description: string;
+  expectedColumns: string;
+  code: string;
+};
+let scriptDraft: ScriptDraft | null = null;
 type FieldDraft = { mode: "add" | "edit"; columnId: string };
 let fieldDraft: FieldDraft | null = null;
 let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
@@ -155,16 +178,28 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
   },
   onOpenRow: (rowId) => openRowDetail(rowId),
   onEditCell: (rowId, columnId, value) => {
-    saveOps(
-      [
-        {
-          op: "update_cells",
-          cells: [{ row_id: rowId, column_id: columnId, value }],
-        },
-      ],
-      "已更新单元格"
-    );
+    const row = payload?.rows.find((item) => item.row_id === rowId);
+    const oldValue = row?.[columnId];
+    if (JSON.stringify(oldValue) === JSON.stringify(value)) return;
+    const redoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value }],
+      },
+    ];
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: oldValue ?? "" }],
+      },
+    ];
+    saveOps(redoOps, "已更新单元格", {
+      label: "编辑单元格",
+      undoOps,
+      redoOps,
+    });
   },
+  onBulkEdit: (updates, label) => applyBulkUpdates(updates, label),
 });
 
 function postToHost(message: OutgoingBridgeMessage): void {
@@ -353,6 +388,7 @@ function applyView(viewId: string, silent = false): boolean {
   if (!view) return false;
   activeView = view.view_id;
   grid.setFilters(view.filters);
+  grid.setSort(view.sort?.column ?? "", view.sort?.direction ?? "asc");
   renderViewTabs();
   applyRenderMode(normalizeRenderMode(view.type), true);
   if (!silent) scheduleContextChanged();
@@ -390,6 +426,11 @@ function loadPayload(next: SheetPayload): void {
   const preservedMode = sameSheet ? activeRenderMode : null;
   const preservedView = sameSheet ? activeView : "";
   const preservedSearch = sameSheet ? searchEl.value : "";
+  if (!sameSheet) {
+    undoStack = [];
+    redoStack = [];
+    pendingHistory = null;
+  }
   payload = next;
   const nextViews = next.views?.length
     ? next.views
@@ -432,6 +473,7 @@ function loadPayload(next: SheetPayload): void {
   aiFillBusy = "";
   fieldDraft = null;
   viewDraft = null;
+  scriptDraft = null;
   if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
     closeDrawers();
   }
@@ -455,10 +497,12 @@ function loadPayload(next: SheetPayload): void {
   if (preservedSearch) grid.setSearch(preservedSearch);
   const view = activeViewDefinition();
   grid.setFilters(view?.filters ?? []);
+  grid.setSort(view?.sort?.column ?? "", view?.sort?.direction ?? "asc");
   renderViewTabs();
   applyRenderMode(preservedMode ?? normalizeRenderMode(view?.type), true);
   maybeShowLargeTableNotice();
   hideLoading();
+  updateUndoButtons();
   if (bridgeWaitTimer) window.clearTimeout(bridgeWaitTimer);
   scheduleContextChanged();
 }
@@ -1267,6 +1311,49 @@ function viewColumnOptions(selected: string, blankLabel: string): string {
   );
 }
 
+function filterOperatorOptions(selected: string): string {
+  const options: Array<[string, string]> = [
+    ["eq", "等于"],
+    ["ne", "不等于"],
+    ["contains", "包含"],
+    ["not_contains", "不包含"],
+    ["gt", "大于"],
+    ["gte", "大于等于"],
+    ["lt", "小于"],
+    ["lte", "小于等于"],
+    ["is_empty", "为空"],
+    ["is_not_empty", "不为空"],
+    ["in", "属于"],
+    ["not_in", "不属于"],
+  ];
+  return options
+    .map(
+      ([value, label]) =>
+        `<option value="${value}"${
+          value === selected ? " selected" : ""
+        }>${label}</option>`
+    )
+    .join("");
+}
+
+function viewFilterRow(filter?: SheetFilter): string {
+  return `<div class="view-filter-row">
+    <select class="filter-column" aria-label="筛选字段">${viewColumnOptions(
+      filter?.column ?? "",
+      "选择字段"
+    )}</select>
+    <select class="filter-op" aria-label="筛选条件">${filterOperatorOptions(
+      String(filter?.op ?? "eq")
+    )}</select>
+    <input class="filter-value" value="${escapeAttr(
+      filter?.value === undefined || filter?.value === null
+        ? ""
+        : String(filter.value)
+    )}" placeholder="值" aria-label="筛选值" />
+    <button type="button" data-remove-filter aria-label="移除筛选">×</button>
+  </div>`;
+}
+
 function buildViewsPanel(): void {
   if (!payload) return;
   const views = currentViews();
@@ -1284,6 +1371,9 @@ function buildViewsPanel(): void {
   const cardFields = Array.isArray(editing?.card_fields)
     ? editing.card_fields.join(", ")
     : "";
+  const filters = Array.isArray(editing?.filters) ? editing.filters : [];
+  const sortColumn = editing?.sort?.column ?? "";
+  const sortDirection = editing?.sort?.direction ?? "asc";
   const form = draft
     ? `<div class="field-form">
         <div class="field-form-title">${draft.mode === "add" ? "新建视图" : "编辑视图"}</div>
@@ -1335,6 +1425,30 @@ function buildViewsPanel(): void {
           <input id="view-cards" value="${escapeAttr(
             cardFields
           )}" placeholder="column_id, column_id" />
+        </div>
+        <div class="view-filter-section">
+          <div class="view-filter-heading">
+            <span>筛选条件</span>
+            <button type="button" data-add-filter>+ 添加</button>
+          </div>
+          <div id="view-filter-rows">${filters.map(viewFilterRow).join("")}</div>
+        </div>
+        <div class="field-form-row">
+          <label for="view-sort-column">排序</label>
+          <div class="view-sort-row">
+            <select id="view-sort-column">${viewColumnOptions(
+              sortColumn,
+              "不排序"
+            )}</select>
+            <select id="view-sort-direction">
+              <option value="asc"${
+                sortDirection === "asc" ? " selected" : ""
+              }>升序</option>
+              <option value="desc"${
+                sortDirection === "desc" ? " selected" : ""
+              }>降序</option>
+            </select>
+          </div>
         </div>
         <div class="field-form-actions">
           <button class="field-cancel" type="button" data-view-cancel>取消</button>
@@ -1584,7 +1698,9 @@ function fillAIColumn(columnId: string): void {
 
 function saveOps(
   ops: Array<Record<string, unknown>>,
-  successMessage = "已保存"
+  successMessage = "已保存",
+  history?: HistoryEntry,
+  historyMode: "push" | "undo" | "redo" = "push"
 ): boolean {
   if (!payload) return false;
   if (readOnly) {
@@ -1600,6 +1716,7 @@ function saveOps(
     return false;
   }
   saveBusy = true;
+  pendingHistory = history ? { entry: history, mode: historyMode } : null;
   toast("正在保存…");
   postToHost({
     type: "sheet.save_ops",
@@ -1610,6 +1727,83 @@ function saveOps(
   // Keep the message available to the save-result handler for one turn.
   pendingSaveMessage = successMessage;
   return true;
+}
+
+function applyBulkUpdates(
+  updates: Array<{ rowId: string; columnId: string; value: unknown }>,
+  label: string
+): void {
+  if (!payload || updates.length === 0) return;
+  const rows = new Map(payload.rows.map((row) => [row.row_id, row] as const));
+  const changes: Array<{
+    row_id: string;
+    column_id: string;
+    oldValue: unknown;
+    newValue: unknown;
+  }> = [];
+  for (const update of updates) {
+    const row = rows.get(update.rowId);
+    if (!row) continue;
+    const oldValue = row[update.columnId];
+    if (JSON.stringify(oldValue) === JSON.stringify(update.value)) continue;
+    changes.push({
+      row_id: update.rowId,
+      column_id: update.columnId,
+      oldValue,
+      newValue: update.value,
+    });
+  }
+  if (changes.length === 0) return;
+  const redoOps = [
+    {
+      op: "update_cells",
+      cells: changes.map((change) => ({
+        row_id: change.row_id,
+        column_id: change.column_id,
+        value: change.newValue,
+      })),
+    },
+  ];
+  const undoOps = [
+    {
+      op: "update_cells",
+      cells: changes.map((change) => ({
+        row_id: change.row_id,
+        column_id: change.column_id,
+        value: change.oldValue ?? "",
+      })),
+    },
+  ];
+  saveOps(redoOps, `已${label}`, {
+    label,
+    undoOps,
+    redoOps,
+  });
+}
+
+function updateUndoButtons(): void {
+  undoButton.disabled = undoStack.length === 0 || saveBusy;
+  redoButton.disabled = redoStack.length === 0 || saveBusy;
+}
+
+function undoLast(): void {
+  if (saveBusy) return;
+  const entry = undoStack.pop();
+  if (!entry) return;
+  if (!saveOps(entry.undoOps, `已撤销：${entry.label}`, entry, "undo")) {
+    undoStack.push(entry);
+    updateUndoButtons();
+  }
+}
+
+function redoLast(): void {
+  if (saveBusy) return;
+  const entry = redoStack.pop();
+  if (!entry) return;
+  if (!saveOps(entry.redoOps, `已重做：${entry.label}`, entry, "redo")) {
+    redoStack.push(entry);
+    updateUndoButtons();
+  }
 }
 
 let pendingSaveMessage = "已保存";
@@ -1780,6 +1974,16 @@ function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
       </div>
       <div class="script-actions">
         ${
+          kind === "script"
+            ? `<button class="script-edit" type="button" data-edit-script="${escapeText(
+                script.script_id
+              )}"${busy ? " disabled" : ""}>编辑</button>`
+            : ""
+        }
+        <button class="script-delete" type="button" data-delete-script="${escapeText(
+          scriptKey
+        )}" data-script-kind="${kind}"${busy ? " disabled" : ""}>删除</button>
+        ${
           needsApproval
             ? `<button class="script-approve" type="button" data-approve-script="${escapeText(
                 scriptKey
@@ -1822,11 +2026,142 @@ function extractChartImages(metadata: Record<string, unknown>): string[] {
     .slice(0, 3);
 }
 
+function nextScriptId(): string {
+  const existing = new Set(scriptPayload.scripts.map((script) => script.script_id));
+  let index = scriptPayload.scripts.length + 1;
+  while (existing.has(`script_${index}`)) index += 1;
+  return `script_${index}`;
+}
+
+function scriptEditorForm(): string {
+  const draft = scriptDraft;
+  if (!draft) return "";
+  return `<div class="script-editor">
+    <div class="field-form-title">${draft.mode === "add" ? "新建脚本" : "编辑脚本"}</div>
+    <div class="field-form-row">
+      <label for="script-name">名称</label>
+      <input id="script-name" value="${escapeAttr(draft.name)}" placeholder="脚本名称" />
+    </div>
+    <div class="field-form-row">
+      <label for="script-id">脚本 ID</label>
+      <input id="script-id" value="${escapeAttr(
+        draft.scriptId
+      )}" placeholder="script_id"${draft.mode === "edit" ? " disabled" : ""} />
+    </div>
+    <div class="field-form-row">
+      <label for="script-columns">预期列</label>
+      <input id="script-columns" value="${escapeAttr(
+        draft.expectedColumns
+      )}" placeholder="名称, 金额" />
+    </div>
+    <div class="field-form-row">
+      <label for="script-description">说明</label>
+      <input id="script-description" value="${escapeAttr(
+        draft.description
+      )}" placeholder="可选" />
+    </div>
+    <textarea id="script-code" class="script-code" spellcheck="false" aria-label="脚本代码">${escapeText(
+      draft.code
+    )}</textarea>
+    <div class="field-form-actions">
+      <button class="field-cancel" type="button" data-cancel-script>取消</button>
+      <button class="field-save" type="button" data-save-script>${
+        draft.mode === "add" ? "创建脚本" : "保存脚本"
+      }</button>
+    </div>
+  </div>`;
+}
+
+function startScriptEditor(mode: "add" | "edit", script?: SheetScriptInfo): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  scriptDraft =
+    mode === "edit" && script
+      ? {
+          mode: "edit",
+          scriptId: script.script_id,
+          name: script.name,
+          description: script.description,
+          expectedColumns: script.expected_columns.join(", "),
+          code: script.code ?? "",
+        }
+      : {
+          mode: "add",
+          scriptId: nextScriptId(),
+          name: "新表格脚本",
+          description: "",
+          expectedColumns: "",
+          code: `import json
+import os
+
+with open(json.loads(os.environ["QMX_INPUT_PATHS"])[0], encoding="utf-8") as handle:
+    snapshot = json.load(handle)
+
+out_dir = os.environ["QMX_OUT_DIR"]
+with open(os.path.join(out_dir, "output_diff.json"), "w", encoding="utf-8") as handle:
+    json.dump({"summary": "脚本结果", "ops": []}, handle, ensure_ascii=False)
+`,
+        };
+  renderScripts();
+}
+
+function saveScriptDraft(): void {
+  if (!payload || !scriptDraft || scriptBusyKey) return;
+  const name =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-name")?.value.trim() ?? "";
+  const scriptId =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-id")?.value.trim() ?? "";
+  const expectedColumns = (
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-columns")?.value ?? ""
+  )
+    .split(/[,，、]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const description =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-description")?.value.trim() ??
+    "";
+  const code =
+    scriptPanelEl.querySelector<HTMLTextAreaElement>("#script-code")?.value ?? "";
+  if (!name || !scriptId || !code.trim()) {
+    toast("脚本名称、ID 和代码不能为空");
+    return;
+  }
+  scriptBusyKey = `save:${scriptId}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.save_script",
+    sheet_path: payload.sheet_path,
+    script_id: scriptId,
+    name,
+    code,
+    description,
+    expected_columns: expectedColumns,
+  });
+}
+
+function deleteScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || scriptBusyKey) return;
+  if (!window.confirm(`删除${kind === "recipe" ? "配方" : "脚本"}「${scriptKey}」？`)) {
+    return;
+  }
+  scriptBusyKey = `delete:${kind}:${scriptKey}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.delete_script",
+    sheet_path: payload.sheet_path,
+    ...(kind === "recipe" ? { recipe_slug: scriptKey } : { script_id: scriptKey }),
+  });
+}
+
 function renderScripts(): void {
   const header = `
     <div class="sheet-drawer-header">
       <span class="sheet-drawer-title">脚本配方</span>
       <span class="sheet-drawer-subtitle">${scriptPayload.scripts.length + scriptPayload.recipes.length} 个</span>
+      <button class="script-new" type="button" data-new-script>+ 新建</button>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>`;
   const batchBar =
@@ -1874,12 +2209,14 @@ function renderScripts(): void {
           scriptLastResult ? `<div>${escapeText(scriptLastResult)}</div>` : ""
         }${charts}</div>`
       : "";
-  const body = sections.length
-    ? `${batchBar}${lastResult}${sections.join("")}
+  const body = `${scriptEditorForm()}${
+    sections.length
+      ? `${batchBar}${lastResult}${sections.join("")}
        <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>
        <div class="script-hint">脚本在 Seatbelt 沙箱中运行，结果会进入 AI 提案队列。</div>`
-    : `<div class="ai-empty">当前表还没有保存的脚本或匹配配方。</div>
-       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>`;
+      : `<div class="ai-empty">当前表还没有保存的脚本或匹配配方。</div>
+       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>`
+  }`;
   scriptPanelEl.innerHTML = `${header}<div class="drawer-body script-body">${body}</div>`;
 }
 
@@ -2180,15 +2517,23 @@ function bindToolbar(): void {
     let next: unknown = laneValue === "未填写" ? "" : laneValue;
     if (column.type === "checkbox") next = laneValue === "已勾选";
     else if (column.type === "multi_select") next = laneValue ? [laneValue] : [];
-    saveOps(
-      [
-        {
-          op: "update_cells",
-          cells: [{ row_id: rowId, column_id: columnId, value: next }],
-        },
-      ],
-      `已移动到「${laneValue}」`
-    );
+    const redoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: next }],
+      },
+    ];
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: current ?? "" }],
+      },
+    ];
+    saveOps(redoOps, `已移动到「${laneValue}」`, {
+      label: "移动卡片",
+      undoOps,
+      redoOps,
+    });
     altViewRootEl
       .querySelectorAll(".is-dragging")
       .forEach((node) => node.classList.remove("is-dragging"));
@@ -2292,7 +2637,23 @@ function bindToolbar(): void {
             { row_id: rowId, column_id: endColumn, value: date(nextEnd) },
           ]
         : [{ row_id: rowId, column_id: startColumn, value: date(nextStart) }];
-    saveOps([{ op: "update_cells", cells }], "已调整时间");
+    const row = payload.rows.find((item) => item.row_id === rowId);
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: cells.map((cell) => ({
+          row_id: cell.row_id,
+          column_id: cell.column_id,
+          value: row?.[cell.column_id] ?? "",
+        })),
+      },
+    ];
+    const redoOps = [{ op: "update_cells", cells }];
+    saveOps(redoOps, "已调整时间", {
+      label: "调整甘特时间",
+      undoOps,
+      redoOps,
+    });
   };
 
   altViewRootEl.addEventListener("pointerup", finishGanttDrag);
@@ -2375,6 +2736,16 @@ function bindToolbar(): void {
 
   viewPanelEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    if (target.closest("[data-add-filter]")) {
+      viewPanelEl
+        .querySelector("#view-filter-rows")
+        ?.insertAdjacentHTML("beforeend", viewFilterRow());
+      return;
+    }
+    if (target.closest("[data-remove-filter]")) {
+      target.closest(".view-filter-row")?.remove();
+      return;
+    }
     const add = target.closest<HTMLElement>("[data-view-add-panel]");
     if (add) {
       viewDraft = { mode: "add", viewId: nextViewId() };
@@ -2451,6 +2822,38 @@ function bindToolbar(): void {
       .split(/[,，、]/)
       .map((item) => item.trim())
       .filter(Boolean);
+    const filters: SheetFilter[] = [];
+    viewPanelEl
+      .querySelectorAll<HTMLElement>(".view-filter-row")
+      .forEach((filterRow) => {
+        const column =
+          filterRow.querySelector<HTMLSelectElement>(".filter-column")?.value ?? "";
+        const op =
+          filterRow.querySelector<HTMLSelectElement>(".filter-op")?.value ?? "eq";
+        const rawValue =
+          filterRow.querySelector<HTMLInputElement>(".filter-value")?.value ?? "";
+        if (!column) return;
+        const filter: SheetFilter = { column, op };
+        if (!["is_empty", "is_not_empty"].includes(op)) {
+          filter.value =
+            op === "in" || op === "not_in"
+              ? rawValue
+                  .split(/[,，、]/)
+                  .map((item) => item.trim())
+                  .filter(Boolean)
+              : rawValue;
+        }
+        filters.push(filter);
+      });
+    const sortColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-sort-column")?.value ?? "";
+    const sortDirection =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-sort-direction")?.value ===
+      "desc"
+        ? "desc"
+        : "asc";
+    view.filters = filters;
+    if (sortColumn) view.sort = { column: sortColumn, direction: sortDirection };
     if (groupBy) view.group_by = groupBy;
     if (titleColumn) view.title_column = titleColumn;
     if (startColumn) view.start_column = startColumn;
@@ -2466,6 +2869,27 @@ function bindToolbar(): void {
   proposalsButton.addEventListener("click", toggleProposalsPanel);
   scriptsButton.addEventListener("click", toggleScriptsPanel);
   aiButton.addEventListener("click", toggleAiPanel);
+  undoButton.addEventListener("click", undoLast);
+  redoButton.addEventListener("click", redoLast);
+
+  document.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest("input, textarea, select, [contenteditable='true']")
+    ) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redoLast();
+      else undoLast();
+    } else if (key === "y") {
+      event.preventDefault();
+      redoLast();
+    }
+  });
 
   rowDetailEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -2504,18 +2928,25 @@ function bindToolbar(): void {
       const index = Number(remove.dataset.attachmentIndex ?? "-1");
       const row = payload?.rows.find((item) => item.row_id === rowId);
       if (!row || !columnId || !Number.isInteger(index) || index < 0) return;
-      const remaining = attachmentItems(row[columnId]).filter(
-        (_, itemIndex) => itemIndex !== index
-      );
-      saveOps(
-        [
-          {
-            op: "update_cells",
-            cells: [{ row_id: rowId, column_id: columnId, value: remaining }],
-          },
-        ],
-        "已移除附件"
-      );
+      const previous = attachmentItems(row[columnId]);
+      const remaining = previous.filter((_, itemIndex) => itemIndex !== index);
+      const redoOps = [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value: remaining }],
+        },
+      ];
+      const undoOps = [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value: previous }],
+        },
+      ];
+      saveOps(redoOps, "已移除附件", {
+        label: "移除附件",
+        undoOps,
+        redoOps,
+      });
       return;
     }
     const addAnnotation = target.closest<HTMLElement>("[data-add-annotation]");
@@ -2747,9 +3178,36 @@ function bindToolbar(): void {
 
   scriptPanelEl.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script],[data-approve-script]"
+      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script],[data-approve-script],[data-new-script],[data-edit-script],[data-delete-script],[data-save-script],[data-cancel-script]"
     );
     if (!target) return;
+    if (target.hasAttribute("data-new-script")) {
+      startScriptEditor("add");
+      return;
+    }
+    if (target.dataset.editScript) {
+      const script = scriptPayload.scripts.find(
+        (item) => item.script_id === target.dataset.editScript
+      );
+      if (script) startScriptEditor("edit", script);
+      return;
+    }
+    if (target.dataset.deleteScript) {
+      deleteScript(
+        target.dataset.deleteScript,
+        target.dataset.scriptKind === "recipe" ? "recipe" : "script"
+      );
+      return;
+    }
+    if (target.hasAttribute("data-save-script")) {
+      saveScriptDraft();
+      return;
+    }
+    if (target.hasAttribute("data-cancel-script")) {
+      scriptDraft = null;
+      renderScripts();
+      return;
+    }
     if (target.dataset.runScript) {
       runScript(target.dataset.runScript, "script");
     } else if (target.dataset.runRecipe) {
@@ -2939,6 +3397,18 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
         : chartCount > 0
           ? ` · ${chartCount} 张图表`
           : "";
+      if (action === "save_script" || action === "delete_script") {
+        scriptBusyKey = "";
+        scriptDraft = null;
+        scriptLastResult = message.message;
+        toast(
+          message.message ||
+            (message.ok ? "脚本已保存" : "脚本操作失败")
+        );
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
       if (action === "approve") {
         scriptBusyKey = "";
         scriptLastResult = message.message;
@@ -3031,6 +3501,25 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
     }
     case "sheet.save_result": {
       saveBusy = false;
+      if (pendingHistory) {
+        const { entry, mode } = pendingHistory;
+        if (message.ok) {
+          if (mode === "push") {
+            undoStack.push(entry);
+            redoStack = [];
+          } else if (mode === "undo") {
+            redoStack.push(entry);
+          } else {
+            undoStack.push(entry);
+          }
+        } else if (mode === "undo") {
+          undoStack.push(entry);
+        } else if (mode === "redo") {
+          redoStack.push(entry);
+        }
+        pendingHistory = null;
+      }
+      updateUndoButtons();
       if (message.ok) {
         toast(pendingSaveMessage || "已保存");
         if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
@@ -3065,25 +3554,40 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
         (item) => item.column_id === message.column_id
       );
       if (!column) break;
-      const current = attachmentItems(row[message.column_id]);
-      if (!current.some((item) => item.asset_id === message.asset?.asset_id)) {
-        current.push(message.asset);
+      const previous = attachmentItems(row[message.column_id]);
+      const next = [...previous];
+      if (!next.some((item) => item.asset_id === message.asset?.asset_id)) {
+        next.push(message.asset);
       }
-      saveOps(
-        [
-          {
-            op: "update_cells",
-            cells: [
-              {
-                row_id: message.row_id,
-                column_id: message.column_id,
-                value: current,
-              },
-            ],
-          },
-        ],
-        "已添加附件"
-      );
+      const redoOps = [
+        {
+          op: "update_cells",
+          cells: [
+            {
+              row_id: message.row_id,
+              column_id: message.column_id,
+              value: next,
+            },
+          ],
+        },
+      ];
+      const undoOps = [
+        {
+          op: "update_cells",
+          cells: [
+            {
+              row_id: message.row_id,
+              column_id: message.column_id,
+              value: previous,
+            },
+          ],
+        },
+      ];
+      saveOps(redoOps, "已添加附件", {
+        label: "添加附件",
+        undoOps,
+        redoOps,
+      });
       break;
     }
     case "sheet.attachment_result": {

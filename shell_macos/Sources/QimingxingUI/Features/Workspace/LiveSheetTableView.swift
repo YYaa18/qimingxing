@@ -43,6 +43,21 @@ typealias SheetApproveScriptHandler = @MainActor (
     _ recipeSlug: String
 ) async -> (ok: Bool, message: String)
 
+typealias SheetSaveScriptHandler = @MainActor (
+    _ sheetPath: String,
+    _ scriptId: String,
+    _ name: String,
+    _ code: String,
+    _ description: String,
+    _ expectedColumns: [String]
+) async -> (ok: Bool, message: String)
+
+typealias SheetDeleteScriptHandler = @MainActor (
+    _ sheetPath: String,
+    _ scriptId: String,
+    _ recipeSlug: String
+) async -> (ok: Bool, message: String)
+
 typealias SheetUploadAttachmentHandler = @MainActor (
     _ fileURL: URL,
     _ sheetPath: String
@@ -76,6 +91,8 @@ struct WorkspaceSmartTablePane: View {
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
     let onApproveScript: SheetApproveScriptHandler
+    let onSaveScript: SheetSaveScriptHandler
+    let onDeleteScript: SheetDeleteScriptHandler
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
@@ -100,6 +117,8 @@ struct WorkspaceSmartTablePane: View {
                 onSaveOps: onSaveOps,
                 onAIFill: onAIFill,
                 onApproveScript: onApproveScript,
+                onSaveScript: onSaveScript,
+                onDeleteScript: onDeleteScript,
                 onUploadAttachment: onUploadAttachment,
                 onDownloadAttachment: onDownloadAttachment,
                 onProposalApplied: onProposalApplied
@@ -157,6 +176,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
     let onApproveScript: SheetApproveScriptHandler
+    let onSaveScript: SheetSaveScriptHandler
+    let onDeleteScript: SheetDeleteScriptHandler
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
@@ -377,6 +398,48 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         "ok": result.0,
                         "message": result.1,
                         "metadata": ["action": "approve"],
+                    ])
+                }
+            case "sheet.save_script":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let scriptId = (dict["script_id"] as? String) ?? ""
+                let name = (dict["name"] as? String) ?? ""
+                let code = (dict["code"] as? String) ?? ""
+                let description = (dict["description"] as? String) ?? ""
+                let expectedColumns = (dict["expected_columns"] as? [String]) ?? []
+                guard !path.isEmpty, !scriptId.isEmpty, !code.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onSaveScript(
+                        path,
+                        scriptId,
+                        name,
+                        code,
+                        description,
+                        expectedColumns
+                    )
+                    self.parent.bridge.sendScriptResult([
+                        "ok": result.0,
+                        "message": result.1,
+                        "metadata": ["action": "save_script"],
+                    ])
+                }
+            case "sheet.delete_script":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let scriptId = (dict["script_id"] as? String) ?? ""
+                let recipeSlug = (dict["recipe_slug"] as? String) ?? ""
+                guard !scriptId.isEmpty || !recipeSlug.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onDeleteScript(
+                        path,
+                        scriptId,
+                        recipeSlug
+                    )
+                    self.parent.bridge.sendScriptResult([
+                        "ok": result.0,
+                        "message": result.1,
+                        "metadata": ["action": "delete_script"],
                     ])
                 }
             case "sheet.pick_attachment":

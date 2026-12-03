@@ -389,3 +389,19 @@ async def test_script_hash_requires_reapproval_and_records_runs(tmp_path: Path) 
     assert recorded.last_summary
     assert recorded.runs[-1]["proposal_id"] == result.metadata["proposal_id"]
     assert store.read_table(table.path).rows[0]["name"] == "甲"
+
+
+@pytest.mark.asyncio
+async def test_script_delete_removes_file_and_meta(tmp_path: Path) -> None:
+    _store, _backend, _cfg, _ctx, _table = await _setup(tmp_path)
+    scripts = SheetScriptStore(tmp_path / "wiki" / "sheets")
+    scripts.save_script(
+        "projects.qtable.json",
+        "rename",
+        name="改名",
+        code=SCRIPT,
+    )
+    scripts.delete_script("projects.qtable.json", "rename")
+    assert scripts.list_scripts("projects.qtable.json") == []
+    with pytest.raises(SheetScriptError):
+        scripts.delete_script("projects.qtable.json", "rename")

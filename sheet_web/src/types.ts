@@ -52,6 +52,7 @@ export interface SheetView {
   name: string;
   type?: SheetRenderMode | string;
   filters?: SheetFilter[];
+  sort?: { column: string; direction: "asc" | "desc" };
   group_by?: string;
   title_column?: string;
   description_column?: string;
@@ -226,6 +227,21 @@ export type OutgoingBridgeMessage =
     }
   | {
       type: "sheet.approve_script";
+      sheet_path: string;
+      script_id?: string;
+      recipe_slug?: string;
+    }
+  | {
+      type: "sheet.save_script";
+      sheet_path: string;
+      script_id: string;
+      name: string;
+      code: string;
+      description: string;
+      expected_columns: string[];
+    }
+  | {
+      type: "sheet.delete_script";
       sheet_path: string;
       script_id?: string;
       recipe_slug?: string;

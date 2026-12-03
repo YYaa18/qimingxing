@@ -304,6 +304,49 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             }
         )
 
+    @router.post("/api/sheet/create")
+    async def sheet_create(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        title = str(body.get("title") or "").strip()
+        try:
+            table = _store().create_empty_table(title)
+        except (SheetPathError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await SheetIndexer.index_table(deps.backend, table)
+        return JSONResponse(
+            {
+                "sheet_path": table.path,
+                "title": table.title,
+                "revision": table.revision,
+                "row_count": table.row_count,
+                "column_count": len(table.columns),
+            },
+            status_code=201,
+        )
+
+    @router.delete("/api/sheet")
+    async def sheet_delete(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        try:
+            trashed = _store().delete_table(path)
+        except SheetPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (SheetStoreError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await SheetIndexer.remove_table(deps.backend, path)
+        return JSONResponse({"ok": True, "trashed_to": trashed})
+
     @router.put("/api/sheet")
     async def sheet_save(request: Request) -> JSONResponse:
         _require_loopback(request)
@@ -512,6 +555,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             "kind": script.kind,
             "name": script.name,
             "description": script.description,
+            "code": script.code,
             "expected_columns": script.expected_columns,
             "parameters": script.parameters,
             "path": script.path,
@@ -527,6 +571,31 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             "run_count": script.run_count,
             "runs": script.runs,
         }
+
+    @router.delete("/api/sheet/scripts")
+    async def sheet_script_delete(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        script_id = str(request.query_params.get("script_id") or "").strip()
+        recipe_slug = str(request.query_params.get("recipe_slug") or "").strip()
+        if not script_id and not recipe_slug:
+            raise HTTPException(
+                status_code=400,
+                detail="script_id or recipe_slug is required.",
+            )
+        if not recipe_slug and not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        store = _script_store()
+        try:
+            if recipe_slug:
+                store.delete_recipe(recipe_slug)
+            else:
+                store.delete_script(path, script_id)
+        except SheetScriptError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return JSONResponse({"ok": True})
 
     @router.get("/api/sheet/scripts")
     async def sheet_scripts(request: Request) -> JSONResponse:

@@ -1416,6 +1416,55 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func createSheet(title: String) async -> (ok: Bool, message: String, path: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/create") else {
+            return (false, "接口地址无效", "")
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["title": title]) else {
+            return (false, "表格名称无法序列化", "")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? ""
+                )
+            }
+            return (false, (obj["detail"] as? String) ?? "新建表格失败", "")
+        } catch {
+            return (false, error.localizedDescription, "")
+        }
+    }
+
+    func deleteSheet(path: String) async -> (ok: Bool, message: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else {
+            return (false, "接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "删除表格失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     func importSheet(
         fileURL: URL
     ) async -> (ok: Bool, message: String, path: String, title: String) {
@@ -1726,6 +1775,77 @@ final class BrainClient: ObservableObject {
                 return (true, "已升级为复用配方")
             }
             let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "升级配方失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func saveSheetScript(
+        path: String,
+        scriptId: String,
+        name: String,
+        code: String,
+        description: String,
+        expectedColumns: [String]
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts") else {
+            return (false, "接口地址无效")
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "script_id": scriptId,
+            "scope": "script",
+            "name": name,
+            "description": description,
+            "code": code,
+            "expected_columns": expectedColumns,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "脚本参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (true, (obj["summary"] as? String) ?? "脚本已保存")
+            }
+            return ((obj["ok"] as? Bool) ?? false, (obj["output"] as? String) ?? "保存脚本失败")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func deleteSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String
+    ) async -> (ok: Bool, message: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/scripts")
+        var items = [URLQueryItem(name: "path", value: path)]
+        if recipeSlug.isEmpty {
+            items.append(URLQueryItem(name: "script_id", value: scriptId))
+        } else {
+            items.append(URLQueryItem(name: "recipe_slug", value: recipeSlug))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else {
+            return (false, "接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已删除脚本")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "删除脚本失败"
             return (false, detail)
         } catch {
             return (false, error.localizedDescription)

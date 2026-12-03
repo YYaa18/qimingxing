@@ -32,6 +32,10 @@ export interface GridCallbacks {
   onSelectionChange: (selection: SheetSelection) => void;
   onOpenRow: (rowId: string) => void;
   onEditCell?: (rowId: string, columnId: string, value: unknown) => void;
+  onBulkEdit?: (
+    updates: Array<{ rowId: string; columnId: string; value: unknown }>,
+    label: string
+  ) => void;
 }
 
 export function computeVisibleRange(input: VisibleRangeInput): VisibleRange {
@@ -241,6 +245,8 @@ export class VirtualSheetGrid {
   private search = "";
   private sort: { columnId: string; direction: "asc" | "desc" } | null = null;
   private activeCell: { rowId: string; columnId: string } | null = null;
+  private selectionAnchor: { rowId: string; columnId: string } | null = null;
+  private selecting = false;
   private selectedRowId = "";
   private readOnly = false;
   private relationTargets: Record<string, RelationTarget[]> = {};
@@ -279,6 +285,8 @@ export class VirtualSheetGrid {
     this.search = "";
     this.sort = null;
     this.activeCell = null;
+    this.selectionAnchor = null;
+    this.selecting = false;
     this.selectedRowId = "";
     this.readOnly = Boolean(payload.read_only);
     this.relationTargets = payload.relation_targets ?? {};
@@ -317,6 +325,12 @@ export class VirtualSheetGrid {
     this.apply(false);
   }
 
+  setSort(columnId: string, direction: "asc" | "desc"): void {
+    const normalized = String(direction || "asc").toLowerCase() === "desc" ? "desc" : "asc";
+    this.sort = columnId ? { columnId, direction: normalized } : null;
+    this.apply(true);
+  }
+
   getRows(): SheetRow[] {
     return this.rows;
   }
@@ -326,21 +340,113 @@ export class VirtualSheetGrid {
   }
 
   getSelection(): SheetSelection {
-    if (!this.activeCell) {
+    const bounds = this.selectionBounds();
+    if (!bounds || !this.activeCell) {
       return { row_ids: [], column_ids: [], cell_range: "", selected_text: "" };
     }
-    const row = this.allRows.find((item) => item.row_id === this.activeCell?.rowId);
-    const column = this.columns.find(
-      (item) => item.column_id === this.activeCell?.columnId
+    const selectedRows = this.rows.slice(bounds.rowStart, bounds.rowEnd + 1);
+    const selectedColumns = this.columns.slice(
+      bounds.columnStart,
+      bounds.columnEnd + 1
     );
-    const selectedText =
-      row && column ? formatCellValue(row[column.column_id], column) : "";
+    const lines: string[] = [];
+    for (const row of selectedRows) {
+      lines.push(
+        selectedColumns
+          .map((column) => rawCellText(row[column.column_id]))
+          .join("\t")
+      );
+    }
+    const firstRow = selectedRows[0]?.row_id ?? "";
+    const lastRow = selectedRows[selectedRows.length - 1]?.row_id ?? "";
+    const firstColumn = selectedColumns[0]?.column_id ?? "";
+    const lastColumn = selectedColumns[selectedColumns.length - 1]?.column_id ?? "";
     return {
-      row_ids: [this.activeCell.rowId],
-      column_ids: [this.activeCell.columnId],
-      cell_range: `${this.activeCell.rowId}!${this.activeCell.columnId}`,
-      selected_text: selectedText,
+      row_ids: selectedRows.map((row) => row.row_id),
+      column_ids: selectedColumns.map((column) => column.column_id),
+      cell_range: `${firstRow}!${firstColumn}:${lastRow}!${lastColumn}`,
+      selected_text: lines.join("\n").slice(0, 4000),
     };
+  }
+
+  private selectionBounds(): {
+    rowStart: number;
+    rowEnd: number;
+    columnStart: number;
+    columnEnd: number;
+  } | null {
+    if (!this.activeCell) return null;
+    const anchor = this.selectionAnchor ?? this.activeCell;
+    const anchorRow = this.rows.findIndex((row) => row.row_id === anchor.rowId);
+    const focusRow = this.rows.findIndex(
+      (row) => row.row_id === this.activeCell?.rowId
+    );
+    const anchorColumn = this.columns.findIndex(
+      (column) => column.column_id === anchor.columnId
+    );
+    const focusColumn = this.columns.findIndex(
+      (column) => column.column_id === this.activeCell?.columnId
+    );
+    if (anchorRow < 0 || focusRow < 0 || anchorColumn < 0 || focusColumn < 0) {
+      return null;
+    }
+    return {
+      rowStart: Math.min(anchorRow, focusRow),
+      rowEnd: Math.max(anchorRow, focusRow),
+      columnStart: Math.min(anchorColumn, focusColumn),
+      columnEnd: Math.max(anchorColumn, focusColumn),
+    };
+  }
+
+  private setActiveCell(rowId: string, columnId: string, extend = false): void {
+    const previous = this.activeCell;
+    this.activeCell = { rowId, columnId };
+    this.selectedRowId = rowId;
+    if (
+      !extend ||
+      !this.selectionAnchor ||
+      !previous ||
+      !this.selectionAnchor.rowId ||
+      !this.selectionAnchor.columnId
+    ) {
+      this.selectionAnchor = { rowId, columnId };
+    }
+    this.updateSelectionClasses();
+  }
+
+  private updateSelectionClasses(): void {
+    const bounds = this.selectionBounds();
+    const rowIndex = new Map(
+      this.rows.map((row, index) => [row.row_id, index] as const)
+    );
+    const columnIndex = new Map(
+      this.columns.map((column, index) => [column.column_id, index] as const)
+    );
+    this.rowsEl.querySelectorAll<HTMLElement>(".grid-cell[data-column-id]").forEach(
+      (cell) => {
+        const row = rowIndex.get(cell.dataset.rowId ?? "");
+        const column = columnIndex.get(cell.dataset.columnId ?? "");
+        const selected =
+          Boolean(bounds) &&
+          row !== undefined &&
+          column !== undefined &&
+          row >= (bounds?.rowStart ?? 0) &&
+          row <= (bounds?.rowEnd ?? -1) &&
+          column >= (bounds?.columnStart ?? 0) &&
+          column <= (bounds?.columnEnd ?? -1);
+        const active =
+          cell.dataset.rowId === this.activeCell?.rowId &&
+          cell.dataset.columnId === this.activeCell?.columnId;
+        cell.classList.toggle("is-selected", selected);
+        cell.classList.toggle("is-active", active);
+      }
+    );
+    this.rowsEl.querySelectorAll<HTMLElement>(".grid-row").forEach((row) => {
+      row.classList.toggle(
+        "is-row-selected",
+        row.dataset.rowId === this.activeCell?.rowId
+      );
+    });
   }
 
   getSampleRows(limit = 8): SheetRow[] {
@@ -365,6 +471,8 @@ export class VirtualSheetGrid {
       rowId,
       columnId: this.columns[0]?.column_id ?? "",
     };
+    this.selectionAnchor = { ...this.activeCell };
+    this.selectedRowId = rowId;
     this.renderVisible(true);
     this.emitSelection();
   }
@@ -407,6 +515,37 @@ export class VirtualSheetGrid {
       this.apply(true);
     });
 
+    this.rowsEl.addEventListener("mousedown", (event) => {
+      const cell = (event.target as HTMLElement).closest<HTMLElement>(
+        ".grid-cell[data-column-id]"
+      );
+      if (!cell) return;
+      const rowId = cell.dataset.rowId ?? "";
+      const columnId = cell.dataset.columnId ?? "";
+      if (!rowId || !columnId) return;
+      this.scrollEl.focus({ preventScroll: true });
+      this.setActiveCell(rowId, columnId, event.shiftKey);
+      this.selecting = true;
+      this.emitSelection();
+    });
+
+    this.rowsEl.addEventListener("mouseover", (event) => {
+      if (!this.selecting) return;
+      const cell = (event.target as HTMLElement).closest<HTMLElement>(
+        ".grid-cell[data-column-id]"
+      );
+      if (!cell) return;
+      const rowId = cell.dataset.rowId ?? "";
+      const columnId = cell.dataset.columnId ?? "";
+      if (!rowId || !columnId) return;
+      this.setActiveCell(rowId, columnId, true);
+      this.emitSelection();
+    });
+
+    document.addEventListener("mouseup", () => {
+      this.selecting = false;
+    });
+
     this.rowsEl.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
       const openRow = target.closest<HTMLElement>("[data-role='open-row']");
@@ -424,17 +563,38 @@ export class VirtualSheetGrid {
       const rowId = cell.dataset.rowId ?? "";
       const columnId = cell.dataset.columnId ?? "";
       if (!rowId || !columnId) return;
-      this.activeCell = { rowId, columnId };
-      this.selectedRowId = rowId;
-      this.rowsEl
-        .querySelectorAll(".grid-cell.is-selected")
-        .forEach((node) => node.classList.remove("is-selected"));
-      this.rowsEl
-        .querySelectorAll(".grid-row.is-row-selected")
-        .forEach((node) => node.classList.remove("is-row-selected"));
-      cell.classList.add("is-selected");
-      cell.closest(".grid-row")?.classList.add("is-row-selected");
+      if (
+        this.activeCell?.rowId !== rowId ||
+        this.activeCell?.columnId !== columnId
+      ) {
+        this.setActiveCell(rowId, columnId, event.shiftKey);
+      }
       this.emitSelection();
+    });
+
+    this.scrollEl.addEventListener("copy", (event) => {
+      if (this.isEditing()) return;
+      const text = this.selectionAsText();
+      if (!text) return;
+      event.clipboardData?.setData("text/plain", text);
+      event.preventDefault();
+    });
+
+    this.scrollEl.addEventListener("cut", (event) => {
+      if (this.isEditing()) return;
+      const text = this.selectionAsText();
+      if (!text) return;
+      event.clipboardData?.setData("text/plain", text);
+      event.preventDefault();
+      this.clearSelection("剪切");
+    });
+
+    this.scrollEl.addEventListener("paste", (event) => {
+      if (this.isEditing()) return;
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (!text) return;
+      event.preventDefault();
+      this.pasteSelection(text);
     });
 
     this.rowsEl.addEventListener("dblclick", (event) => {
@@ -454,6 +614,130 @@ export class VirtualSheetGrid {
 
     this.resizeObserver = new ResizeObserver(() => this.renderVisible(true));
     this.resizeObserver.observe(this.root);
+  }
+
+  private isEditing(): boolean {
+    return Boolean(this.rowsEl.querySelector(".cell-editor"));
+  }
+
+  private selectionAsText(): string {
+    const bounds = this.selectionBounds();
+    if (!bounds) return "";
+    const lines: string[] = [];
+    for (let rowIndex = bounds.rowStart; rowIndex <= bounds.rowEnd; rowIndex += 1) {
+      const row = this.rows[rowIndex];
+      if (!row) continue;
+      const values: string[] = [];
+      for (
+        let columnIndex = bounds.columnStart;
+        columnIndex <= bounds.columnEnd;
+        columnIndex += 1
+      ) {
+        const column = this.columns[columnIndex];
+        if (!column) continue;
+        values.push(rawCellText(row[column.column_id]));
+      }
+      lines.push(values.join("\t"));
+    }
+    return lines.join("\n");
+  }
+
+  private firstEditableColumnIndex(start: number): number {
+    for (let index = start; index < this.columns.length; index += 1) {
+      if (!this.isDerivedColumn(this.columns[index])) return index;
+    }
+    return -1;
+  }
+
+  private isDerivedColumn(column: SheetColumn | undefined): boolean {
+    if (!column) return true;
+    return ["formula", "lookup", "rollup", "ai", "attachment"].includes(column.type);
+  }
+
+  private coercePasteValue(raw: string, column: SheetColumn): unknown {
+    const text = raw.trim();
+    if (column.type === "checkbox") {
+      return ["true", "1", "yes", "y", "是", "✓", "已完成", "已勾选"].includes(
+        text.toLowerCase()
+      );
+    }
+    if (!text) return "";
+    if (column.type === "number") {
+      const number = Number(text.replace(/[¥￥,\s]/g, ""));
+      return Number.isFinite(number) ? number : text;
+    }
+    if (column.type === "currency") {
+      const cleaned = text.replace(/[¥￥,\s]/g, "");
+      return Number.isFinite(Number(cleaned)) ? cleaned : text;
+    }
+    if (column.type === "multi_select") {
+      return text
+        .split(/[、,，]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
+    return raw;
+  }
+
+  private clearSelection(label: string): void {
+    const bounds = this.selectionBounds();
+    if (!bounds || !this.callbacks.onBulkEdit) return;
+    const updates: Array<{ rowId: string; columnId: string; value: unknown }> = [];
+    for (let rowIndex = bounds.rowStart; rowIndex <= bounds.rowEnd; rowIndex += 1) {
+      const row = this.rows[rowIndex];
+      if (!row) continue;
+      for (
+        let columnIndex = bounds.columnStart;
+        columnIndex <= bounds.columnEnd;
+        columnIndex += 1
+      ) {
+        const column = this.columns[columnIndex];
+        if (!column || this.isDerivedColumn(column)) continue;
+        updates.push({
+          rowId: row.row_id,
+          columnId: column.column_id,
+          value: column.type === "checkbox" ? false : "",
+        });
+      }
+    }
+    if (updates.length > 0) this.callbacks.onBulkEdit(updates, label);
+  }
+
+  private pasteSelection(text: string): void {
+    if (!this.callbacks.onBulkEdit || !this.activeCell) return;
+    const startRow = this.rows.findIndex(
+      (row) => row.row_id === this.activeCell?.rowId
+    );
+    const startColumn = this.columns.findIndex(
+      (column) => column.column_id === this.activeCell?.columnId
+    );
+    if (startRow < 0 || startColumn < 0) return;
+    const matrix = text
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .split("\n")
+      .filter((line, index, lines) => line.length > 0 || index < lines.length - 1)
+      .map((line) => line.split("\t"));
+    if (matrix.length === 0) return;
+    const updates: Array<{ rowId: string; columnId: string; value: unknown }> = [];
+    for (let rowOffset = 0; rowOffset < matrix.length; rowOffset += 1) {
+      const row = this.rows[startRow + rowOffset];
+      if (!row) break;
+      for (
+        let columnOffset = 0;
+        columnOffset < matrix[rowOffset].length;
+        columnOffset += 1
+      ) {
+        const column = this.columns[startColumn + columnOffset];
+        if (!column || this.isDerivedColumn(column)) continue;
+        updates.push({
+          rowId: row.row_id,
+          columnId: column.column_id,
+          value: this.coercePasteValue(matrix[rowOffset][columnOffset], column),
+        });
+      }
+    }
+    if (updates.length > 0) this.callbacks.onBulkEdit(updates, "粘贴");
   }
 
   private beginEdit(rowId: string, columnId: string): void {
@@ -590,6 +874,9 @@ export class VirtualSheetGrid {
     };
 
     editor.addEventListener("blur", commit);
+    if (editor instanceof HTMLSelectElement) {
+      editor.addEventListener("change", commit);
+    }
     editor.addEventListener("keydown", (event: Event) => {
       const keyEvent = event as KeyboardEvent;
       if (keyEvent.key === "Escape") {
@@ -622,19 +909,24 @@ export class VirtualSheetGrid {
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
-        this.moveActive(1, 0);
+        this.moveActive(1, 0, event.shiftKey);
         break;
       case "ArrowUp":
         event.preventDefault();
-        this.moveActive(-1, 0);
+        this.moveActive(-1, 0, event.shiftKey);
         break;
       case "ArrowLeft":
         event.preventDefault();
-        this.moveActive(0, -1);
+        this.moveActive(0, -1, event.shiftKey);
         break;
       case "ArrowRight":
         event.preventDefault();
-        this.moveActive(0, 1);
+        this.moveActive(0, 1, event.shiftKey);
+        break;
+      case "Delete":
+      case "Backspace":
+        event.preventDefault();
+        this.clearSelection("清除");
         break;
       case "Enter":
         if (this.selectedRowId) {
@@ -647,7 +939,11 @@ export class VirtualSheetGrid {
     }
   }
 
-  private moveActive(rowDelta: number, columnDelta: number): void {
+  private moveActive(
+    rowDelta: number,
+    columnDelta: number,
+    extend = false
+  ): void {
     if (this.rows.length === 0 || this.columns.length === 0) return;
     const currentRowIndex = this.activeCell
       ? this.rows.findIndex((row) => row.row_id === this.activeCell?.rowId)
@@ -671,8 +967,7 @@ export class VirtualSheetGrid {
     );
     const row = this.rows[nextRowIndex];
     const column = this.columns[nextColumnIndex];
-    this.activeCell = { rowId: row.row_id, columnId: column.column_id };
-    this.selectedRowId = row.row_id;
+    this.setActiveCell(row.row_id, column.column_id, extend);
     this.ensureRowVisible(nextRowIndex);
     this.renderVisible(true);
     this.emitSelection();
@@ -705,7 +1000,14 @@ export class VirtualSheetGrid {
       rows.some((row) => row.row_id === this.activeCell?.rowId);
     if (!activeRowStillVisible) {
       this.activeCell = null;
+      this.selectionAnchor = null;
+      this.selecting = false;
       this.selectedRowId = "";
+    } else if (
+      this.selectionAnchor &&
+      !rows.some((row) => row.row_id === this.selectionAnchor?.rowId)
+    ) {
+      this.selectionAnchor = this.activeCell;
     }
     this.rows = rows;
     this.renderHeader();
@@ -770,8 +1072,9 @@ export class VirtualSheetGrid {
     this.start = range.start;
     this.end = range.end;
     const rows = this.rows.slice(range.start, range.end);
+    const bounds = this.selectionBounds();
     this.rowsEl.innerHTML = rows
-      .map((row, index) => this.renderRow(row, range.start + index))
+      .map((row, index) => this.renderRow(row, range.start + index, bounds))
       .join("");
   }
 
@@ -792,7 +1095,16 @@ export class VirtualSheetGrid {
     return labels.join("、");
   }
 
-  private renderRow(row: SheetRow, absoluteIndex: number): string {
+  private renderRow(
+    row: SheetRow,
+    absoluteIndex: number,
+    bounds?: {
+      rowStart: number;
+      rowEnd: number;
+      columnStart: number;
+      columnEnd: number;
+    } | null
+  ): string {
     const indexCell = `<div class="grid-cell row-index" data-role="open-row" data-row-id="${escapeHtml(
       row.row_id
     )}" role="gridcell" title="打开行详情">${absoluteIndex + 1}</div>`;
@@ -803,6 +1115,12 @@ export class VirtualSheetGrid {
           ? this.relationDisplay(column, value)
           : formatCellValue(value, column);
       const selected =
+        Boolean(bounds) &&
+        absoluteIndex >= (bounds?.rowStart ?? 0) &&
+        absoluteIndex <= (bounds?.rowEnd ?? -1) &&
+        columnIndex >= (bounds?.columnStart ?? 0) &&
+        columnIndex <= (bounds?.columnEnd ?? -1);
+      const active =
         this.activeCell?.rowId === row.row_id &&
         this.activeCell?.columnId === column.column_id;
       const annotations = Array.isArray(row.annotations)
@@ -815,6 +1133,7 @@ export class VirtualSheetGrid {
         `type-${column.type}`,
         columnIndex === 0 ? "sticky-col" : "",
         selected ? "is-selected" : "",
+        active ? "is-active" : "",
         annotations.length > 0 ? "has-annotation" : "",
         this.proposedCells.has(`${row.row_id}!${column.column_id}`)
           ? "is-proposed"

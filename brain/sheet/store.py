@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1162,6 +1163,53 @@ class SheetStore:
         if isinstance(value, dict):
             return json.dumps(value, ensure_ascii=False)
         return str(value)
+
+    def create_empty_table(self, title: str) -> SheetTable:
+        self.ensure()
+        clean_title = str(title or "").strip() or "未命名表格"
+        slug = self._title_slug(clean_title)
+        candidate = f"{slug}.qtable.json"
+        suffix = 2
+        while (self.root / candidate).exists():
+            candidate = f"{slug}-{suffix}.qtable.json"
+            suffix += 1
+        raw = {
+            "schema_version": 1,
+            "title": clean_title,
+            "schema": {
+                "columns": [
+                    {"column_id": "name", "name": "名称", "type": "text"},
+                ]
+            },
+            "views": [{"view_id": "all", "name": "全部", "type": "table"}],
+            "rows": [],
+            "origin": "user",
+            "linked_docs": [],
+        }
+        return self.save_table(candidate, raw, base_revision="")
+
+    def delete_table(self, relative: str) -> str:
+        path = self._path(relative, must_exist=True)
+        trash = (self.root / ".trash").resolve()
+        trash.mkdir(parents=True, exist_ok=True)
+        target = trash / f"{self.slug_from_path(relative)}.{int(time.time() * 1000)}.qtable.json"
+        os.replace(path, target)
+        return target.relative_to(self.root).as_posix()
+
+    @staticmethod
+    def _title_slug(title: str) -> str:
+        allowed = set("-_")
+        output: List[str] = []
+        last_dash = False
+        for char in str(title or "").strip():
+            if char.isalnum() or char in allowed:
+                output.append(char)
+                last_dash = False
+            elif not last_dash:
+                output.append("-")
+                last_dash = True
+        slug = "".join(output).strip("-_")
+        return (slug or f"table-{int(time.time())}")[:48]
 
     def list_tables(self, *, limit: int = 100) -> List[Dict[str, Any]]:
         self.ensure()

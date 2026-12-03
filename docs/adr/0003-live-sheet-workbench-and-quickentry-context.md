@@ -153,14 +153,14 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - Saved views remain additive records inside `.qtable.json` `views[]`. `set_view` upserts by `view_id`; `delete_view` removes by id and rejects unknown ids. Deleting the last view is blocked in the UI.
 - The view bar now exposes `+` (new view) and `⋯` (manage views). The view drawer edits name, presentation type (table/kanban/gantt/dashboard/gallery), group column, title column, Gantt start/end, measure, and card fields. Existing filters are preserved when editing.
 - Saving writes through `sheet.save_ops` → `PUT /api/sheet` with optimistic locking; the active view and render mode switch to the saved view after reload. Repository/path locking is unchanged.
-- Boundary: no visual filter editor, sort/hidden-column persistence, view duplication, or drag-reordering yet; target columns are selected from the current table only.
+- Boundary: no view duplication or drag-reordering; hidden-column persistence is still absent, and target columns are selected from the current table only.
 
 ### 17. Script Approval & Run History
 
 - Script/recipe content is hashed with SHA-256. Saving through `save_script` / `save_recipe` is an explicit approval event and records `approved_hash = content_hash`; an external edit changes the content hash without changing the approved hash, so the script becomes `needs_approval`.
 - `sheet_run_script` rejects unapproved content with `status="blocked"` and `error_code="needs_approval"`; `POST /api/sheet/scripts/approve` re-approves by hash. The Script Runner shows a warning, disables Run, and exposes an Approve action.
 - Each run records `last_run_at`, `last_status`, `last_duration_ms`, `last_summary`, `run_count`, and the last 10 run summaries (including proposal id/error) in the script/recipe metadata. The drawer shows the latest status and duration.
-- Boundary: there is still no code editor/delete UI for scripts (creation remains through `sheet_script_save`/API), no scheduled runs, and no concurrent batch cancellation. Approval is per local hash, not a cryptographic signature.
+- Boundary: there are still no scheduled runs or concurrent batch cancellation. Approval is per local hash, not a cryptographic signature.
 
 ### 18. Cell Annotations
 
@@ -171,7 +171,7 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 ### 19. Attachment Cells & Local Assets
 
 - Attachment cells store an array of `{asset_id, name, size, mime}` objects. Files live under `sheets/.assets/<asset_id>/<safe-name>` with a metadata sidecar, a 50 MB cap, UUID ids and filename sanitization.
-- `POST /api/sheet/asset` uploads multipart bytes (loopback-only); `GET /api/sheet/asset/{asset_id}` serves the bytes with the stored MIME/name. The macOS bridge opens the native picker, uploads through `BrainClient`, and sends the asset metadata back to the web; opening downloads to a temp file and hands it to `NSWorkspace`.
+- `POST /api/sheet/asset` uploads multipart bytes (loopback-only); the HTTP security gate explicitly allowlists multipart for `/api/sheet/asset` and `/api/sheet/import` in addition to `/api/artifacts`. `GET /api/sheet/asset/{asset_id}` serves the bytes with the stored MIME/name. The macOS bridge opens the native picker, uploads through `BrainClient`, and sends the asset metadata back to the web; opening downloads to a temp file and hands it to `NSWorkspace`.
 - The grid renders attachment names, the row drawer lists chips with size/open/remove actions, and adding/removing uses `update_cells` with the current row value. CSV/XLSX export writes attachment names rather than asset ids.
 - Boundary: assets are local-only, are not virus-scanned or content-previewed, and opening copies to a temp directory. There is no orphan-asset garbage collector yet; removal only detaches the asset from the cell.
 
@@ -181,6 +181,30 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - Gantt bars support horizontal pointer dragging. The pointer delta is mapped to days across the rendered month range, clamped to the range, and committed as ISO date values for the start/end columns through `update_cells`. If only one date column is configured, only that column is written. A short suppression window prevents the subsequent click from opening the row drawer.
 - Both interactions require an editable surface, reuse optimistic locking and the authoritative host reload, and never mutate in-memory rows directly. Visual drag state is local until save.
 - Boundary: no card multi-select/reorder, no lane reordering, no Gantt resize handles, dependency links, or undo grouping. Moving a bar shifts both dates but does not change duration.
+
+### 21. Multi-Cell Editing, Undo & View Filters
+
+- The grid supports an anchor/focus range selection via drag, Shift-click and Shift+arrow keys. Copy/cut emit TSV; paste maps a clipboard matrix from the active cell, coerces values per column type, skips derived columns, and writes one `update_cells` op. Delete/Backspace clears editable cells in the range.
+- Cell edits, bulk paste/cut/clear, Kanban moves, Gantt shifts, and attachment add/remove record inverse `update_cells` ops in a bounded undo/redo stack. Save success pushes the entry; failure restores the stack; `⌘Z` / `⇧⌘Z` and toolbar buttons replay the inverse/forward ops through the normal optimistic-lock path. Structural ops (row/field/view/annotation/script) are not yet in the undo stack.
+- Saved views now persist a `sort` object and a filter list. The view drawer edits column/operator/value rows and one sort column/direction; applying a view restores both filters and grid sort.
+
+### 22. Table Lifecycle
+
+- `POST /api/sheet/create` creates a titled empty table with a `名称` text column and a unique Unicode-safe path; `DELETE /api/sheet?path=...` moves the table into `sheets/.trash/` and removes its FTS/link index. The Workspace sheet menu exposes create/delete with native dialogs and refreshes the list.
+- Deletion is recoverable only by manually restoring the trashed file; there is no undo, trash UI, or cascade cleanup for bound scripts/assets yet.
+
+### 23. Script Code Editor
+
+- Script list responses include source code. The Script Runner can create/edit table-bound scripts in a code textarea, save through `sheet.save_script`, and delete through `sheet.delete_script`; recipes remain run/approve/promote/delete only.
+- Saving goes through the existing AST precheck and records a fresh approved hash. The editor does not provide autocomplete, linting, version history, or a recipe code editor.
+
+### 24. Real-App Acceptance (2026-12-03)
+
+- Installed `/Applications/Qimingxing.app` was rebuilt from this branch and exercised through the real `WKWebView` with a three-row, nine-column table. Verified: field add/edit (select/currency/date/long_text/formula), row add, cell editing, undo/redo, TSV range copy/paste plus undo, saved filtered/sorted view, Kanban/Gantt/Dashboard/Gallery rendering, Gantt bar drag shifting both ISO dates, script create/run/proposal accept, attachment chip/open via `NSWorkspace`, table create/delete, and CSV export.
+- Finding 1 (fixed): the HTTP security gate only allowed multipart bodies for `/api/artifacts`, so real attachment uploads and CSV/XLSX imports returned 415 even though the route unit tests passed. `/api/sheet/asset` and `/api/sheet/import` are now allowlisted, with a `create_app`-level regression test.
+- Finding 2 (fixed): a native `<select>` cell editor in `WKWebView` could close its popup without blurring the editor first, so the value was not committed until another host reload. The editor now commits on `change` as well as `blur`, covered by a Vitest DOM regression.
+- Kanban HTML5 drag events could not be synthesized by the accessibility automation harness; the lane math and `update_cells` path remain covered by web logic and the Gantt pointer-drag acceptance. The native attachment picker opened correctly, but the background accessory app's panel could not be driven by the harness to select a file; the upload endpoint itself was verified with HTTP 201 after the security-gate fix.
+- Test status after fixes: 571 pytest passed, 1 skipped; 174 XCTest passed; 38 Vitest passed; bundle 156.12 KB raw / 41.28 KB gzip.
 
 ## Phased Implementation Plan (Aligned with 32-Screen Stitch v2.1 Suite)
 
@@ -207,6 +231,9 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Phase 4f (Implemented, this iteration)**: cell annotations. `annotate_cells` / `delete_annotation` are validated and optimistic-locked; the grid marks annotated cells and the row detail drawer adds, lists, and deletes notes per field.
 - **Phase 4g (Implemented, this iteration)**: attachment cells and local assets. A 50 MB-capped `.assets` store, loopback upload/download API, native file picker/upload/open bridge, attachment chips in the row drawer, and name-only CSV/XLSX export.
 - **Phase 4h (Implemented, this iteration)**: Kanban cross-lane drag and Gantt bar drag. Drops write group values and dragged bars write shifted ISO dates through `update_cells`, with range clamping, read-only guards, click suppression, and authoritative reload.
+- **Phase 4i (Implemented, this iteration)**: multi-cell range selection, TSV copy/cut/paste, Delete clearing, and a bounded undo/redo stack for cell-level and drag/attachment changes; saved views now persist filters and sort with an editor.
+- **Phase 4j (Implemented, this iteration)**: table create/delete APIs plus Workspace menu dialogs; deletion moves files to `sheets/.trash` and clears the index.
+- **Phase 4k (Implemented, this iteration)**: Script Runner create/edit/delete for table scripts, with source code in the script payload and save/delete bridge actions.
 
 ## Consequences
 

@@ -4,6 +4,7 @@ export interface SheetScriptInfo {
   kind: "script" | "recipe" | string;
   name: string;
   description: string;
+  code: string;
   expected_columns: string[];
   parameters: Record<string, unknown>;
   path: string;

@@ -391,9 +391,14 @@ def create_app(
                 content_type = (
                     request.headers.get("content-type", "").split(";")[0] or ""
                 ).strip().lower()
+                multipart_paths = {
+                    "/api/artifacts",
+                    "/api/sheet/asset",
+                    "/api/sheet/import",
+                }
                 allowed = (
                     {"multipart/form-data"}
-                    if request.url.path == "/api/artifacts"
+                    if request.url.path in multipart_paths
                     else {"application/json"}
                 )
                 if content_type not in allowed:

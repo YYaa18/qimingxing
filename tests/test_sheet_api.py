@@ -191,6 +191,26 @@ def test_sheet_import_and_export_endpoints(tmp_path: Path) -> None:
     assert bad_export.status_code == 400
 
 
+def test_sheet_create_and_delete_http(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    created = client.post("/api/sheet/create", json={"title": "新建 台账"})
+    assert created.status_code == 201, created.text
+    path = created.json()["sheet_path"]
+    assert path == "新建-台账.qtable.json"
+
+    listed = client.get("/api/sheet/index")
+    assert any(item["path"] == path for item in listed.json()["items"])
+
+    deleted = client.delete("/api/sheet", params={"path": path})
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["trashed_to"].startswith(".trash/")
+    assert all(
+        item["path"] != path for item in client.get("/api/sheet/index").json()["items"]
+    )
+    missing = client.delete("/api/sheet", params={"path": path})
+    assert missing.status_code == 404
+
+
 def test_sheet_routes_are_loopback_only(tmp_path: Path) -> None:
     client = _client(tmp_path, loopback_hosts={"127.0.0.1"})
     assert client.get("/api/sheet/index").status_code == 403

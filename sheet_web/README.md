@@ -77,6 +77,8 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.save_ops`: `{sheet_path, base_revision, ops}`
 - `sheet.ai_fill`: `{sheet_path, base_revision, column_id, row_ids, limit}`
 - `sheet.approve_script`: `{sheet_path, script_id?, recipe_slug?}`
+- `sheet.save_script`: `{sheet_path, script_id, name, code, description, expected_columns}`
+- `sheet.delete_script`: `{sheet_path, script_id?, recipe_slug?}`
 - `sheet.pick_attachment`: `{sheet_path, row_id, column_id}`
 - `sheet.open_attachment`: `{asset_id, name}`
 
@@ -112,8 +114,8 @@ search.
 
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~140 KB raw /
-  ~37 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~156 KB raw /
+  ~41 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
@@ -165,4 +167,7 @@ store local asset metadata; the native bridge uploads through
 `POST /api/sheet/asset`, lists chips with size/open/remove actions, and exports
 filenames instead of asset ids. Editable Kanban cards can be dragged across
 lanes, and Gantt bars can be dragged horizontally to shift their ISO date range;
-both commit through `update_cells` and refresh from the host.
+both commit through `update_cells` and refresh from the host. The grid supports
+range selection, TSV copy/cut/paste, Delete clearing, and a bounded undo/redo
+stack for cell-level operations. Saved views persist filters and one sort rule;
+table scripts can be created, edited, and deleted from the Script Runner.

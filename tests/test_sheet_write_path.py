@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from brain.sheet.store import SheetRevisionConflict, SheetStore, SheetStoreError
+from brain.sheet.store import (
+    SheetNotFoundError,
+    SheetRevisionConflict,
+    SheetStore,
+    SheetStoreError,
+)
 
 
 def _raw() -> dict:
@@ -169,3 +174,22 @@ def test_set_and_delete_view_ops_persist(tmp_path: Path) -> None:
             [{"op": "delete_view", "view_id": "missing"}],
             base_revision=saved.revision,
         )
+
+
+def test_create_and_delete_table(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path / "sheets")
+    created = store.create_empty_table("项目 台账")
+    assert created.path == "项目-台账.qtable.json"
+    assert created.title == "项目 台账"
+    assert len(created.columns) == 1
+    assert created.row_count == 0
+
+    second = store.create_empty_table("项目 台账")
+    assert second.path == "项目-台账-2.qtable.json"
+
+    trashed = store.delete_table(created.path)
+    assert trashed.startswith(".trash/")
+    assert (tmp_path / "sheets" / trashed).is_file()
+    with pytest.raises(SheetNotFoundError):
+        store.read_table(created.path)
+    assert all(item["path"] != created.path for item in store.list_tables())

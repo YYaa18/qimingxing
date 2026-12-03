@@ -389,6 +389,26 @@ class SheetScriptStore:
         )
         return self.read_recipe(recipe_slug)
 
+    def delete_script(self, sheet_path: str, script_id: str) -> None:
+        path = self._script_file(sheet_path, script_id)
+        if not path.is_file() or path.is_symlink():
+            raise SheetScriptError(f"脚本不存在: {script_id}")
+        path.unlink(missing_ok=True)
+        path.with_suffix(".meta.json").unlink(missing_ok=True)
+
+    def delete_recipe(self, recipe_slug: str) -> None:
+        directory = self._recipe_dir(recipe_slug)
+        script_path = directory / "script.py"
+        meta_path = directory / "recipe.json"
+        if not script_path.is_file() or script_path.is_symlink():
+            raise SheetScriptError(f"配方不存在: {recipe_slug}")
+        script_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
     def record_run(
         self,
         *,
