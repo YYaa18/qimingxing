@@ -34,8 +34,14 @@
 
       <div id="large-table-notice" class="large-table-notice hidden" role="status"></div>
 
+      <nav id="render-mode-bar" class="render-mode-bar" aria-label="视图呈现方式">
+        <div id="render-mode-tabs" class="render-modes"></div>
+        <div id="render-mode-context" class="render-context"></div>
+      </nav>
+
       <main class="sheet-surface">
         <div id="grid-root" class="grid-root" aria-label="智能表格"></div>
+        <div id="alt-view-root" class="alt-view-root hidden" aria-label="智能表视图"></div>
         <div id="loading-state" class="loading-state">
           <span class="loading-dot"></span>
           <span>正在载入智能表…</span>

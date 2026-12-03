@@ -26,11 +26,20 @@ export interface SheetColumn {
   formula?: string;
 }
 
+export type SheetRenderMode = "table" | "kanban" | "gantt" | "dashboard" | "gallery";
+
 export interface SheetView {
   view_id: string;
   name: string;
-  type?: string;
+  type?: SheetRenderMode | string;
   filters?: SheetFilter[];
+  group_by?: string;
+  title_column?: string;
+  description_column?: string;
+  start_column?: string;
+  end_column?: string;
+  measure_column?: string;
+  card_fields?: string[];
 }
 
 export interface SheetFilter {

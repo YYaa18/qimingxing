@@ -13,11 +13,27 @@ import {
   type SheetScriptInfo,
   type SheetScriptsPayload,
 } from "./scripts";
+import {
+  buildDashboardModel,
+  buildGalleryModel,
+  buildGanttModel,
+  buildKanbanModel,
+  buildLineageModel,
+  formatMetricValue,
+  type DashboardModel,
+  type GalleryModel,
+  type GanttModel,
+  type KanbanModel,
+  type LineageItem,
+  type LineageModel,
+  type ViewTone,
+} from "./views";
 import type {
   IncomingBridgeMessage,
   OutgoingBridgeMessage,
   SheetColumn,
   SheetPayload,
+  SheetRenderMode,
   SheetRow,
   SheetSelection,
   SheetView,
@@ -51,6 +67,10 @@ const hostAvailable = Boolean(window.webkit?.messageHandlers?.qmxSheet);
 const titleEl = byId<HTMLElement>("sheet-title");
 const metaEl = byId<HTMLElement>("sheet-meta");
 const viewTabsEl = byId<HTMLElement>("view-tabs");
+const renderModeTabsEl = byId<HTMLElement>("render-mode-tabs");
+const renderModeContextEl = byId<HTMLElement>("render-mode-context");
+const gridRootEl = byId<HTMLElement>("grid-root");
+const altViewRootEl = byId<HTMLElement>("alt-view-root");
 const searchEl = byId<HTMLInputElement>("grid-search");
 const fieldsButton = byId<HTMLButtonElement>("fields-button");
 const proposalsButton = byId<HTMLButtonElement>("proposals-button");
@@ -72,6 +92,9 @@ const toastEl = byId<HTMLElement>("toast");
 
 let payload: SheetPayload | null = null;
 let activeView = "all";
+let activeRenderMode: SheetRenderMode = "table";
+let altSelectedRowId = "";
+let lineageOpen = true;
 let dirty = false;
 let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
@@ -115,6 +138,14 @@ function scheduleContextChanged(): void {
   if (contextTimer) window.clearTimeout(contextTimer);
   contextTimer = window.setTimeout(() => {
     if (!payload) return;
+    let sampleRows = grid.getSampleRows(8);
+    if (
+      altSelectedRowId &&
+      !sampleRows.some((row) => row.row_id === altSelectedRowId)
+    ) {
+      const selectedRow = payload.rows.find((row) => row.row_id === altSelectedRowId);
+      if (selectedRow) sampleRows = [selectedRow, ...sampleRows].slice(0, 8);
+    }
     postToHost({
       type: "sheet.context_changed",
       sheet_path: payload.sheet_path,
@@ -123,8 +154,8 @@ function scheduleContextChanged(): void {
       active_view: activeView,
       dirty,
       sheet_schema: { columns: payload.schema.columns },
-      sheet_selection: grid.getSelection(),
-      sample_rows: grid.getSampleRows(8),
+      sheet_selection: currentSelection(),
+      sample_rows: sampleRows,
       bound_scripts: [],
     });
   }, 260);
@@ -173,6 +204,94 @@ function activeViewDefinition(): SheetView | undefined {
   return currentViews().find((view) => view.view_id === activeView);
 }
 
+const RENDER_MODES: Array<{ id: SheetRenderMode; label: string }> = [
+  { id: "table", label: "主表格" },
+  { id: "kanban", label: "看板泳道" },
+  { id: "gantt", label: "甘特时间线" },
+  { id: "dashboard", label: "汇总仪表盘" },
+  { id: "gallery", label: "画廊与血缘" },
+];
+
+function normalizeRenderMode(value: unknown): SheetRenderMode {
+  const mode = String(value || "").toLowerCase();
+  if (mode === "kanban" || mode === "gantt" || mode === "dashboard" || mode === "gallery") {
+    return mode;
+  }
+  return "table";
+}
+
+function renderModeBar(): void {
+  renderModeTabsEl.innerHTML = RENDER_MODES.map(
+    (mode) =>
+      `<button class="render-mode${
+        activeRenderMode === mode.id ? " is-active" : ""
+      }" type="button" data-render-mode="${mode.id}" aria-pressed="${
+        activeRenderMode === mode.id
+      }">${mode.label}</button>`
+  ).join("");
+}
+
+function setRenderContext(chips: string[]): void {
+  renderModeContextEl.innerHTML = chips
+    .map((chip) => `<span class="render-context-chip">${chip}</span>`)
+    .join("");
+}
+
+function tableRenderContext(): string[] {
+  const view = activeViewDefinition();
+  return [
+    `视图：${escapeText(view?.name ?? "全部")}`,
+    `${grid.getRows().length.toLocaleString("zh-CN")} 行`,
+  ];
+}
+
+function applyRenderMode(mode: SheetRenderMode, silent = false): void {
+  if (!payload) return;
+  activeRenderMode = mode;
+  const isAlt = mode !== "table";
+  gridRootEl.classList.toggle("hidden", isAlt);
+  altViewRootEl.classList.toggle("hidden", !isAlt);
+  if (isAlt) {
+    const rows = grid.getRows();
+    if (!altSelectedRowId || !rows.some((row) => row.row_id === altSelectedRowId)) {
+      altSelectedRowId = grid.getSelection().row_ids[0] || rows[0]?.row_id || "";
+    }
+    renderAltView();
+  } else {
+    if (altSelectedRowId) {
+      grid.scrollToRow(altSelectedRowId);
+    } else {
+      updateStatus();
+    }
+    setRenderContext(tableRenderContext());
+  }
+  renderModeBar();
+  updateStatus();
+  if (!silent) scheduleContextChanged();
+}
+
+function selectionForRow(rowId: string): SheetSelection {
+  const row = payload?.rows.find((item) => item.row_id === rowId);
+  const column = payload?.schema.columns[0];
+  if (!row || !column) {
+    return { row_ids: [], column_ids: [], cell_range: "", selected_text: "" };
+  }
+  const text = formatMetricValue(row[column.column_id], column);
+  return {
+    row_ids: [rowId],
+    column_ids: [column.column_id],
+    cell_range: `${rowId}!${column.column_id}`,
+    selected_text: text === "—" ? "" : text,
+  };
+}
+
+function currentSelection(): SheetSelection {
+  if (activeRenderMode !== "table" && altSelectedRowId) {
+    return selectionForRow(altSelectedRowId);
+  }
+  return grid.getSelection();
+}
+
 function renderViewTabs(): void {
   const views = currentViews();
   viewTabsEl.innerHTML = views
@@ -191,14 +310,10 @@ function applyView(viewId: string, silent = false): boolean {
   if (!payload) return false;
   const view = currentViews().find((item) => item.view_id === viewId);
   if (!view) return false;
-  if (view.type && view.type !== "table") {
-    if (!silent) toast(`${view.name} 视图将在后续阶段接入`);
-    return false;
-  }
   activeView = view.view_id;
   grid.setFilters(view.filters);
   renderViewTabs();
-  updateStatus();
+  applyRenderMode(normalizeRenderMode(view.type), true);
   if (!silent) scheduleContextChanged();
   return true;
 }
@@ -232,6 +347,9 @@ function maybeShowLargeTableNotice(): void {
 function loadPayload(next: SheetPayload): void {
   payload = next;
   activeView = next.active_view || next.views?.[0]?.view_id || "all";
+  activeRenderMode = "table";
+  altSelectedRowId = "";
+  lineageOpen = true;
   dirty = false;
   readOnly = Boolean(next.read_only);
   proposals = [];
@@ -262,18 +380,420 @@ function loadPayload(next: SheetPayload): void {
   searchEl.value = "";
   grid.setData(next);
   const view = activeViewDefinition();
-  if (view && (!view.type || view.type === "table")) {
-    grid.setFilters(view.filters);
-  } else {
-    activeView = "all";
-    grid.setFilters([]);
-  }
+  grid.setFilters(view?.filters ?? []);
   renderViewTabs();
-  updateStatus();
+  applyRenderMode(normalizeRenderMode(view?.type), true);
   maybeShowLargeTableNotice();
   hideLoading();
   if (bridgeWaitTimer) window.clearTimeout(bridgeWaitTimer);
   scheduleContextChanged();
+}
+
+function toneClass(tone: ViewTone): string {
+  return `tone-${tone}`;
+}
+
+function escapeAttr(value: string): string {
+  return escapeText(value);
+}
+
+function renderFieldLine(field: { column: SheetColumn; display: string }): string {
+  return `<div class="view-field">
+    <span class="view-field-label">${escapeText(field.column.name)}</span>
+    <span class="view-field-value">${escapeText(field.display)}</span>
+  </div>`;
+}
+
+function truncatedNote(text: string): string {
+  return text ? `<div class="alt-note">${escapeText(text)}</div>` : "";
+}
+
+function renderEmptyView(title: string, reason: string): string {
+  return `<section class="alt-empty-view">
+    <div class="alt-empty-card">
+      <span class="alt-empty-kicker">${escapeText(title)}</span>
+      <p>${escapeText(reason)}</p>
+    </div>
+  </section>`;
+}
+
+function renderKanban(model: KanbanModel): string {
+  if (model.lanes.length === 0) {
+    setRenderContext(["看板泳道", "0 张卡片"]);
+    return renderEmptyView("看板泳道", "当前视图没有可用于分组的记录。");
+  }
+  setRenderContext([
+    `泳道：${escapeText(model.groupColumn.name)} (${model.lanes.length})`,
+    `卡片：${model.shownRows.toLocaleString("zh-CN")} / ${model.totalRows.toLocaleString(
+      "zh-CN"
+    )}`,
+  ]);
+  const lanes = model.lanes
+    .map((lane) => {
+      const cards = lane.cards
+        .map(
+          (card) => `<article class="kanban-card ${toneClass(card.tone)}" data-row-id="${escapeAttr(
+            card.rowId
+          )}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(card.title)} 的详情">
+            <div class="kanban-card-top">
+              <h3>${escapeText(card.title)}</h3>
+              <span class="kanban-card-open">详情</span>
+            </div>
+            <div class="kanban-card-fields">
+              ${card.fields.map(renderFieldLine).join("")}
+            </div>
+            ${
+              card.highlight
+                ? `<p class="kanban-card-note">${escapeText(card.highlight)}</p>`
+                : ""
+            }
+          </article>`
+        )
+        .join("");
+      return `<section class="kanban-lane">
+        <header class="kanban-lane-header">
+          <div class="kanban-lane-title">
+            <span class="tone-dot ${toneClass(lane.tone)}"></span>
+            <span>${escapeText(lane.label)}</span>
+            <span class="view-count">${lane.count}</span>
+          </div>
+          ${lane.total ? `<span class="kanban-lane-total">${escapeText(lane.total)}</span>` : ""}
+        </header>
+        <div class="kanban-lane-cards">
+          ${cards}
+          <button class="kanban-add" type="button" data-add-row="${escapeAttr(lane.key)}">
+            <span>+ 新建记录</span>
+            <span>添加至「${escapeText(lane.label)}」泳道</span>
+          </button>
+        </div>
+        ${lane.truncated ? '<div class="kanban-lane-note">仅显示前 40 张卡片</div>' : ""}
+      </section>`;
+    })
+    .join("");
+  return `<section class="kanban-view">
+    ${truncatedNote(
+      model.truncated ? "数据量较大，看板仅渲染部分卡片；请用筛选缩小范围。" : ""
+    )}
+    <div class="kanban-board" style="grid-template-columns: repeat(${model.lanes.length}, minmax(260px, 1fr))">
+      ${lanes}
+    </div>
+  </section>`;
+}
+
+function renderGantt(model: GanttModel): string {
+  if (model.emptyReason) {
+    setRenderContext(["甘特时间线", `${model.totalRows} 行`]);
+    return renderEmptyView("甘特时间线", model.emptyReason);
+  }
+  setRenderContext([
+    `起止：${escapeText(model.startColumn?.name ?? "开始")} ~ ${escapeText(
+      model.endColumn?.name ?? "结束"
+    )}`,
+    `粒度：月 · ${model.months.length} 列`,
+    `${model.shownRows.toLocaleString("zh-CN")} 条`,
+  ]);
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const monthCells = model.months
+    .map(
+      (month) => `<div class="gantt-month${
+        month.key === currentMonth ? " is-current" : ""
+      }">${escapeText(month.label)}${month.key === currentMonth ? " · 今" : ""}</div>`
+    )
+    .join("");
+  const todayMarker =
+    model.todayPct === null
+      ? ""
+      : `<span class="gantt-today-marker" style="left:${model.todayPct.toFixed(2)}%"></span>`;
+  const groups = model.groups
+    .map((group) => {
+      const rows = group.rows
+        .map(
+          (row) => `<div class="gantt-row-label" data-row-id="${escapeAttr(
+            row.rowId
+          )}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(row.title)} 的详情">
+            <span class="gantt-row-title">${escapeText(row.title)}</span>
+            <span class="gantt-row-meta">${escapeText(row.startLabel)}</span>
+          </div>
+          <div class="gantt-row-track">
+            ${
+              model.todayPct === null
+                ? ""
+                : `<span class="gantt-today-line" style="left:${model.todayPct.toFixed(
+                    2
+                  )}%"></span>`
+            }
+            <button class="gantt-bar ${toneClass(row.tone)}" type="button" data-row-id="${escapeAttr(
+              row.rowId
+            )}" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
+              2
+            )}%" title="${escapeAttr(`${row.title} · ${row.detail}`)}">
+              <span class="gantt-bar-title">${escapeText(row.title)}</span>
+              <span class="gantt-bar-meta">${escapeText(row.endLabel)}</span>
+            </button>
+          </div>`
+        )
+        .join("");
+      return `<div class="gantt-group-label">
+          <span class="tone-dot ${toneClass(group.tone)}"></span>
+          <span>${escapeText(group.label)}</span>
+          <span class="view-count">${group.rows.length} 条</span>
+        </div>
+        <div class="gantt-group-track"></div>
+        ${rows}`;
+    })
+    .join("");
+  return `<section class="gantt-view">
+    ${truncatedNote(model.truncated ? "时间范围或记录较多，甘特仅显示前 300 行与 18 个月。" : "")}
+    <div class="gantt-scroll">
+      <div class="gantt-grid" style="--month-count:${model.months.length}">
+        <div class="gantt-corner">渠道与项目</div>
+        <div class="gantt-months">${monthCells}${todayMarker}</div>
+        ${groups}
+      </div>
+    </div>
+    <div class="gantt-range">${escapeText(model.rangeLabel)}</div>
+  </section>`;
+}
+
+function renderDashboard(model: DashboardModel): string {
+  if (model.emptyReason) {
+    setRenderContext(["汇总仪表盘", `${model.totalRows} 行`]);
+    return renderEmptyView("汇总仪表盘", model.emptyReason);
+  }
+  setRenderContext([
+    `范围：${model.totalRows.toLocaleString("zh-CN")} 条记录`,
+    model.groupColumn ? `分组：${escapeText(model.groupColumn.name)}` : "",
+    model.measureColumn ? `度量：${escapeText(model.measureColumn.name)}` : "",
+  ].filter(Boolean));
+  const kpis = model.kpis
+    .map(
+      (kpi) => `<article class="dash-kpi ${toneClass(kpi.tone)}">
+        <div class="dash-kpi-top">
+          <span>${escapeText(kpi.label)}</span>
+          <span class="dash-kpi-tag">${escapeText(kpi.tag)}</span>
+        </div>
+        <div class="dash-kpi-value">${escapeText(kpi.value)}</div>
+        <div class="dash-kpi-hint">${escapeText(kpi.hint)}</div>
+      </article>`
+    )
+    .join("");
+  const distribution = model.distribution
+    .map(
+      (item) => `<div class="dash-bar-row">
+        <div class="dash-bar-label">
+          <span class="tone-dot ${toneClass(item.tone)}"></span>
+          <span>${escapeText(item.label)}</span>
+          <span class="view-count">${item.count}</span>
+        </div>
+        <div class="dash-bar-track">
+          <div class="dash-bar-fill ${toneClass(item.tone)}" style="width:${item.percent.toFixed(
+            2
+          )}%"></div>
+        </div>
+        <span class="dash-bar-value">${escapeText(item.value)}</span>
+      </div>`
+    )
+    .join("");
+  const topRows = model.topRows
+    .map(
+      (row) => `<button class="dash-top-row" type="button" data-row-id="${escapeAttr(
+        row.rowId
+      )}">
+        <div class="dash-top-main">
+          <span class="dash-top-title">${escapeText(row.title)}</span>
+          <span class="dash-top-secondary">${escapeText(row.secondary)}</span>
+        </div>
+        <div class="dash-top-bar"><span class="${toneClass(
+          row.tone
+        )}" style="width:${row.percent.toFixed(2)}%"></span></div>
+        <span class="dash-top-value">${escapeText(row.value)}</span>
+      </button>`
+    )
+    .join("");
+  return `<section class="dashboard-view">
+    <div class="dash-kpis">${kpis}</div>
+    <div class="dash-panels">
+      <section class="dash-panel">
+        <header class="dash-panel-header">
+          <div>
+            <h2>${escapeText(model.groupColumn?.name ?? "分组")}分布</h2>
+            <p>按当前视图范围统计</p>
+          </div>
+          <span class="dash-panel-tag">${model.distribution.length} 组</span>
+        </header>
+        <div class="dash-bars">${
+          distribution || '<div class="alt-inline-empty">没有可统计的分组。</div>'
+        }</div>
+      </section>
+      <section class="dash-panel">
+        <header class="dash-panel-header">
+          <div>
+            <h2>重点记录</h2>
+            <p>${escapeText(model.measureColumn?.name ?? "数值字段")} · Top ${
+              model.topRows.length
+            }</p>
+          </div>
+          <span class="dash-panel-tag">降序</span>
+        </header>
+        <div class="dash-top-rows">${
+          topRows || '<div class="alt-inline-empty">当前范围没有可排序的数值。</div>'
+        }</div>
+      </section>
+    </div>
+  </section>`;
+}
+
+function lineageKindLabel(kind: LineageItem["kind"]): string {
+  switch (kind) {
+    case "doc":
+      return "文档";
+    case "view":
+      return "视图";
+    case "formula":
+      return "公式";
+    case "relation":
+      return "关联";
+    case "ai":
+      return "AI";
+    case "script":
+      return "脚本";
+    default:
+      return "来源";
+  }
+}
+
+function renderLineageItems(items: LineageItem[]): string {
+  if (items.length === 0) {
+    return '<div class="alt-inline-empty">暂无关联。</div>';
+  }
+  return items
+    .slice(0, 8)
+    .map(
+      (item) => `<div class="lineage-item ${toneClass(item.tone)}">
+        <div class="lineage-item-top">
+          <span class="lineage-item-label">${escapeText(item.label)}</span>
+          <span class="lineage-kind">${lineageKindLabel(item.kind)}</span>
+        </div>
+        <span class="lineage-item-detail">${escapeText(item.detail)}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function renderLineageRail(lineage: LineageModel | null): string {
+  if (!lineage) {
+    return `<aside class="lineage-rail">
+      <header class="lineage-header">
+        <div><h2>数据血缘链路</h2><p>选择一张卡片查看上下游。</p></div>
+      </header>
+      <div class="alt-inline-empty">尚未选择记录。</div>
+    </aside>`;
+  }
+  return `<aside class="lineage-rail">
+    <header class="lineage-header">
+      <div>
+        <h2>数据血缘链路</h2>
+        <p>当前选中：${escapeText(lineage.title)}</p>
+      </div>
+      <span class="lineage-jumps">${lineage.jumps} 跳</span>
+    </header>
+    <section class="lineage-section">
+      <h3>1 · 上游来源与计算</h3>
+      ${renderLineageItems(lineage.upstream)}
+    </section>
+    <div class="lineage-connector"></div>
+    <section class="lineage-section">
+      <h3>2 · 当前记录</h3>
+      <div class="lineage-current ${toneClass(lineage.tone)}">
+        <div class="lineage-current-top">
+          <span>${escapeText(lineage.title)}</span>
+          <span>${escapeText(lineage.groupLabel)}</span>
+        </div>
+        ${lineage.fields.map(renderFieldLine).join("")}
+      </div>
+    </section>
+    <div class="lineage-connector"></div>
+    <section class="lineage-section">
+      <h3>3 · 下游引用</h3>
+      ${renderLineageItems(lineage.downstream)}
+    </section>
+  </aside>`;
+}
+
+function renderGallery(model: GalleryModel): string {
+  if (model.cards.length === 0) {
+    setRenderContext(["画廊与血缘", "0 张卡片"]);
+    return renderEmptyView("画廊与血缘", "当前视图没有匹配的记录。");
+  }
+  const selected =
+    model.cards.find((card) => card.rowId === altSelectedRowId) ?? model.cards[0];
+  altSelectedRowId = selected.rowId;
+  const selectedRow = payload?.rows.find((row) => row.row_id === selected.rowId);
+  const lineage =
+    payload && selectedRow
+      ? buildLineageModel(payload, selectedRow, activeViewDefinition())
+      : null;
+  setRenderContext([
+    `卡片：${model.shownRows.toLocaleString("zh-CN")} / ${model.totalRows.toLocaleString(
+      "zh-CN"
+    )}`,
+    `<button class="render-context-action" type="button" data-toggle-lineage>血缘面板：${
+      lineageOpen ? "收起" : "展开"
+    }</button>`,
+  ]);
+  const cards = model.cards
+    .map(
+      (card) => `<article class="gallery-card${card.rowId === selected.rowId ? " is-selected" : ""} ${
+        toneClass(card.tone)
+      }" data-row-id="${escapeAttr(card.rowId)}" tabindex="0" role="button" aria-selected="${
+        card.rowId === selected.rowId
+      }">
+        <div class="gallery-card-top">
+          <span class="gallery-group"><span class="tone-dot ${toneClass(
+            card.tone
+          )}"></span>${escapeText(card.groupValue)}</span>
+          <span class="gallery-card-id">${escapeText(card.rowId)}</span>
+        </div>
+        <h3>${escapeText(card.title)}</h3>
+        <div class="gallery-card-fields">${card.fields.map(renderFieldLine).join("")}</div>
+        <footer class="gallery-card-footer">
+          <span>上游 ${card.upstreamCount} · 下游 ${card.downstreamCount}</span>
+          <button class="gallery-detail" type="button" data-open-row="${escapeAttr(
+            card.rowId
+          )}">详情</button>
+        </footer>
+      </article>`
+    )
+    .join("");
+  return `<section class="gallery-view${lineageOpen ? "" : " is-lineage-collapsed"}">
+    <div class="gallery-grid-wrap">
+      ${truncatedNote(
+        model.truncated ? "记录较多，画廊仅显示前 120 张卡片；请用筛选缩小范围。" : ""
+      )}
+      <div class="gallery-grid">${cards}
+        <button class="gallery-add" type="button" data-add-row="">
+          <span>+ 新建记录</span>
+          <span>创建后可建立跨表关联与血缘引用</span>
+        </button>
+      </div>
+    </div>
+    ${lineageOpen ? renderLineageRail(lineage) : ""}
+  </section>`;
+}
+
+function renderAltView(): void {
+  if (!payload) return;
+  const rows = grid.getRows();
+  const view = activeViewDefinition();
+  if (activeRenderMode === "kanban") {
+    altViewRootEl.innerHTML = renderKanban(buildKanbanModel(payload, rows, view));
+  } else if (activeRenderMode === "gantt") {
+    altViewRootEl.innerHTML = renderGantt(buildGanttModel(payload, rows, view));
+  } else if (activeRenderMode === "dashboard") {
+    altViewRootEl.innerHTML = renderDashboard(buildDashboardModel(payload, rows, view));
+  } else if (activeRenderMode === "gallery") {
+    altViewRootEl.innerHTML = renderGallery(buildGalleryModel(payload, rows, view));
+  }
 }
 
 function openRowDetail(rowId: string): void {
@@ -380,7 +900,7 @@ function appendAiMessage(text: string, role: "user" | "system"): void {
 function updateAiContextLabel(): void {
   const label = aiPanelEl.querySelector<HTMLElement>("#ai-context-label");
   if (!label) return;
-  const selection = grid.getSelection();
+  const selection = currentSelection();
   if (selection.row_ids.length === 0) {
     label.textContent = "未选择";
     return;
@@ -404,7 +924,7 @@ function sendAiPrompt(): void {
   postToHost({
     type: "sheet.ask_ai",
     prompt,
-    selection: grid.getSelection(),
+    selection: currentSelection(),
     sample_rows: grid.getSampleRows(8),
   });
   if (input) {
@@ -851,9 +1371,74 @@ function bindToolbar(): void {
     if (searchTimer) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => {
       grid.setSearch(searchEl.value);
+      if (activeRenderMode !== "table") {
+        if (
+          altSelectedRowId &&
+          !grid.getRows().some((row) => row.row_id === altSelectedRowId)
+        ) {
+          altSelectedRowId = "";
+        }
+        renderAltView();
+      }
       updateStatus();
       scheduleContextChanged();
     }, 160);
+  });
+
+  renderModeTabsEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-render-mode]");
+    if (!target) return;
+    const mode = normalizeRenderMode(target.dataset.renderMode);
+    if (mode !== activeRenderMode) applyRenderMode(mode);
+  });
+
+  renderModeContextEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-toggle-lineage]"
+    );
+    if (!target) return;
+    lineageOpen = !lineageOpen;
+    renderAltView();
+  });
+
+  altViewRootEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-toggle-lineage]")) {
+      lineageOpen = !lineageOpen;
+      renderAltView();
+      return;
+    }
+    const detail = target.closest<HTMLElement>("[data-open-row]");
+    if (detail) {
+      event.stopPropagation();
+      const rowId = detail.dataset.openRow ?? "";
+      if (rowId) openRowDetail(rowId);
+      return;
+    }
+    const add = target.closest<HTMLElement>("[data-add-row]");
+    if (add) {
+      toast("新建记录会继承当前泳道字段；写回能力接入后可在此完成。");
+      return;
+    }
+    const rowTarget = target.closest<HTMLElement>("[data-row-id]");
+    if (!rowTarget) return;
+    const rowId = rowTarget.dataset.rowId ?? "";
+    if (!rowId) return;
+    altSelectedRowId = rowId;
+    scheduleContextChanged();
+    if (activeRenderMode === "gallery") {
+      renderAltView();
+    } else {
+      openRowDetail(rowId);
+    }
+  });
+
+  altViewRootEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-row-id]");
+    if (!target || target.closest("button")) return;
+    event.preventDefault();
+    target.click();
   });
 
   viewTabsEl.addEventListener("click", (event) => {
@@ -1106,6 +1691,7 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
 function bootstrap(): void {
   window.QMXSheet = { receive: handleHostMessage };
   bindToolbar();
+  renderModeBar();
   setTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   postToHost({ type: "sheet.ready" });
 

@@ -36,6 +36,14 @@ _Avoid_: Rich note, doc tab, wiki preview
 A local-first `.qtable.json` table managed by `SheetStore` (`sheets/`), rendered in the `live_sheet` **Surface** with typed columns, views, `[[wikilink]]`/relation cells, AI columns, and non-destructive Inline Diff review.
 _Avoid_: Excel clone, spreadsheet grid, data grid
 
+**Table View Mode**:
+A pure frontend presentation of the same `.qtable.json` payload—table, kanban swimlanes, Gantt timeline, summary dashboard, or gallery—that shares the active view filters/search and never mutates the canonical table.
+_Avoid_: Separate board file, exported spreadsheet, view document
+
+**Data Lineage**:
+The bounded upstream/downstream panel shown in the gallery view, derived from the selected row's wikilinks, relation/formula/AI columns, and the table's saved views; it is explanatory UI, not a persisted graph.
+_Avoid_: Dependency database, provenance ledger
+
 **Table Recipe**:
 A versioned, reusable Python sandbox script (`sheets/_recipes/<recipe_slug>/`) with an `expected_columns` signature, executed fail-closed in Seatbelt `python_sandbox` and converted into a reviewable diff proposal rather than writing the table directly.
 _Avoid_: Macro, one-off snippet, auto-script

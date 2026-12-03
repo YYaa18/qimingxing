@@ -99,6 +99,13 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Read tool budgets**: 200 rows per page, 50k scanned rows, 32 MB per `.qtable.json`; exceeding returns an explicit error rather than silently truncating.
 - **Virtualization is mandatory**: render only the visible viewport plus a small buffer; never one DOM node per cell for large tables.
 
+### 9. Multi-View Renderers (Phase 3)
+
+- All four presentation modes read the same in-memory payload and the grid's current filtered/searched rows; they never mutate the canonical table or write a new document shape.
+- Optional view fields are additive and persisted inside the existing `views[]` entries: `group_by`, `title_column`, `description_column`, `start_column`, `end_column`, `measure_column`, `card_fields`. When absent, the frontend auto-detects: first select/checkbox column for grouping, first text column for titles, first currency/number for measures, and date columns with 开始/start + 结束/截止/end name hints for Gantt ranges.
+- Rendering caps protect the DOM: Kanban renders at most 40 cards per lane (up to 12 lanes), Gantt at most 300 rows and 18 months, and Gallery at most 120 cards. Every truncated view shows an explicit notice. Dashboard aggregation may scan all filtered rows but renders a bounded number of KPI/bar elements.
+- Measured in Chromium at 1440×1024 with 30 columns: 50k-row switch times are Kanban 51 ms, Gantt 5 ms, Dashboard 125 ms, Gallery 5 ms; switching back to the table re-renders only the virtual viewport.
+
 ## Phased Implementation Plan (Aligned with 32-Screen Stitch v2.1 Suite)
 
 - **Phase 0 (Completed, b9ea465)**: `WorkspaceRootView.swift` was split into `WorkspaceRootView.swift` plus six cohesive extension files (`+SidebarAndQuickJump`, `+Timeline`, `+ThreadDetail`, `+TodayAndEmptyStates`, `+TaskAndArtifactDetail`, `+WikiLiveDoc`). No further split is required.
@@ -111,7 +118,7 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Phase 1c-2b (Implemented, this iteration)**: `sheet_web` AI proposal drawer with per-proposal Accept/Reject; host bridge `sheet.proposals` / `sheet.refresh_proposals` / `sheet.apply_proposal` / `sheet.reject_proposal`; accepting a proposal calls the proposal apply API and reloads the table.
 - **Phase 2a (Implemented, this iteration)**: `SheetScriptStore` for `sheets/<slug>.scripts/` + `sheets/_recipes/`; `sheet_script_save` / `sheet_run_script`; Seatbelt execution against a read-only snapshot; `output_diff.json` validation into proposals; script/recipe HTTP list/save/run; `sheet_web` Script Runner drawer with column-signature matching.
 - **Phase 2b (Implemented, this iteration)**: multi-select batch queue for scripts/recipes, per-script parameter editors, `sheet.promote_script` host message and `POST /api/sheet/scripts/promote`, and result preview with `summary_text`, `chart_count`, and up to 3 inline chart images (PNG/JPEG/WebP/SVG data URLs, 1 MB total cap) rendered in the Script Runner drawer.
-- **Phase 3 (Multi-View Renderers on Shared `.qtable.json` Model)**: pure frontend view renderers over the same canonical table schema: Kanban Swimlane (Screen 11), Gantt Timeline (Screen 12), Summary Dashboard (Screen 13), and Gallery & Lineage (Screen 14).
+- **Phase 3 (Implemented, this iteration)**: pure frontend view renderers over the same canonical table schema: Kanban Swimlane (Screen 11), Gantt Timeline (Screen 12), Summary Dashboard (Screen 13), and Gallery & Lineage (Screen 14). A render-mode bar switches presentation independently of saved views; each renderer uses the active view filters/search and degrades to an explicit empty state when its required columns are absent.
 
 ## Consequences
 

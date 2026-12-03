@@ -39,7 +39,7 @@ cd ..
 self-contained `index.html` to the SPM resource directory. `Package.swift`
 copies `Resources/LiveSheetTable` into the app bundle.
 
-## Bridge contract (v1, Phase 1b-1)
+## Bridge contract (v1)
 
 Swift → JS (`window.QMXSheet.receive(message)`):
 
@@ -52,7 +52,7 @@ Swift → JS (`window.QMXSheet.receive(message)`):
 - `sheet.proposals`: `{proposals: [{proposal_id, sheet_path, base_revision, summary, ops, created_at, expires_at, status}]}`
 - `sheet.proposal_result`: `{proposal_id, ok, message}`
 - `sheet.scripts`: `{scripts: [...], recipes: [...]}`
-- `sheet.script_result`: `{ok, message, metadata}`
+- `sheet.script_result`: `{ok, message, metadata}` (`metadata` may include `summary_text`, `chart_count`, `charts`)
 
 JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 
@@ -63,21 +63,49 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.apply_proposal`: `{proposal_id}`
 - `sheet.reject_proposal`: `{proposal_id}`
 - `sheet.refresh_scripts`: `{sheet_path}`
-- `sheet.run_script`: `{sheet_path, base_revision, script_id?, recipe_slug?, timeout_sec?}`
+- `sheet.run_script`: `{sheet_path, base_revision, script_id?, recipe_slug?, timeout_sec?, parameters?}`
+- `sheet.promote_script`: `{sheet_path, script_id, recipe_slug, expected_columns}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
 with `surface_type: "live_sheet"`.
 
+## Multi-view renderers (Phase 3)
+
+The web surface renders four additional views over the same in-memory
+`.qtable.json` payload. Switching views never writes the table and never
+changes the canonical model:
+
+- **Kanban swimlanes** — groups by the first `select` / `multi_select` /
+  `checkbox` column (or `view.group_by`), shows option lanes, per-lane measure
+  totals and up to 40 cards per lane.
+- **Gantt timeline** — uses `view.start_column` / `view.end_column`, falling
+  back to date columns with 开始/start and 结束/截止/end hints; renders a
+  month grid, grouped bars, today marker and an 18-month cap.
+- **Summary dashboard** — 4 KPI cards (record count + numeric totals/averages
+  + group count), a group distribution and a top-6 ranking by the first
+  currency/number measure.
+- **Gallery & lineage** — cards for the first 120 rows plus a lineage rail
+  showing document/relation/formula/AI upstreams, current values and
+  downstream views/doc links.
+
+Views may persist optional fields in `views[]`: `group_by`, `title_column`,
+`description_column`, `start_column`, `end_column`, `measure_column`,
+`card_fields`. All renderers degrade to an explicit empty state when the
+required column type is missing. Rendering uses the grid's current filtered and
+searched row set, so switching views preserves the active view filters and
+search.
+
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~40.4 KB raw /
-  ~13 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~101 KB raw /
+  ~28 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
 - Grid must remain virtualized: only the visible viewport plus overscan is in
-  the DOM.
+  the DOM. Alternative views cap rendered cards/bars (Kanban 40/lane, Gantt
+  300 rows, Gallery 120 cards) and always show a truncation notice.
 
 Headless Chrome, 1280×800, 30 columns:
 
@@ -87,13 +115,20 @@ Headless Chrome, 1280×800, 30 columns:
 | 50k | ~0.13 s | — | — | 26 |
 | 60k | ~0.12 s | — | — | 25 + large-table notice |
 
-These are fixture-level numbers (generation + virtual render), not yet
-`WKWebView` measurements; Phase 1b-2 should repeat them in the app shell.
+Alternative-view switch time (Chromium, 1440×1024, 30 columns):
+
+| Fixture | Kanban | Gantt | Dashboard | Gallery |
+| :--- | ---: | ---: | ---: | ---: |
+| 10k | 18 ms | 5 ms | 18 ms | 6 ms |
+| 50k | 51 ms | 5 ms | 125 ms | 5 ms |
+
+These are fixture-level numbers (generation + render), not yet `WKWebView`
+measurements.
 
 ## Scope notes
 
-The grid supports local search/sort/selection, row detail, field list, an AI
-proposal drawer with per-proposal Accept/Reject, and a Script Runner drawer for
-persisted table scripts/recipes. The Brain owns the write/sandbox path
-(`PUT /api/sheet`, proposal APIs, `sheet_run_script`); direct cell editing is
-still future work.
+The grid supports local search/sort/selection, row detail, field list, the four
+Phase 3 presentation views, an AI proposal drawer with per-proposal
+Accept/Reject, and a Script Runner drawer for persisted table scripts/recipes.
+The Brain owns the write/sandbox path (`PUT /api/sheet`, proposal APIs,
+`sheet_run_script`); direct cell editing is still future work.
