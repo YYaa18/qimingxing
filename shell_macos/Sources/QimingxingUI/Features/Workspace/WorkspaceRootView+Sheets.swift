@@ -277,6 +277,21 @@ extension WorkspaceRootView {
                         }
                         return (result.ok, result.message, result.revision)
                     },
+                    onAIFill: { path, revision, columnId, rowIds, limit in
+                        let result = await brainClient.fillAIColumn(
+                            path: path,
+                            baseRevision: revision,
+                            columnId: columnId,
+                            rowIds: rowIds,
+                            limit: limit
+                        )
+                        return (
+                            result.ok,
+                            result.message,
+                            result.proposalId,
+                            result.filled
+                        )
+                    },
                     onProposalApplied: {
                         guard let path = store.sheetPayload?["sheet_path"] as? String else {
                             return

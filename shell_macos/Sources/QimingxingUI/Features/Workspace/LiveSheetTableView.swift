@@ -29,6 +29,14 @@ typealias SheetSaveOpsHandler = @MainActor (
     _ ops: [[String: Any]]
 ) async -> (ok: Bool, message: String, revision: String)
 
+typealias SheetAIFillHandler = @MainActor (
+    _ sheetPath: String,
+    _ baseRevision: String,
+    _ columnId: String,
+    _ rowIds: [String],
+    _ limit: Int
+) async -> (ok: Bool, message: String, proposalId: String, filled: Int)
+
 typealias SheetAskAIHandler = @MainActor (
     _ requestId: String,
     _ sheetPath: String,
@@ -51,6 +59,7 @@ struct WorkspaceSmartTablePane: View {
     let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
     let onAskAI: SheetAskAIHandler
     let onSaveOps: SheetSaveOpsHandler
+    let onAIFill: SheetAIFillHandler
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -71,6 +80,7 @@ struct WorkspaceSmartTablePane: View {
                 onPromoteScript: onPromoteScript,
                 onAskAI: onAskAI,
                 onSaveOps: onSaveOps,
+                onAIFill: onAIFill,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -124,6 +134,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
     let onAskAI: SheetAskAIHandler
     let onSaveOps: SheetSaveOpsHandler
+    let onAIFill: SheetAIFillHandler
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -289,6 +300,39 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         ok: result.ok,
                         message: result.message,
                         revision: result.revision
+                    )
+                }
+            case "sheet.ai_fill":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let revision = (dict["base_revision"] as? String)
+                    ?? (parent.payload["revision"] as? String)
+                    ?? ""
+                let columnId = (dict["column_id"] as? String) ?? ""
+                let rowIds = (dict["row_ids"] as? [String]) ?? []
+                let limit = (dict["limit"] as? Int) ?? 20
+                guard !path.isEmpty, !columnId.isEmpty else {
+                    parent.bridge.sendAIFillResult(
+                        ok: false,
+                        message: "缺少表格或列信息。",
+                        proposalId: "",
+                        filled: 0
+                    )
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onAIFill(
+                        path,
+                        revision,
+                        columnId,
+                        rowIds,
+                        limit
+                    )
+                    self.parent.bridge.sendAIFillResult(
+                        ok: result.ok,
+                        message: result.message,
+                        proposalId: result.proposalId,
+                        filled: result.filled
                     )
                 }
             case "sheet.refresh_scripts":

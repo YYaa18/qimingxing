@@ -54,7 +54,7 @@ declare global {
   }
 }
 
-type DrawerKind = "row" | "fields" | "ai" | "proposals" | "scripts";
+type DrawerKind = "row" | "fields" | "ai" | "proposals" | "scripts" | "views";
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -84,6 +84,7 @@ const fieldPanelEl = byId<HTMLElement>("field-panel");
 const aiPanelEl = byId<HTMLElement>("ai-panel");
 const proposalPanelEl = byId<HTMLElement>("proposal-panel");
 const scriptPanelEl = byId<HTMLElement>("script-panel");
+const viewPanelEl = byId<HTMLElement>("view-panel");
 const unsavedDot = byId<HTMLElement>("unsaved-dot");
 const saveLabel = byId<HTMLElement>("save-label");
 const revisionLabel = byId<HTMLElement>("revision-label");
@@ -101,6 +102,9 @@ let activeDrawer: DrawerKind | null = null;
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let saveBusy = false;
+let aiFillBusy = "";
+type ViewDraft = { mode: "add" | "edit"; viewId: string };
+let viewDraft: ViewDraft | null = null;
 type FieldDraft = { mode: "add" | "edit"; columnId: string };
 let fieldDraft: FieldDraft | null = null;
 let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
@@ -314,16 +318,19 @@ function currentSelection(): SheetSelection {
 
 function renderViewTabs(): void {
   const views = currentViews();
-  viewTabsEl.innerHTML = views
-    .map(
-      (view) =>
-        `<button class="view-tab${
-          view.view_id === activeView ? " is-active" : ""
-        }" type="button" data-view-id="${escapeText(view.view_id)}">${escapeText(
-          view.name
-        )}</button>`
-    )
-    .join("");
+  viewTabsEl.innerHTML =
+    views
+      .map(
+        (view) =>
+          `<button class="view-tab${
+            view.view_id === activeView ? " is-active" : ""
+          }" type="button" data-view-id="${escapeText(view.view_id)}">${escapeText(
+            view.name
+          )}</button>`
+      )
+      .join("") +
+    `<button class="view-tab-action" type="button" data-view-add title="新建视图" aria-label="新建视图">+</button>
+     <button class="view-tab-action" type="button" data-view-manage title="管理视图" aria-label="管理视图">⋯</button>`;
 }
 
 function applyView(viewId: string, silent = false): boolean {
@@ -408,8 +415,12 @@ function loadPayload(next: SheetPayload): void {
   aiStatusEl = null;
   aiHistory = [];
   saveBusy = false;
+  aiFillBusy = "";
   fieldDraft = null;
-  if (activeDrawer === "fields" || activeDrawer === "row") closeDrawers();
+  viewDraft = null;
+  if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
+    closeDrawers();
+  }
   const aiMessages = aiMessagesEl();
   if (aiMessages) {
     aiMessages.innerHTML =
@@ -857,7 +868,10 @@ function openRowDetail(rowId: string): void {
     .map((column) => {
       const value = formatDetailValue(row[column.column_id], column);
       const numeric =
-        column.type === "number" || column.type === "currency" || column.type === "formula";
+        column.type === "number" ||
+        column.type === "currency" ||
+        column.type === "formula" ||
+        column.type === "rollup";
       return `<div class="detail-row">
         <div class="detail-label">${escapeText(column.name)}</div>
         <div class="detail-value${numeric ? " is-number" : ""}">${escapeText(
@@ -888,10 +902,23 @@ function openRowDetail(rowId: string): void {
   openDrawer("row");
 }
 
+function formatRelationValue(column: SheetColumn, value: unknown): string {
+  const targets = payload?.relation_targets?.[column.column_id] ?? [];
+  const ids = Array.isArray(value)
+    ? value.map((item) => rawCellText(item)).filter(Boolean)
+    : rawCellText(value)
+        .split(/[、,，]/)
+        .filter(Boolean);
+  return ids
+    .map((rowId) => targets.find((target) => target.row_id === rowId)?.display || rowId)
+    .join("、");
+}
+
 function formatDetailValue(value: unknown, column: SheetColumn): string {
   if (column.type === "checkbox") return value ? "✓ 已勾选" : "未勾选";
   if (column.type === "multi_select") return rawCellText(value);
   if (column.type === "long_text") return rawCellText(value);
+  if (column.type === "relation") return formatRelationValue(column, value) || "—";
   return formatCellValue(value, column) || "—";
 }
 
@@ -909,6 +936,8 @@ const FIELD_TYPES = [
   "ai",
   "formula",
   "relation",
+  "lookup",
+  "rollup",
 ];
 
 function nextColumnId(): string {
@@ -940,6 +969,40 @@ function buildFieldsPanel(): void {
     ? editing.options.join("、")
     : "";
   const draftFormula = editing?.formula ?? "";
+  const rawAi = editing?.ai as unknown;
+  const draftAiPrompt =
+    typeof rawAi === "string"
+      ? rawAi
+      : rawAi && typeof rawAi === "object"
+        ? String(
+            (rawAi as Record<string, unknown>).prompt ??
+              (rawAi as Record<string, unknown>).instruction ??
+              ""
+          )
+        : "";
+  const relationConfig =
+    editing?.relation && typeof editing.relation === "object"
+      ? (editing.relation as Record<string, unknown>)
+      : {};
+  const lookupConfig =
+    editing?.lookup && typeof editing.lookup === "object"
+      ? (editing.lookup as Record<string, unknown>)
+      : {};
+  const rollupConfig =
+    editing?.rollup && typeof editing.rollup === "object"
+      ? (editing.rollup as Record<string, unknown>)
+      : {};
+  const relationTable = String(relationConfig.table_path ?? "");
+  const relationDisplay = String(relationConfig.display_column ?? "");
+  const relationColumn = String(
+    lookupConfig.relation_column ?? rollupConfig.relation_column ?? ""
+  );
+  const targetColumn = String(
+    lookupConfig.target_column ?? rollupConfig.target_column ?? ""
+  );
+  const aggregate = String(rollupConfig.aggregate ?? "sum");
+  const configClass = (types: string[]): string =>
+    types.includes(String(draftType)) ? " is-visible" : "";
   const form = draft
     ? `<div class="field-form">
         <div class="field-form-title">${draft.mode === "add" ? "新增字段" : "编辑字段"}</div>
@@ -963,6 +1026,57 @@ function buildFieldsPanel(): void {
             draftFormula
           )}" placeholder="formula 类型可填写表达式" />
         </div>
+        <div class="field-form-row">
+          <label for="field-ai">AI 提示</label>
+          <input id="field-ai" value="${escapeAttr(
+            draftAiPrompt
+          )}" placeholder="ai 类型填写生成规则/提示词" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "relation",
+        ])}">
+          <label for="field-relation-table">关联表</label>
+          <input id="field-relation-table" value="${escapeAttr(
+            relationTable
+          )}" placeholder="suppliers.qtable.json" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "relation",
+        ])}">
+          <label for="field-relation-display">显示列</label>
+          <input id="field-relation-display" value="${escapeAttr(
+            relationDisplay
+          )}" placeholder="name" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "lookup",
+          "rollup",
+        ])}">
+          <label for="field-relation-column">关联列</label>
+          <input id="field-relation-column" value="${escapeAttr(
+            relationColumn
+          )}" placeholder="relation column id" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "lookup",
+          "rollup",
+        ])}">
+          <label for="field-target-column">目标列</label>
+          <input id="field-target-column" value="${escapeAttr(
+            targetColumn
+          )}" placeholder="target column id/name" />
+        </div>
+        <div class="field-form-row field-config${configClass(["rollup"])}">
+          <label for="field-aggregate">聚合</label>
+          <select id="field-aggregate">${["sum", "avg", "min", "max", "count"]
+            .map(
+              (item) =>
+                `<option value="${item}"${
+                  item === aggregate ? " selected" : ""
+                }>${item}</option>`
+            )
+            .join("")}</select>
+        </div>
         <div class="field-form-actions">
           <button class="field-cancel" type="button" data-field-cancel>取消</button>
           <button class="field-save" type="button" data-field-save>保存字段</button>
@@ -978,6 +1092,15 @@ function buildFieldsPanel(): void {
           <span class="field-id">${escapeText(column.column_id)}</span>
         </div>
         <div class="field-item-actions">
+          ${
+            column.type === "ai"
+              ? `<button type="button" data-ai-fill="${escapeAttr(
+                  column.column_id
+                )}"${aiFillBusy === column.column_id ? " disabled" : ""}>${
+                  aiFillBusy === column.column_id ? "生成中…" : "生成"
+                }</button>`
+              : ""
+          }
           <button type="button" data-field-edit="${escapeAttr(
             column.column_id
           )}">编辑</button>
@@ -1000,6 +1123,154 @@ function buildFieldsPanel(): void {
       ${items || '<div class="ai-empty">尚未声明字段。</div>'}
     </div>
   `;
+}
+
+function nextViewId(): string {
+  const existing = new Set(currentViews().map((view) => view.view_id));
+  let index = currentViews().length + 1;
+  while (existing.has(`view_${index}`)) index += 1;
+  return `view_${index}`;
+}
+
+function viewColumnOptions(selected: string, blankLabel: string): string {
+  const columns = payload?.schema.columns ?? [];
+  return (
+    `<option value="">${blankLabel}</option>` +
+    columns
+      .map(
+        (column) =>
+          `<option value="${escapeAttr(column.column_id)}"${
+            column.column_id === selected ? " selected" : ""
+          }>${escapeText(column.name)}</option>`
+      )
+      .join("")
+  );
+}
+
+function buildViewsPanel(): void {
+  if (!payload) return;
+  const views = currentViews();
+  const draft = viewDraft;
+  const editing = draft?.mode === "edit"
+    ? views.find((view) => view.view_id === draft.viewId)
+    : undefined;
+  const viewName = editing?.name ?? "新视图";
+  const viewType = normalizeRenderMode(editing?.type);
+  const groupBy = String(editing?.group_by ?? "");
+  const titleColumn = String(editing?.title_column ?? "");
+  const startColumn = String(editing?.start_column ?? "");
+  const endColumn = String(editing?.end_column ?? "");
+  const measureColumn = String(editing?.measure_column ?? "");
+  const cardFields = Array.isArray(editing?.card_fields)
+    ? editing.card_fields.join(", ")
+    : "";
+  const form = draft
+    ? `<div class="field-form">
+        <div class="field-form-title">${draft.mode === "add" ? "新建视图" : "编辑视图"}</div>
+        <div class="field-form-row">
+          <label for="view-name">名称</label>
+          <input id="view-name" value="${escapeAttr(viewName)}" placeholder="视图名称" />
+        </div>
+        <div class="field-form-row">
+          <label for="view-type">类型</label>
+          <select id="view-type">
+            ${[
+              ["table", "主表格"],
+              ["kanban", "看板泳道"],
+              ["gantt", "甘特时间线"],
+              ["dashboard", "汇总仪表盘"],
+              ["gallery", "画廊与血缘"],
+            ]
+              .map(
+                ([value, label]) =>
+                  `<option value="${value}"${
+                    value === viewType ? " selected" : ""
+                  }>${label}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-group">分组列</label>
+          <select id="view-group">${viewColumnOptions(groupBy, "自动 / 不分组")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-title">标题列</label>
+          <select id="view-title">${viewColumnOptions(titleColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-start">开始列</label>
+          <select id="view-start">${viewColumnOptions(startColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-end">结束列</label>
+          <select id="view-end">${viewColumnOptions(endColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-measure">度量列</label>
+          <select id="view-measure">${viewColumnOptions(measureColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-cards">卡片字段</label>
+          <input id="view-cards" value="${escapeAttr(
+            cardFields
+          )}" placeholder="column_id, column_id" />
+        </div>
+        <div class="field-form-actions">
+          <button class="field-cancel" type="button" data-view-cancel>取消</button>
+          <button class="field-save" type="button" data-view-save>保存视图</button>
+        </div>
+      </div>`
+    : "";
+  const items = views
+    .map(
+      (view) => `<div class="view-item">
+        <div class="view-item-main">
+          <span class="view-item-name">${escapeText(view.name)}</span>
+          <span class="view-item-type">${escapeText(
+            normalizeRenderMode(view.type)
+          )}${view.view_id === activeView ? " · 当前" : ""}</span>
+        </div>
+        <div class="view-item-actions">
+          <button type="button" data-view-edit="${escapeAttr(
+            view.view_id
+          )}">编辑</button>
+          <button type="button" data-view-delete="${escapeAttr(
+            view.view_id
+          )}"${views.length <= 1 ? " disabled" : ""}>删除</button>
+        </div>
+      </div>`
+    )
+    .join("");
+  viewPanelEl.innerHTML = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">视图</span>
+      <span class="sheet-drawer-subtitle">${views.length} 个</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-body">
+      ${form}
+      <button class="field-add" type="button" data-view-add-panel>+ 新建视图</button>
+      ${items}
+    </div>
+  `;
+}
+
+function openViewPanel(mode: "manage" | "add" | "edit", viewId = ""): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  viewDraft =
+    mode === "manage"
+      ? null
+      : {
+          mode: mode === "add" ? "add" : "edit",
+          viewId: mode === "add" ? nextViewId() : viewId,
+        };
+  buildViewsPanel();
+  openDrawer("views");
 }
 
 function buildAiPanel(): void {
@@ -1160,6 +1431,34 @@ function requestProposals(): void {
   postToHost({
     type: "sheet.refresh_proposals",
     sheet_path: payload.sheet_path,
+  });
+}
+
+function fillAIColumn(columnId: string): void {
+  if (!payload || !columnId) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  if (aiFillBusy) {
+    toast("已有 AI 列正在生成");
+    return;
+  }
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能生成 AI 列");
+    return;
+  }
+  aiFillBusy = columnId;
+  buildFieldsPanel();
+  const selection = currentSelection();
+  toast("正在生成 AI 列…");
+  postToHost({
+    type: "sheet.ai_fill",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    column_id: columnId,
+    row_ids: selection.row_ids,
+    limit: 20,
   });
 }
 
@@ -1556,6 +1855,7 @@ function openDrawer(kind: DrawerKind): void {
     ["ai", aiPanelEl],
     ["proposals", proposalPanelEl],
     ["scripts", scriptPanelEl],
+    ["views", viewPanelEl],
   ];
   panels.forEach(([name, element]) => {
     const active = name === kind;
@@ -1572,10 +1872,12 @@ function openDrawer(kind: DrawerKind): void {
 
 function closeDrawers(): void {
   activeDrawer = null;
-  [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl].forEach((element) => {
-    element.classList.remove("is-open");
-    element.setAttribute("aria-hidden", "true");
-  });
+  [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl, viewPanelEl].forEach(
+    (element) => {
+      element.classList.remove("is-open");
+      element.setAttribute("aria-hidden", "true");
+    }
+  );
 }
 
 function toggleFieldsDrawer(): void {
@@ -1700,9 +2002,107 @@ function bindToolbar(): void {
   });
 
   viewTabsEl.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-view-id]");
-    if (!target) return;
-    applyView(target.dataset.viewId ?? "");
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-view-add]")) {
+      openViewPanel("add");
+      return;
+    }
+    if (target.closest("[data-view-manage]")) {
+      openViewPanel("manage");
+      return;
+    }
+    const viewTarget = target.closest<HTMLElement>("[data-view-id]");
+    if (!viewTarget) return;
+    applyView(viewTarget.dataset.viewId ?? "");
+  });
+
+  viewPanelEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const add = target.closest<HTMLElement>("[data-view-add-panel]");
+    if (add) {
+      viewDraft = { mode: "add", viewId: nextViewId() };
+      buildViewsPanel();
+      return;
+    }
+    const edit = target.closest<HTMLElement>("[data-view-edit]");
+    if (edit) {
+      viewDraft = { mode: "edit", viewId: edit.dataset.viewEdit ?? "" };
+      buildViewsPanel();
+      return;
+    }
+    const cancel = target.closest<HTMLElement>("[data-view-cancel]");
+    if (cancel) {
+      viewDraft = null;
+      buildViewsPanel();
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-view-delete]");
+    if (remove) {
+      const viewId = remove.dataset.viewDelete ?? "";
+      const remaining = currentViews().filter((view) => view.view_id !== viewId);
+      if (remaining.length === 0) {
+        toast("至少保留一个视图");
+        return;
+      }
+      if (!window.confirm(`删除视图「${
+        currentViews().find((view) => view.view_id === viewId)?.name ?? viewId
+      }」？`)) {
+        return;
+      }
+      if (activeView === viewId) {
+        activeView = remaining[0].view_id;
+        activeRenderMode = normalizeRenderMode(remaining[0].type);
+      }
+      viewDraft = null;
+      saveOps([{ op: "delete_view", view_id: viewId }], "已删除视图");
+      return;
+    }
+    const save = target.closest<HTMLElement>("[data-view-save]");
+    if (!save || !viewDraft || !payload) return;
+    const name =
+      viewPanelEl.querySelector<HTMLInputElement>("#view-name")?.value.trim() ??
+      "";
+    if (!name) {
+      toast("视图名称不能为空");
+      return;
+    }
+    const type = normalizeRenderMode(
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-type")?.value
+    );
+    const existing = viewDraft.mode === "edit"
+      ? currentViews().find((view) => view.view_id === viewDraft?.viewId)
+      : undefined;
+    const view: Record<string, unknown> = {
+      view_id: viewDraft.viewId,
+      name,
+      type,
+      filters: existing?.filters ?? [],
+    };
+    const groupBy =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-group")?.value ?? "";
+    const titleColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-title")?.value ?? "";
+    const startColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-start")?.value ?? "";
+    const endColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-end")?.value ?? "";
+    const measureColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-measure")?.value ?? "";
+    const cardFields = (
+      viewPanelEl.querySelector<HTMLInputElement>("#view-cards")?.value ?? ""
+    )
+      .split(/[,，、]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (groupBy) view.group_by = groupBy;
+    if (titleColumn) view.title_column = titleColumn;
+    if (startColumn) view.start_column = startColumn;
+    if (endColumn) view.end_column = endColumn;
+    if (measureColumn) view.measure_column = measureColumn;
+    if (cardFields.length > 0) view.card_fields = cardFields;
+    activeView = viewDraft.viewId;
+    activeRenderMode = type;
+    saveOps([{ op: "set_view", view }], "已保存视图");
   });
 
   fieldsButton.addEventListener("click", toggleFieldsDrawer);
@@ -1731,6 +2131,11 @@ function bindToolbar(): void {
       }
       fieldDraft = { mode: "add", columnId: nextColumnId() };
       buildFieldsPanel();
+      return;
+    }
+    const fill = target.closest<HTMLElement>("[data-ai-fill]");
+    if (fill) {
+      fillAIColumn(fill.dataset.aiFill ?? "");
       return;
     }
     const edit = target.closest<HTMLElement>("[data-field-edit]");
@@ -1785,6 +2190,56 @@ function bindToolbar(): void {
     const formula =
       fieldPanelEl.querySelector<HTMLInputElement>("#field-formula")?.value.trim() ??
       "";
+    const aiPrompt =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-ai")?.value.trim() ?? "";
+    const editingColumn = payload.schema.columns.find(
+      (column) => column.column_id === fieldDraft?.columnId
+    );
+    const existingAi = editingColumn?.ai;
+    const aiConfig =
+      type === "ai"
+        ? {
+            ...(existingAi && typeof existingAi === "object" ? existingAi : {}),
+            prompt: aiPrompt,
+          }
+        : null;
+    const relationTable =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-table")?.value.trim() ??
+      "";
+    const relationDisplay =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-display")?.value.trim() ??
+      "";
+    const relationColumn =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-column")?.value.trim() ??
+      "";
+    const targetColumn =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-target-column")?.value.trim() ??
+      "";
+    const aggregate =
+      fieldPanelEl.querySelector<HTMLSelectElement>("#field-aggregate")?.value ||
+      "sum";
+    const relationConfig =
+      type === "relation" && relationTable
+        ? {
+            table_path: relationTable,
+            display_column: relationDisplay || "name",
+          }
+        : null;
+    const lookupConfig =
+      type === "lookup" && relationColumn
+        ? {
+            relation_column: relationColumn,
+            target_column: targetColumn,
+          }
+        : null;
+    const rollupConfig =
+      type === "rollup" && relationColumn
+        ? {
+            relation_column: relationColumn,
+            target_column: targetColumn,
+            aggregate,
+          }
+        : null;
     if (fieldDraft.mode === "add") {
       const column: Record<string, unknown> = {
         column_id: fieldDraft.columnId,
@@ -1795,6 +2250,10 @@ function bindToolbar(): void {
         column.options = options;
       }
       if (type === "formula" && formula) column.formula = formula;
+      if (aiConfig) column.ai = aiConfig;
+      if (relationConfig) column.relation = relationConfig;
+      if (lookupConfig) column.lookup = lookupConfig;
+      if (rollupConfig) column.rollup = rollupConfig;
       saveOps([{ op: "add_column", column }], "已新增字段");
     } else {
       const patch: Record<string, unknown> = {
@@ -1804,6 +2263,10 @@ function bindToolbar(): void {
           type === "select" || type === "multi_select" ? options : [],
       };
       patch.formula = type === "formula" ? formula : "";
+      if (aiConfig) patch.ai = aiConfig;
+      if (relationConfig) patch.relation = relationConfig;
+      if (lookupConfig) patch.lookup = lookupConfig;
+      if (rollupConfig) patch.rollup = rollupConfig;
       saveOps(
         [
           {
@@ -1815,6 +2278,21 @@ function bindToolbar(): void {
         "已更新字段"
       );
     }
+  });
+
+  fieldPanelEl.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement) || target.id !== "field-type") return;
+    const type = target.value;
+    const setVisible = (id: string, visible: boolean): void => {
+      const field = fieldPanelEl.querySelector<HTMLElement>(`#${id}`);
+      field?.closest(".field-form-row")?.classList.toggle("is-visible", visible);
+    };
+    setVisible("field-relation-table", type === "relation");
+    setVisible("field-relation-display", type === "relation");
+    setVisible("field-relation-column", type === "lookup" || type === "rollup");
+    setVisible("field-target-column", type === "lookup" || type === "rollup");
+    setVisible("field-aggregate", type === "rollup");
   });
 
   scriptPanelEl.addEventListener("click", (event) => {
@@ -2092,10 +2570,24 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       saveBusy = false;
       if (message.ok) {
         toast(pendingSaveMessage || "已保存");
-        if (activeDrawer === "fields" || activeDrawer === "row") closeDrawers();
+        if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
+          closeDrawers();
+        }
         fieldDraft = null;
+        viewDraft = null;
       } else {
         toast(message.message || "保存失败");
+      }
+      break;
+    }
+    case "sheet.ai_fill_result": {
+      aiFillBusy = "";
+      if (activeDrawer === "fields") buildFieldsPanel();
+      if (message.ok) {
+        toast(message.message || `已生成 ${message.filled} 行 AI 列值`);
+        if (message.proposal_id) requestProposals();
+      } else {
+        toast(message.message || "AI 列生成失败");
       }
       break;
     }

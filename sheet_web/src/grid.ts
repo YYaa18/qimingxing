@@ -1,5 +1,6 @@
 import { columnWidth, formatCellValue, rawCellText } from "./format";
 import type {
+  RelationTarget,
   SheetColumn,
   SheetFilter,
   SheetPayload,
@@ -242,6 +243,7 @@ export class VirtualSheetGrid {
   private activeCell: { rowId: string; columnId: string } | null = null;
   private selectedRowId = "";
   private readOnly = false;
+  private relationTargets: Record<string, RelationTarget[]> = {};
   private proposedCells = new Set<string>();
   private proposedRows = new Set<string>();
   private start = -1;
@@ -279,6 +281,7 @@ export class VirtualSheetGrid {
     this.activeCell = null;
     this.selectedRowId = "";
     this.readOnly = Boolean(payload.read_only);
+    this.relationTargets = payload.relation_targets ?? {};
     this.proposedCells = new Set<string>();
     this.proposedRows = new Set<string>();
     this.scrollEl.scrollTop = 0;
@@ -459,6 +462,7 @@ export class VirtualSheetGrid {
     const column = this.columns.find((item) => item.column_id === columnId);
     if (!row || !column) return;
     if (column.type === "formula" || column.type === "ai") return;
+    if (column.type === "lookup" || column.type === "rollup") return;
     const value = row[columnId];
     if (column.type === "checkbox") {
       this.callbacks.onEditCell(rowId, columnId, !Boolean(value));
@@ -474,7 +478,34 @@ export class VirtualSheetGrid {
 
     const original = rawCellText(value);
     let editor: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-    if (column.type === "select") {
+    if (column.type === "relation") {
+      const select = document.createElement("select");
+      select.className = "cell-editor";
+      const targets = this.relationTargets[columnId] ?? [];
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "未关联";
+      select.appendChild(blank);
+      const currentIds = Array.isArray(value)
+        ? value.map((item) => rawCellText(item))
+        : [rawCellText(value)];
+      const currentId = currentIds[0] ?? "";
+      const visibleTargets = targets.slice(0, 500);
+      for (const target of visibleTargets) {
+        const option = document.createElement("option");
+        option.value = target.row_id;
+        option.textContent = target.display || target.row_id;
+        select.appendChild(option);
+      }
+      if (currentId && !visibleTargets.some((target) => target.row_id === currentId)) {
+        const option = document.createElement("option");
+        option.value = currentId;
+        option.textContent = currentId;
+        select.appendChild(option);
+      }
+      select.value = currentId;
+      editor = select;
+    } else if (column.type === "select") {
       const select = document.createElement("select");
       select.className = "cell-editor";
       const options = Array.isArray(column.options) ? [...column.options] : [];
@@ -743,13 +774,33 @@ export class VirtualSheetGrid {
       .join("");
   }
 
+  private relationDisplay(column: SheetColumn, value: unknown): string {
+    const targets = this.relationTargets[column.column_id] ?? [];
+    const ids = Array.isArray(value)
+      ? value.map((item) => rawCellText(item)).filter(Boolean)
+      : value && typeof value === "object" && "row_id" in (value as object)
+        ? [rawCellText((value as { row_id?: unknown }).row_id)]
+        : rawCellText(value)
+            .split(/[、,，]/)
+            .filter(Boolean);
+    if (ids.length === 0) return "";
+    const labels = ids.map((rowId) => {
+      const target = targets.find((item) => item.row_id === rowId);
+      return target?.display || rowId;
+    });
+    return labels.join("、");
+  }
+
   private renderRow(row: SheetRow, absoluteIndex: number): string {
     const indexCell = `<div class="grid-cell row-index" data-role="open-row" data-row-id="${escapeHtml(
       row.row_id
     )}" role="gridcell" title="打开行详情">${absoluteIndex + 1}</div>`;
     const cells = this.columns.map((column, columnIndex) => {
       const value = row[column.column_id];
-      const rendered = formatCellValue(value, column);
+      const rendered =
+        column.type === "relation"
+          ? this.relationDisplay(column, value)
+          : formatCellValue(value, column);
       const selected =
         this.activeCell?.rowId === row.row_id &&
         this.activeCell?.columnId === column.column_id;

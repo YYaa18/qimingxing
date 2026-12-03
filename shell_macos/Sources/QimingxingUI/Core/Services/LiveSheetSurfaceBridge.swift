@@ -169,6 +169,21 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         ])
     }
 
+    func sendAIFillResult(
+        ok: Bool,
+        message: String,
+        proposalId: String,
+        filled: Int
+    ) {
+        sendToSheet([
+            "type": "sheet.ai_fill_result",
+            "ok": ok,
+            "message": message,
+            "proposal_id": proposalId,
+            "filled": filled,
+        ])
+    }
+
     func sendContextChanged(_ raw: [String: Any]) {
         if let sheetPath = raw["sheet_path"] as? String {
             activeSheetPath = sheetPath

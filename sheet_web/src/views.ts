@@ -1,5 +1,11 @@
 import { formatCellValue, rawCellText } from "./format";
-import type { SheetColumn, SheetPayload, SheetRow, SheetView } from "./types";
+import type {
+  RelationTarget,
+  SheetColumn,
+  SheetPayload,
+  SheetRow,
+  SheetView,
+} from "./types";
 
 export const MAX_ALT_ROWS = 300;
 export const MAX_GALLERY_CARDS = 120;
@@ -239,9 +245,32 @@ function compactNumber(value: number, decimals = 1): string {
   });
 }
 
-export function formatMetricValue(value: unknown, column: SheetColumn): string {
+export function formatMetricValue(
+  value: unknown,
+  column: SheetColumn,
+  relationTargets?: Record<string, RelationTarget[]>
+): string {
+  if (column.type === "relation") {
+    const targets = relationTargets?.[column.column_id] ?? [];
+    const ids = Array.isArray(value)
+      ? value.map((item) => rawCellText(item)).filter(Boolean)
+      : rawCellText(value)
+          .split(/[、,，]/)
+          .filter(Boolean);
+    return (
+      ids
+        .map(
+          (rowId) =>
+            targets.find((target) => target.row_id === rowId)?.display || rowId
+        )
+        .join("、") || "—"
+    );
+  }
   const number = numericValue(value);
-  if (number !== null && ["currency", "number", "formula"].includes(column.type)) {
+  if (
+    number !== null &&
+    ["currency", "number", "formula", "rollup"].includes(column.type)
+  ) {
     if (column.type === "currency") {
       return `¥${number.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
     }
@@ -361,7 +390,7 @@ export function resolveMeasureColumn(
   if (configured) return configured;
   return (
     columns.find((column) => column.type === "currency") ??
-    columns.find((column) => ["number", "formula"].includes(column.type))
+    columns.find((column) => ["number", "formula", "rollup"].includes(column.type))
   );
 }
 
@@ -393,6 +422,8 @@ function resolveFieldColumns(
     "url",
     "wikilink",
     "relation",
+    "lookup",
+    "rollup",
     "ai",
   ];
   const ordered = columns
@@ -411,11 +442,15 @@ function resolveFieldColumns(
   return selected;
 }
 
-function fieldValues(row: SheetRow, columns: SheetColumn[]): FieldValue[] {
+function fieldValues(
+  row: SheetRow,
+  columns: SheetColumn[],
+  relationTargets?: Record<string, RelationTarget[]>
+): FieldValue[] {
   return columns.map((column) => ({
     column,
     value: row[column.column_id],
-    display: formatMetricValue(row[column.column_id], column),
+    display: formatMetricValue(row[column.column_id], column, relationTargets),
   }));
 }
 
@@ -497,7 +532,7 @@ export function buildKanbanModel(
     const cards = laneRows.slice(0, MAX_KANBAN_CARDS_PER_LANE).map((row) => ({
       rowId: row.row_id,
       title: cardTitle(row, titleColumn),
-      fields: fieldValues(row, fields),
+      fields: fieldValues(row, fields, payload.relation_targets),
       highlight: descriptionForRow(row, columns, view),
       tone: normalizeTone(groupValue(row, groupColumn)),
       groupValue: groupValue(row, groupColumn),
@@ -705,7 +740,7 @@ function dateSpanLabel(rows: SheetRow[], columns: SheetColumn[]): string {
 
 function numericColumns(rows: SheetRow[], columns: SheetColumn[]): SheetColumn[] {
   return columns.filter((column) => {
-    if (!["number", "currency", "formula"].includes(column.type)) return false;
+    if (!["number", "currency", "formula", "rollup"].includes(column.type)) return false;
     return rows.some((row) => numericValue(row[column.column_id]) !== null);
   });
 }
@@ -807,9 +842,17 @@ export function buildDashboardModel(
       topRows.push({
         rowId: row.row_id,
         title: cardTitle(row, titleColumn),
-        value: formatMetricValue(row[measureColumn.column_id], measureColumn),
+        value: formatMetricValue(
+          row[measureColumn.column_id],
+          measureColumn,
+          payload.relation_targets
+        ),
         secondary: secondary
-          ? `${secondary.name} ${formatMetricValue(row[secondary.column_id], secondary)}`
+          ? `${secondary.name} ${formatMetricValue(
+              row[secondary.column_id],
+              secondary,
+              payload.relation_targets
+            )}`
           : groupValue(row, groupColumn),
         percent: clampPercent((value / max) * 100),
         tone: normalizeTone(groupValue(row, groupColumn)),
@@ -865,7 +908,7 @@ export function buildGalleryModel(
       title: cardTitle(row, titleColumn),
       groupValue: groupValue(row, groupColumn),
       tone: normalizeTone(groupValue(row, groupColumn)),
-      fields: fieldValues(row, fields),
+      fields: fieldValues(row, fields, payload.relation_targets),
       upstreamCount: counts.upstream,
       downstreamCount: counts.downstream,
     };
@@ -967,7 +1010,7 @@ export function buildLineageModel(
     title: cardTitle(row, titleColumn),
     groupLabel: groupValue(row, groupColumn),
     tone: normalizeTone(groupValue(row, groupColumn)),
-    fields: fieldValues(row, currentFields),
+    fields: fieldValues(row, currentFields, payload.relation_targets),
     upstream,
     downstream,
     jumps: upstream.length + downstream.length,

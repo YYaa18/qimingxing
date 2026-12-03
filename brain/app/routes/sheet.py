@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -9,6 +10,13 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from brain.app.routes._deps import RouteDeps
+from brain.sheet.ai_fill import (
+    DEFAULT_AI_FILL_LIMIT,
+    MAX_AI_FILL_ROWS,
+    build_ai_fill_messages,
+    parse_ai_fill_response,
+    select_ai_fill_rows,
+)
 from brain.sheet.assist import build_sheet_assist_context, stream_sheet_assist_events
 from brain.sheet.indexer import SheetIndexer
 from brain.sheet.scripts import SheetScriptError, SheetScriptStore
@@ -80,6 +88,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "schema": {"columns": table.columns},
                 "views": table.views,
                 "rows": table.rows,
+                "relation_targets": table.relation_targets,
                 "active_view": active_view,
                 "read_only": False,
             }
@@ -149,6 +158,149 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "Cache-Control": "no-cache",
                 "X-Accel-Buffering": "no",
             },
+        )
+
+    @router.post("/api/sheet/ai_fill")
+    async def sheet_ai_fill(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        column_id = str(body.get("column_id") or "").strip()
+        if not path or not column_id:
+            raise HTTPException(status_code=400, detail="path and column_id are required.")
+        hub = deps.hub
+        llm_router = getattr(hub, "llm_router", None) if hub is not None else None
+        if llm_router is None:
+            raise HTTPException(status_code=503, detail="当前没有可用的语言模型。")
+        if deps.backend is None or not hasattr(deps.backend, "create_sheet_proposal"):
+            raise HTTPException(status_code=503, detail="提案存储不可用。")
+
+        try:
+            table = _store().read_table(path)
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        target = next(
+            (
+                column
+                for column in table.columns
+                if str(column.get("column_id") or "").strip() == column_id
+            ),
+            None,
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"列不存在: {column_id}")
+        if str(target.get("type") or "").strip() != "ai":
+            raise HTTPException(status_code=400, detail="只有 ai 列支持批量填充。")
+
+        raw_row_ids = body.get("row_ids") if isinstance(body.get("row_ids"), list) else []
+        row_ids = [str(item) for item in raw_row_ids if str(item).strip()]
+        try:
+            limit = max(1, min(MAX_AI_FILL_ROWS, int(body.get("limit") or DEFAULT_AI_FILL_LIMIT)))
+        except (TypeError, ValueError):
+            limit = DEFAULT_AI_FILL_LIMIT
+        overwrite = bool(body.get("overwrite"))
+        rows = select_ai_fill_rows(
+            table,
+            target_column_id=column_id,
+            row_ids=row_ids,
+            limit=limit,
+            overwrite=overwrite,
+        )
+        if not rows:
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "filled": 0,
+                    "proposal_id": "",
+                    "row_ids": [],
+                    "message": "没有需要生成的空 AI 单元格。",
+                }
+            )
+
+        messages = build_ai_fill_messages(
+            table,
+            target,
+            rows,
+            redact=getattr(deps.config, "redact_secrets", None),
+        )
+        profile_name = None
+        if hasattr(deps.config, "resolve_slot_profile"):
+            try:
+                fast_profile = deps.config.resolve_slot_profile("fast_utility")
+                if fast_profile is not None and getattr(fast_profile, "api_key", ""):
+                    profile_name = fast_profile.name
+            except Exception:
+                profile_name = None
+        try:
+            chunks = [
+                chunk
+                async for chunk in llm_router.stream_chat(
+                    messages,
+                    profile_name=profile_name,
+                    json_mode=True,
+                )
+            ]
+        except Exception as exc:
+            safe = getattr(deps.config, "redact_secrets", lambda text: text)(
+                f"AI 列生成失败：{exc}"
+            )
+            raise HTTPException(status_code=502, detail=safe) from exc
+
+        allowed = [str(row.get("row_id") or "") for row in rows]
+        values = parse_ai_fill_response("".join(chunks), allowed_row_ids=allowed)
+        if not values:
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "filled": 0,
+                    "proposal_id": "",
+                    "row_ids": [],
+                    "message": "模型没有返回可用的 AI 列值。",
+                }
+            )
+
+        cells = [
+            {"row_id": row_id, "column_id": column_id, "value": value}
+            for row_id, value in values.items()
+        ]
+        ops = [{"op": "update_cells", "cells": cells}]
+        base_revision = str(body.get("base_revision") or "").strip() or table.revision
+        store = _store()
+        try:
+            store.apply_ops(path, ops, base_revision=base_revision)
+        except SheetRevisionConflict as exc:
+            return JSONResponse(
+                {
+                    "detail": "Revision conflict",
+                    "current_revision": exc.current_revision,
+                },
+                status_code=409,
+            )
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        proposal_id = f"prop_{uuid.uuid4().hex[:12]}"
+        summary = f"AI 列「{target.get('name') or column_id}」生成 {len(cells)} 行"
+        await deps.backend.create_sheet_proposal(
+            proposal_id=proposal_id,
+            sheet_path=table.path,
+            base_revision=base_revision,
+            ops=ops,
+            summary=summary,
+        )
+        return JSONResponse(
+            {
+                "ok": True,
+                "filled": len(cells),
+                "proposal_id": proposal_id,
+                "row_ids": list(values.keys()),
+                "message": summary,
+            }
         )
 
     @router.put("/api/sheet")

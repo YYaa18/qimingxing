@@ -374,7 +374,8 @@ class SheetProposeDiffTool(Tool):
                 "items": {"type": "object"},
                 "description": (
                     "操作数组：add_column / update_column / delete_column / "
-                    "update_cells / insert_rows / delete_rows / set_view / annotate_cells"
+                    "update_cells / insert_rows / delete_rows / set_view / delete_view / "
+                    "annotate_cells"
                 ),
             },
         },

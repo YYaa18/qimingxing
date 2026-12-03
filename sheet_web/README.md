@@ -43,7 +43,7 @@ copies `Resources/LiveSheetTable` into the app bundle.
 
 Swift → JS (`window.QMXSheet.receive(message)`):
 
-- `sheet.load`: `{sheet_path, title, revision, schema: {columns}, views, rows, active_view?, theme?, read_only?}`
+- `sheet.load`: `{sheet_path, title, revision, schema: {columns}, views, rows, relation_targets?, active_view?, theme?, read_only?}`
 - `sheet.set_theme`: `{theme: "light" | "dark"}`
 - `sheet.mark_saved`: `{revision}`
 - `sheet.focus_row`: `{row_id}`
@@ -59,6 +59,7 @@ Swift → JS (`window.QMXSheet.receive(message)`):
 - `sheet.ai_done`: `{request_id, text, diff_staged}`
 - `sheet.ai_error`: `{request_id, message}`
 - `sheet.save_result`: `{ok, message, revision}`
+- `sheet.ai_fill_result`: `{ok, message, proposal_id, filled}`
 
 JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 
@@ -72,6 +73,7 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.run_script`: `{sheet_path, base_revision, script_id?, recipe_slug?, timeout_sec?, parameters?}`
 - `sheet.promote_script`: `{sheet_path, script_id, recipe_slug, expected_columns}`
 - `sheet.save_ops`: `{sheet_path, base_revision, ops}`
+- `sheet.ai_fill`: `{sheet_path, base_revision, column_id, row_ids, limit}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
@@ -105,8 +107,8 @@ search.
 
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~114 KB raw /
-  ~31 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~127 KB raw /
+  ~34 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
@@ -143,5 +145,10 @@ persisted table scripts/recipes. Manual edits and field changes are sent as
 `base_revision`; successful writes reload the authoritative payload. The Brain
 owns the write/sandbox path (`PUT /api/sheet`, proposal APIs, `sheet_run_script`),
 and the AI panel creates proposals through `sheet_propose_diff` rather than
-writing directly. Formula evaluation and AI-column batch fill remain future
-work.
+writing directly. Formula columns are evaluated server-side and returned as
+read-only values. AI columns can be batch-generated from the field drawer; the
+result is staged as a proposal rather than written directly. Relation cells
+render target display labels and edit through a target picker; lookup/rollup
+columns are computed server-side and remain read-only. Saved views can be
+created, edited, and deleted through the view bar; configuration is written via
+`sheet.save_ops` (`set_view` / `delete_view`).

@@ -40,6 +40,10 @@ _Avoid_: Excel clone, spreadsheet grid, data grid
 A pure frontend presentation of the same `.qtable.json` payload—table, kanban swimlanes, Gantt timeline, summary dashboard, or gallery—that shares the active view filters/search and never mutates the canonical table.
 _Avoid_: Separate board file, exported spreadsheet, view document
 
+**Saved View**:
+A named record in `.qtable.json` `views[]` that persists a presentation type, optional group/title/Gantt/measure columns, card fields, and filters; created/updated through `set_view` and removed through `delete_view`.
+_Avoid_: Temporary tab state, dashboard copy
+
 **Data Lineage**:
 The bounded upstream/downstream panel shown in the gallery view, derived from the selected row's wikilinks, relation/formula/AI columns, and the table's saved views; it is explanatory UI, not a persisted graph.
 _Avoid_: Dependency database, provenance ledger
@@ -47,6 +51,22 @@ _Avoid_: Dependency database, provenance ledger
 **Sheet Inline Assist**:
 The in-table `⌘J` assistant that streams a server-sourced table anchor through `/api/sheet/assist` and reuses the shared memory/tool loop; table modifications must be staged through `sheet_propose_diff` rather than written directly.
 _Avoid_: Table chatbot, auto-writer, direct mutation
+
+**Formula Column**:
+A derived smart-table column whose restricted expression is re-evaluated on read; computed values are never persisted in `.qtable.json`, and direct cell writes to the column are rejected.
+_Avoid_: Cached spreadsheet value, executable cell
+
+**AI Column**:
+A smart-table column whose values are generated in batches from a column-level prompt through `/api/sheet/ai_fill`, validated server-side and staged as a proposal rather than written directly.
+_Avoid_: Direct LLM write, auto-filled cache
+
+**Relation Column**:
+A smart-table column whose cells store target `row_id` values and whose `relation` config names a target `.qtable.json` and display column; the web surface resolves labels from bounded `relation_targets` returned by the API.
+_Avoid_: Foreign-key spreadsheet, embedded table
+
+**Lookup / Rollup Column**:
+A read-only derived column that projects a field from a relation target (`lookup`) or aggregates it (`rollup`: sum/avg/min/max/count); values are recomputed on read and never persisted.
+_Avoid_: Copied foreign value, materialized join
 
 **Table Recipe**:
 A versioned, reusable Python sandbox script (`sheets/_recipes/<recipe_slug>/`) with an `expected_columns` signature, executed fail-closed in Seatbelt `python_sandbox` and converted into a reviewable diff proposal rather than writing the table directly.

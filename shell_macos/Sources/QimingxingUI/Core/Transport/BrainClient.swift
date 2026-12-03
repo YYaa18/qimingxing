@@ -1304,6 +1304,49 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func fillAIColumn(
+        path: String,
+        baseRevision: String,
+        columnId: String,
+        rowIds: [String],
+        limit: Int = 20
+    ) async -> (ok: Bool, message: String, proposalId: String, filled: Int) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/ai_fill") else {
+            return (false, "接口地址无效", "", 0)
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+            "column_id": columnId,
+            "row_ids": rowIds,
+            "limit": limit,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "AI 列参数无法序列化", "", 0)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (
+                    (obj["ok"] as? Bool) ?? true,
+                    (obj["message"] as? String) ?? "",
+                    (obj["proposal_id"] as? String) ?? "",
+                    (obj["filled"] as? Int) ?? 0
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "AI 列生成失败"
+            return (false, detail, "", 0)
+        } catch {
+            return (false, error.localizedDescription, "", 0)
+        }
+    }
+
     func writeSheet(
         path: String,
         baseRevision: String,

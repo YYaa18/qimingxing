@@ -171,6 +171,74 @@ textarea {
   font-weight: 600;
 }
 
+.view-tab-action {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.view-tab-action:hover {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.view-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.view-item-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.view-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.view-item-type {
+  color: var(--fg-subtle);
+  font-size: 10.5px;
+}
+
+.view-item-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.view-item-actions button {
+  padding: 2px 5px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.view-item-actions button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .toolbar-spacer {
   flex: 1;
 }
@@ -479,7 +547,8 @@ select.cell-editor {
 
 .grid-cell.type-number,
 .grid-cell.type-currency,
-.grid-cell.type-formula {
+.grid-cell.type-formula,
+.grid-cell.type-rollup {
   justify-content: flex-end;
   font-variant-numeric: tabular-nums;
 }
@@ -633,6 +702,10 @@ select.cell-editor {
   width: 380px;
 }
 
+.sheet-drawer.view-panel {
+  width: 420px;
+}
+
 .sheet-drawer-header {
   display: flex;
   align-items: center;
@@ -781,6 +854,11 @@ select.cell-editor {
   color: var(--accent);
 }
 
+.field-item-actions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .field-add {
   width: 100%;
   margin-bottom: 6px;
@@ -845,6 +923,14 @@ select.cell-editor {
 .field-form-row input:focus,
 .field-form-row select:focus {
   border-color: var(--accent);
+}
+
+.field-config {
+  display: none;
+}
+
+.field-config.is-visible {
+  display: flex;
 }
 
 .field-form-actions {

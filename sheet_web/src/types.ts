@@ -14,7 +14,14 @@ export type SheetColumnType =
   | "wikilink"
   | "ai"
   | "formula"
-  | "relation";
+  | "relation"
+  | "lookup"
+  | "rollup";
+
+export interface RelationTarget {
+  row_id: string;
+  display: string;
+}
 
 export interface SheetColumn {
   column_id: string;
@@ -24,6 +31,9 @@ export interface SheetColumn {
   width?: number;
   ai?: Record<string, unknown>;
   formula?: string;
+  relation?: Record<string, unknown>;
+  lookup?: Record<string, unknown>;
+  rollup?: Record<string, unknown>;
 }
 
 export type SheetRenderMode = "table" | "kanban" | "gantt" | "dashboard" | "gallery";
@@ -67,6 +77,7 @@ export interface SheetPayload {
   active_view?: string;
   theme?: "light" | "dark";
   read_only?: boolean;
+  relation_targets?: Record<string, RelationTarget[]>;
 }
 
 export interface SheetSelection {
@@ -138,6 +149,13 @@ export type IncomingBridgeMessage =
       ok: boolean;
       message: string;
       revision: string;
+    }
+  | {
+      type: "sheet.ai_fill_result";
+      ok: boolean;
+      message: string;
+      proposal_id: string;
+      filled: number;
     };
 
 export type OutgoingBridgeMessage =
@@ -163,6 +181,14 @@ export type OutgoingBridgeMessage =
       sheet_path: string;
       base_revision: string;
       ops: Array<Record<string, unknown>>;
+    }
+  | {
+      type: "sheet.ai_fill";
+      sheet_path: string;
+      base_revision: string;
+      column_id: string;
+      row_ids: string[];
+      limit: number;
     }
   | {
       type: "sheet.run_script";

@@ -9,7 +9,10 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from brain.sheet.formula import evaluate_formulas
+from brain.sheet.relations import evaluate_relations
 
 QTABLE_SUFFIX = ".qtable.json"
 MAX_TABLE_BYTES = 32 * 1024 * 1024
@@ -67,6 +70,7 @@ class SheetTable:
     columns: List[Dict[str, Any]] = field(default_factory=list)
     views: List[Dict[str, Any]] = field(default_factory=list)
     rows: List[Dict[str, Any]] = field(default_factory=list)
+    relation_targets: Dict[str, List[Dict[str, str]]] = field(default_factory=dict)
     origin: str = ""
     linked_docs: List[Any] = field(default_factory=list)
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -90,6 +94,7 @@ class SheetTable:
             "columns": self.columns,
             "views": self.views,
             "row_count": self.row_count,
+            "relation_targets": self.relation_targets,
             "origin": self.origin,
             "linked_docs": self.linked_docs,
         }
@@ -334,7 +339,14 @@ class SheetStore:
             raise SheetStoreError("智能表根节点必须是 JSON 对象")
         return raw
 
-    def _table_from_raw(self, relative: str, raw: Dict[str, Any]) -> SheetTable:
+    def _table_from_raw(
+        self,
+        relative: str,
+        raw: Dict[str, Any],
+        *,
+        compute_formulas: bool = True,
+        relation_stack: frozenset[str] = frozenset(),
+    ) -> SheetTable:
         schema = raw.get("schema")
         columns: List[Dict[str, Any]] = []
         if isinstance(schema, dict) and isinstance(schema.get("columns"), list):
@@ -368,6 +380,17 @@ class SheetStore:
 
         title = str(raw.get("title") or "").strip() or self.slug_from_path(relative)
         stored_revision = str(raw.get("revision") or "").strip()
+        relation_targets: Dict[str, List[Dict[str, str]]] = {}
+        computed_rows = rows
+        if compute_formulas:
+            computed_rows, relation_targets = evaluate_relations(
+                self,
+                relative,
+                columns,
+                rows,
+                relation_stack=relation_stack,
+            )
+            computed_rows = evaluate_formulas(columns, computed_rows)
         return SheetTable(
             path=relative,
             title=title,
@@ -376,10 +399,28 @@ class SheetStore:
             schema_version=schema_version,
             columns=columns,
             views=views,
-            rows=rows,
+            rows=computed_rows,
+            relation_targets=relation_targets,
             origin=str(raw.get("origin") or "").strip(),
             linked_docs=raw.get("linked_docs") if isinstance(raw.get("linked_docs"), list) else [],
             raw=raw,
+        )
+
+    def load_related_table(
+        self,
+        relative: str,
+        relation_stack: Iterable[str] = (),
+    ) -> SheetTable:
+        stack = {str(item) for item in relation_stack}
+        path = self._path(relative, must_exist=True)
+        relative_path = self._relative(path)
+        if relative_path in stack:
+            raise SheetStoreError(f"检测到循环关联: {relative_path}")
+        return self._table_from_raw(
+            relative_path,
+            self._load_raw(path),
+            compute_formulas=True,
+            relation_stack=frozenset(stack | {relative_path}),
         )
 
     def read_table(self, relative: str) -> SheetTable:
@@ -512,6 +553,15 @@ class SheetStore:
                 seen_rows.add(row_id)
                 row["row_id"] = row_id
                 rows.append(row)
+        derived_ids = {
+            str(column.get("column_id") or "").strip()
+            for column in columns
+            if str(column.get("type") or "").strip() in {"formula", "lookup", "rollup"}
+        }
+        if derived_ids:
+            for row in rows:
+                for column_id in derived_ids:
+                    row.pop(column_id, None)
         payload["rows"] = rows
 
         raw_views = payload.get("views")
@@ -566,7 +616,17 @@ class SheetStore:
                 raise SheetStoreError(f"列不存在: {column_id}")
             if not isinstance(patch, dict):
                 raise SheetStoreError("update_column 需要 patch")
-            for key in ("name", "type", "options", "width", "ai", "formula"):
+            for key in (
+                "name",
+                "type",
+                "options",
+                "width",
+                "ai",
+                "formula",
+                "relation",
+                "lookup",
+                "rollup",
+            ):
                 if key in patch:
                     target[key] = patch[key]
             return f"更新列 {target.get('name')}"
@@ -603,8 +663,20 @@ class SheetStore:
                 column_id = str(cell.get("column_id") or "").strip()
                 if row_id not in rows_by_id:
                     raise SheetStoreError(f"行不存在: {row_id}")
-                if find_column(column_id) is None:
+                target_column = find_column(column_id)
+                if target_column is None:
                     raise SheetStoreError(f"列不存在: {column_id}")
+                if str(target_column.get("type") or "").strip() in {
+                    "formula",
+                    "lookup",
+                    "rollup",
+                }:
+                    label = (
+                        "公式列"
+                        if str(target_column.get("type") or "").strip() == "formula"
+                        else "关联派生列"
+                    )
+                    raise SheetStoreError(f"{label}由计算生成，不能直接写入: {column_id}")
                 rows_by_id[row_id][column_id] = cell.get("value")
                 count += 1
             return f"更新 {count} 个单元格"
@@ -683,6 +755,19 @@ class SheetStore:
             else:
                 views.append(dict(view))
             return f"设置视图 {view_id}"
+
+        if op_type == "delete_view":
+            view_id = str(op.get("view_id") or "").strip()
+            if not view_id:
+                raise SheetStoreError("delete_view 需要 view_id")
+            views = raw["views"]
+            remained = [
+                view for view in views if str(view.get("view_id") or "") != view_id
+            ]
+            if len(remained) == len(views):
+                raise SheetStoreError(f"视图不存在: {view_id}")
+            views[:] = remained
+            return f"删除视图 {view_id}"
 
         if op_type == "annotate_cells":
             cells = op.get("cells")
@@ -786,6 +871,29 @@ class SheetStore:
         ]
         return self._import_matrix(headers, matrix[1:], title=title, target_path=target_path)
 
+    def _relation_export_value(
+        self,
+        table: SheetTable,
+        column: Dict[str, Any],
+        value: Any,
+    ) -> Any:
+        if str(column.get("type") or "") != "relation":
+            return value
+        column_id = str(column.get("column_id") or "")
+        targets = {
+            str(item.get("row_id") or ""): str(item.get("display") or item.get("row_id") or "")
+            for item in table.relation_targets.get(column_id, [])
+            if isinstance(item, dict)
+        }
+        if isinstance(value, (list, tuple)):
+            ids = [str(item) for item in value if str(item).strip()]
+        elif isinstance(value, dict):
+            ids = [str(value.get("row_id") or value.get("id") or "")]
+        else:
+            text = str(value or "").strip()
+            ids = [item for item in re.split(r"[、,，]", text) if item.strip()] if text else []
+        return "、".join(targets.get(row_id, row_id) for row_id in ids if row_id)
+
     def export_csv(self, relative: str) -> bytes:
         table = self.read_table(relative)
         output = io.StringIO()
@@ -794,7 +902,13 @@ class SheetStore:
         for row in table.rows:
             writer.writerow(
                 [
-                    self._csv_cell(row.get(str(column.get("column_id"))))
+                    self._csv_cell(
+                        self._relation_export_value(
+                            table,
+                            column,
+                            row.get(str(column.get("column_id"))),
+                        )
+                    )
                     for column in table.columns
                 ]
             )
@@ -818,7 +932,16 @@ class SheetStore:
             cell.font = Font(bold=True)
         for row in table.rows:
             worksheet.append(
-                [self._export_cell(row.get(str(column.get("column_id")))) for column in table.columns]
+                [
+                    self._export_cell(
+                        self._relation_export_value(
+                            table,
+                            column,
+                            row.get(str(column.get("column_id"))),
+                        )
+                    )
+                    for column in table.columns
+                ]
             )
         worksheet.freeze_panes = "A2"
         for index, header in enumerate(headers, start=1):
@@ -978,7 +1101,11 @@ class SheetStore:
             if path.is_symlink() or not path.is_file():
                 continue
             try:
-                table = self._table_from_raw(self._relative(path), self._load_raw(path))
+                table = self._table_from_raw(
+                    self._relative(path),
+                    self._load_raw(path),
+                    compute_formulas=False,
+                )
             except (SheetStoreError, SheetNotFoundError, OSError):
                 continue
             items.append(

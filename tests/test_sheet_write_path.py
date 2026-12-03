@@ -119,3 +119,53 @@ def test_apply_ops_rejects_unknown_ids_and_ops(tmp_path: Path) -> None:
             [{"op": "delete_rows", "row_ids": ["r1"]}],
             base_revision="stale0000000",
         )
+
+
+def test_set_and_delete_view_ops_persist(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path / "sheets")
+    table = store.save_table("projects.qtable.json", _raw(), base_revision="")
+
+    new_raw, summaries = store.apply_ops(
+        "projects.qtable.json",
+        [
+            {
+                "op": "set_view",
+                "view": {
+                    "view_id": "board",
+                    "name": "看板",
+                    "type": "kanban",
+                    "group_by": "name",
+                },
+            }
+        ],
+        base_revision=table.revision,
+    )
+    assert "设置视图 board" in summaries
+    saved = store.save_table(
+        "projects.qtable.json",
+        new_raw,
+        base_revision=table.revision,
+    )
+    assert next(
+        view for view in saved.views if view["view_id"] == "board"
+    )["type"] == "kanban"
+
+    new_raw, summaries = store.apply_ops(
+        "projects.qtable.json",
+        [{"op": "delete_view", "view_id": "board"}],
+        base_revision=saved.revision,
+    )
+    assert "删除视图 board" in summaries
+    saved = store.save_table(
+        "projects.qtable.json",
+        new_raw,
+        base_revision=saved.revision,
+    )
+    assert all(view["view_id"] != "board" for view in saved.views)
+
+    with pytest.raises(SheetStoreError):
+        store.apply_ops(
+            "projects.qtable.json",
+            [{"op": "delete_view", "view_id": "missing"}],
+            base_revision=saved.revision,
+        )
