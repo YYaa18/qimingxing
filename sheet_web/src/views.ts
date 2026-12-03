@@ -80,6 +80,7 @@ export interface GanttMonth {
 export interface GanttModel {
   groups: GanttGroup[];
   months: GanttMonth[];
+  titleColumn?: SheetColumn;
   startColumn?: SheetColumn;
   endColumn?: SheetColumn;
   rangeLabel: string;
@@ -715,6 +716,7 @@ export function buildGanttModel(
   return {
     groups,
     months,
+    titleColumn,
     startColumn: start,
     endColumn: end,
     rangeLabel: `${formatDate(rangeStart)} ~ ${formatDate(rangeEnd - 86_400_000)}`,
@@ -960,8 +962,18 @@ export function buildLineageModel(
         });
       }
     } else if (column.type === "relation") {
+      const targets = payload.relation_targets?.[column.column_id] ?? [];
+      const ids = Array.isArray(value)
+        ? value.map((item) => rawCellText(item)).filter(Boolean)
+        : rawCellText(value)
+            .split(/[、,，]/)
+            .map((item) => item.trim())
+            .filter(Boolean);
+      const displayLabel = ids
+        .map((rowId) => targets.find((target) => target.row_id === rowId)?.display || rowId)
+        .join("、");
       upstream.push({
-        label: rawCellText(value),
+        label: displayLabel || rawCellText(value),
         detail: `跨表关联 · ${column.name}`,
         kind: "relation",
         tone: "neutral",

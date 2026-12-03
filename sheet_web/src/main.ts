@@ -103,6 +103,7 @@ let lineageOpen = true;
 let dirty = false;
 let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
+let openDetailRowId = "";
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let saveBusy = false;
@@ -306,7 +307,11 @@ function renderModeBar(): void {
 
 function setRenderContext(chips: string[]): void {
   renderModeContextEl.innerHTML = chips
-    .map((chip) => `<span class="render-context-chip">${chip}</span>`)
+    .map((chip) =>
+      chip.trimStart().startsWith("<button")
+        ? chip
+        : `<span class="render-context-chip">${chip}</span>`
+    )
     .join("");
 }
 
@@ -426,6 +431,7 @@ function loadPayload(next: SheetPayload): void {
   const preservedMode = sameSheet ? activeRenderMode : null;
   const preservedView = sameSheet ? activeView : "";
   const preservedSearch = sameSheet ? searchEl.value : "";
+  const preservedDetailRowId = sameSheet && activeDrawer === "row" ? openDetailRowId : "";
   if (!sameSheet) {
     undoStack = [];
     redoStack = [];
@@ -443,48 +449,60 @@ function loadPayload(next: SheetPayload): void {
     nextViews[0]?.view_id ||
     "all";
   activeRenderMode = preservedMode ?? "table";
-  altSelectedRowId = "";
-  lineageOpen = true;
+  if (!sameSheet) {
+    altSelectedRowId = "";
+    lineageOpen = true;
+  }
   dirty = false;
   readOnly = Boolean(next.read_only);
   proposals = [];
   proposalBusyId = "";
-  scriptPayload = { scripts: [], recipes: [] };
-  scriptBusyKey = "";
-  scriptLastResult = "";
-  scriptCharts = [];
-  selectedScriptKeys.clear();
-  for (const key of Object.keys(scriptParameterValues)) {
-    delete scriptParameterValues[key];
+  if (!sameSheet) {
+    scriptPayload = { scripts: [], recipes: [] };
+    scriptBusyKey = "";
+    scriptLastResult = "";
+    scriptCharts = [];
+    selectedScriptKeys.clear();
+    for (const key of Object.keys(scriptParameterValues)) {
+      delete scriptParameterValues[key];
+    }
+    batchQueue = [];
+    batchRunning = false;
+    batchSuccess = 0;
+    batchFailed = 0;
+    batchCurrentKey = "";
+    batchNotes = [];
+    aiBusy = false;
+    aiRequestId = "";
+    aiBubbleEl = null;
+    aiStreamEl = null;
+    aiStatusEl = null;
+    aiHistory = [];
+    const aiMessages = aiMessagesEl();
+    if (aiMessages) {
+      aiMessages.innerHTML =
+        '<div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>';
+    }
+    scriptsButton.textContent = "脚本配方";
+    closeDrawers();
+  } else if (activeDrawer === "fields" || activeDrawer === "views") {
+    closeDrawers();
+  } else if (activeDrawer === "row") {
+    if (
+      preservedDetailRowId &&
+      next.rows.some((row) => row.row_id === preservedDetailRowId)
+    ) {
+      openRowDetail(preservedDetailRowId);
+    } else {
+      closeDrawers();
+    }
   }
-  batchQueue = [];
-  batchRunning = false;
-  batchSuccess = 0;
-  batchFailed = 0;
-  batchCurrentKey = "";
-  batchNotes = [];
-  aiBusy = false;
-  aiRequestId = "";
-  aiBubbleEl = null;
-  aiStreamEl = null;
-  aiStatusEl = null;
-  aiHistory = [];
   saveBusy = false;
   aiFillBusy = "";
   fieldDraft = null;
   viewDraft = null;
-  scriptDraft = null;
-  if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
-    closeDrawers();
-  }
-  const aiMessages = aiMessagesEl();
-  if (aiMessages) {
-    aiMessages.innerHTML =
-      '<div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>';
-  }
-  scriptsButton.textContent = "脚本配方";
+  if (!sameSheet) scriptDraft = null;
   updateProposalsButton();
-  if (activeDrawer === "proposals" || activeDrawer === "scripts") closeDrawers();
   setTheme(next.theme ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
   titleEl.textContent = next.title || "智能表格";
@@ -682,7 +700,7 @@ function renderGantt(model: GanttModel): string {
       )}" data-end-column="${escapeAttr(endColumnId)}" style="--month-count:${
         model.months.length
       }">
-        <div class="gantt-corner">渠道与项目</div>
+        <div class="gantt-corner">${escapeText(model.titleColumn?.name ?? "记录")}</div>
         <div class="gantt-months">${monthCells}${todayMarker}</div>
         ${groups}
       </div>
@@ -936,6 +954,7 @@ function openRowDetail(rowId: string): void {
   if (!payload) return;
   const row = payload.rows.find((item) => item.row_id === rowId);
   if (!row) return;
+  openDetailRowId = rowId;
   const rowAnnotations = Array.isArray(row.annotations)
     ? (row.annotations as Array<Record<string, unknown>>)
     : [];
@@ -1178,19 +1197,22 @@ function buildFieldsPanel(): void {
           <label for="field-type">类型</label>
           <select id="field-type">${fieldTypeOptions(draftType)}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row field-config${configClass([
+          "select",
+          "multi_select",
+        ])}">
           <label for="field-options">选项</label>
           <input id="field-options" value="${escapeAttr(
             draftOptions
           )}" placeholder="select / multi_select 用逗号分隔" />
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row field-config${configClass(["formula"])}">
           <label for="field-formula">公式</label>
           <input id="field-formula" value="${escapeAttr(
             draftFormula
           )}" placeholder="formula 类型可填写表达式" />
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row field-config${configClass(["ai"])}">
           <label for="field-ai">AI 提示</label>
           <input id="field-ai" value="${escapeAttr(
             draftAiPrompt
@@ -2372,6 +2394,7 @@ function openDrawer(kind: DrawerKind): void {
 
 function closeDrawers(): void {
   activeDrawer = null;
+  openDetailRowId = "";
   [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl, viewPanelEl].forEach(
     (element) => {
       element.classList.remove("is-open");
@@ -3169,6 +3192,9 @@ function bindToolbar(): void {
       const field = fieldPanelEl.querySelector<HTMLElement>(`#${id}`);
       field?.closest(".field-form-row")?.classList.toggle("is-visible", visible);
     };
+    setVisible("field-options", type === "select" || type === "multi_select");
+    setVisible("field-formula", type === "formula");
+    setVisible("field-ai", type === "ai");
     setVisible("field-relation-table", type === "relation");
     setVisible("field-relation-display", type === "relation");
     setVisible("field-relation-column", type === "lookup" || type === "rollup");
@@ -3522,8 +3548,17 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       updateUndoButtons();
       if (message.ok) {
         toast(pendingSaveMessage || "已保存");
-        if (activeDrawer === "fields" || activeDrawer === "row" || activeDrawer === "views") {
+        if (activeDrawer === "fields" || activeDrawer === "views") {
           closeDrawers();
+        } else if (activeDrawer === "row") {
+          if (
+            openDetailRowId &&
+            payload?.rows.some((row) => row.row_id === openDetailRowId)
+          ) {
+            openRowDetail(openDetailRowId);
+          } else {
+            closeDrawers();
+          }
         }
         fieldDraft = null;
         viewDraft = null;

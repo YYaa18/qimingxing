@@ -196,7 +196,32 @@ extension WorkspaceRootView {
 
     @ViewBuilder
     var sheetDetailView: some View {
-        ZStack(alignment: .topLeading) {
+        VStack(spacing: 0) {
+            if isListCollapsed || detailNeedsTrafficLightClearance {
+                HStack(spacing: 8) {
+                    if isListCollapsed {
+                        sheetListExpandButton
+                    } else if detailNeedsTrafficLightClearance {
+                        sidebarRestoreButton
+                    }
+                    if let title = store.sheetPayload?["title"] as? String, !title.isEmpty {
+                        Text(title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, detailNeedsTrafficLightClearance ? 68 : 10)
+                .padding(.trailing, 12)
+                .frame(height: 36)
+                .background(QMXTheme.surface)
+
+                Rectangle()
+                    .fill(QMXTheme.hairline)
+                    .frame(height: 1)
+            }
+
             if let payload = store.sheetPayload {
                 WorkspaceSmartTablePane(
                     payload: payload,
@@ -358,13 +383,7 @@ extension WorkspaceRootView {
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-
-            if isListCollapsed {
-                sheetListExpandButton
-                    .padding(8)
-            }
         }
-        .padding(.leading, detailNeedsTrafficLightClearance ? 62 : 0)
     }
 
     var sheetListExpandButton: some View {
@@ -422,7 +441,8 @@ extension WorkspaceRootView {
         alert.addButton(withTitle: "创建")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? "未命名表格" : rawTitle
         let result = await brainClient.createSheet(title: title)
         guard result.ok else {
             showSheetTransfer(result.message, isError: true)

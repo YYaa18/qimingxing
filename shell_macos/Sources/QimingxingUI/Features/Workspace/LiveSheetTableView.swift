@@ -200,6 +200,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         context.coordinator.webView = webView
 
         bridge.attach(webView: webView)
@@ -226,7 +227,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var parent: LiveSheetWebViewRepresentable
         weak var webView: WKWebView?
 
@@ -604,6 +605,78 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 return
             }
             decisionHandler(.allow)
+        }
+
+        // MARK: WKUIDelegate (window.alert / confirm / prompt)
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptAlertPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping @MainActor @Sendable () -> Void
+        ) {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = message
+            alert.addButton(withTitle: "好")
+            if let window = webView.window {
+                alert.beginSheetModal(for: window) { _ in
+                    completionHandler()
+                }
+            } else {
+                alert.runModal()
+                completionHandler()
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptConfirmPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
+        ) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = message
+            alert.addButton(withTitle: "确认")
+            alert.addButton(withTitle: "取消")
+            if let window = webView.window {
+                alert.beginSheetModal(for: window) { response in
+                    completionHandler(response == .alertFirstButtonReturn)
+                }
+            } else {
+                let response = alert.runModal()
+                completionHandler(response == .alertFirstButtonReturn)
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptTextInputPanelWithPrompt prompt: String,
+            defaultText: String?,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping @MainActor @Sendable (String?) -> Void
+        ) {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = prompt
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+            field.stringValue = defaultText ?? ""
+            alert.accessoryView = field
+            alert.addButton(withTitle: "确认")
+            alert.addButton(withTitle: "取消")
+            if let window = webView.window {
+                alert.beginSheetModal(for: window) { response in
+                    completionHandler(
+                        response == .alertFirstButtonReturn ? field.stringValue : nil
+                    )
+                }
+            } else {
+                let response = alert.runModal()
+                completionHandler(
+                    response == .alertFirstButtonReturn ? field.stringValue : nil
+                )
+            }
         }
     }
 }

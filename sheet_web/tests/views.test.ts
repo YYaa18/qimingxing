@@ -156,6 +156,7 @@ describe("buildGanttModel", () => {
   it("builds a month range and grouped bars", () => {
     const data = payload();
     const model = buildGanttModel(data, data.rows, view("gantt"));
+    expect(model.titleColumn?.column_id).toBe("name");
     expect(model.startColumn?.column_id).toBe("start_date");
     expect(model.endColumn?.column_id).toBe("end_date");
     expect(model.months.map((month) => month.key)).toEqual([
@@ -237,13 +238,31 @@ describe("gallery and lineage", () => {
     expect(model.cards[0].downstreamCount).toBeGreaterThan(0);
   });
 
-  it("renders a lineage rail with docs and views", () => {
+  it("renders a lineage rail with docs, resolved relation names, and views", () => {
     const data = payload();
+    data.schema.columns.push({
+      column_id: "project",
+      name: "所属项目",
+      type: "relation",
+      relation: { table_path: "projects.qtable.json", display_column: "name" },
+    });
+    data.rows[0].project = ["row_1", "row_2"];
+    data.relation_targets = {
+      project: [
+        { row_id: "row_1", display: "启明星 2.0" },
+        { row_id: "row_2", display: "智能表引擎" },
+      ],
+    };
     const model = buildLineageModel(data, data.rows[0], view("gallery"));
     expect(model).not.toBeNull();
     expect(model?.title).toBe("项目甲");
     expect(model?.groupLabel).toBe("进行中");
     expect(model?.upstream.some((item) => item.label === "docs/a")).toBe(true);
+    expect(
+      model?.upstream.some(
+        (item) => item.kind === "relation" && item.label === "启明星 2.0、智能表引擎"
+      )
+    ).toBe(true);
     expect(model?.downstream.some((item) => item.label === "全部")).toBe(true);
     expect(model?.jumps).toBeGreaterThan(0);
   });
