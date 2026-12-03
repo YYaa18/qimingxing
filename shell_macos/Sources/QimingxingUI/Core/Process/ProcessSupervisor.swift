@@ -68,14 +68,14 @@ final class ProcessSupervisor: ObservableObject {
         self.appVersion = Self.resolveAppVersion(
             appDir: appDir,
             bundleInfo: Bundle.main.infoDictionary,
-            fallback: "1.9.0"
+            fallback: "2.0.0"
         )
     }
 
     nonisolated static func resolveAppVersion(
         appDir: URL,
         bundleInfo: [String: Any]?,
-        fallback: String = "1.9.0"
+        fallback: String = "2.0.0"
     ) -> String {
         let versionURL = appDir.appendingPathComponent("version.txt")
         if let ver = try? String(contentsOf: versionURL, encoding: .utf8)

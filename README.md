@@ -1,30 +1,52 @@
-# 启明星（Qimingxing）— v1.4.0
+# 启明星（Qimingxing）— v2.0.0
 
-原生 macOS AI 助手 — v1.4.0 已发布：围绕「表格克制、原生富媒体呈现」与全端交互打磨，新增免 Key 多源实图搜索（Wikimedia Commons / Openverse / Tavily）、文生图、原生 Swift Charts 图表与离线 Mermaid 流程图/时序图、Metrics/Timeline/Comparison 结构化卡片，并重做工作区自适应图像网格、状态栏菜单分组与 `⌥I`/`⌥W` 全局快捷键、跟随系统/浅/深色主题切换、投喂口袋 Office 与 25 MB 附件支持及超长卡片内滚防裁切。
+原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
+
+---
+
+## 核心特性（v2.0.0）
+
+- **AI Smart Table 智能表格工作台（`live_sheet` · v2.0.0 新核心）**
+  - **离线虚拟滚动引擎（`sheet_web/`）**：零外部 CDN 依赖打包为单文件离线 WebView（`156 KB`），支持 13 种列类型（`text` / `long_text` / `select` / `multi_select` / `number` / `currency` / `formula` / `checkbox` / `date` / `url` / `wikilink` / `relation` / `lookup` / `rollup` / `ai` / `attachment`），内置撤销/重做、单元格区间复制粘贴、搜索排序、乐观锁并发保护（`409`）与 CSV/XLSX 导入导出。
+  - **5 种多维视图与原生拖拽**：主表格、**看板泳道**（跨泳道拖拽即时修改状态）、**甘特时间线**（横向拖拽调整 ISO 起止日期）、**汇总仪表盘**（自动 KPI / 分组分布 / Top 记录）、**画廊与数据血缘**（展示公式/跨表关联/视图上下游血缘）。
+  - **服务端计算与 AI 协同闭环**：服务端实时公式求值、跨表 `relation` / `lookup` / `rollup` 聚合、AI 列批量生成、行详情批注与本地附件管理、`⌘J` 表内流式协同 AI，以及所有 AI / 脚本变更先入 **AI 提案队列** 审阅后落盘。
+  - **Seatbelt 沙箱脚本与复用配方**：支持表内 Python 脚本编辑、审批历史记录、单次/批量沙箱运行、图表预览与一键升级为跨表复用配方（Recipe）。
+  - **QuickEntry 跨工作区联动**：支持 `@` 上下文引用活文档与智能表，支持将对话中的 Markdown 表格或结论一键沉淀为新建智能表或自动列映射追加至现有表格。
+
+- **Live Document 活文档工作台（`live_doc`）**
+  - 离线 TipTap v2 编辑器（`editor_web/`），Markdown 双向无损编解码（支持 WikiLink、任务清单、Callout、表格、本地多媒体），原位 Inline Diff 修订边栏、四阶段行内 AI 协同与斜杠菜单方案 B（520px 左右联动双面板 + 多模态预览）。
+
+- **Protocol v1.0 · 12/12 全量 Host Capabilities 与跨平台解耦**
+  - macOS 原生壳通过签名 `Qimingxing.app` 统一承接全部 12 项宿主能力（EventKit 日历/提醒 4 项、剪贴板/桌面动作 2 项、Finder/浏览器/备忘录/邮件自动化 6 项），遵循 Fail-Fast 契约；非 macOS 环境由 `NoopPlatformAdapter` 优雅降级且零隐式 `osascript` 调用。
+
+- **QuickEntry 悬浮快问 & 统一原生 macOS 工作区**
+  - `⌥Space` 随手唤起、`⌘K` 全局跨类跳转、`⌘\` 专注模式、`Today Hub`（EventKit 日程 + 后台任务三段微轨 + 最近活文档）、系统设置 9 偏好页，以及 Router / Worker 物理隔离、双模式浏览器自动化、多源实图搜索与离线图表/Mermaid 渲染。
+
+---
 
 ## 架构概览
 
-采用**星型本地三层解耦架构**（`ws://127.0.0.1:18790/ws`）：
+采用**星型本地三层解耦架构**（`ws://127.0.0.1:18790/ws` + loopback HTTP API）：
 
-- `protocol/`：Pydantic v2 通信协议与信封模型（Single Source of Truth），支持一键导出 `protocol.schema.json`。
-- `brain/`：FastAPI WebSocket 大脑服务：
-  - `context_builder.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（`L0 静态人设` → `L1 稳定画像` → `L2 滚动摘要/近期原文` → `L3 召回记忆/焦点/OCR`）、硬性 Token 预算分配与超长 OCR 头尾保留截断。
-  - `memory/`：后端无关的三层长期记忆子包（`MemoryBackend` + 默认 `SQLiteMemoryStore` WAL/FTS5 + 动态分类注册表 `memory_categories` + 热/冷消息分离 `messages_archive`、`NullEmbeddingProvider` + `OpenAICompatibleEmbeddingProvider` RRF 混合留槽、`MemoryExtractor` 异步批量/口令提炼与 `ADD/UPDATE/DELETE/NONE` 冲突消解、日常闲聊分级沉淀、会话滚动压缩、脱敏桌面足迹沉淀、运维 `cli.py`）。
-  - `hub/`（core / turns / approvals / media / connection / ui_state）、`artifact_store.py`、`context_store.py`、`intent_detector.py`、`screen_router.py`、`stream_parser.py`、`llm_router.py`。
-  - `worker.py`、`watchdog.py`、`task_runner.py`：Router/Worker 物理隔离、Capability Packs、租约锁、运行中追问、两级 Watchdog 与断点恢复。
-  - `doc_office.py`、`tools/doc_tools.py`：PDF/Excel/CSV/Word/Markdown 结构读取、确定性表格加工、PDF 拆分合并与 XLSX/DOCX/PDF 生成。
-  - `browser_runtime.py`、`tools/browser_tools.py`：双模式浏览器自动化（默认隔离 Chrome Profile；live 经审批复用主浏览器 CDP），ARIA/ref 快照、SSRF/域名门禁、高危动作审批与人工接管。
-  - 回答内 Markdown 表格：`rich_content.extract_table_media()` 转为 `md-table` 虚拟媒体，正文单行入口，媒体区/工作区原生 Grid。
-  - `rich_content.py`、`media_cache.py`、`tools/image_search.py`：结构化来源/媒体元数据、Tavily 图片搜索、受限 HTTPS 下载与持久媒体缓存。
-- `senses/`：跨平台真实桌面感官客户端（macOS / Windows 双平台 `WindowProvider` 极薄隔离 + `PrivacyGuard` 三档隐私模式与敏感黑名单 + `ScreenCapture` 跨平台截屏压缩上传）。
-- `mock_senses/`：离线模拟感官客户端（供无桌面环境或单测使用）。
-- `shell_macos/`：原生 Swift 6 壳，包含 Quick Entry、Live Line、工作区/媒体预览双宿主、设置中心、审批与菜单栏。**这是唯一 UI**；历史 Web 控制台（`body_web`）已于 v1.1 移除，`GET /` 现在只返回服务描述 JSON。
-- 桌面头像（Godot）：已迁出主仓，独立维护于 [YYaa18/qimingxing-avatar](https://github.com/YYaa18/qimingxing-avatar)（private），需自行启动并连接 `ws://127.0.0.1:18790/ws`。
-- `tests/`：全量自动化测试集（329 项用例，覆盖上下文、记忆、联网、多源图片搜索、文生图、富媒体、Router–Worker 调度、文档/表格/Office/PDF 处理、双模式浏览器自动化与壳侧模型/缓存约束）。
+- `protocol/`：Pydantic v2 通信协议与信封模型（Single Source of Truth），定义 `host_capabilities` 与双 Surface（`live_doc` / `live_sheet`）协同协议，支持一键导出 `protocol.schema.json`。
+- `brain/`：FastAPI WebSocket / HTTP 大脑服务：
+  - `sheet/` & `app/routes/sheet.py` & `tools/sheet_tools.py`：智能表 `.qtable.json` 持久化存储、乐观锁、公式引擎、跨表关联/Lookup/Rollup、AI 列填充、附件资产、Seatbelt 脚本/配方引擎与提案队列。
+  - `wiki/` & `app/routes/wiki.py`：活文档知识库、双链索引与文档/表格共享的行内流式协同引擎（`inline_assist.py`）。
+  - `platform/`：`HostCapabilityBroker` 与 `SurfaceBroker`（支持 `live_doc` + `live_sheet` 双 Surface 路由）以及非 macOS `NoopPlatformAdapter`。
+  - `context_builder.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（`L0 静态人设` → `L1 稳定画像` → `L2 滚动摘要/近期原文` → `L3 召回记忆/活跃 Surface/焦点/OCR`）。
+  - `memory/`：后端无关的三层长期记忆子包（`SQLiteMemoryStore` WAL/FTS5、动态分类注册表、热/冷消息分离、RRF 混合检索留槽、`MemoryExtractor` 冲突消解与运维 `cli.py`）。
+  - `hub/`、`worker.py`、`worker_runner.py`、`watchdog.py`、`doc_office.py`、`browser_runtime.py`、`rich_content.py`、`media_cache.py`。
+- `editor_web/` & `sheet_web/`：TypeScript + Vite 单文件离线前端，分别构建至 `shell_macos/Sources/QimingxingUI/Resources/LiveDocEditor/index.html` 与 `LiveSheetTable/index.html`。
+- `senses/` & `mock_senses/`：跨平台桌面感官客户端（`WindowProvider` + `PrivacyGuard` + `ScreenCapture`）及离线模拟器。
+- `shell_macos/`：原生 Swift 6 / SwiftUI 桌面壳（QuickEntry、Workspace 模块化 7 子视图、LiveDoc/LiveSheet `WKWebView` 双宿主桥接、Settings、MenuBar、12 项 Host Capabilities 提供者）。
+- `.stitch/`：32 份 DESIGN_V2 UI 参考稿与单源 Token 映射规范（`design-tokens.json`）。
+- `tests/`：全量自动化测试集（**571 Python pytest** + **174 Swift XCTest** + **46 Vitest**）。
+
+---
 
 ## 快速开始
 
-### 1. 安装依赖（以 `pyproject.toml` 为单一事实来源）
+### 1. 安装 Python 依赖（以 `pyproject.toml` 为单一事实来源）
 
 ```bash
 uv venv --python 3.12 .venv
@@ -32,67 +54,75 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-### 2. 配置模型、记忆与隐私选项（可选）
+### 2. 配置模型与密钥（可选，也可在设置中心图形化配置）
 
 ```bash
 cp config.example.yaml config.yaml
 export DEEPSEEK_API_KEY="your-key"
 ```
 
-### 3. 导出协议 Schema
+### 3. 构建并安装原生 macOS 应用（推荐）
+
+```bash
+# 编译 Swift 壳 + 打包独立 Python 3.12 运行时 + 本地签名 + 安装到 /Applications/Qimingxing.app
+./scripts/build_macos_app.sh --install
+
+# 如需同时生成离线 DMG 安装包
+./scripts/build_macos_app.sh --dmg --install
+```
+
+安装完成后直接打开 `/Applications/Qimingxing.app`，使用 `⌥Space` 唤起 QuickEntry，或从菜单栏进入主工作区（`⌥W`）。
+
+### 4. 开发期脚本启动（Brain + Senses）
+
+```bash
+./qimingxing.sh start     # 一键后台启动 Brain + Senses
+./qimingxing.sh status    # 查看运行状态
+./qimingxing.sh logs      # 查看实时日志
+./qimingxing.sh restart   # 重启服务
+./qimingxing.sh stop      # 一键停止
+```
+
+如需更新离线编辑器或智能表前端 bundle：
+
+```bash
+cd editor_web && npm ci && npm run build
+cd ../sheet_web && npm ci && npm run build
+```
+
+### 5. 导出协议 Schema 与长期记忆运维 CLI
 
 ```bash
 python -m protocol.export_schema
-```
 
-### 4. 一键启动与关闭（推荐）
-
-```bash
-# 一键后台启动 Brain + 桌面感官 Senses；UI 使用原生 App（QuickEntry 热键 ⌥Space）
-./qimingxing.sh start
-
-# 查看运行状态 / 实时日志 / 重启 / 一键关闭
-./qimingxing.sh status
-./qimingxing.sh logs
-./qimingxing.sh restart
-./qimingxing.sh stop
-```
-
-如需分终端手动启动：
-
-1. 启动大脑（Brain）：
-
-```bash
-python -m brain.main
-```
-
-2. 启动跨平台桌面感官客户端（Senses）：
-
-```bash
-python -m senses.main
-```
-
-3. 浏览器访问 `http://127.0.0.1:18790/` 打开躯体页面。
-
-### 5. 长期记忆审计与运维 CLI
-
-```bash
 python -m brain.memory.cli list --type facts
 python -m brain.memory.cli search "Python"
 python -m brain.memory.cli inspect <id>
-python -m brain.memory.cli delete <id>
 python -m brain.memory.cli export backup.jsonl
-python -m brain.memory.cli import backup.jsonl
 python -m brain.memory.cli reindex
-python -m brain.memory.cli categories
-python -m brain.memory.cli archive --keep 10000 --batch 2000
 
-# 回环只读调试接口
+# 回环只读健康检查与记忆调试
+curl http://127.0.0.1:18790/health
 curl http://127.0.0.1:18790/api/memory/debug
 ```
 
-### 6. 运行自动化测试
+### 6. 运行全量自动化测试
 
 ```bash
-pytest -v
+# Python 后端、协议与智能表/活文档测试
+.venv/bin/pytest -q
+
+# Live Document & AI Smart Table 前端类型检查与单测
+(cd editor_web && npm run typecheck && npm test)
+(cd sheet_web && npm run typecheck && npm test)
+
+# macOS Swift 原生壳测试（建议单独运行）
+cd shell_macos && swift test
 ```
+
+---
+
+## 版本历史
+
+- **v2.0.0**：AI Smart Table 智能表格完整三期落地（`live_sheet` 双 Surface 协同、5 视图与拖拽、13 类字段/公式/跨表关联/AI 列、Seatbelt 沙箱脚本与配方、QuickEntry 跨表沉淀）及 `WorkspaceRootView` 模块化拆分。详见 [docs/release-notes-v2.0.0.md](docs/release-notes-v2.0.0.md)。
+- **v1.9.0**：Live Document 活文档协同工作台、18 屏 Stitch v2.1 视觉统一、Protocol v1.0 12/12 全量 macOS Host Capabilities 桥接。详见 [docs/release-notes-v1.9.0.md](docs/release-notes-v1.9.0.md)。
