@@ -199,13 +199,27 @@ export function resolveMediaDisplayUrl(src: string, assetBaseUrl: string): strin
   const base = assetBaseUrl.replace(/\/+$/, "");
   if (!base) return clean;
   if (clean.startsWith("assets/")) {
-    return `${base}/${encodeURI(clean.slice("assets/".length))}`;
+    // Markdown round-trips store asset names percent-encoded (markdown-it
+    // normalises link destinations), while files on disk keep the raw UTF-8
+    // name. Decode before encoding so an already-encoded src is not escaped a
+    // second time — double encoding made every reopened document show a
+    // broken image (404 on %25E5…).
+    return `${base}/${encodeURI(decodeAssetPath(clean.slice("assets/".length)))}`;
   }
   if (clean.startsWith("/api/wiki/asset/")) {
     const origin = base.replace(/\/api\/wiki\/asset$/, "");
     return `${origin}${clean}`;
   }
   return clean;
+}
+
+function decodeAssetPath(path: string): string {
+  if (!/%[0-9a-fA-F]{2}/.test(path)) return path;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 function detectVideoPlatform(url: string): string {

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import mimetypes
 import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
+from urllib.parse import unquote
 
 from protocol.models import RiskLevel
 
@@ -184,6 +187,95 @@ class InlineAssistContextBundle:
     memories_count: int
     wiki_count: int
     skills_count: int
+
+
+# --- document image support -------------------------------------------------
+# A live document can reference local assets as ![](assets/<name>). Markdown
+# round-trips percent-encode the destination while the file keeps its raw UTF-8
+# name, so decode before touching the filesystem; and attach the bytes to the
+# turn, otherwise the model only ever sees a path it cannot open.
+_DOC_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?\s*\)")
+_MAX_DOC_IMAGES = 3
+_MAX_DOC_IMAGE_BYTES = 4 * 1024 * 1024
+
+
+def _resolve_doc_images(markdown: str, wiki_store: Any) -> List[Dict[str, Any]]:
+    """Resolve local document image references to files inside wiki/assets."""
+    if wiki_store is None or not (markdown or "").strip():
+        return []
+    resolved: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    for match in _DOC_IMAGE_RE.finditer(markdown):
+        raw = (match.group(1) or "").strip()
+        if not raw or raw.startswith(("http://", "https://", "data:")):
+            continue
+        src = unquote(raw)
+        if src.startswith("/api/wiki/asset/"):
+            src = "assets/" + src[len("/api/wiki/asset/") :]
+        if not src.startswith("assets/") or src in seen:
+            continue
+        seen.add(src)
+        try:
+            path = wiki_store.resolve_asset(src)
+        except Exception:
+            continue
+        resolved.append({"src": src, "path": path})
+        if len(resolved) >= _MAX_DOC_IMAGES:
+            break
+    return resolved
+
+
+def _doc_image_parts(images: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Build OpenAI-style image parts for the resolved document images."""
+    parts: List[Dict[str, Any]] = []
+    for item in images:
+        path = item.get("path")
+        try:
+            data = path.read_bytes()
+        except Exception:
+            continue
+        if not data or len(data) > _MAX_DOC_IMAGE_BYTES:
+            continue
+        mime = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+        if not mime.startswith("image/"):
+            continue
+        encoded = base64.b64encode(data).decode("ascii")
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{encoded}"},
+            }
+        )
+    return parts
+
+
+def _attach_parts_to_last_user_message(
+    messages: List[Dict[str, Any]],
+    parts: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Append multimodal parts to the trailing user message."""
+    if not parts:
+        return messages
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            merged: List[Dict[str, Any]] = (
+                [{"type": "text", "text": content}] if content else []
+            )
+            merged += parts
+        elif isinstance(content, list):
+            merged = list(content) + parts
+        else:
+            return messages
+        updated = dict(msg)
+        updated["content"] = merged
+        result = list(messages)
+        result[idx] = updated
+        return result
+    return messages
 
 
 async def assemble_inline_assist_context(
@@ -421,6 +513,23 @@ async def assemble_inline_assist_context(
             doc_l3_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
     extra_l3_sections = ["\n\n".join(doc_l3_lines)]
 
+    doc_images = (
+        _resolve_doc_images(effective_markdown, wiki_store)
+        if surface_kind == "doc"
+        else []
+    )
+    if doc_images:
+        image_lines = ["【文档内图片（本地资产）】"]
+        for item in doc_images:
+            image_lines.append(f"- `{item['src']}` → `{item['path']}`")
+        if profile is not None and getattr(profile, "supports_vision", False):
+            image_lines.append("- 图片已作为多模态输入一并附上，可直接描述图内内容。")
+        else:
+            image_lines.append(
+                "- 当前模型不支持视觉输入，无法直接查看图片；需要读图时请切换到支持视觉的模型。"
+            )
+        extra_l3_sections.append("\n".join(image_lines))
+
     system_prompt = (
         _build_sheet_system_prompt(tools_enabled=use_tools)
         if surface_kind == "sheet"
@@ -466,6 +575,11 @@ async def assemble_inline_assist_context(
             *recent_messages[-6:],
             {"role": "user", "content": resolved_instruction},
         ]
+
+    if doc_images and profile is not None and getattr(profile, "supports_vision", False):
+        messages = _attach_parts_to_last_user_message(
+            messages, _doc_image_parts(doc_images)
+        )
 
     return InlineAssistContextBundle(
         messages=messages,
