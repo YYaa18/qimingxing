@@ -82,10 +82,16 @@ struct QuickEntryRootView: View {
                         onClose: onCloseWing
                     )
                     .frame(width: QuickEntryLayout.wingWidth)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(QMXMotion.drawerTransition(edge: .trailing, reduceMotion: reduceMotion))
                 }
             }
-            .animation(.easeOut(duration: 0.20), value: inputState.isWorkspaceWingOpen)
+            .animation(
+                QMXMotion.animation(
+                    inputState.isWorkspaceWingOpen ? .qmxGlide : .qmxExit,
+                    reduceMotion: reduceMotion
+                ),
+                value: inputState.isWorkspaceWingOpen
+            )
         }
         .frame(
             width: QuickEntryLayout.chatWidth + (inputState.isWorkspaceWingOpen ? QuickEntryLayout.wingWidth : 0)
@@ -177,7 +183,7 @@ struct QuickEntryRootView: View {
             if reduceMotion {
                 appeared = true
             } else {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                withAnimation(.qmxGlide) {
                     appeared = true
                 }
             }
@@ -336,27 +342,27 @@ struct QuickEntryRootView: View {
                 Divider().opacity(0.6)
                 silentContextStrip
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if showFilesDrawer && totalAttachedFileCount > 0 {
                 Divider().opacity(0.6)
                 filesManagementDrawer
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if isContextPickerVisible {
                 Divider().opacity(0.6)
                 contextPickerDrawer
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if errorBannerHeight > 0 {
                 errorBanner
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if inputState.isExpanded {
@@ -365,7 +371,7 @@ struct QuickEntryRootView: View {
                     .frame(minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .clipped()
                     .layoutPriority(0)
-                    .transition(.opacity.combined(with: .offset(y: 4)))
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity))
             } else {
                 Spacer(minLength: 0)
             }
@@ -374,14 +380,14 @@ struct QuickEntryRootView: View {
                 Divider().opacity(0.6)
                 promoteDrawer
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(QMXMotion.drawerTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
 
             if (showModelDrawer || previewShowModelDrawer) && !brainClient.profiles.isEmpty {
                 Divider().opacity(0.6)
                 modelPickerDrawer
                     .layoutPriority(2)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(QMXMotion.drawerTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
 
             Divider().opacity(0.6)
@@ -466,7 +472,7 @@ struct QuickEntryRootView: View {
             return
         }
         if showModelDrawer || showFilesDrawer || showSourcesDrawer {
-            withAnimation(.easeOut(duration: 0.15)) {
+            withAnimation(QMXMotion.animation(.qmxExit, reduceMotion: reduceMotion)) {
                 showModelDrawer = false
                 showFilesDrawer = false
                 showSourcesDrawer = false
@@ -603,7 +609,8 @@ struct QuickEntryRootView: View {
 
             if totalAttachedFileCount > 0 {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    let opening = !showFilesDrawer
+                    withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
                         showFilesDrawer.toggle()
                         if showFilesDrawer { showModelDrawer = false }
                     }
@@ -704,7 +711,7 @@ struct QuickEntryRootView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
-                Text("\(filteredContextCandidates.count) 项")
+                Text("\(filteredContextCandidates.count) 项 · 上限 8")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Button {
@@ -724,7 +731,7 @@ struct QuickEntryRootView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                 TextField("搜索智能表、活文档或主题库…", text: $contextPickerQuery)
                     .textFieldStyle(.plain)
@@ -759,17 +766,21 @@ struct QuickEntryRootView: View {
                         }
                     }
                     .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 8)
                 }
-                .frame(maxHeight: 146)
+                .frame(maxHeight: 224)
+                .overlay(alignment: .bottom) {
+                    if filteredContextCandidates.count > 4 {
+                        LinearGradient(
+                            colors: [QMXTheme.listSurface.opacity(0), QMXTheme.listSurface],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 18)
+                        .allowsHitTesting(false)
+                    }
+                }
             }
-
-            Divider().opacity(0.6)
-            Text("免打开直读本地数据；最多引用 8 项。")
-                .font(.system(size: 12))
-                .foregroundStyle(QMXTheme.textTertiary)
-                .padding(.horizontal, 14)
-                .frame(height: 24, alignment: .leading)
         }
         .background(QMXTheme.listSurface)
     }
@@ -943,7 +954,7 @@ struct QuickEntryRootView: View {
                 .foregroundStyle(QMXTheme.danger)
 
                 Button("收起 ▴") {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(QMXMotion.animation(.qmxExit, reduceMotion: reduceMotion)) {
                         showFilesDrawer = false
                     }
                 }
@@ -1037,7 +1048,7 @@ struct QuickEntryRootView: View {
                 .foregroundStyle(QMXTheme.accent)
 
                 Button("收起 ▾") {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(QMXMotion.animation(.qmxExit, reduceMotion: reduceMotion)) {
                         showModelDrawer = false
                     }
                 }
@@ -1053,25 +1064,41 @@ struct QuickEntryRootView: View {
 
             ScrollView {
                 HStack(alignment: .top, spacing: 28) {
-                    modelPickerColumn(cols.left, footerNote: nil)
+                    modelPickerColumn(
+                        cols.left,
+                        headerTitle: cols.hasLocalSplit ? "云端模型" : nil,
+                        footerNote: nil
+                    )
                     if !cols.right.isEmpty || cols.hasLocalSplit {
                         modelPickerColumn(
                             cols.right,
+                            headerTitle: cols.hasLocalSplit ? "本地离线" : nil,
                             footerNote: cols.hasLocalSplit ? "本地模型已就绪 · 零外发" : nil
                         )
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
             }
-            .frame(maxHeight: 152)
+            .frame(maxHeight: 176)
             .background(QMXTheme.surface)
         }
     }
 
-    private func modelPickerColumn(_ items: [ProfileMeta], footerNote: String?) -> some View {
+    private func modelPickerColumn(
+        _ items: [ProfileMeta],
+        headerTitle: String?,
+        footerNote: String?
+    ) -> some View {
         let columnHasActive = items.contains { $0.name == brainClient.activeProfile }
         return VStack(alignment: .leading, spacing: 0) {
+            if let headerTitle {
+                Text(headerTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.leading, columnHasActive ? 30 : 8)
+                    .padding(.bottom, 4)
+            }
             ForEach(Array(items.enumerated()), id: \.element.id) { index, profile in
                 modelPickerRow(profile, reserveCheckmarkSlot: columnHasActive)
                 if index < items.count - 1 || footerNote != nil {
@@ -1097,7 +1124,7 @@ struct QuickEntryRootView: View {
         let metaTag = profile.capabilityTag
         return Button {
             brainClient.setActiveProfile(profile.name)
-            withAnimation(.easeOut(duration: 0.15)) {
+            withAnimation(QMXMotion.animation(.qmxExit, reduceMotion: reduceMotion)) {
                 showModelDrawer = false
             }
         } label: {
@@ -1223,6 +1250,7 @@ struct QuickEntryRootView: View {
                             .foregroundStyle(QMXTheme.textPrimary)
                             .lineLimit(6)
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 6)
 
                         if let summary = foldedStatusSummary, !isThinking, !turn.answer.isEmpty {
                             HStack(spacing: 5) {
@@ -1320,7 +1348,8 @@ struct QuickEntryRootView: View {
             Divider().opacity(0.6)
             HStack(spacing: 10) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    let opening = !showSourcesDrawer
+                    withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
                         showSourcesDrawer.toggle()
                     }
                 } label: {
@@ -2062,28 +2091,34 @@ struct QuickEntryRootView: View {
                 } label: {
                     Text(copiedAnswer ? "已复制" : "复制")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(copiedAnswer ? QMXTheme.success : QMXTheme.textSecondary)
+                        .foregroundStyle(
+                            copiedAnswer
+                                ? QMXTheme.success
+                                : (actionsEnabled ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                        )
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QMXReadablePlainButtonStyle())
                 .disabled(!actionsEnabled)
-                .opacity(actionsEnabled ? 1 : 0.45)
 
                 Button {
                     openPromoteDrawer(turn)
                 } label: {
                     Text(promotedAnswer ? "已沉淀" : "沉淀")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(promotedAnswer ? QMXTheme.success : QMXTheme.textSecondary)
+                        .foregroundStyle(
+                            promotedAnswer
+                                ? QMXTheme.success
+                                : (actionsEnabled ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                        )
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QMXReadablePlainButtonStyle())
                 .disabled(!actionsEnabled)
-                .opacity(actionsEnabled ? 1 : 0.45)
 
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
@@ -2125,7 +2160,8 @@ struct QuickEntryRootView: View {
                 .help("先连接 DeepSeek 或 Gemini，并选择对话模型")
             } else {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    let opening = !showModelDrawer
+                    withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
                         showModelDrawer.toggle()
                         if showModelDrawer { showFilesDrawer = false }
                     }

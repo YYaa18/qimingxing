@@ -149,7 +149,7 @@ struct ShortcutRecorderField: View {
                             .fill(QMXTheme.accent)
                             .frame(width: 6, height: 6)
                         Text("按下快捷键…")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.accent)
                     } else {
                         Text(ShortcutFormatter.displaySymbols(for: value))

@@ -184,7 +184,7 @@ export class SlashMenuController {
             label: "图片",
             cmd: "/image",
             shortcut: "⌘⇧I",
-            desc: "插入与 780px 正文同宽的图注容器，支持直接 ⌘V 粘贴截图与拖拽。",
+            desc: "插入与正文同宽的图注容器，支持直接 ⌘V 粘贴截图与拖拽。",
             icon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect><circle cx="5.5" cy="6" r="1"></circle><path d="M2.5 11.5l3-3 2.5 2 2.5-2.5 3 3.5"></path></svg>`,
             keywords: "image img pic photo picture 图片 插图 截图",
             diagram: `<div class="slash-diag-img"><div class="slash-diag-img-box"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 17l4.5-4.5 3.5 3 3.5-3.5 4.5 5"/></svg></div><div class="slash-diag-img-cap"><span></span><i></i></div></div>`,
@@ -476,7 +476,7 @@ export class SlashMenuController {
       foot.className = "slash-preview-foot";
       const hint = document.createElement("span");
       hint.textContent =
-        active.group === "media" ? "支持直接拖拽或粘贴文件" : "方向键切换预览";
+        active.group === "media" ? "方向键切换预览 · Esc 关闭" : "方向键切换预览";
       const enter = document.createElement("span");
       enter.className = "slash-preview-enter";
       enter.textContent = "↵ 插入";

@@ -31,6 +31,8 @@ struct SettingsRootView: View {
     @State private var removedProviderIDs: Set<String> = []
     @State private var providerFeedback: [String: ProviderFeedback] = [:]
     @State private var busyProviders: Set<String> = []
+    @State private var autoSaveTask: Task<Void, Never>?
+    @State private var lastSyncedFingerprint: String = ""
     @State private var accessibilityGranted = AXIsProcessTrusted()
     @State private var screenRecordingGranted = CGPreflightScreenCaptureAccess()
     @State private var microphoneGranted = PermissionGuideHelper.isGranted(.microphone)
@@ -54,7 +56,23 @@ struct SettingsRootView: View {
         .tint(QMXTheme.accent)
         .onAppear {
             refreshSystemPermissionStatuses()
-            Task { await store.loadTodayUsage(brainClient: brainClient) }
+            lastSyncedFingerprint = persistedSettingsFingerprint
+            Task {
+                await store.loadTodayUsage(brainClient: brainClient)
+                lastSyncedFingerprint = persistedSettingsFingerprint
+            }
+        }
+        .onChange(of: persistedSettingsFingerprint) { newValue in
+            guard !QMXTheme.isHeadlessDump,
+                  !lastSyncedFingerprint.isEmpty,
+                  newValue != lastSyncedFingerprint,
+                  !store.isSaving
+            else { return }
+            scheduleAutoSave()
+        }
+        .onDisappear {
+            autoSaveTask?.cancel()
+            autoSaveTask = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshSystemPermissionStatuses()
@@ -76,7 +94,7 @@ struct SettingsRootView: View {
                 providerPendingRemoval = nil
             }
         } message: {
-            Text("会同时清除该厂商的 Key 与关联路由，点击设置页的「保存」后生效。")
+            Text("会同时清除该厂商的 Key 与关联路由，并立即生效。")
         }
     }
 
@@ -107,6 +125,43 @@ struct SettingsRootView: View {
         if store.asrSlot.provider == pid { store.asrSlot = SlotRouteViewModel(provider: "", model: "") }
         if store.ttsSlot.provider == pid { store.ttsSlot = SlotRouteViewModel(provider: "", model: "", voice: "stella") }
         providerPendingRemoval = nil
+        scheduleAutoSave(delayMs: 120)
+    }
+
+    private var persistedSettingsFingerprint: String {
+        let providerPart = store.providers.map { p in
+            let caps = p.modelCapabilities.keys.sorted().map { k -> String in
+                let c = p.modelCapabilities[k]
+                return "\(k):\(c?.contextWindow ?? 0):\(c?.supportsVision ?? false):\(c?.supportsReasoning ?? false)"
+            }.joined(separator: ",")
+            return "\(p.name)|\(p.baseURL)|\(p.draftApiKey)|\(p.models.count)|\(caps)"
+        }.joined(separator: ";")
+        let removedPart = removedProviderIDs.sorted().joined(separator: ",")
+        return [
+            providerPart,
+            removedPart,
+            "\(store.earconsEnabled)|\(store.roamEnabled)|\(store.ambientEnabled)|\(store.privacyMode)|\(store.audioEnabled)",
+            "\(store.deepseekThinking)|\(store.deepseekEffort)|\(store.deepseekNativeWeb)|\(store.deepseekSafety)",
+            "\(store.geminiThinkingLevel)|\(store.geminiGoogleSearch)|\(store.geminiURLContext)",
+            "\(store.imageSearchEnabled)|\(store.imageSearchProvider)|\(store.imageSearchKey)",
+            "\(store.chatSlot.provider)/\(store.chatSlot.model)|\(store.visionSlot.provider)/\(store.visionSlot.model)|\(store.fastSlot.provider)/\(store.fastSlot.model)",
+            "\(store.workerFollowsChat)|\(store.workerSlot.provider)/\(store.workerSlot.model)|\(store.plannerFollowsWorker)|\(store.plannerSlot.provider)/\(store.plannerSlot.model)|\(store.criticFollowsWorker)|\(store.criticSlot.provider)/\(store.criticSlot.model)",
+            "\(store.decisionCustomModel)|\(store.decisionSlot.provider)/\(store.decisionSlot.model)|\(store.decisionTimeout)|\(store.watchdogMinConfidence)|\(store.recallMinNoul)|\(store.criticFastpassNoul)|\(store.criticFastpassScore)",
+            "\(store.imageGenAuto)|\(store.imageGenSlot.provider)/\(store.imageGenSlot.model)|\(store.asrSlot.provider)/\(store.asrSlot.model)|\(store.ttsSlot.provider)/\(store.ttsSlot.model)/\(store.ttsSlot.voice)",
+            "\(store.autoResumeTasks)|\(store.planEnabled)|\(store.criticEnabled)|\(store.parallelReadonlyTools)|\(store.watchdogEnabled)",
+            "\(store.wikiEnabled)|\(store.wikiAutoCompile)|\(store.wikiRootDir)|\(store.wikiReadMinNoul)|\(store.wikiWriteMinNoul)|\(store.wikiJournalMinNoul)",
+            "\(store.sandboxEnabled)|\(store.sandboxUseSeatbelt)|\(store.cdpEndpoint)",
+            "\(store.pttHotkey)|\(store.chatInputHotkey)|\(store.cancelHotkey)|\(store.settingsHotkey)|\(store.insertAtCursorHotkey)|\(store.dropPocketHotkey)|\(store.spatialLassoHotkey)|\(store.workspaceHotkey)"
+        ].joined(separator: "#")
+    }
+
+    private func scheduleAutoSave(delayMs: UInt64 = 600) {
+        autoSaveTask?.cancel()
+        autoSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            guard !Task.isCancelled else { return }
+            await saveAll()
+        }
     }
 
     private static let orderedPreferenceTabs: [SettingsSection] = [
@@ -129,30 +184,14 @@ struct SettingsRootView: View {
 
     private var preferencesHeader: some View {
         VStack(spacing: 10) {
-            // Top macOS Titlebar Row (traffic-light clearance on left, centered title, ⌘, on right)
-            ZStack {
-                HStack(spacing: 6) {
-                    MorningStarMark(size: 13, color: QMXTheme.textPrimary)
-                    Text("启明星设置")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                }
-
-                HStack {
-                    Spacer()
-                    HStack(spacing: 10) {
-                        HStack(spacing: 5) {
-                            StatusDot(color: brainClient.phase == .connected ? QMXTheme.success : QMXTheme.warning, size: 6)
-                            Text(brainClient.phase == .connected ? "已连接" : "重连中")
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                        }
-                        Text("⌘ ,")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-                }
+            // Top macOS Titlebar Row (traffic-light clearance on left, centered title)
+            HStack(spacing: 6) {
+                MorningStarMark(size: 13, color: QMXTheme.textPrimary)
+                Text("启明星设置")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textPrimary)
             }
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 20)
             .padding(.top, 12)
 
@@ -212,7 +251,8 @@ struct SettingsRootView: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                .padding(.vertical, 26)
+                .padding(.top, 26)
+                .padding(.bottom, 44)
                 .frame(maxWidth: 780, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
@@ -244,13 +284,6 @@ struct SettingsRootView: View {
         }
     }
 
-    private var showsSaveFooterButton: Bool {
-        store.selectedSection != .general
-            && store.selectedSection != .mcp
-            && store.selectedSection != .skills
-            && store.selectedSection != .workerProfiles
-    }
-
     private var footer: some View {
         HStack(spacing: 12) {
             Text("启明星 macOS v\(supervisor.appVersion) · 本地优先")
@@ -260,34 +293,28 @@ struct SettingsRootView: View {
 
             Spacer()
 
-            Text(
-                store.statusMessage.isEmpty
-                    ? (store.selectedSection == .routing
-                        ? "密钥仅本机私密存储（已脱敏）"
-                        : (showsSaveFooterButton ? "点击右侧「保存更改」写入本地配置" : "所有配置实时写入本地磁盘"))
-                    : store.statusMessage
-            )
-            .font(.system(size: 12))
-            .foregroundStyle(
-                store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
-                    ? QMXTheme.danger
-                    : QMXTheme.textTertiary
-            )
-            .lineLimit(1)
-
-            if showsSaveFooterButton {
-                Button {
-                    Task { await saveAll() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if store.isSaving {
-                            ProgressView().scaleEffect(0.55)
-                        }
-                        Text(store.isSaving ? "保存中" : "保存更改")
-                    }
+            if store.isSaving {
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.55)
+                    Text("正在自动保存…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
                 }
-                .buttonStyle(.qmxProminent)
-                .disabled(store.isSaving)
+            } else {
+                Text(
+                    store.statusMessage.isEmpty
+                        ? (store.selectedSection == .routing
+                            ? "密钥仅本机私密存储 · 所有修改实时写入本地磁盘"
+                            : "所有配置实时写入本地磁盘")
+                        : store.statusMessage
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(
+                    store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
+                        ? QMXTheme.danger
+                        : QMXTheme.textTertiary
+                )
+                .lineLimit(1)
             }
         }
         .padding(.horizontal, 24)
@@ -1302,8 +1329,8 @@ struct SettingsRootView: View {
     private func providerCard(_ prov: Binding<ProviderViewModel>) -> some View {
         let value = prov.wrappedValue
         let statusText = !value.draftApiKey.isEmpty
-            ? "待保存"
-            : (value.hasKey ? "已配置" : "待配置 Key")
+            ? "保存中…"
+            : (value.hasKey ? "已配置" : "未配置")
         let statusColor = (value.hasKey && value.draftApiKey.isEmpty)
             ? QMXTheme.success
             : QMXTheme.warning
@@ -1317,16 +1344,16 @@ struct SettingsRootView: View {
                     size: 6
                 )
                 Text(value.label)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(value.protocolName == "anthropic" ? "Anthropic" : "OpenAI 兼容")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                    .foregroundStyle(QMXTheme.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(QMXTheme.surfaceMuted))
+                    .background(Capsule().fill(QMXTheme.surfaceRaised))
                 Spacer(minLength: 0)
                 Text(statusText)
                     .font(.system(size: 12, weight: .medium))
@@ -1352,8 +1379,19 @@ struct SettingsRootView: View {
                     .foregroundStyle(QMXTheme.textSecondary)
                     .frame(width: 68, alignment: .leading)
                 TextField("https://…", text: prov.baseURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(QMXTheme.field)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                    )
             }
             .labelsHidden()
 
@@ -1367,8 +1405,19 @@ struct SettingsRootView: View {
                     text: prov.draftApiKey,
                     prompt: Text(value.hasKey ? "已配置 \(value.keyMasked)" : "输入 API Key")
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(QMXTheme.textPrimary)
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(QMXTheme.field)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                )
             }
             .labelsHidden()
 
@@ -1384,7 +1433,7 @@ struct SettingsRootView: View {
                 }
                 .buttonStyle(.qmxSecondary)
                 .disabled(isBusy || !value.isPersisted)
-                .help(value.isPersisted ? "从厂商 API 同步最新模型" : "先点击设置页「保存」，再刷新模型")
+                .help(value.isPersisted ? "从厂商 API 同步最新模型" : "配置保存完成后即可刷新模型")
                 Button(isBusy ? "测试中…" : "测连通") {
                     testProvider(for: value)
                 }
@@ -1423,11 +1472,11 @@ struct SettingsRootView: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(QMXTheme.surfaceRaised)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(QMXTheme.listSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
     }
@@ -1929,6 +1978,7 @@ struct SettingsRootView: View {
             brainClient.setUIStatePatch(["earcons": store.earconsEnabled])
             await store.reload(brainClient: brainClient)
             store.clearDraftKeys()
+            lastSyncedFingerprint = persistedSettingsFingerprint
         }
     }
 }

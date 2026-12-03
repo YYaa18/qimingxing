@@ -74,7 +74,7 @@ extension WorkspaceRootView {
                                 Text("今天已进行 \(latestThread.turnCount) 轮对话，随时可将结论沉淀为活文档。")
                                     .font(.system(size: 13.5))
                                     .foregroundStyle(QMXTheme.textPrimary)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 Button("查看对话 →") {
                                     selectedID = WorkspaceEntry.thread(latestThread).id
@@ -82,6 +82,7 @@ extension WorkspaceRootView {
                                 .buttonStyle(.plain)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.accent)
+                                .fixedSize()
                             } else {
                                 Text("记录今天的工作脉络与手记，随时键入 /ai 协同整理。")
                                     .font(.system(size: 13.5))
@@ -220,9 +221,16 @@ extension WorkspaceRootView {
                                             .lineLimit(1)
                                         Spacer(minLength: 8)
                                         if isRunning {
-                                            Text("\(statusLabel(task.status)) · \(task.progress)%")
+                                            let phaseLabel: String = {
+                                                switch taskPhaseIndex(task) {
+                                                case 0: return "01 规划"
+                                                case 2: return "03 验收"
+                                                default: return "02 执行"
+                                                }
+                                            }()
+                                            Text("\(phaseLabel) · \(task.progress)%")
                                                 .font(.system(size: 12, design: .monospaced))
-                                                .foregroundStyle(QMXTheme.accent)
+                                                .foregroundStyle(QMXTheme.textSecondary)
                                                 .monospacedDigit()
                                         } else {
                                             Text(dateLabel(task.updatedAt))
@@ -264,26 +272,30 @@ extension WorkspaceRootView {
 
                     // Section 3: Recent Docs & Daily Journal Shortcut
                     VStack(alignment: .leading, spacing: 0) {
+                        let totalDocCount = store.wikiCounts["doc", default: recentDocs.count]
                         HStack(alignment: .firstTextBaseline) {
                             Text("最近活文档")
                                 .font(.system(size: 18.5, weight: .semibold))
                                 .foregroundStyle(QMXTheme.textPrimary)
                             Spacer()
-                            Button("全部 \(store.wikiCounts["doc", default: recentDocs.count]) 篇 →") {
-                                filter = .docs
+                            if totalDocCount > 0 {
+                                Button("全部 \(totalDocCount) 篇 →") {
+                                    filter = .docs
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(QMXTheme.accent)
                         }
                         .padding(.bottom, 8)
                         Divider().opacity(0.7)
 
                         if recentDocs.isEmpty {
                             HStack(spacing: 12) {
-                                Text("还没有文档，点击右侧新建一篇或直接写今日日记。")
+                                Text("还没有文档，可从顶栏新建，或直接写今日日记。")
                                     .font(.system(size: 13.5))
                                     .foregroundStyle(QMXTheme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 Button("写今日日记 →") {
                                     Task { await createOrOpenTodayJournal() }
@@ -291,6 +303,7 @@ extension WorkspaceRootView {
                                 .buttonStyle(.plain)
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.accent)
+                                .fixedSize()
                             }
                             .padding(.vertical, 12)
                             Divider().opacity(0.55)

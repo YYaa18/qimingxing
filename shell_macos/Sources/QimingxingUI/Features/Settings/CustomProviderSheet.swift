@@ -89,7 +89,7 @@ struct CustomProviderSheet: View {
                 }
 
                 Text("添加后将自动保存，可在厂商卡片中点击「刷新模型」自动发现；上下文窗口与最大输出也能在「模型能力」里调整（默认 32K / 4K）。")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -98,7 +98,7 @@ struct CustomProviderSheet: View {
 
             HStack(spacing: 8) {
                 Text("Key 仅保存在本机私密存储")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer()
                 Button("取消") { dismiss() }
@@ -121,7 +121,7 @@ struct CustomProviderSheet: View {
     ) -> some View {
         HStack(alignment: alignTop ? .top : .firstTextBaseline, spacing: 10) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .frame(width: 72, alignment: .leading)
                 .padding(.top, alignTop ? 7 : 0)

@@ -1,4 +1,5 @@
 import { columnWidth, formatCellValue, rawCellText } from "./format";
+import { normalizeTone } from "./views";
 import type {
   RelationTarget,
   SheetColumn,
@@ -1152,6 +1153,14 @@ export class VirtualSheetGrid {
         content = `<span class="checkbox-mark">${content}</span>`;
       } else if (column.type === "formula") {
         content = `<span class="cell-formula">${content}</span>`;
+      } else if (column.type === "select" && rendered) {
+        const tone = normalizeTone(rendered);
+        const isStatusLike =
+          tone !== "neutral" ||
+          /状态|阶段|status|stage/i.test(`${column.column_id} ${column.name}`);
+        if (isStatusLike) {
+          content = `<span class="cell-status-wrap"><span class="tone-dot tone-${tone}"></span><span>${content}</span></span>`;
+        }
       }
       return `<div class="${classes}" role="gridcell" data-row-id="${escapeHtml(
         row.row_id

@@ -9,14 +9,14 @@ const REGIONS = ["华东", "华南", "华北", "西南", "海外"];
 const PROJECT_PREFIXES = ["星河", "远山", "潮汐", "灯塔", "青石", "云帆", "松间", "长街"];
 
 const BASE_COLUMNS: SheetColumn[] = [
-  { column_id: "name", name: "项目名称", type: "text", width: 220 },
-  { column_id: "status", name: "状态", type: "select", width: 120, options: STATUSES },
-  { column_id: "owner", name: "负责人", type: "select", width: 110, options: OWNERS },
-  { column_id: "amount", name: "金额", type: "currency", width: 132 },
-  { column_id: "progress", name: "进度", type: "number", width: 96 },
-  { column_id: "due_date", name: "截止日期", type: "date", width: 124 },
-  { column_id: "done", name: "已完成", type: "checkbox", width: 88 },
-  { column_id: "link", name: "关联文档", type: "wikilink", width: 220 },
+  { column_id: "name", name: "项目名称", type: "text", width: 176 },
+  { column_id: "status", name: "状态", type: "select", width: 102, options: STATUSES },
+  { column_id: "owner", name: "负责人", type: "select", width: 88, options: OWNERS },
+  { column_id: "amount", name: "金额", type: "currency", width: 112 },
+  { column_id: "progress", name: "进度", type: "number", width: 78 },
+  { column_id: "due_date", name: "截止日期", type: "date", width: 114 },
+  { column_id: "done", name: "已完成", type: "checkbox", width: 72 },
+  { column_id: "link", name: "关联文档", type: "wikilink", width: 176 },
 ];
 
 const EXTRA_TEMPLATES: Array<{
@@ -25,7 +25,7 @@ const EXTRA_TEMPLATES: Array<{
   options?: string[];
   width?: number;
 }> = [
-  { name: "客户", type: "text", width: 150 },
+  { name: "客户", type: "text", width: 116 },
   { name: "备注", type: "long_text", width: 280 },
   { name: "优先级", type: "select", options: PRIORITIES, width: 100 },
   { name: "开始日期", type: "date", width: 124 },
@@ -203,8 +203,6 @@ function buildViews(): SheetView[] {
       type: "table",
       filters: [{ column: "done", op: "eq", value: true }],
     },
-    { view_id: "board", name: "看板", type: "kanban" },
-    { view_id: "gantt", name: "甘特", type: "gantt" },
   ];
 }
 

@@ -2,21 +2,79 @@ import AppKit
 import SwiftUI
 
 extension WorkspaceRootView {
-    // MARK: Sidebar (Stitch Option B · 204pt Warm Morning Paper / Charcoal)
+    // MARK: Sidebar (Adaptive Warm Morning Paper / Charcoal, default 176pt, resizable 160-240pt)
+
+    var effectiveSidebarWidth: CGFloat {
+        min(max(CGFloat(storedSidebarWidth), QMXTheme.sidebarMinWidth), QMXTheme.sidebarMaxWidth)
+    }
+
+    var sidebarResizeHandle: some View {
+        let active = isHoveringSidebarResize || sidebarDragStartWidth != nil
+        return ZStack {
+            Rectangle()
+                .fill(active ? QMXTheme.accent.opacity(0.45) : QMXTheme.hairline)
+                .frame(width: active ? 2 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
+            Color.clear
+                .frame(width: 7)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    isHoveringSidebarResize = hovering
+                    if hovering {
+                        NSCursor.resizeLeftRight.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1)
+                        .onChanged { value in
+                            if sidebarDragStartWidth == nil {
+                                sidebarDragStartWidth = effectiveSidebarWidth
+                            }
+                            let next = (sidebarDragStartWidth ?? effectiveSidebarWidth) + value.translation.width
+                            storedSidebarWidth = Double(min(max(next, QMXTheme.sidebarMinWidth), QMXTheme.sidebarMaxWidth))
+                        }
+                        .onEnded { _ in
+                            sidebarDragStartWidth = nil
+                        }
+                )
+        }
+        .frame(width: 1)
+    }
 
     var filterSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Top Brand Header (aligned with 44pt toolbar height + traffic light clearance)
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 MorningStarMark(size: 14, color: QMXTheme.textPrimary)
                 Text("工作区")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    Task { await openQuickJump() }
+                } label: {
+                    Text("⌘K")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(QMXTheme.surfaceRaised)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("k", modifiers: .command)
+                .help("全局跳转或搜索 (⌘K)")
+
                 Button {
                     isSidebarCollapsed.toggle()
                 } label: {
-                    Image(systemName: "sidebar.leading")
+                    Image(systemName: "chevron.left.to.line")
                         .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .frame(width: 24, height: 24)
@@ -26,41 +84,9 @@ extension WorkspaceRootView {
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .help("收起左侧导航栏 (⌘⌥S)")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.top, 34)
-            .padding(.bottom, 10)
-
-            // Quick Jump / Search Trigger (Stitch Option B · Cross-Category ⌘K Modal)
-            Button {
-                Task { await openQuickJump() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    Text("跳转或搜索…")
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    Spacer()
-                    Text("⌘K")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                }
-                .padding(.horizontal, 9)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .fill(QMXTheme.surface.opacity(0.82))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                )
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("k", modifiers: .command)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 14)
+            .padding(.bottom, 12)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -68,7 +94,8 @@ extension WorkspaceRootView {
                         title: "用户工作区",
                         isExpanded: showUserWorkspaceGroup
                     ) {
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        let opening = !showUserWorkspaceGroup
+                        withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
                             showUserWorkspaceGroup.toggle()
                         }
                     }
@@ -85,7 +112,8 @@ extension WorkspaceRootView {
                         title: "AI 沉淀",
                         isExpanded: showAISedimentGroup
                     ) {
-                        withAnimation(.easeOut(duration: 0.16)) {
+                        let opening = !showAISedimentGroup
+                        withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
                             showAISedimentGroup.toggle()
                         }
                     }
@@ -112,7 +140,7 @@ extension WorkspaceRootView {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: QMXTheme.sidebarWidth)
+        .frame(width: effectiveSidebarWidth)
         .background(QMXTheme.window)
     }
 
@@ -428,12 +456,7 @@ extension WorkspaceRootView {
             .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surface : .clear)
-                    .shadow(color: selected ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
             )
             .contentShape(Rectangle())
         }

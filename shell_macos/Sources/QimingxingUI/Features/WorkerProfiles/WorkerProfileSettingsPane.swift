@@ -36,30 +36,36 @@ struct WorkerProfileSettingsPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Worker 角色配置")
+                    .font(.system(size: 18.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+
                 configCard
                 if !model.invalidProfiles.isEmpty {
                     invalidProfilesCard
                 }
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 16) {
                     profileList
-                        .frame(width: 195)
+                        .frame(width: 216)
                     Divider().opacity(0.4)
                     detailPane
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !model.errorMessage.isEmpty {
                     Text(model.errorMessage)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.warning)
                 }
                 if !model.statusMessage.isEmpty {
                     Text(model.statusMessage)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 32)
+            .padding(.top, 26)
+            .padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
@@ -150,7 +156,7 @@ struct WorkerProfileSettingsPane: View {
             }
             HStack(spacing: 10) {
                 Text("默认 Profile")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                 Picker(
                     "",
@@ -188,7 +194,7 @@ struct WorkerProfileSettingsPane: View {
                     )
                 )
                 .toggleStyle(.switch)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 Spacer()
                 Button("打开目录") { openRootDir() }
                     .buttonStyle(.qmxSecondary)
@@ -203,27 +209,27 @@ struct WorkerProfileSettingsPane: View {
             }
             if !model.config.rootDir.isEmpty {
                 Text(model.config.rootDir)
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             Text("未指定 profile_id 的后台任务使用默认 Profile；修改会在下一个任务生效。")
-                .font(.system(size: 10))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
         }
-        .padding(12)
-        .qmxCard()
+        .padding(14)
+        .qmxCard(fill: QMXTheme.listSurface)
     }
 
     private var invalidProfilesCard: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("有 \(model.invalidProfiles.count) 个配置无法加载")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(QMXTheme.warning)
             ForEach(model.invalidProfiles) { item in
                 Text("\(item.profileId)：\(item.error)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -239,11 +245,11 @@ struct WorkerProfileSettingsPane: View {
     private var profileList: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Profiles")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textTertiary)
             if model.profiles.isEmpty {
                 Text("暂无 Profile")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(.vertical, 8)
             } else {
@@ -258,36 +264,29 @@ struct WorkerProfileSettingsPane: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 5) {
                                 Text(profile.name)
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(QMXTheme.textPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 if profile.isDefault {
                                     Text("默认")
-                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(QMXTheme.accent)
                                 }
                             }
                             HStack(spacing: 5) {
-                                Text(profile.sourceLabel)
-                                    .font(.system(size: 8.5))
+                                Text("\(profile.sourceLabel) · v\(profile.version)")
+                                    .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(
                                         profile.seed
                                             ? QMXTheme.textTertiary
                                             : QMXTheme.accent
                                     )
-                                Text("v\(profile.version)")
-                                    .font(.system(size: 8.5, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.textTertiary)
                                 Spacer(minLength: 0)
-                                Text(profile.profileId)
-                                    .font(.system(size: 8.5, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .lineLimit(1)
                             }
                             if !profile.domains.allowedPacks.isEmpty {
                                 Text(profile.domains.allowedPacks.joined(separator: " · "))
-                                    .font(.system(size: 8.5))
+                                    .font(.system(size: 12))
                                     .foregroundStyle(QMXTheme.textTertiary)
                                     .lineLimit(1)
                             }
@@ -353,15 +352,15 @@ struct WorkerProfileSettingsPane: View {
                             .foregroundStyle(QMXTheme.textPrimary)
                         if detail.isDefault {
                             Text("默认")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.accent)
-                                .padding(.horizontal, 5)
-                                .frame(height: 16)
+                                .padding(.horizontal, 7)
+                                .frame(height: 20)
                                 .background(Capsule().fill(QMXTheme.accentSoft))
                         }
                     }
                     Text("\(detail.profileId) · v\(detail.version) · \(detail.seed ? "内置" : "本地")")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 Spacer(minLength: 6)
@@ -400,7 +399,7 @@ struct WorkerProfileSettingsPane: View {
             }
             if !detail.description.isEmpty {
                 Text(detail.description)
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -429,20 +428,20 @@ struct WorkerProfileSettingsPane: View {
             }
             DisclosureGroup("完整 components JSON") {
                 Text(detail.componentsJSON)
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
             }
-            .font(.system(size: 11))
+            .font(.system(size: 12))
             .foregroundStyle(QMXTheme.textSecondary)
         }
     }
 
     private var inheritHint: some View {
         Text("继承任务派发时的底座值")
-            .font(.system(size: 10))
+            .font(.system(size: 12))
             .foregroundStyle(QMXTheme.textTertiary)
     }
 

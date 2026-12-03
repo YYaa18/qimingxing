@@ -33,7 +33,8 @@ extension WorkspaceRootView {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
                     .help(page.path)
 
                 if !compact {

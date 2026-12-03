@@ -125,10 +125,10 @@ export function displayLabelForTarget(target: string): string {
 export type CalloutKind = "note" | "tip" | "important" | "warning";
 
 const CALLOUT_META: Record<CalloutKind, { icon: string; label: string }> = {
-  note: { icon: "💡", label: "笔记" },
-  tip: { icon: "✨", label: "建议" },
-  important: { icon: "📌", label: "要点" },
-  warning: { icon: "⚠️", label: "注意" },
+  note: { icon: "注", label: "笔记" },
+  tip: { icon: "→", label: "建议" },
+  important: { icon: "!", label: "要点" },
+  warning: { icon: "△", label: "注意" },
 };
 
 export const Callout = Node.create({

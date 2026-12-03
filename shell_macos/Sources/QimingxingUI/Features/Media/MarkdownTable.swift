@@ -443,7 +443,7 @@ struct QMXTableNotice: View {
                 : "正在整理表格…"
         }
         if showsAction {
-            return "\(table.summary) · 在媒体区查看"
+            return table.summary
         }
         return "\(table.summary) · 表格"
     }
@@ -544,9 +544,16 @@ struct InlineMarkdownTableView: View {
         .padding(.vertical, 4)
     }
 
+    private var isGenericPlaceholderTitle: Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("表格") else { return false }
+        let rest = trimmed.dropFirst(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest.isEmpty || Int(rest) != nil
+    }
+
     private var headerBar: some View {
         HStack(spacing: 12) {
-            if !title.isEmpty {
+            if !title.isEmpty && !isGenericPlaceholderTitle {
                 Text(title)
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
@@ -577,8 +584,8 @@ struct InlineMarkdownTableView: View {
             if let onOpen {
                 Button(action: onOpen) {
                     Text("放大查看 →")
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.accent)
                 }
                 .buttonStyle(.plain)
                 .help("在媒体区放大")

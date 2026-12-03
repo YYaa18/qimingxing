@@ -125,17 +125,33 @@ extension WorkspaceRootView {
             }
 
             if let reason = taskInterceptionReason(item) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.status == "failed" ? "任务已安全中止" : "已拦截 · 等待你的下一步")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(QMXTheme.warning)
-                    Text(reason)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.status == "failed" ? "任务已安全中止" : "已拦截 · 等待你的下一步")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(QMXTheme.warning)
+                        Text(reason)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("在快速入口补充并重试") {
+                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                        }
+                        .buttonStyle(.qmxProminent)
+
+                        if item.status != "failed" && item.status != "cancelled" {
+                            Button("终止任务") {
+                                Task { await brainClient.cancelBackgroundTask(taskId: item.id) }
+                            }
+                            .buttonStyle(.qmxSecondary)
+                        }
+                    }
                 }
                 .padding(.leading, 14)
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
                 .overlay(alignment: .leading) {
                     Rectangle()
                         .fill(QMXTheme.warning.opacity(0.75))
@@ -144,22 +160,26 @@ extension WorkspaceRootView {
             }
 
             if !item.body.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("执行结论")
-                        .font(.system(size: 18.5, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                    MarkdownMessageView(
-                        text: item.body,
-                        inlineMaxColumns: 4,
-                        fontSize: 15,
-                        onOpenTable: { table in
-                            store.openCardTable(
-                                table,
-                                media: item.media,
-                                contextTitle: "任务产物"
-                            )
-                        }
-                    )
+                let isIntercepted = taskInterceptionReason(item) != nil
+                let isStaleInProgressBody = isIntercepted && item.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("正在")
+                if !isStaleInProgressBody {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(isIntercepted ? "中止前进展" : "执行结论")
+                            .font(.system(size: 18.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        MarkdownMessageView(
+                            text: item.body,
+                            inlineMaxColumns: 4,
+                            fontSize: 15,
+                            onOpenTable: { table in
+                                store.openCardTable(
+                                    table,
+                                    media: item.media,
+                                    contextTitle: "任务产物"
+                                )
+                            }
+                        )
+                    }
                 }
             }
             if let media = item.media, !media.isEmpty {
@@ -187,7 +207,7 @@ extension WorkspaceRootView {
                     .foregroundStyle(QMXTheme.textPrimary)
 
                 VStack(spacing: 0) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("文件名称")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.textTertiary)
@@ -195,32 +215,44 @@ extension WorkspaceRootView {
                         Text("格式")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.textTertiary)
-                            .frame(width: 52, alignment: .leading)
+                            .frame(width: 40, alignment: .leading)
                         Text("操作")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(QMXTheme.textTertiary)
-                            .frame(width: 172, alignment: .trailing)
+                            .frame(width: 148, alignment: .trailing)
                     }
                     .padding(.vertical, 8)
                     Divider().opacity(0.7)
 
-                    HStack(spacing: 8) {
-                        HStack(spacing: 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
                             Image(systemName: item.path.isEmpty ? "folder" : "doc.text")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(QMXTheme.textTertiary)
-                            Text(fileName)
-                                .font(.system(size: 13.5, design: .monospaced))
-                                .foregroundStyle(QMXTheme.textPrimary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(fileName)
+                                    .font(.system(size: 13.5, design: .monospaced))
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                if !item.path.isEmpty {
+                                    Text(item.path)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(QMXTheme.textTertiary)
+                                        .textSelection(.enabled)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
                         }
-                        Spacer(minLength: 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
                         Text(extLabel)
                             .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textSecondary)
-                            .frame(width: 52, alignment: .leading)
-                        HStack(spacing: 10) {
+                            .frame(width: 40, alignment: .leading)
+                        HStack(spacing: 8) {
                             if !item.path.isEmpty {
                                 Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
                                     .buttonStyle(.plain)
@@ -239,19 +271,10 @@ extension WorkspaceRootView {
                             .foregroundStyle(QMXTheme.textSecondary)
                         }
                         .fixedSize()
-                        .frame(width: 172, alignment: .trailing)
+                        .frame(width: 148, alignment: .trailing)
                     }
                     .padding(.vertical, 10)
                     Divider().opacity(0.55)
-                }
-
-                if !item.path.isEmpty {
-                    Text(item.path)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
                 }
             }
         }
@@ -355,8 +378,8 @@ extension WorkspaceRootView {
         case "queued": return "排队中"
         case "planning": return "规划中"
         case "running": return "运行中"
-        case "waiting_approval": return "等待审批"
-        case "waiting_input": return "等待补充"
+        case "waiting_approval": return "已拦截 · 待审批"
+        case "waiting_input": return "已拦截 · 待处理"
         case "verifying": return "验收中"
         case "completed": return "已完成"
         case "failed": return "失败"

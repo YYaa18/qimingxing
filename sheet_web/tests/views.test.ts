@@ -116,7 +116,7 @@ describe("resolveColumn", () => {
     expect(normalizeTone("异常预警")).toBe("risk");
     expect(normalizeTone("待确认")).toBe("warn");
     expect(normalizeTone("已完成")).toBe("good");
-    expect(normalizeTone("进行中")).toBe("good");
+    expect(normalizeTone("进行中")).toBe("active");
     expect(normalizeTone("其他")).toBe("neutral");
   });
 });
@@ -132,7 +132,7 @@ describe("buildKanbanModel", () => {
     expect(model.lanes.map((lane) => lane.count)).toEqual([2, 1, 1]);
     expect(model.lanes[0].total).toBe("¥2,500");
     expect(model.lanes[0].cards.map((card) => card.title)).toEqual(["项目甲", "项目丁"]);
-    expect(model.lanes[0].tone).toBe("good");
+    expect(model.lanes[0].tone).toBe("active");
     expect(model.lanes[1].tone).toBe("risk");
     expect(model.lanes[0].cards[0].fields.map((field) => field.column.column_id)).toEqual([
       "amount",
@@ -197,7 +197,7 @@ describe("buildDashboardModel", () => {
     expect(model.kpis.some((kpi) => kpi.label === "金额 合计" && kpi.value === "¥5,500")).toBe(
       true
     );
-    expect(model.kpis.some((kpi) => kpi.label === "进度 平均" && kpi.value === "55")).toBe(
+    expect(model.kpis.some((kpi) => kpi.label === "进度 平均" && kpi.value === "55%")).toBe(
       true
     );
     expect(model.distribution.map((item) => item.count)).toEqual([2, 1, 1]);
@@ -209,7 +209,7 @@ describe("buildDashboardModel", () => {
       "项目丙",
     ]);
     expect(model.topRows[0].value).toBe("¥2,500");
-    expect(model.topRows[0].secondary).toContain("进度 20");
+    expect(model.topRows[0].secondary).toContain("进度 20%");
   });
 
   it("reports an empty current scope", () => {
@@ -227,7 +227,7 @@ describe("gallery and lineage", () => {
     expect(model.cards).toHaveLength(4);
     expect(model.cards[0].title).toBe("项目甲");
     expect(model.cards[0].groupValue).toBe("进行中");
-    expect(model.cards[0].tone).toBe("good");
+    expect(model.cards[0].tone).toBe("active");
     expect(model.cards[0].fields.map((field) => field.column.column_id)).toEqual([
       "amount",
       "progress",

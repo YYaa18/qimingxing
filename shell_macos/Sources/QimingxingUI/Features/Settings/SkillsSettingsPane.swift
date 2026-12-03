@@ -38,41 +38,37 @@ struct SkillsSettingsPane: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 2) {
-                        ForEach([(0, "避坑与自学习"), (1, "外部领域技能"), (2, "定时任务")], id: \.0) { idx, label in
-                            let selected = tab == idx
-                            Button {
-                                tab = idx
-                            } label: {
-                                Text(label)
-                                    .font(.system(size: 12, weight: selected ? .medium : .regular))
-                                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 28)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(selected ? QMXTheme.surface : .clear)
-                                            .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
-                                    )
-                                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("技能与自动化")
+                            .font(.system(size: 18.5, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+
+                        VStack(spacing: 0) {
+                            HStack(spacing: 20) {
+                                ForEach([(0, "避坑与自学习"), (1, "外部领域技能"), (2, "定时任务")], id: \.0) { idx, label in
+                                    let selected = tab == idx
+                                    Button {
+                                        tab = idx
+                                    } label: {
+                                        VStack(spacing: 7) {
+                                            Text(label)
+                                                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                                                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                            Rectangle()
+                                                .fill(selected ? QMXTheme.accent : .clear)
+                                                .frame(height: 1.5)
+                                        }
+                                        .fixedSize()
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            .buttonStyle(.plain)
+                            Divider().opacity(0.65)
                         }
                     }
-                    .padding(3)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(QMXTheme.listSurface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                    )
 
                     if loading && snapshot.items.isEmpty && scheduledTasks.isEmpty {
                         ProgressView()
@@ -88,16 +84,18 @@ struct SkillsSettingsPane: View {
 
                     if !errorMessage.isEmpty {
                         Text(errorMessage)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.warning)
                     }
                     if !statusMessage.isEmpty {
                         Text(statusMessage)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 32)
+                .padding(.top, 26)
+                .padding(.bottom, 40)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
@@ -211,10 +209,10 @@ struct SkillsSettingsPane: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Text(skill.typeLabel)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(skill.isPitfall ? QMXTheme.warning : QMXTheme.accent)
-                    .padding(.horizontal, 6)
-                    .frame(height: 18)
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
                     .background(
                         Capsule().fill(
                             skill.isPitfall
@@ -223,19 +221,19 @@ struct SkillsSettingsPane: View {
                         )
                     )
                 Text(skill.name)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                 if !skill.packTags.isEmpty {
                     Text(skill.packTags.joined(separator: " · "))
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if !skill.enabled {
                     Text("已停用")
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 Toggle(
@@ -255,7 +253,7 @@ struct SkillsSettingsPane: View {
 
             if !skill.triggerIntent.isEmpty {
                 Text(skill.triggerIntent)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .lineLimit(expanded ? nil : 2)
@@ -263,7 +261,7 @@ struct SkillsSettingsPane: View {
 
             HStack(spacing: 8) {
                 Text(skill.statsLabel)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer(minLength: 0)
                 Button {
@@ -274,7 +272,7 @@ struct SkillsSettingsPane: View {
                     }
                 } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 .buttonStyle(.plain)
@@ -298,7 +296,7 @@ struct SkillsSettingsPane: View {
                 }
                 HStack {
                     Text("更新于 \(skill.updatedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                     Spacer()
                     Button("删除", role: .destructive) {
@@ -309,8 +307,8 @@ struct SkillsSettingsPane: View {
                 .padding(.top, 2)
             }
         }
-        .padding(12)
-        .qmxCard()
+        .padding(14)
+        .qmxCard(fill: QMXTheme.listSurface)
         .opacity(skill.enabled ? 1 : 0.65)
     }
 
@@ -320,7 +318,7 @@ struct SkillsSettingsPane: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("外部技能会经过来源分级（Tier A/B）、SHA-256 校验与双层安全扫描后安装。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -353,14 +351,14 @@ struct SkillsSettingsPane: View {
                     .lineLimit(1)
                 if !skill.sourceTier.isEmpty {
                     Text(skill.sourceTier.uppercased())
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(QMXTheme.textSecondary)
                         .padding(.horizontal, 5)
                         .frame(height: 16)
                         .background(Capsule().fill(QMXTheme.surfaceMuted))
                 }
                 Text(skill.isIntegrityOK ? "完整性正常" : "完整性异常")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         skill.isIntegrityOK ? QMXTheme.success : QMXTheme.danger
                     )
@@ -381,7 +379,7 @@ struct SkillsSettingsPane: View {
             }
             if !skill.detailText.isEmpty {
                 Text(skill.detailText)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -397,12 +395,12 @@ struct SkillsSettingsPane: View {
                     Text("最近 \(lastUsed.formatted(date: .abbreviated, time: .shortened))")
                 }
             }
-            .font(.system(size: 10, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(QMXTheme.textTertiary)
 
             if skill.isQuarantined || !skill.integrityOK {
                 Text("技能文件已被外部改动，已自动隔离")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.danger)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -418,7 +416,7 @@ struct SkillsSettingsPane: View {
                        ? " · \(skill.securityFindingsCount) 条发现"
                        : "")
                 )
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.warning)
             }
             if !skill.sourceURL.isEmpty, let url = URL(string: skill.sourceURL) {
@@ -426,7 +424,7 @@ struct SkillsSettingsPane: View {
                     NSWorkspace.shared.open(url)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.accent)
             }
             if !skill.overlay.isEmpty {
@@ -504,7 +502,7 @@ struct SkillsSettingsPane: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("定时提醒与摘要任务；取消后不再触发。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                 Spacer(minLength: 8)
                 refreshButton { await reloadScheduledTasks() }
@@ -540,7 +538,7 @@ struct SkillsSettingsPane: View {
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Text(task.typeLabel)
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .padding(.horizontal, 6)
                     .frame(height: 18)
@@ -569,7 +567,7 @@ struct SkillsSettingsPane: View {
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
-            .font(.system(size: 10, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(QMXTheme.textTertiary)
 
             if task.status == "active" || task.status == "paused" {
@@ -608,7 +606,7 @@ struct SkillsSettingsPane: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(QMXTheme.textSecondary)
             Text(message)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -626,15 +624,15 @@ struct SkillsSettingsPane: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textTertiary)
             ForEach(Array(lines.prefix(8).enumerated()), id: \.offset) { index, line in
                 HStack(alignment: .top, spacing: 5) {
                     Text("\(index + 1).")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                     Text(line)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(color)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -32,6 +32,14 @@ export function attachmentItems(value: unknown): SheetAttachment[] {
     .filter((item): item is SheetAttachment => Boolean(item));
 }
 
+const PERCENT_HINTS = ["进度", "概率", "占比", "完成率", "比率", "progress", "percent", "rate"];
+
+export function isPercentColumn(column: SheetColumn): boolean {
+  if (column.type !== "number") return false;
+  const label = `${column.column_id} ${column.name}`.toLowerCase();
+  return PERCENT_HINTS.some((hint) => label.includes(hint));
+}
+
 export function formatCellValue(value: unknown, column: SheetColumn): string {
   if (value === null || value === undefined) return "";
   switch (column.type) {
@@ -40,15 +48,17 @@ export function formatCellValue(value: unknown, column: SheetColumn): string {
     case "currency": {
       const number = Number(value);
       if (!Number.isFinite(number)) return rawCellText(value);
+      const isWhole = Number.isInteger(number);
       return `¥${number.toLocaleString("zh-CN", {
-        minimumFractionDigits: 2,
+        minimumFractionDigits: isWhole ? 0 : 2,
         maximumFractionDigits: 2,
       })}`;
     }
     case "number": {
       const number = Number(value);
       if (!Number.isFinite(number)) return rawCellText(value);
-      return number.toLocaleString("zh-CN");
+      const formatted = number.toLocaleString("zh-CN");
+      return isPercentColumn(column) ? `${formatted}%` : formatted;
     }
     case "multi_select":
       return Array.isArray(value) ? value.map(rawCellText).join("、") : rawCellText(value);

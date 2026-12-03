@@ -9,6 +9,8 @@
     "targets": [
       "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
       "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift",
+      "editor_web/src/styles.css",
+      "sheet_web/src/styles.css",
       "hosts/windows (future)"
     ]
   },
@@ -38,8 +40,8 @@
       "chalk": {
         "50": "#F4F2EC",
         "200": "#DDD9D0",
-        "400": "#A39E93",
-        "500": "#767168"
+        "400": "#ABA69B",
+        "500": "#938E84"
       },
       "indigo": {
         "700": "#2F4F7F",
@@ -165,9 +167,9 @@
       },
       "text": {
         "primary": "#F4F2EC",
-        "secondary": "#A39E93",
-        "tertiary": "#767168",
-        "muted": "#6B665D",
+        "secondary": "#ABA69B",
+        "tertiary": "#938E84",
+        "muted": "#7D786F",
         "inverted": "#111110"
       },
       "border": {
@@ -240,6 +242,8 @@
     },
     "layout": {
       "sidebarWidth": 176,
+      "sidebarMinWidth": 160,
+      "sidebarMaxWidth": 240,
       "listColumnWidth": 256,
       "topbarHeight": 44,
       "footerStripHeight": 36,

@@ -49,33 +49,35 @@
           <span>正在载入智能表…</span>
         </div>
 
-        <aside id="row-detail" class="sheet-drawer hidden" aria-label="行详情"></aside>
-        <aside id="field-panel" class="sheet-drawer hidden" aria-label="字段"></aside>
-        <aside id="ai-panel" class="sheet-drawer ai-panel hidden" aria-label="协同 AI"></aside>
+        <aside id="row-detail" class="sheet-drawer" aria-label="行详情" aria-hidden="true"></aside>
+        <aside id="field-panel" class="sheet-drawer" aria-label="字段" aria-hidden="true"></aside>
+        <aside id="ai-panel" class="sheet-drawer ai-panel" aria-label="协同 AI" aria-hidden="true"></aside>
         <aside
           id="proposal-panel"
-          class="sheet-drawer proposal-panel hidden"
+          class="sheet-drawer proposal-panel"
           aria-label="AI 提案"
+          aria-hidden="true"
         ></aside>
         <aside
           id="script-panel"
-          class="sheet-drawer script-panel hidden"
+          class="sheet-drawer script-panel"
           aria-label="脚本配方"
+          aria-hidden="true"
         ></aside>
-        <aside id="view-panel" class="sheet-drawer view-panel hidden" aria-label="视图"></aside>
+        <aside id="view-panel" class="sheet-drawer view-panel" aria-label="视图" aria-hidden="true"></aside>
       </main>
 
       <footer class="sheet-statusbar">
-        <span id="save-state" class="save-state">
+        <span id="save-state" class="save-state hidden">
           <span id="unsaved-dot" class="unsaved-dot hidden"></span>
-          <span id="save-label">已保存</span>
+          <span id="save-label"></span>
         </span>
-        <span id="revision-label" class="status-meta"></span>
+        <span id="revision-label" class="status-meta hidden"></span>
         <span class="status-spacer"></span>
         <span id="row-count-label" class="status-meta"></span>
       </footer>
 
-      <div id="toast" class="toast hidden" role="status"></div>
+      <div id="toast" class="toast" role="status" aria-hidden="true"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

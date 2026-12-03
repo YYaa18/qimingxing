@@ -318,7 +318,7 @@ struct MenuBarPopoverView: View {
             if !activeTasks.isEmpty {
                 menuDivider
                 Text("后台任务")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(.horizontal, 8)
                     .padding(.top, 2)
@@ -343,14 +343,9 @@ struct MenuBarPopoverView: View {
                         Button("仅窗口") { brainClient.setPrivacyMode("meta_only") }
                         Button("按需看屏") { brainClient.setPrivacyMode("full_on_demand") }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(privacyShortLabel(brainClient.privacyMode))
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
+                        Text("\(privacyShortLabel(brainClient.privacyMode)) ▾")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.accent)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -372,14 +367,9 @@ struct MenuBarPopoverView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(appearanceMode.label)
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
+                        Text("\(appearanceMode.label) ▾")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(QMXTheme.accent)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -525,15 +515,15 @@ private struct TaskRow: View {
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Text(task.title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                 Spacer()
                 Text("\(task.progressPct)%")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .monospacedDigit()
                 Button(action: onCancel) {
@@ -558,11 +548,11 @@ private struct TaskRow: View {
             .frame(height: 2)
 
             Text(task.currentStep.isEmpty ? task.status : task.currentStep)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textTertiary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
     }
 }

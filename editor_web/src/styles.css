@@ -31,14 +31,26 @@
   --callout-tip-bg: #eaf2ed;
   --callout-important-bg: #efece6;
   --callout-warning-bg: rgba(184, 115, 51, 0.11);
+  /* Motion tokens (oil-motion-effect / spring.mjs) */
+  --spring-snap: linear(0, 0.0543, 0.1756, 0.3201, 0.4626, 0.59, 0.697, 0.7828, 0.8491, 0.8987, 0.9346, 0.9598, 0.977, 0.9883, 1);
+  --spring-snap-duration: 229ms;
+  --spring-glide: linear(0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399, 0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738, 0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1);
+  --spring-glide-duration: 497ms;
+  --spring-flow: linear(0, 0.0177, 0.0621, 0.123, 0.1927, 0.2662, 0.3397, 0.4107, 0.4778, 0.54, 0.5969, 0.6483, 0.6943, 0.7353, 0.7714, 0.8032, 0.831, 0.8552, 0.8762, 0.8943, 0.91, 0.9234, 0.935, 0.9448, 0.9533, 0.9605, 0.9666, 0.9718, 0.9762, 0.9799, 0.9831, 0.9858, 0.9881, 0.99, 0.9916, 0.9929, 0.9941, 1);
+  --spring-flow-duration: 592ms;
+  --spring-pop: linear(0, 0.0424, 0.1461, 0.2814, 0.4268, 0.5671, 0.6931, 0.7997, 0.8852, 0.9501, 0.9965, 1.027, 1.0449, 1.0529, 1.054, 1.0504, 1.0441, 1.0365, 1.0286, 1.0212, 1.0147, 1.0092, 1);
+  --spring-pop-duration: 351ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45);
 }
 
 html[data-theme="dark"] {
   /* Low-blue-light Charcoal Ink + Soft Dawn Indigo (design-tokens.json v2.1.0) */
   --bg: #1c1c19;
   --fg: #f4f2ec;
-  --fg-muted: #a39e93;
-  --fg-subtle: #767168;
+  --fg-muted: #aba69b;
+  --fg-subtle: #938e84;
   --border: rgba(244, 242, 236, 0.08);
   --border-subtle: rgba(244, 242, 236, 0.11);
   --surface: #242420;
@@ -268,6 +280,26 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transform-origin: top left;
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 190ms var(--ease-out),
+    transform var(--spring-glide-duration) var(--spring-glide),
+    visibility 0s linear 0s;
+}
+
+.inline-ai-popover.hidden {
+  display: flex !important;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  pointer-events: none;
+  transition:
+    opacity 130ms var(--ease-exit),
+    transform 130ms var(--ease-exit),
+    visibility 0s linear 130ms;
 }
 
 .inline-ai-star-wrap {
@@ -464,7 +496,17 @@ body {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+  transition:
+    background 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
+}
+
+.inline-ai-btn:active {
+  transform: scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .inline-ai-btn-primary {
@@ -505,7 +547,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  transition: border-color 0.12s ease;
+  transition: border-color 150ms var(--ease-out);
 }
 
 .inline-ai-input-box:focus-within {
@@ -540,7 +582,16 @@ body {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
+}
+
+.inline-ai-send:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 80ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .inline-ai-send:hover:not(:disabled) {
@@ -569,7 +620,16 @@ body {
   height: 24px;
   padding: 0 7px;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
+}
+
+.inline-ai-quick-btn:active {
+  transform: scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .inline-ai-quick-btn:hover {
@@ -805,7 +865,7 @@ body {
   font-size: 0.92em;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition: background 150ms var(--ease-out);
   vertical-align: baseline;
 }
 
@@ -873,7 +933,9 @@ body {
   font-weight: 600;
   cursor: pointer;
   line-height: 1.5;
-  transition: opacity 0.12s ease, transform 0.08s ease;
+  transition:
+    opacity 150ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
 }
 
 .qmx-diff-btn:hover {
@@ -882,6 +944,8 @@ body {
 
 .qmx-diff-btn:active {
   transform: scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .qmx-diff-accept {
@@ -908,6 +972,26 @@ body {
   background: var(--action-primary-bg);
   color: var(--action-primary-fg);
   box-shadow: var(--shadow-float);
+  transform-origin: bottom center;
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 180ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap),
+    visibility 0s linear 0s;
+}
+
+.bubble-menu.hidden {
+  display: flex !important;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+  pointer-events: none;
+  transition:
+    opacity 120ms var(--ease-exit),
+    transform 120ms var(--ease-exit),
+    visibility 0s linear 120ms;
 }
 
 .bubble-group {
@@ -927,7 +1011,16 @@ body {
   padding: 0 8px;
   border-radius: 5px;
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition:
+    background 140ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
+}
+
+.bubble-btn:active,
+.bubble-ai-btn:active {
+  transform: scale(0.96);
+  transition-duration: 80ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .bubble-btn:hover,
@@ -956,6 +1049,26 @@ body {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transform-origin: top left;
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 190ms var(--ease-out),
+    transform var(--spring-glide-duration) var(--spring-glide),
+    visibility 0s linear 0s;
+}
+
+.slash-menu.hidden {
+  display: flex !important;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+  pointer-events: none;
+  transition:
+    opacity 130ms var(--ease-exit),
+    transform 130ms var(--ease-exit),
+    visibility 0s linear 130ms;
 }
 
 .slash-topbar {
@@ -990,7 +1103,7 @@ body {
 
 .slash-topbar-esc {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-subtle);
 }
 
@@ -1010,7 +1123,7 @@ body {
 }
 
 .slash-header {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--fg-subtle);
   padding: 4px 8px;
@@ -1035,7 +1148,15 @@ body {
   color: var(--fg);
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition:
+    background 140ms var(--ease-out),
+    transform var(--spring-snap-duration) var(--spring-snap);
+}
+
+.slash-item:active {
+  transform: scale(0.985);
+  transition-duration: 80ms;
+  transition-timing-function: var(--ease-out);
 }
 
 .slash-item:hover {
@@ -1062,7 +1183,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--fg-muted);
   flex-shrink: 0;
@@ -1084,7 +1205,7 @@ body {
 
 .slash-cmd {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-subtle);
   flex-shrink: 0;
 }
@@ -1102,10 +1223,20 @@ body {
   gap: 12px;
 }
 
+@keyframes qmx-preview-fade {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .slash-preview-top {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  animation: qmx-preview-fade 130ms var(--ease-out);
 }
 
 .slash-preview-head {
@@ -1123,7 +1254,7 @@ body {
 
 .slash-preview-shortcut {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 2px 6px;
   border-radius: 5px;
   background: var(--surface);
@@ -1154,7 +1285,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-subtle);
 }
 
@@ -1292,7 +1423,7 @@ body {
   line-height: 1;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.12s ease, color 0.12s ease;
+  transition: opacity 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
 .qmx-image-frame:hover .qmx-media-remove {
@@ -1333,7 +1464,7 @@ body {
 }
 
 .qmx-media-badge {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
@@ -1423,6 +1554,26 @@ body {
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-float);
   overflow: hidden;
+  transform-origin: top left;
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 190ms var(--ease-out),
+    transform var(--spring-glide-duration) var(--spring-glide),
+    visibility 0s linear 0s;
+}
+
+.media-insert-popover.hidden {
+  display: block !important;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+  pointer-events: none;
+  transition:
+    opacity 130ms var(--ease-exit),
+    transform 130ms var(--ease-exit),
+    visibility 0s linear 130ms;
 }
 
 .media-popover-body {
@@ -1464,4 +1615,42 @@ body {
 .media-popover-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slash-menu,
+  .slash-menu.hidden,
+  .bubble-menu,
+  .bubble-menu.hidden,
+  .inline-ai-popover,
+  .inline-ai-popover.hidden,
+  .media-insert-popover,
+  .media-insert-popover.hidden,
+  .inline-ai-btn:active,
+  .inline-ai-send:active,
+  .inline-ai-quick-btn:active,
+  .qmx-diff-btn:active,
+  .bubble-btn:active,
+  .bubble-ai-btn:active,
+  .slash-item:active {
+    transform: none !important;
+  }
+
+  .slash-menu,
+  .slash-menu.hidden,
+  .bubble-menu,
+  .bubble-menu.hidden,
+  .inline-ai-popover,
+  .inline-ai-popover.hidden,
+  .media-insert-popover,
+  .media-insert-popover.hidden {
+    transition: opacity 110ms linear, visibility 0s linear !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

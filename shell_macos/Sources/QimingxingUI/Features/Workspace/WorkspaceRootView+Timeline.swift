@@ -132,10 +132,20 @@ extension WorkspaceRootView {
                             wikiTagTab(tag, tag: tag)
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 38)
                     .padding(.top, 8)
                 }
                 .scrollIndicators(.hidden)
+                .overlay(alignment: .trailing) {
+                    LinearGradient(
+                        colors: [QMXTheme.listSurface.opacity(0), QMXTheme.listSurface.opacity(0.85), QMXTheme.listSurface],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 40)
+                    .allowsHitTesting(false)
+                }
                 Divider().opacity(0.55)
             }
 
@@ -344,9 +354,15 @@ extension WorkspaceRootView {
                     sidebarRestoreButton
                 }
                 quietSearchField(
-                    filter == .today
-                        ? "搜索今日事项"
-                        : (filter == .artifacts ? "搜索产物或本地文件" : "搜索工作区")
+                    {
+                        switch filter {
+                        case .today: return "筛选今日事项"
+                        case .conversations: return "筛选对话"
+                        case .tasks: return "筛选后台任务"
+                        case .artifacts: return "筛选产物或本地文件"
+                        default: return "筛选当前列表"
+                        }
+                    }()
                 )
             }
             .padding(.leading, isSidebarCollapsed ? 76 : 10)
@@ -417,7 +433,7 @@ extension WorkspaceRootView {
                 HStack(spacing: 6) {
                     Text("今日简报")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
+                        .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textTertiary)
                     Spacer(minLength: 4)
                     Text(shortTodayMonthDay)
                         .font(.system(size: 12, design: .monospaced))

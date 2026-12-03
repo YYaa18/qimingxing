@@ -80,6 +80,10 @@ struct WorkspaceRootView: View {
     @State var expandedNeighborSections: Set<String> = []
     @State var pitfallItem: WikiNeighborItem?
     @State var wikiSourceMode = false
+    @AppStorage("qmx.workspace.sidebarWidth") var storedSidebarWidth: Double = Double(QMXTheme.sidebarWidth)
+    @State var sidebarDragStartWidth: CGFloat? = nil
+    @State var isHoveringSidebarResize = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var isSidebarCollapsed = false
     @State var isListCollapsed = false
     @State var showNeighborsDrawer = false
@@ -139,31 +143,41 @@ struct WorkspaceRootView: View {
         HStack(spacing: 0) {
             if !isSidebarCollapsed {
                 filterSidebar
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                Divider().opacity(0.6)
+                    .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
+                sidebarResizeHandle
             }
             if !isListCollapsed && filter == .sheets {
                 sheetListColumn
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                 Divider().opacity(0.6)
             } else if !isListCollapsed && !filter.isPlaceholder {
                 timelineColumn
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                 Divider().opacity(0.6)
             }
             detail
                 .background(QMXTheme.surface)
         }
-        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isSidebarCollapsed)
-        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isListCollapsed)
+        .animation(
+            QMXMotion.animation(isSidebarCollapsed ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion),
+            value: isSidebarCollapsed
+        )
+        .animation(
+            QMXMotion.animation(isListCollapsed ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion),
+            value: isListCollapsed
+        )
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.window)
         .overlay {
             if showQuickJump {
                 quickJumpOverlay
-                    .transition(.opacity)
+                    .transition(QMXMotion.popoverTransition(anchor: .top, reduceMotion: reduceMotion))
             }
         }
+        .animation(
+            QMXMotion.animation(showQuickJump ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion),
+            value: showQuickJump
+        )
         .onAppear {
             if let request = brainClient.liveSheetBridge.pendingOpenRequest {
                 handleSheetOpenRequest(request)

@@ -51,7 +51,7 @@ struct WorkerProfileEditorSheet: View {
                     Text(draft.isNew
                          ? "保存后可在后台任务派发时通过 profile_id 使用"
                          : "修改会在下一个后台任务生效")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 Spacer()
@@ -75,19 +75,19 @@ struct WorkerProfileEditorSheet: View {
                 if advancedMode {
                     Section("高级 JSON（components）") {
                         TextEditor(text: $advancedJSON)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(size: 12, design: .monospaced))
                             .frame(minHeight: 340)
                         Text("直接编辑完整 components；保存前会先经过后端静态校验。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                 } else {
                     Section("Worker 提示") {
                         TextEditor(text: $draft.instructions)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .frame(minHeight: 72)
                         Text("只追加执行约束，不覆写系统安全红线。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
 
@@ -110,10 +110,10 @@ struct WorkerProfileEditorSheet: View {
                         )
                         VStack(alignment: .leading, spacing: 4) {
                             Text("argument_narrowing（JSON）")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.textSecondary)
                             TextEditor(text: $draft.argumentNarrowingJSON)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.system(size: 12, design: .monospaced))
                                 .frame(minHeight: 74)
                                 .padding(4)
                                 .background(
@@ -161,7 +161,7 @@ struct WorkerProfileEditorSheet: View {
                             state: $draft.allowPrivateBrowser
                         )
                         Text("Profile 只能收紧派发时的授权；扩权会在任务启动时被拒绝。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.warning)
                     }
 
@@ -180,7 +180,7 @@ struct WorkerProfileEditorSheet: View {
                             state: $draft.pinnedSkillIds
                         )
                         Text("pinned 的 evolution_mode 对象请用高级 JSON 编辑。")
-                            .font(.system(size: 10))
+                            .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
 
@@ -194,7 +194,7 @@ struct WorkerProfileEditorSheet: View {
                     Section("验收条款") {
                         HStack {
                             Text("acceptance_criteria")
-                                .font(.system(size: 11))
+                                .font(.system(size: 12))
                                 .foregroundStyle(QMXTheme.textSecondary)
                             Spacer()
                             WorkerProfileModePicker(
@@ -208,11 +208,11 @@ struct WorkerProfileEditorSheet: View {
                             )
                         } else if draft.verifierCriteria.mode == .reset {
                             Text("显式重置为基础验收条款")
-                                .font(.system(size: 10))
+                                .font(.system(size: 12))
                                 .foregroundStyle(QMXTheme.textTertiary)
                         } else {
                             Text("继承 Plan / 基础验收条款")
-                                .font(.system(size: 10))
+                                .font(.system(size: 12))
                                 .foregroundStyle(QMXTheme.textTertiary)
                         }
                     }
@@ -236,7 +236,7 @@ struct WorkerProfileEditorSheet: View {
                             }
                         }
                     Text("表单覆盖常用字段；argument_narrowing 与完整结构可在高级 JSON 中编辑。")
-                        .font(.system(size: 10))
+                        .font(.system(size: 12))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
@@ -245,7 +245,7 @@ struct WorkerProfileEditorSheet: View {
 
             if !errorMessage.isEmpty {
                 Text(errorMessage)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.danger)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 6)

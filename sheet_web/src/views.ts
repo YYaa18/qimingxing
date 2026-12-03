@@ -1,4 +1,4 @@
-import { formatCellValue, rawCellText } from "./format";
+import { formatCellValue, isPercentColumn, rawCellText } from "./format";
 import type {
   RelationTarget,
   SheetColumn,
@@ -13,7 +13,7 @@ export const MAX_KANBAN_CARDS_PER_LANE = 40;
 export const MAX_GANTT_MONTHS = 18;
 export const MAX_LANES = 12;
 
-export type ViewTone = "neutral" | "good" | "warn" | "risk";
+export type ViewTone = "neutral" | "active" | "good" | "warn" | "risk";
 
 export interface FieldValue {
   column: SheetColumn;
@@ -60,6 +60,7 @@ export interface GanttRow {
   endLabel: string;
   leftPct: number;
   widthPct: number;
+  isMilestone: boolean;
   tone: ViewTone;
 }
 
@@ -105,6 +106,7 @@ export interface DashboardBar {
   count: number;
   value: string;
   percent: number;
+  sharePct: number;
   tone: ViewTone;
 }
 
@@ -194,7 +196,8 @@ const TITLE_HINTS = [
 ];
 const RISK_WORDS = ["异常", "风险", "阻塞", "预警", "失败", "延期", "逾期", "取消", "暂停"];
 const WARN_WORDS = ["待", "复盘", "确认", "草稿", "排队", "审核"];
-const GOOD_WORDS = ["完成", "投放", "进行", "正常", "通过", "活跃", "已确认", "已交付"];
+const ACTIVE_WORDS = ["进行", "投放", "处理中", "执行中", "跟进", "活跃"];
+const GOOD_WORDS = ["完成", "正常", "通过", "已确认", "已交付"];
 
 export function resolveColumn(
   columns: SheetColumn[],
@@ -215,6 +218,7 @@ export function normalizeTone(text: string): ViewTone {
   if (!value) return "neutral";
   if (RISK_WORDS.some((word) => value.includes(word.toLowerCase()))) return "risk";
   if (WARN_WORDS.some((word) => value.includes(word.toLowerCase()))) return "warn";
+  if (ACTIVE_WORDS.some((word) => value.includes(word.toLowerCase()))) return "active";
   if (GOOD_WORDS.some((word) => value.includes(word.toLowerCase()))) return "good";
   return "neutral";
 }
@@ -273,9 +277,14 @@ export function formatMetricValue(
     ["currency", "number", "formula", "rollup"].includes(column.type)
   ) {
     if (column.type === "currency") {
-      return `¥${number.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+      const isWhole = Number.isInteger(number);
+      return `¥${number.toLocaleString("zh-CN", {
+        minimumFractionDigits: isWhole ? 0 : 2,
+        maximumFractionDigits: 2,
+      })}`;
     }
-    return compactNumber(number);
+    const formatted = compactNumber(number);
+    return isPercentColumn(column) ? `${formatted}%` : formatted;
   }
   if (column.type === "checkbox") return value ? "已勾选" : "未勾选";
   return formatCellValue(value, column) || "—";
@@ -283,10 +292,16 @@ export function formatMetricValue(
 
 function formatSum(value: number, column: SheetColumn): string {
   if (column.type === "currency") {
-    return `¥${value.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+    const isWhole = Number.isInteger(value);
+    return `¥${value.toLocaleString("zh-CN", {
+      minimumFractionDigits: isWhole ? 0 : 2,
+      maximumFractionDigits: 2,
+    })}`;
   }
-  if (Number.isInteger(value)) return value.toLocaleString("zh-CN");
-  return compactNumber(value);
+  const formatted = Number.isInteger(value)
+    ? value.toLocaleString("zh-CN")
+    : compactNumber(value);
+  return isPercentColumn(column) ? `${formatted}%` : formatted;
 }
 
 function dateMs(value: unknown): number | null {
@@ -691,6 +706,7 @@ export function buildGanttModel(
     const leftPct = clampPercent(((item.startMs - rangeStart) / rangeMs) * 100);
     const rightPct = clampPercent(((item.endMs + 86_400_000 - rangeStart) / rangeMs) * 100);
     const widthPct = Math.max(0.8, rightPct - leftPct);
+    const isMilestone = item.startMs === item.endMs || start.column_id === end?.column_id;
     const durationDays = Math.max(
       1,
       Math.round((item.endMs - item.startMs) / 86_400_000) + 1
@@ -698,13 +714,16 @@ export function buildGanttModel(
     group.rows.push({
       rowId: item.row.row_id,
       title: cardTitle(item.row, titleColumn),
-      detail: `${formatDate(item.startMs)} → ${formatDate(item.endMs)} · ${durationDays} 天`,
+      detail: isMilestone
+        ? `${formatDate(item.startMs)} · 里程碑`
+        : `${formatDate(item.startMs)} → ${formatDate(item.endMs)} · ${durationDays} 天`,
       startMs: item.startMs,
       endMs: item.endMs,
       startLabel: formatDate(item.startMs),
       endLabel: formatDate(item.endMs),
       leftPct,
       widthPct: Math.min(widthPct, 100 - leftPct),
+      isMilestone,
       tone: normalizeTone(label),
     });
   }
@@ -808,24 +827,34 @@ export function buildDashboardModel(
     }
   }
   const lanes = laneLabels(rows.slice(0, MAX_ALT_ROWS), groupColumn).slice(0, MAX_LANES);
-  const distribution = lanes.map((lane) => {
+  const laneStats = lanes.map((lane) => {
     const laneRows = rows.filter(
       (row) => groupKey(groupValue(row, groupColumn), groupColumn) === lane.key
     );
     const count = laneRows.length;
+    const measureTotal = measureColumn ? sumForRows(laneRows, measureColumn) : count;
+    return { lane, count, measureTotal };
+  });
+  const totalMeasure = laneStats.reduce((sum, item) => sum + item.measureTotal, 0);
+  const maxMeasure = Math.max(1, ...laneStats.map((item) => item.measureTotal));
+  const distribution = laneStats.map(({ lane, count, measureTotal }) => {
+    const sharePct =
+      totalMeasure > 0 ? Math.round((measureTotal / totalMeasure) * 100) : 0;
     return {
       key: lane.key,
       label: lane.label,
       count,
       value: measureColumn
-        ? formatSum(sumForRows(laneRows, measureColumn), measureColumn)
+        ? formatSum(measureTotal, measureColumn)
         : `${count} 条`,
-      percent: rows.length > 0 ? clampPercent((count / rows.length) * 100) : 0,
+      percent: clampPercent((measureTotal / maxMeasure) * 100),
+      sharePct,
       tone: laneTone(lane.label, groupColumn),
     };
   });
   const topRows: DashboardTopRow[] = [];
   if (measureColumn) {
+    const allMeasureTotal = sumForRows(rows, measureColumn);
     const sorted = [...rows]
       .filter((row) => numericValue(row[measureColumn.column_id]) !== null)
       .sort(
@@ -841,6 +870,15 @@ export function buildDashboardModel(
     const secondary = numeric.find((column) => column.column_id !== measureColumn.column_id);
     for (const row of sorted) {
       const value = numericValue(row[measureColumn.column_id]) ?? 0;
+      const shareText =
+        allMeasureTotal > 0 ? `占比 ${((value / allMeasureTotal) * 100).toFixed(1)}%` : "";
+      const extraText = secondary
+        ? `${secondary.name} ${formatMetricValue(
+            row[secondary.column_id],
+            secondary,
+            payload.relation_targets
+          )}`
+        : groupValue(row, groupColumn);
       topRows.push({
         rowId: row.row_id,
         title: cardTitle(row, titleColumn),
@@ -849,13 +887,7 @@ export function buildDashboardModel(
           measureColumn,
           payload.relation_targets
         ),
-        secondary: secondary
-          ? `${secondary.name} ${formatMetricValue(
-              row[secondary.column_id],
-              secondary,
-              payload.relation_targets
-            )}`
-          : groupValue(row, groupColumn),
+        secondary: [shareText, extraText].filter(Boolean).join(" · "),
         percent: clampPercent((value / max) * 100),
         tone: normalizeTone(groupValue(row, groupColumn)),
       });

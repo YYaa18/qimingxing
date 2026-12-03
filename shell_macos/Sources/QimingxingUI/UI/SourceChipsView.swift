@@ -16,7 +16,7 @@ struct SourceChipsView: View {
                                 Image(systemName: iconName(for: source.domain))
                                     .font(.system(size: 10.5, weight: .medium))
                                 Text(trimmed(source.title))
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .lineLimit(1)
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 9, weight: .semibold))

@@ -371,7 +371,14 @@ function currentSelection(): SheetSelection {
 }
 
 function renderViewTabs(): void {
-  const views = currentViews();
+  const allViews = currentViews();
+  const filterViews = allViews.filter(
+    (view) =>
+      !view.type ||
+      view.type === "table" ||
+      (Array.isArray(view.filters) && view.filters.length > 0)
+  );
+  const views = filterViews.length > 0 ? filterViews : allViews;
   viewTabsEl.innerHTML =
     views
       .map(
@@ -402,11 +409,16 @@ function applyView(viewId: string, silent = false): boolean {
 
 function updateStatus(): void {
   if (!payload) return;
+  const saveStateEl = document.getElementById("save-state");
+  const showSaveState = readOnly || dirty;
+  saveStateEl?.classList.toggle("hidden", !showSaveState);
   unsavedDot.classList.toggle("hidden", !dirty);
-  saveLabel.textContent = readOnly ? "只读" : dirty ? "未保存" : "已保存";
-  revisionLabel.textContent = payload.revision
-    ? `rev ${payload.revision.slice(0, 12)}`
-    : "";
+  saveLabel.textContent = readOnly ? "只读" : dirty ? "未保存" : "";
+  revisionLabel.textContent = "";
+  revisionLabel.classList.add("hidden");
+  if (payload.revision) {
+    rowCountLabel.title = `版本 ${payload.revision.slice(0, 12)}`;
+  }
   rowCountLabel.textContent = `显示 ${grid.getRows().length} / ${payload.rows.length} 行`;
 }
 
@@ -618,7 +630,7 @@ function renderKanban(model: KanbanModel): string {
     ${truncatedNote(
       model.truncated ? "数据量较大，看板仅渲染部分卡片；请用筛选缩小范围。" : ""
     )}
-    <div class="kanban-board" style="grid-template-columns: repeat(${model.lanes.length}, minmax(260px, 1fr))">
+    <div class="kanban-board" style="grid-template-columns: repeat(${model.lanes.length}, minmax(212px, 1fr))">
       ${lanes}
     </div>
   </section>`;
@@ -629,19 +641,26 @@ function renderGantt(model: GanttModel): string {
     setRenderContext(["甘特时间线", `${model.totalRows} 行`]);
     return renderEmptyView("甘特时间线", model.emptyReason);
   }
-  setRenderContext([
-    `起止：${escapeText(model.startColumn?.name ?? "开始")} ~ ${escapeText(
-      model.endColumn?.name ?? "结束"
-    )}`,
-    `粒度：月 · ${model.months.length} 列`,
-    `${model.shownRows.toLocaleString("zh-CN")} 条`,
-  ]);
+  const singleDate = model.startColumn?.column_id === model.endColumn?.column_id;
+  setRenderContext(
+    [
+      singleDate
+        ? `日期：${escapeText(model.startColumn?.name ?? "截止日期")}（里程碑）`
+        : `起止：${escapeText(model.startColumn?.name ?? "开始")} ~ ${escapeText(
+            model.endColumn?.name ?? "结束"
+          )}`,
+      model.rangeLabel ? escapeText(model.rangeLabel) : "",
+      `${model.shownRows.toLocaleString("zh-CN")} 条`,
+    ].filter(Boolean)
+  );
   const currentMonth = new Date().toISOString().slice(0, 7);
   const monthCells = model.months
     .map(
       (month) => `<div class="gantt-month${
         month.key === currentMonth ? " is-current" : ""
-      }">${escapeText(month.label)}${month.key === currentMonth ? " · 今" : ""}</div>`
+      }" title="${escapeAttr(
+        month.key === currentMonth ? `${month.label}（本月）` : month.label
+      )}">${escapeText(month.label)}</div>`
     )
     .join("");
   const todayMarker =
@@ -670,16 +689,31 @@ function renderGantt(model: GanttModel): string {
                     2
                   )}%"></span>`
             }
-            <button class="gantt-bar ${toneClass(row.tone)}" type="button" data-row-id="${escapeAttr(
-              row.rowId
-            )}" data-start-ms="${row.startMs}" data-end-ms="${
-              row.endMs
-            }" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
-              2
-            )}%" title="${escapeAttr(`${row.title} · ${row.detail}`)}">
-              <span class="gantt-bar-title">${escapeText(row.title)}</span>
-              <span class="gantt-bar-meta">${escapeText(row.endLabel)}</span>
-            </button>
+            ${
+              row.isMilestone
+                ? `<button class="gantt-milestone ${toneClass(row.tone)}${
+                    row.leftPct > 76 ? " is-label-left" : ""
+                  }" type="button" data-row-id="${escapeAttr(
+                    row.rowId
+                  )}" data-start-ms="${row.startMs}" data-end-ms="${
+                    row.endMs
+                  }" style="left:${row.leftPct.toFixed(2)}%" title="${escapeAttr(
+                    `${row.title} · ${row.detail}`
+                  )}">
+                    <span class="gantt-milestone-dot"></span>
+                    <span class="gantt-milestone-label">${escapeText(row.title)}</span>
+                  </button>`
+                : `<button class="gantt-bar ${toneClass(row.tone)}" type="button" data-row-id="${escapeAttr(
+                    row.rowId
+                  )}" data-start-ms="${row.startMs}" data-end-ms="${
+                    row.endMs
+                  }" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
+                    2
+                  )}%" title="${escapeAttr(`${row.title} · ${row.detail}`)}">
+                    <span class="gantt-bar-title">${escapeText(row.title)}</span>
+                    <span class="gantt-bar-meta">${escapeText(row.endLabel)}</span>
+                  </button>`
+            }
           </div>`
         )
         .join("");
@@ -705,7 +739,6 @@ function renderGantt(model: GanttModel): string {
         ${groups}
       </div>
     </div>
-    <div class="gantt-range">${escapeText(model.rangeLabel)}</div>
   </section>`;
 }
 
@@ -724,7 +757,6 @@ function renderDashboard(model: DashboardModel): string {
       (kpi) => `<article class="dash-kpi ${toneClass(kpi.tone)}">
         <div class="dash-kpi-top">
           <span>${escapeText(kpi.label)}</span>
-          <span class="dash-kpi-tag">${escapeText(kpi.tag)}</span>
         </div>
         <div class="dash-kpi-value">${escapeText(kpi.value)}</div>
         <div class="dash-kpi-hint">${escapeText(kpi.hint)}</div>
@@ -744,7 +776,7 @@ function renderDashboard(model: DashboardModel): string {
             2
           )}%"></div>
         </div>
-        <span class="dash-bar-value">${escapeText(item.value)}</span>
+        <span class="dash-bar-value">${escapeText(item.value)} · ${item.sharePct}%</span>
       </div>`
     )
     .join("");
@@ -771,9 +803,9 @@ function renderDashboard(model: DashboardModel): string {
         <header class="dash-panel-header">
           <div>
             <h2>${escapeText(model.groupColumn?.name ?? "分组")}分布</h2>
-            <p>按当前视图范围统计</p>
+            <p>按${escapeText(model.measureColumn?.name ?? "记录数")}对比（相对最高组）</p>
           </div>
-          <span class="dash-panel-tag">${model.distribution.length} 组</span>
+          <span class="dash-panel-meta">${model.distribution.length} 组</span>
         </header>
         <div class="dash-bars">${
           distribution || '<div class="alt-inline-empty">没有可统计的分组。</div>'
@@ -783,11 +815,10 @@ function renderDashboard(model: DashboardModel): string {
         <header class="dash-panel-header">
           <div>
             <h2>重点记录</h2>
-            <p>${escapeText(model.measureColumn?.name ?? "数值字段")} · Top ${
+            <p>按${escapeText(model.measureColumn?.name ?? "数值字段")}排序 · Top ${
               model.topRows.length
             }</p>
           </div>
-          <span class="dash-panel-tag">降序</span>
         </header>
         <div class="dash-top-rows">${
           topRows || '<div class="alt-inline-empty">当前范围没有可排序的数值。</div>'
@@ -843,13 +874,25 @@ function renderLineageRail(lineage: LineageModel | null): string {
       <div class="alt-inline-empty">尚未选择记录。</div>
     </aside>`;
   }
+  const externalDownstream = lineage.downstream.filter((item) => item.kind !== "view");
+  const viewDownstream = lineage.downstream.filter((item) => item.kind === "view");
+  const externalHops = lineage.upstream.length + externalDownstream.length;
+  const viewSummary =
+    viewDownstream.length > 0
+      ? `<div class="lineage-views-summary">
+          <span class="lineage-views-label">同表视图</span>
+          <span class="lineage-views-list">${viewDownstream
+            .map((item) => escapeText(item.label))
+            .join(" · ")}</span>
+        </div>`
+      : "";
   return `<aside class="lineage-rail">
     <header class="lineage-header">
       <div>
         <h2>数据血缘链路</h2>
-        <p>当前选中：${escapeText(lineage.title)}</p>
+        <p>${escapeText(lineage.title)}</p>
       </div>
-      <span class="lineage-jumps">${lineage.jumps} 跳</span>
+      <span class="lineage-jumps">${externalHops} 条引用</span>
     </header>
     <section class="lineage-section">
       <h3>1 · 上游来源与计算</h3>
@@ -861,15 +904,21 @@ function renderLineageRail(lineage: LineageModel | null): string {
       <div class="lineage-current ${toneClass(lineage.tone)}">
         <div class="lineage-current-top">
           <span>${escapeText(lineage.title)}</span>
-          <span>${escapeText(lineage.groupLabel)}</span>
+          <span class="lineage-current-status"><span class="tone-dot ${toneClass(
+            lineage.tone
+          )}"></span>${escapeText(lineage.groupLabel)}</span>
         </div>
-        ${lineage.fields.map(renderFieldLine).join("")}
       </div>
     </section>
     <div class="lineage-connector"></div>
     <section class="lineage-section">
       <h3>3 · 下游引用</h3>
-      ${renderLineageItems(lineage.downstream)}
+      ${
+        externalDownstream.length > 0
+          ? renderLineageItems(externalDownstream)
+          : '<div class="alt-inline-empty">暂无外部文档或跨表引用。</div>'
+      }
+      ${viewSummary}
     </section>
   </aside>`;
 }
@@ -891,8 +940,8 @@ function renderGallery(model: GalleryModel): string {
     `卡片：${model.shownRows.toLocaleString("zh-CN")} / ${model.totalRows.toLocaleString(
       "zh-CN"
     )}`,
-    `<button class="render-context-action" type="button" data-toggle-lineage>血缘面板：${
-      lineageOpen ? "收起" : "展开"
+    `<button class="render-context-action" type="button" data-toggle-lineage>${
+      lineageOpen ? "收起血缘" : "展开血缘"
     }</button>`,
   ]);
   const cards = model.cards
@@ -906,7 +955,6 @@ function renderGallery(model: GalleryModel): string {
           <span class="gallery-group"><span class="tone-dot ${toneClass(
             card.tone
           )}"></span>${escapeText(card.groupValue)}</span>
-          <span class="gallery-card-id">${escapeText(card.rowId)}</span>
         </div>
         <h3>${escapeText(card.title)}</h3>
         <div class="gallery-card-fields">${card.fields.map(renderFieldLine).join("")}</div>
@@ -1039,6 +1087,7 @@ function openRowDetail(rowId: string): void {
   const annotationForm = readOnly
     ? ""
     : `<div class="annotation-form">
+        <div class="annotation-form-title">字段批注</div>
         <select id="annotation-column" aria-label="批注字段">
           ${payload.schema.columns
             .map(
@@ -2381,7 +2430,7 @@ function openDrawer(kind: DrawerKind): void {
   ];
   panels.forEach(([name, element]) => {
     const active = name === kind;
-    element.classList.toggle("hidden", false);
+    element.classList.remove("hidden");
     element.classList.toggle("is-open", active);
     if (!active) element.setAttribute("aria-hidden", "true");
     else element.removeAttribute("aria-hidden");
@@ -2424,15 +2473,24 @@ function toggleAiPanel(): void {
   openDrawer("ai");
 }
 
+function hideToast(): void {
+  if (toastTimer) {
+    window.clearTimeout(toastTimer);
+    toastTimer = undefined;
+  }
+  toastEl.classList.remove("is-visible");
+  toastEl.setAttribute("aria-hidden", "true");
+}
+
 function toast(message: string): void {
   toastEl.textContent = message;
   toastEl.classList.remove("hidden");
-  window.requestAnimationFrame(() => toastEl.classList.add("is-visible"));
+  toastEl.removeAttribute("aria-hidden");
+  toastEl.classList.add("is-visible");
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
-    toastEl.classList.remove("is-visible");
-    window.setTimeout(() => toastEl.classList.add("hidden"), 160);
-  }, 2200);
+    hideToast();
+  }, 4200);
 }
 
 function bindToolbar(): void {
@@ -3313,15 +3371,21 @@ function bindToolbar(): void {
     }
   });
 
+  toastEl.addEventListener("click", () => hideToast());
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
       event.preventDefault();
       toggleAiPanel();
       return;
     }
-    if (event.key === "Escape" && activeDrawer) {
-      event.preventDefault();
-      closeDrawers();
+    if (event.key === "Escape") {
+      if (activeDrawer) {
+        event.preventDefault();
+        closeDrawers();
+      } else if (toastEl.classList.contains("is-visible")) {
+        event.preventDefault();
+        hideToast();
+      }
     }
   });
 }
@@ -3329,14 +3393,21 @@ function bindToolbar(): void {
 function fixtureFromUrl(): SheetPayload {
   const params = new URLSearchParams(window.location.search);
   const parse = (key: string, fallback: number, min: number, max: number): number => {
-    const raw = Number(params.get(key));
+    const param = params.get(key);
+    if (param === null || param.trim() === "") return fallback;
+    const raw = Number(param);
     if (!Number.isFinite(raw)) return fallback;
     return Math.max(min, Math.min(max, Math.floor(raw)));
   };
-  const rows = parse("rows", 1000, 0, 100000);
-  const columns = parse("cols", 30, 1, 60);
+  const rows = parse("rows", 24, 0, 100000);
+  const columns = parse("cols", 9, 1, 60);
   const title = params.get("title") || "项目跟踪 · Demo";
-  return buildFixture(rows, columns, title);
+  const payload = buildFixture(rows, columns, title);
+  const themeParam = params.get("theme");
+  if (themeParam === "dark" || themeParam === "light") {
+    payload.theme = themeParam;
+  }
+  return payload;
 }
 
 function handleHostMessage(message: IncomingBridgeMessage): void {

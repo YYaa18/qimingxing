@@ -1086,4 +1086,9 @@ class LiveDocApp {
   }
 }
 
+const initialTheme = new URLSearchParams(window.location.search).get("theme");
+if (initialTheme === "dark" || initialTheme === "light") {
+  document.documentElement.setAttribute("data-theme", initialTheme);
+}
+
 new LiveDocApp();

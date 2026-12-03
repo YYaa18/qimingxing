@@ -561,20 +561,21 @@ struct ApprovalModalView: View {
                 ) { key in
                     HStack(alignment: .top, spacing: 10) {
                         Text(humanKey(key))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .frame(width: 92, alignment: .leading)
                         Text(displayValue(key, item.details[key] ?? ""))
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(QMXTheme.textPrimary)
                             .textSelection(.enabled)
                         Spacer(minLength: 0)
                     }
                 }
             }
-            .padding(10)
+            .padding(12)
         }
-        .frame(maxHeight: 140)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: 160)
         .background(
             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                 .fill(QMXTheme.surface)
@@ -615,11 +616,11 @@ struct ApprovalModalView: View {
                     .fill(status.color)
                     .frame(width: 7, height: 7)
                 Text("双层安全扫描")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer(minLength: 0)
                 Text(status.label)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(status.color)
             }
             Text(
@@ -627,14 +628,14 @@ struct ApprovalModalView: View {
                     ? summary!
                     : "规则扫描与语义扫描已完成；安装前请确认来源与权限范围。"
             )
-            .font(.system(size: 10.5))
+            .font(.system(size: 12))
             .foregroundStyle(QMXTheme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Text("来源 \(tier.isEmpty ? "未声明" : tier)")
                 Text("权限 \(writable.isEmpty ? "未声明额外写权限" : writable)")
             }
-            .font(.system(size: 9.5, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(QMXTheme.textTertiary)
             .lineLimit(1)
         }
@@ -667,7 +668,7 @@ struct ApprovalModalView: View {
             details: item.details
         )
         return HStack(spacing: 10) {
-            ApprovalButton(title: "拒绝 (Esc)", isPrimary: false, haptic: .generic) {
+            ApprovalButton(title: "拒绝 Esc", isPrimary: false, haptic: .generic) {
                 onRespond(false, false, "")
             }
 

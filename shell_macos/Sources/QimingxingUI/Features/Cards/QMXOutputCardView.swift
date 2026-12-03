@@ -13,6 +13,7 @@ struct QMXOutputCardView: View {
     @State private var isCollapsed = false
     @State private var pendingActionId: String?
     @State private var isHeaderHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -53,9 +54,9 @@ struct QMXOutputCardView: View {
                     .lineLimit(2)
 
                 Text(badgeLabel)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textSecondary)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(QMXTheme.surfaceMuted, in: Capsule())
 
@@ -78,24 +79,25 @@ struct QMXOutputCardView: View {
             if let onCopy, !card.actions.contains(where: { $0.id == "copy" }) {
                 Button("复制") { onCopy(card.contentMarkdown) }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
+                    .background(QMXTheme.surfaceMuted.opacity(0.75), in: Capsule())
             }
 
             ForEach(card.actions) { action in
+                let disabled = isActionDisabled(action)
                 Button(action.label) { handle(action) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .buttonStyle(QMXReadablePlainButtonStyle())
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
-                        isActionDisabled(action) ? QMXTheme.textTertiary : QMXTheme.textPrimary
+                        disabled ? QMXTheme.textSecondary : QMXTheme.textPrimary
                     )
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(QMXTheme.surfaceMuted.opacity(0.7), in: Capsule())
-                    .disabled(isActionDisabled(action))
+                    .background(QMXTheme.surfaceMuted.opacity(disabled ? 0.58 : 0.78), in: Capsule())
+                    .disabled(disabled)
             }
             Spacer(minLength: 0)
         }
@@ -154,7 +156,7 @@ struct QMXOutputCardView: View {
 
     private func toggleCollapsed() {
         let next = !isCollapsed
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(QMXMotion.animation(next ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion)) {
             isCollapsed = next
         }
         onCollapsedChange?(next)

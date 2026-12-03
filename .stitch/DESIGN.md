@@ -45,7 +45,7 @@ Calibrated warm obsidian surfaces (never inverted light values, never pure `#000
 - **Middle List (`surface.list`):** `#161614`
 - **Hero Canvas (`surface.canvas`):** `#1C1C19`
 - **Subtle / Elevated (`surface.subtle`):** `#242420` (hover `#2A2A25`, active `#2E2E29`)
-- **Primary Ink (`text.primary`):** `#F4F2EC` (secondary `#A39E93`, tertiary `#767168`)
+- **Primary Ink (`text.primary`):** `#F4F2EC` (secondary `#ABA69B`, tertiary `#938E84`, calibrated `>= 4.5:1` WCAG AA across obsidian surfaces)
 - **Whisper Hairline (`border.hairline`):** `rgba(244, 242, 236, 0.08)`
 - **Primary Monochrome CTA:** `#F4F2EC` fill with `#111110` text
 - **Brand Accent — Dawn Indigo Dark (`accent.default`):** `#7BA0D0` (`rgba(123, 160, 208, 0.14)` soft)
@@ -78,8 +78,8 @@ Both SwiftUI (`DesignSystem.swift`) and embedded WebViews (`editor_web/` & `shee
 
 - **Default Flagship Window Size:** `1200 × 780` (clamped dynamically to `78% × 80%` of the active screen's `visibleFrame`, capped at `1360 × 880`; min `820 × 540`).
 - **3-Pane Proportion:**
-  1. **Left Navigation Rail (`204px`, `#F5F3EE` / `#111110`):** Translucent macOS sidebar with thin monochrome SF Symbols and right-aligned tabular counts.
-  2. **Middle List Column (`256px`, `#FAF9F6` / `#161614`, collapsible via `⌘\`):** Quiet search input, crisp header icon actions (no full-width colored `+ New` banner), underline filter tabs (`tabs-horizontal`), and scannable list rows.
+  1. **Left Navigation Rail (default `176px`, resizable `160px–240px`, `#F5F3EE` / `#111110`, 用户确认不锁 204px):** Translucent macOS sidebar with thin monochrome SF Symbols, compact `⌘K` header trigger, borderless `surface.subtle` active fill, and right-aligned tabular counts.
+  2. **Middle List Column (`256px`, `#FAF9F6` / `#161614`, collapsible via `⌘\`):** Quiet list-scoped search input, crisp header icon actions (no full-width colored `+ New` banner), underline filter tabs (`tabs-horizontal`), and scannable list rows.
   3. **Hero Main Stage (`flex: 1`, `#FFFDF9` / `#1C1C19`):** Quiet `44px` single top toolbar, centered `760px–780px` editorial canvas for documents/threads (or fluid wide canvas for Smart Tables), and a `36px` default-collapsed bottom neighbors strip.
 - **Controls:** `30px` button height, `7px` button radius, `28px` icon buttons, `40px` collapsed historical turn rows, `56px` deliverable artifact rows, `36px` spacing between expanded conversation turns.
 
@@ -96,12 +96,12 @@ Both SwiftUI (`DesignSystem.swift`) and embedded WebViews (`editor_web/` & `shee
 
 ## 6. Real Qimingxing Workspace Information Architecture (Source of Truth)
 
-### Left Navigation Rail (`204px`)
-- **Header:** `MorningStarMark` (`14px`) + `工作区` (`13.5px` Semibold) + `⌘K` global quick-jump trigger.
+### Left Navigation Rail (default `176px`, resizable `160px–240px`)
+- **Header:** `MorningStarMark` (`14px`) + `工作区` (`13.5px` Semibold) + compact `⌘K` global quick-jump trigger + collapse toggle.
 - **Group 1 — 用户工作区:**
   - `文档` (`docs/*.md`, origin filter `全部 / 人工创建 / AI 产出`, inline `/ai` & `⌘J` assist, delete confirmation)
   - `表格` (`sheets/*.qtable.json`, AI Smart Table workbench with persisted Python sandbox recipes & multi-view support; see ADR-0003)
-  - `产物` (deliverable files with quiet `AI 产出` / `人工创建` origin badges)
+  - `产物` (deliverable files with soft Dawn Indigo `AI 产出` capsule [用户确认保留] / neutral `人工创建` origin badges)
 - **Group 2 — AI 沉淀:**
   - `今天` (`sun.max`, Today Hub) · `对话` (`bubble.left.and.bubble.right`) · `任务` (`clock`)
   - *Hairline divider*
@@ -125,7 +125,7 @@ Both SwiftUI (`DesignSystem.swift`) and embedded WebViews (`editor_web/` & `shee
   - Warm Morning Paper + Dawn Indigo floating workbench (`760×582`) with `1A` expandable multi-file/context drawer (`760×270`) and full-width dual-column model picker drawer (`760×205`).
   - **Cross-Workspace Fast Q&A & Direct Jump (States 1–5):** Users can query any Smart Table / Live Document directly from QuickEntry without opening Workspace (auto-recalled or explicitly attached via `@` context picker `760×410`), run cross-table sandbox verification (`760×415`), preview promoting results into a new Smart Table / appending with column mapping (`760×433` / `760×503`) or into a Live Document with `[[wikilink]]` insertion (`760×503`), and jump directly into Workspace (`打开智能表 →`).
 - **System Settings (`1440×1024` design / `920×700` default macOS window):**
-  - Standalone macOS Preferences window with centered 9-tab topbar and unified Warm Morning Paper `editorialSection` layout across all panes.
+  - Standalone macOS Preferences window with centered 9-tab topbar, unified Warm Morning Paper `editorialSection` layout, and unified instant auto-save across all panes (用户确认统一为即时保存; zero connection status badge or redundant shortcut in window titlebar).
 
 ---
 

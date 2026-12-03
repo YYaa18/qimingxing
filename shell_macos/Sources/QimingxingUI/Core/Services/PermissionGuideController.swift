@@ -90,10 +90,22 @@ enum PermissionGuideHelper {
     @MainActor
     static func appDisplayIcon(for url: URL = resolvedAppBundleURL()) -> NSImage {
         if url.pathExtension == "app", FileManager.default.fileExists(atPath: url.path) {
+            let icns = url.appendingPathComponent("Contents/Resources/AppIcon.icns")
+            if FileManager.default.fileExists(atPath: icns.path),
+               let image = NSImage(contentsOf: icns),
+               image.isValid {
+                return image
+            }
             return NSWorkspace.shared.icon(forFile: url.path)
         }
         let installed = URL(fileURLWithPath: "/Applications/Qimingxing.app")
         if FileManager.default.fileExists(atPath: installed.path) {
+            let icns = installed.appendingPathComponent("Contents/Resources/AppIcon.icns")
+            if FileManager.default.fileExists(atPath: icns.path),
+               let image = NSImage(contentsOf: icns),
+               image.isValid {
+                return image
+            }
             return NSWorkspace.shared.icon(forFile: installed.path)
         }
         let bundleDir = URL(fileURLWithPath: #filePath)
@@ -160,31 +172,56 @@ enum PermissionGuideHelper {
 
 // MARK: - Draggable Qimingxing.app Icon (NSURL Drop Source for macOS TCC)
 
-struct DraggableAppBundleIcon: NSViewRepresentable {
+struct DraggableAppBundleIcon: View {
     var size: CGFloat = 46
     var onDragStarted: (() -> Void)? = nil
+    @State private var isHovered = false
+
+    var body: some View {
+        let icon = PermissionGuideHelper.appDisplayIcon()
+        ZStack {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .padding(isHovered ? 0 : 1.5)
+                .opacity(isHovered ? 1.0 : 0.96)
+            DraggableAppBundleIconDragSurface(
+                size: size,
+                onDragStarted: onDragStarted,
+                onHoverChange: { isHovered = $0 }
+            )
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+private struct DraggableAppBundleIconDragSurface: NSViewRepresentable {
+    var size: CGFloat = 46
+    var onDragStarted: (() -> Void)? = nil
+    var onHoverChange: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> DraggableAppBundleIconView {
         let view = DraggableAppBundleIconView(iconSize: size)
         view.onDragStarted = onDragStarted
+        view.onHoverChange = onHoverChange
         return view
     }
 
     func updateNSView(_ nsView: DraggableAppBundleIconView, context: Context) {
         nsView.iconSize = size
         nsView.onDragStarted = onDragStarted
+        nsView.onHoverChange = onHoverChange
     }
 }
 
 final class DraggableAppBundleIconView: NSView, NSDraggingSource {
-    var iconSize: CGFloat {
-        didSet { needsDisplay = true }
-    }
+    var iconSize: CGFloat
     var onDragStarted: (() -> Void)?
+    var onHoverChange: ((Bool) -> Void)?
 
     private var mouseDownPoint: NSPoint?
     private var mouseDownEvent: NSEvent?
-    private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
     init(iconSize: CGFloat = 46) {
@@ -225,23 +262,12 @@ final class DraggableAppBundleIconView: NSView, NSDraggingSource {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
+        onHoverChange?(true)
         NSCursor.openHand.set()
     }
 
     override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let bundleURL = PermissionGuideHelper.resolvedAppBundleURL()
-        let icon = PermissionGuideHelper.appDisplayIcon(for: bundleURL)
-        let inset: CGFloat = isHovered ? 0 : 1.5
-        let targetRect = bounds.insetBy(dx: inset, dy: inset)
-        icon.draw(in: targetRect, from: .zero, operation: .sourceOver, fraction: isHovered ? 1.0 : 0.96)
+        onHoverChange?(false)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -350,11 +376,11 @@ struct PermissionGuideCardView: View {
             HStack(spacing: 5) {
                 StatusDot(color: isGranted ? QMXTheme.success : QMXTheme.warning, size: 6)
                 Text(isGranted ? "已授权" : "等待拖入")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(isGranted ? QMXTheme.success : QMXTheme.textSecondary)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
             .background(
                 Capsule(style: .continuous)
                     .fill(isGranted ? QMXTheme.success.opacity(0.14) : QMXTheme.surfaceMuted.opacity(0.8))
@@ -362,7 +388,7 @@ struct PermissionGuideCardView: View {
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .frame(width: 22, height: 22)
             }
@@ -380,13 +406,13 @@ struct PermissionGuideCardView: View {
                 .frame(width: 46, height: 46)
 
                 Text(hasStartedDrag ? "拖放中…" : "按住拖我")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.accent)
             }
-            .frame(width: 84, height: 82)
+            .frame(width: 86, height: 84)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(QMXTheme.surfaceRaised.opacity(0.9))
+                    .fill(QMXTheme.listSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -398,33 +424,33 @@ struct PermissionGuideCardView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(isGranted ? QMXTheme.success : QMXTheme.textSecondary)
                 Text("拖入列表")
-                    .font(.system(size: 10))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
 
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(QMXTheme.surfaceMuted)
-                        .frame(width: 36, height: 36)
+                        .fill(QMXTheme.surfaceRaised)
+                        .frame(width: 34, height: 34)
                     Image(systemName: isGranted ? "checkmark.shield.fill" : "gearshape.fill")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(isGranted ? QMXTheme.success : QMXTheme.textPrimary)
                 }
                 Text("系统设置窗口（示意）")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .lineLimit(1)
                 Text(kind.title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 82)
+            .frame(height: 84)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(QMXTheme.surfaceRaised.opacity(0.45))
+                    .fill(QMXTheme.listSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -442,7 +468,7 @@ struct PermissionGuideCardView: View {
                 ? "太好了，系统已授予「\(kind.title)」权限，现在可以关闭此卡片。"
                 : "将左侧「启明星」图标直接拖入系统设置的「\(kind.title)」列表中，并确认右侧开关已打开。"
         )
-        .font(.system(size: 11.5))
+        .font(.system(size: 12.5))
         .foregroundStyle(QMXTheme.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
         .lineSpacing(2)

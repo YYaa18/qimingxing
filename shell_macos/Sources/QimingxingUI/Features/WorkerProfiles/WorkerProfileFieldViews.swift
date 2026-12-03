@@ -8,7 +8,7 @@ struct WorkerProfileChip: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(text)
-                .font(.system(size: 10, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(color)
                 .lineLimit(1)
             if let onRemove {
@@ -41,7 +41,7 @@ struct WorkerProfileTokenEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textSecondary)
                 Spacer(minLength: 0)
                 if !availableSuggestions.isEmpty {
@@ -56,7 +56,7 @@ struct WorkerProfileTokenEditor: View {
             }
             if values.isEmpty {
                 Text(placeholder)
-                    .font(.system(size: 10))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
             } else {
                 QMXFlowLayout(spacing: 5, lineSpacing: 5) {
@@ -70,7 +70,7 @@ struct WorkerProfileTokenEditor: View {
             HStack(spacing: 6) {
                 TextField("手动输入", text: $input)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .onSubmit { add(input) }
                 Button("添加") { add(input) }
                     .buttonStyle(.qmxSecondary)
@@ -110,14 +110,14 @@ struct WorkerProfileIntOverrideRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textSecondary)
             Spacer(minLength: 8)
             WorkerProfileModePicker(mode: $state.mode)
             if state.mode == .value {
                 TextField("", text: $state.text)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .frame(width: 72)
             }
         }
@@ -131,7 +131,7 @@ struct WorkerProfileBoolOverrideRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textSecondary)
             Spacer(minLength: 8)
             WorkerProfileModePicker(mode: $state.mode)
@@ -153,7 +153,7 @@ struct WorkerProfileChoiceOverrideRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(label)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textSecondary)
             Spacer(minLength: 8)
             WorkerProfileModePicker(mode: $state.mode)
@@ -185,7 +185,7 @@ struct WorkerProfileListOverride: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(label)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textSecondary)
                 Spacer()
                 WorkerProfileModePicker(mode: $state.mode)
@@ -199,11 +199,11 @@ struct WorkerProfileListOverride: View {
                 )
             } else if state.mode == .reset {
                 Text("显式重置为底座默认")
-                    .font(.system(size: 10))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
             } else {
                 Text("继承任务派发时的底座值")
-                    .font(.system(size: 10))
+                    .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
         }
@@ -229,17 +229,17 @@ struct WorkerProfileDomainCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.accent)
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
             }
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(11)
-        .qmxCard()
+        .padding(14)
+        .qmxCard(fill: QMXTheme.listSurface)
     }
 }
 
@@ -251,7 +251,7 @@ struct WorkerProfileReadonlyLines: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(lines, id: \.self) { line in
                 Text(line)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(color)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -277,10 +277,10 @@ struct WorkerProfileMultilineListEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textSecondary)
             TextEditor(text: text)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .frame(minHeight: 78)
                 .padding(4)
                 .background(

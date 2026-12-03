@@ -44,8 +44,8 @@ enum QMXTheme {
         dark: hex(0xF4F2EC, alpha: 0.11)
     )
     static let textPrimary = dynamic(light: hex(0x1C1B18), dark: hex(0xF4F2EC))
-    static let textSecondary = dynamic(light: hex(0x5F5B53), dark: hex(0xA39E93))
-    static let textTertiary = dynamic(light: hex(0x6B665D), dark: hex(0x767168))
+    static let textSecondary = dynamic(light: hex(0x5F5B53), dark: hex(0xABA69B))
+    static let textTertiary = dynamic(light: hex(0x6B665D), dark: hex(0x938E84))
 
     // MARK: Primary action inversion
 
@@ -86,7 +86,9 @@ enum QMXTheme {
     static let controlRadius: CGFloat = 7
     static let keycapRadius: CGFloat = 4
 
-    static let sidebarWidth: CGFloat = 204
+    static let sidebarWidth: CGFloat = 176
+    static let sidebarMinWidth: CGFloat = 160
+    static let sidebarMaxWidth: CGFloat = 240
     static let listColumnWidth: CGFloat = 256
     static let topbarHeight: CGFloat = 44
     static let footerStripHeight: CGFloat = 36
@@ -516,6 +518,74 @@ struct EmotionBadge: View {
     }
 }
 
+// MARK: - Motion tokens (oil-motion-effect / spring.mjs calibrated)
+
+extension Animation {
+    /// 开关、选中滑块、勾选、小控件换位（卡扣吸合）
+    static var qmxSnap: Animation {
+        if #available(macOS 14.0, *) {
+            return .spring(duration: 0.28, bounce: 0.12)
+        }
+        return .spring(response: 0.28, dampingFraction: 0.88)
+    }
+
+    /// 面板、抽屉、气泡、展开收起（带阻尼顺滑停稳，零过冲）
+    static var qmxGlide: Animation {
+        if #available(macOS 14.0, *) {
+            return .spring(duration: 0.42, bounce: 0)
+        }
+        return .spring(response: 0.42, dampingFraction: 1.0)
+    }
+
+    /// 视图切换、大面积位移（缓缓流过，零过冲）
+    static var qmxFlow: Animation {
+        if #available(macOS 14.0, *) {
+            return .spring(duration: 0.50, bounce: 0)
+        }
+        return .spring(response: 0.50, dampingFraction: 1.0)
+    }
+
+    /// 小物件微弹（仅徽章、成功标记）
+    static var qmxPop: Animation {
+        if #available(macOS 14.0, *) {
+            return .spring(duration: 0.32, bounce: 0.32)
+        }
+        return .spring(response: 0.32, dampingFraction: 0.68)
+    }
+
+    /// 离场加速曲线（约为进场体感时长的 60–70%）
+    static let qmxExit = Animation.easeIn(duration: 0.13)
+
+    /// 按下即刻缩放
+    static let qmxPress = Animation.easeOut(duration: 0.09)
+}
+
+enum QMXMotion {
+    static func animation(_ normal: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? .linear(duration: 0.11) : normal
+    }
+
+    static func drawerTransition(edge: Edge, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .move(edge: edge).combined(with: .opacity),
+            removal: .opacity
+        )
+    }
+
+    static func popoverTransition(anchor: UnitPoint = .top, reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: anchor)),
+            removal: .opacity
+        )
+    }
+}
+
 // MARK: - Tactile buttons
 
 struct TactileButtonStyle: ButtonStyle {
@@ -526,7 +596,10 @@ struct TactileButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
             .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? .qmxPress : .qmxSnap),
+                value: configuration.isPressed
+            )
             .onChange(of: configuration.isPressed) { pressed in
                 if pressed, let pattern = haptic {
                     NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
@@ -574,9 +647,9 @@ struct QMXButtonStyle: ButtonStyle {
                     .strokeBorder(borderColor, lineWidth: 0.5)
             )
             .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
-            .scaleEffect(reduceMotion ? 1.0 : (pressed ? 0.98 : 1.0))
-            .animation(.easeOut(duration: 0.12), value: isHovering)
-            .animation(.easeOut(duration: 0.08), value: pressed)
+            .scaleEffect(reduceMotion ? 1.0 : (pressed ? 0.97 : 1.0))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+            .animation(reduceMotion ? nil : (pressed ? .qmxPress : .qmxSnap), value: pressed)
             .onHover { isHovering = $0 }
             .onChange(of: pressed) { isPressed in
                 if isPressed, variant == .prominent || variant == .destructive {
@@ -765,6 +838,22 @@ struct QMXTextSelectable: ViewModifier {
     }
 }
 
+/// Plain button style without AppKit/SwiftUI's aggressive disabled opacity wash,
+/// so callers control WCAG-compliant disabled foreground colors explicitly.
+struct QMXReadablePlainButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
+            .opacity(configuration.isPressed ? 0.84 : 1.0)
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed ? .qmxPress : .qmxSnap),
+                value: configuration.isPressed
+            )
+    }
+}
+
 struct InlineMarkdownText: View {
     let text: String
     var fontSize: CGFloat = 15
@@ -787,6 +876,22 @@ struct InlineMarkdownText: View {
     }
 }
 
+func qmxTableTitleDuplicatesPreceding(_ title: String, precedingText: String?) -> Bool {
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTitle.isEmpty, let precedingText else { return false }
+    guard let lastLine = precedingText
+        .components(separatedBy: .newlines)
+        .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        .last(where: { !$0.isEmpty })
+    else { return false }
+    let stripped = lastLine
+        .replacingOccurrences(of: #"^[#>\-\s]+"#, with: "", options: .regularExpression)
+        .replacingOccurrences(of: "**", with: "")
+        .replacingOccurrences(of: "__", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    return stripped == cleanTitle
+}
+
 struct MarkdownMessageView: View {
     let text: String
     var inlineMaxColumns: Int = 4
@@ -798,7 +903,7 @@ struct MarkdownMessageView: View {
     var body: some View {
         let blocks = Self.parseBlocks(QMXCardMarkers.strip(text))
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 switch block {
                 case .code(let lang, let code):
                     QMXRichCodeFenceView(
@@ -811,9 +916,16 @@ struct MarkdownMessageView: View {
                 case .prose(let proseText):
                     ProseMarkdownText(proseText, fontSize: fontSize)
                 case .table(let table):
+                    let prevProse: String? = {
+                        guard idx > 0, case .prose(let prev) = blocks[idx - 1] else { return nil }
+                        return prev
+                    }()
+                    let effectiveTitle = qmxTableTitleDuplicatesPreceding(table.title, precedingText: prevProse)
+                        ? ""
+                        : table.title
                     if table.columns.count <= inlineMaxColumns {
                         InlineMarkdownTableView(
-                            title: table.title,
+                            title: effectiveTitle,
                             headers: table.columns,
                             rows: Array(table.rows.prefix(inlineMaxRows)),
                             totalRowCount: table.totalRows,

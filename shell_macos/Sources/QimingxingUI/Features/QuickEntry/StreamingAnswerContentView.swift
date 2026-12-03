@@ -45,15 +45,17 @@ struct StreamingAnswerContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             if !parsed.settled.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(parsed.settled) { block in
-                        blockView(block, isTail: false)
+                    ForEach(Array(parsed.settled.enumerated()), id: \.element.id) { idx, block in
+                        let prevText = idx > 0 ? precedingText(for: parsed.settled[idx - 1]) : nil
+                        blockView(block, isTail: false, precedingText: prevText)
                     }
                 }
                 .textSelection(.enabled)
             }
 
             if let tail = parsed.activeTail {
-                blockView(tail, isTail: true)
+                let prevText = parsed.settled.last.flatMap(precedingText(for:))
+                blockView(tail, isTail: true, precedingText: prevText)
                     .opacity(tailOpacity)
             }
         }
@@ -109,8 +111,16 @@ struct StreamingAnswerContentView: View {
         }
     }
 
+    private func precedingText(for block: MarkdownBlock) -> String? {
+        switch block.kind {
+        case .paragraph(let content): return content
+        case .heading(_, let title): return title
+        default: return nil
+        }
+    }
+
     @ViewBuilder
-    private func blockView(_ block: MarkdownBlock, isTail: Bool) -> some View {
+    private func blockView(_ block: MarkdownBlock, isTail: Bool, precedingText: String? = nil) -> some View {
         switch block.kind {
         case .paragraph(let content):
             let display = isTail ? StreamingMarkdownSanitizer.sanitizeInline(content) : content
@@ -211,8 +221,11 @@ struct StreamingAnswerContentView: View {
                 )
                 onOpenTable(tableIndex, fallback)
             }
+            let effectiveTitle = qmxTableTitleDuplicatesPreceding(title, precedingText: precedingText)
+                ? ""
+                : title
             InlineMarkdownTableView(
-                title: title,
+                title: effectiveTitle,
                 headers: headers,
                 rows: rows,
                 totalRowCount: totalRowCount,
