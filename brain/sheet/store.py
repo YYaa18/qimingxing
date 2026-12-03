@@ -20,6 +20,8 @@ MAX_QUERY_LIMIT = 200
 MAX_SCAN_ROWS = 50000
 MAX_OPS = 200
 MAX_OP_CELLS = 5000
+MAX_ANNOTATION_CHARS = 2000
+MAX_ANNOTATIONS_PER_ROW = 200
 MAX_SNAPSHOTS = 20
 _FILTER_OPS = {
     "eq",
@@ -779,18 +781,73 @@ class SheetStore:
                     raise SheetStoreError("annotate_cells 的 cells 必须是对象数组")
                 row_id = str(cell.get("row_id") or "").strip()
                 column_id = str(cell.get("column_id") or "").strip()
+                note = str(cell.get("note") or "").strip()
+                kind = str(cell.get("kind") or "note").strip()[:40] or "note"
                 if row_id not in rows_by_id:
                     raise SheetStoreError(f"行不存在: {row_id}")
                 if find_column(column_id) is None:
                     raise SheetStoreError(f"列不存在: {column_id}")
-                rows_by_id[row_id].setdefault("annotations", []).append(
+                if not note:
+                    raise SheetStoreError("批注内容不能为空")
+                if len(note) > MAX_ANNOTATION_CHARS:
+                    raise SheetStoreError(f"批注不能超过 {MAX_ANNOTATION_CHARS} 字符")
+                row = rows_by_id[row_id]
+                annotations = row.setdefault("annotations", [])
+                if not isinstance(annotations, list):
+                    annotations = []
+                    row["annotations"] = annotations
+                if len(annotations) >= MAX_ANNOTATIONS_PER_ROW:
+                    raise SheetStoreError("单行批注数量超过上限")
+                annotations.append(
                     {
                         "column_id": column_id,
-                        "kind": str(cell.get("kind") or "note"),
-                        "note": str(cell.get("note") or ""),
+                        "kind": kind,
+                        "note": note,
                     }
                 )
             return f"标注 {len(cells)} 个单元格"
+
+        if op_type == "delete_annotation":
+            row_id = str(op.get("row_id") or "").strip()
+            column_id = str(op.get("column_id") or "").strip()
+            if row_id not in {str(row.get("row_id")): row for row in rows}:
+                raise SheetStoreError(f"行不存在: {row_id}")
+            row = next(
+                (item for item in rows if str(item.get("row_id")) == row_id),
+                None,
+            )
+            if row is None:
+                raise SheetStoreError(f"行不存在: {row_id}")
+            annotations = row.get("annotations")
+            if not isinstance(annotations, list) or not annotations:
+                raise SheetStoreError("该行没有批注")
+            index_value = op.get("index")
+            before = len(annotations)
+            if index_value is not None and index_value != "":
+                try:
+                    index = int(index_value)
+                except (TypeError, ValueError) as exc:
+                    raise SheetStoreError("批注 index 必须是整数") from exc
+                if index < 0 or index >= len(annotations):
+                    raise SheetStoreError(f"批注不存在: {index}")
+                if column_id and str(annotations[index].get("column_id") or "") != column_id:
+                    raise SheetStoreError(f"批注不属于列: {column_id}")
+                annotations.pop(index)
+            else:
+                if not column_id:
+                    raise SheetStoreError("删除批注需要 column_id 或 index")
+                kept = [
+                    item
+                    for item in annotations
+                    if not isinstance(item, dict)
+                    or str(item.get("column_id") or "") != column_id
+                ]
+                annotations[:] = kept
+            if len(annotations) == before:
+                raise SheetStoreError("批注不存在")
+            if not annotations:
+                row.pop("annotations", None)
+            return f"删除 {before - len(annotations)} 条批注"
 
         raise SheetStoreError(f"不支持的操作: {op_type or 'unknown'}")
 

@@ -804,11 +804,17 @@ export class VirtualSheetGrid {
       const selected =
         this.activeCell?.rowId === row.row_id &&
         this.activeCell?.columnId === column.column_id;
+      const annotations = Array.isArray(row.annotations)
+        ? (row.annotations as Array<Record<string, unknown>>).filter(
+            (item) => item && item.column_id === column.column_id
+          )
+        : [];
       const classes = [
         "grid-cell",
         `type-${column.type}`,
         columnIndex === 0 ? "sticky-col" : "",
         selected ? "is-selected" : "",
+        annotations.length > 0 ? "has-annotation" : "",
         this.proposedCells.has(`${row.row_id}!${column.column_id}`)
           ? "is-proposed"
           : "",
@@ -833,7 +839,16 @@ export class VirtualSheetGrid {
         column.column_id
       )}" style="width:${columnWidth(column)}px" title="${escapeHtml(
         rendered
-      )}"><span class="cell-text">${content}</span></div>`;
+      )}"><span class="cell-text">${content}</span>${
+        annotations.length > 0
+          ? `<span class="annotation-dot" title="${escapeHtml(
+              annotations
+                .map((item) => String(item.note ?? ""))
+                .filter(Boolean)
+                .join(" / ")
+            )}"></span>`
+          : ""
+      }</div>`;
     });
     const rowClasses = [
       "grid-row",

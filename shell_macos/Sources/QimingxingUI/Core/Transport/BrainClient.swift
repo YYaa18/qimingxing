@@ -1652,6 +1652,40 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func approveSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts/approve") else {
+            return (false, "接口地址无效")
+        }
+        var payload: [String: Any] = ["path": path]
+        if recipeSlug.isEmpty {
+            payload["script_id"] = scriptId
+        } else {
+            payload["recipe_slug"] = recipeSlug
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "审批参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已审批脚本")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "审批脚本失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     func rejectSheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
         guard let encoded = proposalId.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed

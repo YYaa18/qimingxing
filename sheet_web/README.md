@@ -74,6 +74,7 @@ JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 - `sheet.promote_script`: `{sheet_path, script_id, recipe_slug, expected_columns}`
 - `sheet.save_ops`: `{sheet_path, base_revision, ops}`
 - `sheet.ai_fill`: `{sheet_path, base_revision, column_id, row_ids, limit}`
+- `sheet.approve_script`: `{sheet_path, script_id?, recipe_slug?}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
@@ -107,8 +108,8 @@ search.
 
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~127 KB raw /
-  ~34 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~131 KB raw /
+  ~35 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
@@ -151,4 +152,8 @@ result is staged as a proposal rather than written directly. Relation cells
 render target display labels and edit through a target picker; lookup/rollup
 columns are computed server-side and remain read-only. Saved views can be
 created, edited, and deleted through the view bar; configuration is written via
-`sheet.save_ops` (`set_view` / `delete_view`).
+`sheet.save_ops` (`set_view` / `delete_view`). Script/recipe content is
+hash-approved; externally edited scripts are blocked until the Approve action
+runs, and the drawer shows the latest run status/duration and run count.
+Annotated cells show a warm dot; the row detail drawer adds, lists, and deletes
+per-field notes through `annotate_cells` / `delete_annotation`.

@@ -4,6 +4,7 @@ import base64
 import json
 import shutil
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict
@@ -375,7 +376,7 @@ class SheetProposeDiffTool(Tool):
                 "description": (
                     "操作数组：add_column / update_column / delete_column / "
                     "update_cells / insert_rows / delete_rows / set_view / delete_view / "
-                    "annotate_cells"
+                    "annotate_cells / delete_annotation"
                 ),
             },
         },
@@ -640,6 +641,43 @@ class SheetRunScriptTool(Tool):
                     summary="配方列签名不匹配",
                     status="error",
                 )
+        if script.needs_approval:
+            return ToolResult(
+                ok=False,
+                output="脚本内容已变化，需要重新审批后才能运行。",
+                summary="脚本需要重新审批",
+                status="blocked",
+                metadata={
+                    "error_code": "needs_approval",
+                    "script_id": script.script_id,
+                    "script_kind": script.kind,
+                },
+            )
+        started = time.perf_counter()
+
+        def fail(
+            message: str,
+            *,
+            summary: str = "",
+            status: str = "error",
+            metadata: Dict[str, Any] | None = None,
+        ) -> ToolResult:
+            scripts.record_run(
+                sheet_path=sheet_path,
+                script_id=script.script_id,
+                kind=script.kind,
+                status=status,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                summary=summary or message,
+                error=message,
+            )
+            return ToolResult(
+                ok=False,
+                output=message,
+                summary=summary,
+                status=status,
+                metadata=metadata or {},
+            )
 
         work_dir = Path(tempfile.mkdtemp(prefix="qmx_sheet_script_"))
         snapshot_path = work_dir / "snapshot.json"
@@ -672,9 +710,8 @@ class SheetRunScriptTool(Tool):
             )
             output_dir = str(result.metadata.get("output_dir") or "")
             if not result.ok:
-                return ToolResult(
-                    ok=False,
-                    output=f"脚本执行失败：{result.output}",
+                return fail(
+                    f"脚本执行失败：{result.output}",
                     summary="表格脚本执行失败",
                     status=result.status,
                     metadata=result.metadata,
@@ -691,27 +728,19 @@ class SheetRunScriptTool(Tool):
                 if candidate.is_file():
                     diff_path = candidate
             if diff_path is None or not diff_path.is_file():
-                return ToolResult(
-                    ok=False,
-                    output="脚本没有生成 output_diff.json。",
+                return fail(
+                    "脚本没有生成 output_diff.json。",
                     summary="缺少脚本结果",
-                    status="error",
                 )
             try:
                 diff = json.loads(diff_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
-                return ToolResult(
-                    ok=False,
-                    output=f"output_diff.json 无法解析: {exc}",
-                    status="error",
+                return fail(
+                    f"output_diff.json 无法解析: {exc}",
                 )
             ops = diff.get("ops") if isinstance(diff, dict) else None
             if not isinstance(ops, list) or not ops:
-                return ToolResult(
-                    ok=False,
-                    output="output_diff.json 缺少非空 ops 数组。",
-                    status="error",
-                )
+                return fail("output_diff.json 缺少非空 ops 数组。")
             try:
                 new_raw, summaries = store.apply_ops(
                     sheet_path,
@@ -719,26 +748,19 @@ class SheetRunScriptTool(Tool):
                     base_revision=table.revision,
                 )
             except SheetRevisionConflict as exc:
-                return ToolResult(
-                    ok=False,
-                    output=f"脚本运行期间表格已被修改（当前 {exc.current_revision}）。",
-                    status="error",
-                    metadata={"error_code": "conflict", "current_revision": exc.current_revision},
+                return fail(
+                    f"脚本运行期间表格已被修改（当前 {exc.current_revision}）。",
+                    metadata={
+                        "error_code": "conflict",
+                        "current_revision": exc.current_revision,
+                    },
                 )
             except SheetStoreError as exc:
-                return ToolResult(
-                    ok=False,
-                    output=f"脚本输出校验失败: {exc}",
-                    status="error",
-                )
+                return fail(f"脚本输出校验失败: {exc}")
             proposal_id = f"prop_{uuid.uuid4().hex[:12]}"
             backend = ctx.memory_backend
             if backend is None or not hasattr(backend, "create_sheet_proposal"):
-                return ToolResult(
-                    ok=False,
-                    output="当前运行环境没有可用的提案存储。",
-                    status="error",
-                )
+                return fail("当前运行环境没有可用的提案存储。")
             await backend.create_sheet_proposal(
                 proposal_id=proposal_id,
                 sheet_path=sheet_path,
@@ -778,6 +800,16 @@ class SheetRunScriptTool(Tool):
                         "data_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}",
                     }
                 )
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            scripts.record_run(
+                sheet_path=sheet_path,
+                script_id=script.script_id,
+                kind=script.kind,
+                status="ok",
+                duration_ms=duration_ms,
+                summary=str(diff.get("summary") or f"脚本 {script.name} 生成的修改"),
+                proposal_id=proposal_id,
+            )
             return ToolResult(
                 ok=True,
                 output=(
@@ -794,6 +826,8 @@ class SheetRunScriptTool(Tool):
                     "script_id": script.script_id,
                     "script_kind": script.kind,
                     "script_name": script.name,
+                    "script_hash": script.content_hash,
+                    "duration_ms": duration_ms,
                     "parameters": parameters,
                     "summary_text": str(diff.get("summary") or ""),
                     "chart_count": chart_count,

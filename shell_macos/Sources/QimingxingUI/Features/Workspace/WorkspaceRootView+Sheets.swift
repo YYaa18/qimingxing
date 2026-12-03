@@ -292,6 +292,13 @@ extension WorkspaceRootView {
                             result.filled
                         )
                     },
+                    onApproveScript: { path, scriptId, recipeSlug in
+                        await brainClient.approveSheetScript(
+                            path: path,
+                            scriptId: scriptId,
+                            recipeSlug: recipeSlug
+                        )
+                    },
                     onProposalApplied: {
                         guard let path = store.sheetPayload?["sheet_path"] as? String else {
                             return

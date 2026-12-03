@@ -310,6 +310,8 @@ async def test_sheet_script_http_list_and_run(tmp_path: Path) -> None:
     listed = client.get("/api/sheet/scripts", params={"path": table.path})
     assert listed.status_code == 200
     assert listed.json()["scripts"][0]["script_id"] == "rename"
+    assert listed.json()["scripts"][0]["needs_approval"] is False
+    assert listed.json()["scripts"][0]["content_hash"]
 
     run = client.post(
         "/api/sheet/run_script",
@@ -336,3 +338,54 @@ async def test_sheet_script_http_list_and_run(tmp_path: Path) -> None:
     )
     assert promoted.status_code == 200
     assert promoted.json()["recipe"]["recipe_slug"] == "rename_recipe"
+
+
+@pytest.mark.asyncio
+async def test_script_hash_requires_reapproval_and_records_runs(tmp_path: Path) -> None:
+    store, _backend, _cfg, ctx, table = await _setup(tmp_path)
+    scripts = SheetScriptStore(tmp_path / "wiki" / "sheets")
+    scripts.save_script(
+        "projects.qtable.json",
+        "rename",
+        name="改名",
+        code=SCRIPT,
+        expected_columns=["名称"],
+    )
+    script_path = tmp_path / "wiki" / "sheets" / "projects.scripts" / "rename.py"
+    script_path.write_text(SCRIPT + "\n# edited outside the app\n", encoding="utf-8")
+    assert scripts.read_script("projects.qtable.json", "rename").needs_approval is True
+
+    blocked = await SheetRunScriptTool().execute(
+        {
+            "sheet_path": table.path,
+            "base_revision": table.revision,
+            "script_id": "rename",
+            "timeout_sec": 20,
+        },
+        ctx,
+    )
+    assert blocked.ok is False
+    assert blocked.status == "blocked"
+    assert blocked.metadata["error_code"] == "needs_approval"
+    assert scripts.read_script("projects.qtable.json", "rename").run_count == 0
+
+    approved = scripts.approve_script("projects.qtable.json", "rename")
+    assert approved.needs_approval is False
+    assert approved.approved_hash == approved.content_hash
+
+    result = await SheetRunScriptTool().execute(
+        {
+            "sheet_path": table.path,
+            "base_revision": table.revision,
+            "script_id": "rename",
+            "timeout_sec": 20,
+        },
+        ctx,
+    )
+    assert result.ok is True, result.output
+    recorded = scripts.read_script("projects.qtable.json", "rename")
+    assert recorded.run_count == 1
+    assert recorded.last_status == "ok"
+    assert recorded.last_summary
+    assert recorded.runs[-1]["proposal_id"] == result.metadata["proposal_id"]
+    assert store.read_table(table.path).rows[0]["name"] == "甲"

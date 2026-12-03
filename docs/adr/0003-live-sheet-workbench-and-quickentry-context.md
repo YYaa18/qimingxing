@@ -57,7 +57,7 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 
 - `sheet_read` (**safe, concurrency-safe**): `path`, `mode` (`schema` / `rows` / `summary`), `limit`, `offset`, `columns`, `include_views`. Reads disk only (never the editor's unsaved buffer), redacts secrets, caps columns/rows/cell characters, and returns a bounded text rendering plus structured metadata.
 - `sheet_query` (**safe, concurrency-safe**): `path`, `filters` (`eq`, `ne`, `contains`, `not_contains`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `is_empty`, `is_not_empty`), `sort`, `limit`, `offset`, `columns`, `search`. Returns `matched`, `returned`, `truncated`, and rows; caps `limit` and total scanned rows.
-- `sheet_propose_diff` (**confirm**): stages atomic ops (`add_column`, `update_column`, `delete_column`, `update_cells`, `insert_rows`, `delete_rows`, `set_view`, `delete_view`, `annotate_cells`) with `base_revision` verification. `update_cells`/`delete_rows` address rows by stable `row_id`, never by array index. Destructive actions (`delete_column`, bulk `delete_rows`) require explicit diff confirmation and a snapshot backup before any disk write. When a `live_sheet` surface is open, the proposal is dispatched via `sheet.propose_diff`; when no surface is open, it is persisted to SQLite `sheet_proposals` and offered on next open.
+- `sheet_propose_diff` (**confirm**): stages atomic ops (`add_column`, `update_column`, `delete_column`, `update_cells`, `insert_rows`, `delete_rows`, `set_view`, `delete_view`, `annotate_cells`, `delete_annotation`) with `base_revision` verification. `update_cells`/`delete_rows` address rows by stable `row_id`, never by array index. Destructive actions (`delete_column`, bulk `delete_rows`) require explicit diff confirmation and a snapshot backup before any disk write. When a `live_sheet` surface is open, the proposal is dispatched via `sheet.propose_diff`; when no surface is open, it is persisted to SQLite `sheet_proposals` and offered on next open.
 - `sheet_run_script` (**confirm**): loads a persisted `.py`, writes a read-only table snapshot into the sandbox `input_paths`, runs `python_sandbox` with a scratch `output_dir`, validates `output_diff.json` against the same op schema (never trusts script output), and converts the validated diff into a proposal. Honors `timeout_sec ≤ 60`, memory 1024 MB, output 50 MB, and stdout 6000-character caps.
 - Tool registration: Phase 1a adds `sheet_read` / `sheet_query` to `ROUTER_TOOL_NAMES` in sorted order and to the `knowledge_wiki` and `doc_office` Worker packs. `sheet_propose_diff` and `sheet_run_script` join the same static lists in Phase 1c/2 and are never injected/removed dynamically at runtime. Adding a static tool changes the prompt prefix once on upgrade.
 - `sheet_transform` remains the ad-hoc deterministic CSV/XLSX tool (`merge`/`filter`/`dedupe`/`rename`/`group_aggregate`/`convert`); it never reads or writes `.qtable.json`.
@@ -155,6 +155,19 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - Saving writes through `sheet.save_ops` → `PUT /api/sheet` with optimistic locking; the active view and render mode switch to the saved view after reload. Repository/path locking is unchanged.
 - Boundary: no visual filter editor, sort/hidden-column persistence, view duplication, or drag-reordering yet; target columns are selected from the current table only.
 
+### 17. Script Approval & Run History
+
+- Script/recipe content is hashed with SHA-256. Saving through `save_script` / `save_recipe` is an explicit approval event and records `approved_hash = content_hash`; an external edit changes the content hash without changing the approved hash, so the script becomes `needs_approval`.
+- `sheet_run_script` rejects unapproved content with `status="blocked"` and `error_code="needs_approval"`; `POST /api/sheet/scripts/approve` re-approves by hash. The Script Runner shows a warning, disables Run, and exposes an Approve action.
+- Each run records `last_run_at`, `last_status`, `last_duration_ms`, `last_summary`, `run_count`, and the last 10 run summaries (including proposal id/error) in the script/recipe metadata. The drawer shows the latest status and duration.
+- Boundary: there is still no code editor/delete UI for scripts (creation remains through `sheet_script_save`/API), no scheduled runs, and no concurrent batch cancellation. Approval is per local hash, not a cryptographic signature.
+
+### 18. Cell Annotations
+
+- Annotations live on each row as `annotations: [{column_id, kind, note}]`; `annotate_cells` appends a note (empty notes rejected, 2000-character cap, 200 annotations per row), and `delete_annotation` removes by index or by column.
+- The grid shows a warm dot on annotated cells; the row detail drawer lists notes under their field, adds notes through a column select + textarea, and deletes individual notes. All changes use `sheet.save_ops` with optimistic locking and the authoritative reload.
+- Boundary: annotations are free text only (no mentions/threads/attachments), and deleting a column does not remove its historical annotations until the row is normalized by the next canonical write.
+
 ## Phased Implementation Plan (Aligned with 32-Screen Stitch v2.1 Suite)
 
 - **Phase 0 (Completed, b9ea465)**: `WorkspaceRootView.swift` was split into `WorkspaceRootView.swift` plus six cohesive extension files (`+SidebarAndQuickJump`, `+Timeline`, `+ThreadDetail`, `+TodayAndEmptyStates`, `+TaskAndArtifactDetail`, `+WikiLiveDoc`). No further split is required.
@@ -176,6 +189,8 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - **Phase 4b (Implemented, this iteration)**: AI column batch fill. `POST /api/sheet/ai_fill` sends a bounded table snapshot to the LLM, parses strict row-id/value JSON, and stages an `update_cells` proposal for review. The field drawer exposes an AI prompt and per-column “生成” action; the host bridge returns proposal/fill counts and the web refreshes the proposal queue.
 - **Phase 4c (Implemented, this iteration)**: relation columns plus lookup/rollup. Relation targets are resolved server-side with cycle/missing-table degradation, returned as bounded `relation_targets`, rendered/edited by target display label, and exported as labels. Lookup/rollup values are derived on read, stripped from canonical writes, and direct writes are rejected; the field drawer configures relation/lookup/rollup fields.
 - **Phase 4d (Implemented, this iteration)**: saved view CRUD and configuration. The web view bar adds new/manage actions; the view drawer edits name, presentation type, grouping/title/Gantt/measure columns and card fields; `set_view` upserts and `delete_view` removes through optimistic-locked `sheet.save_ops`, with the last view protected from deletion.
+- **Phase 4e (Implemented, this iteration)**: script hash approval and run history. Saving approves the content hash; external edits require `POST /api/sheet/scripts/approve`; unapproved scripts are blocked from running. Each run records status/duration/summary and the last 10 runs, surfaced in the Script Runner with an Approve action.
+- **Phase 4f (Implemented, this iteration)**: cell annotations. `annotate_cells` / `delete_annotation` are validated and optimistic-locked; the grid marks annotated cells and the row detail drawer adds, lists, and deletes notes per field.
 
 ## Consequences
 

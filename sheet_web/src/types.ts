@@ -205,4 +205,10 @@ export type OutgoingBridgeMessage =
       script_id: string;
       recipe_slug: string;
       expected_columns: string[];
+    }
+  | {
+      type: "sheet.approve_script";
+      sheet_path: string;
+      script_id?: string;
+      recipe_slug?: string;
     };

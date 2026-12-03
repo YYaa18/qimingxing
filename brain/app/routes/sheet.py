@@ -477,6 +477,16 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             "parameters": script.parameters,
             "path": script.path,
             "updated_at": script.updated_at,
+            "content_hash": script.content_hash,
+            "approved_hash": script.approved_hash,
+            "approved_at": script.approved_at,
+            "needs_approval": script.needs_approval,
+            "last_run_at": script.last_run_at,
+            "last_status": script.last_status,
+            "last_duration_ms": script.last_duration_ms,
+            "last_summary": script.last_summary,
+            "run_count": script.run_count,
+            "runs": script.runs,
         }
 
     @router.get("/api/sheet/scripts")
@@ -535,6 +545,36 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             },
             status_code=200 if result.ok else 400,
         )
+
+    @router.post("/api/sheet/scripts/approve")
+    async def sheet_script_approve(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        script_id = str(body.get("script_id") or "").strip()
+        recipe_slug = str(body.get("recipe_slug") or "").strip()
+        if not script_id and not recipe_slug:
+            raise HTTPException(
+                status_code=400,
+                detail="script_id or recipe_slug is required.",
+            )
+        if not recipe_slug and not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        store = _script_store()
+        try:
+            script = (
+                store.approve_recipe(recipe_slug)
+                if recipe_slug
+                else store.approve_script(path, script_id)
+            )
+        except SheetScriptError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse({"script": _script_public(script)})
 
     @router.post("/api/sheet/scripts/promote")
     async def sheet_script_promote(request: Request) -> JSONResponse:

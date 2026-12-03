@@ -37,6 +37,12 @@ typealias SheetAIFillHandler = @MainActor (
     _ limit: Int
 ) async -> (ok: Bool, message: String, proposalId: String, filled: Int)
 
+typealias SheetApproveScriptHandler = @MainActor (
+    _ sheetPath: String,
+    _ scriptId: String,
+    _ recipeSlug: String
+) async -> (ok: Bool, message: String)
+
 typealias SheetAskAIHandler = @MainActor (
     _ requestId: String,
     _ sheetPath: String,
@@ -60,6 +66,7 @@ struct WorkspaceSmartTablePane: View {
     let onAskAI: SheetAskAIHandler
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
+    let onApproveScript: SheetApproveScriptHandler
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -81,6 +88,7 @@ struct WorkspaceSmartTablePane: View {
                 onAskAI: onAskAI,
                 onSaveOps: onSaveOps,
                 onAIFill: onAIFill,
+                onApproveScript: onApproveScript,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -135,6 +143,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onAskAI: SheetAskAIHandler
     let onSaveOps: SheetSaveOpsHandler
     let onAIFill: SheetAIFillHandler
+    let onApproveScript: SheetApproveScriptHandler
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -334,6 +343,26 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         proposalId: result.proposalId,
                         filled: result.filled
                     )
+                }
+            case "sheet.approve_script":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let scriptId = (dict["script_id"] as? String) ?? ""
+                let recipeSlug = (dict["recipe_slug"] as? String) ?? ""
+                guard !path.isEmpty, !scriptId.isEmpty || !recipeSlug.isEmpty else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onApproveScript(
+                        path,
+                        scriptId,
+                        recipeSlug
+                    )
+                    self.parent.bridge.sendScriptResult([
+                        "ok": result.0,
+                        "message": result.1,
+                        "metadata": ["action": "approve"],
+                    ])
                 }
             case "sheet.refresh_scripts":
                 requestScripts()

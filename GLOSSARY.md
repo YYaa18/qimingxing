@@ -72,9 +72,17 @@ _Avoid_: Copied foreign value, materialized join
 A versioned, reusable Python sandbox script (`sheets/_recipes/<recipe_slug>/`) with an `expected_columns` signature, executed fail-closed in Seatbelt `python_sandbox` and converted into a reviewable diff proposal rather than writing the table directly.
 _Avoid_: Macro, one-off snippet, auto-script
 
+**Script Approval**:
+A hash comparison recorded in script/recipe metadata: saving approves the current content hash, while an external edit changes the hash and blocks execution until the user re-approves.
+_Avoid_: Trust-on-first-run, global script allowlist
+
 **Sheet Proposal**:
 A revision-checked set of table operations staged for user review, either inside an open `live_sheet` **Surface** or persisted in SQLite `sheet_proposals` until the table is opened.
 _Avoid_: Auto-edit, silent migration, patch file
+
+**Cell Annotation**:
+A free-text note attached to a row + column (`row.annotations[]`), added/removed through `annotate_cells` / `delete_annotation`, and surfaced as a warm dot in the grid and notes in the row detail drawer.
+_Avoid_: Cell comment thread, spreadsheet note
 
 **Context Ref**:
 A typed QuickEntry reference (`context_refs`) to a workspace artifact (table, document, recipe, topic, journal, source, artifact, or thread) that is validated server-side and injected as a bounded L3 summary.

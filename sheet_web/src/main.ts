@@ -10,6 +10,7 @@ import {
 } from "./proposals";
 import {
   scriptSignature,
+  scriptStatusLine,
   type SheetScriptInfo,
   type SheetScriptsPayload,
 } from "./scripts";
@@ -864,6 +865,9 @@ function openRowDetail(rowId: string): void {
   if (!payload) return;
   const row = payload.rows.find((item) => item.row_id === rowId);
   if (!row) return;
+  const rowAnnotations = Array.isArray(row.annotations)
+    ? (row.annotations as Array<Record<string, unknown>>)
+    : [];
   const fields = payload.schema.columns
     .map((column) => {
       const value = formatDetailValue(row[column.column_id], column);
@@ -872,14 +876,50 @@ function openRowDetail(rowId: string): void {
         column.type === "currency" ||
         column.type === "formula" ||
         column.type === "rollup";
+      const annotations = rowAnnotations
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => item.column_id === column.column_id)
+        .map(
+          ({ item, index }) => `<div class="detail-annotation">
+            <span>${escapeText(String(item.note ?? ""))}</span>
+            ${
+              readOnly
+                ? ""
+                : `<button type="button" data-delete-annotation="${escapeAttr(
+                    row.row_id
+                  )}" data-annotation-column="${escapeAttr(
+                    column.column_id
+                  )}" data-annotation-index="${index}" aria-label="删除批注">×</button>`
+            }
+          </div>`
+        )
+        .join("");
       return `<div class="detail-row">
         <div class="detail-label">${escapeText(column.name)}</div>
         <div class="detail-value${numeric ? " is-number" : ""}">${escapeText(
           value
         )}</div>
-      </div>`;
+      </div>${annotations ? `<div class="detail-annotations">${annotations}</div>` : ""}`;
     })
     .join("");
+  const annotationForm = readOnly
+    ? ""
+    : `<div class="annotation-form">
+        <select id="annotation-column" aria-label="批注字段">
+          ${payload.schema.columns
+            .map(
+              (column) =>
+                `<option value="${escapeAttr(column.column_id)}">${escapeText(
+                  column.name
+                )}</option>`
+            )
+            .join("")}
+        </select>
+        <textarea id="annotation-note" placeholder="添加批注…" aria-label="批注内容"></textarea>
+        <button type="button" data-add-annotation="${escapeAttr(
+          row.row_id
+        )}">添加批注</button>
+      </div>`;
   rowDetailEl.innerHTML = `
     <div class="sheet-drawer-header">
       <span class="sheet-drawer-title">行详情</span>
@@ -888,6 +928,7 @@ function openRowDetail(rowId: string): void {
     </div>
     <div class="drawer-body">
       ${fields || '<div class="ai-empty">没有可展示的字段。</div>'}
+      ${annotationForm}
       ${
         readOnly
           ? ""
@@ -1618,7 +1659,10 @@ function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
   const key = makeScriptKey(script, kind);
   const scriptKey = kind === "recipe" ? script.recipe_slug : script.script_id;
   const busy = scriptBusyKey === key || batchCurrentKey === key;
+  const needsApproval = Boolean(script.needs_approval);
+  const approving = scriptBusyKey === `approve:${key}`;
   const selected = selectedScriptKeys.has(key);
+  const statusLine = scriptStatusLine(script);
   const paramNames = Object.keys(script.parameters ?? {});
   const params = paramNames.length
     ? `<details class="script-params-wrap">
@@ -1645,22 +1689,40 @@ function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
       <div class="script-info">
         <div class="script-name">${escapeText(script.name || scriptKey)}</div>
         <div class="script-meta">${escapeText(scriptSignature(script))}</div>
+        ${
+          statusLine
+            ? `<div class="script-status${needsApproval ? " needs-approval" : ""}">${escapeText(
+                statusLine
+              )}</div>`
+            : ""
+        }
         ${script.description ? `<div class="script-description">${escapeText(script.description)}</div>` : ""}
         ${params}
       </div>
       <div class="script-actions">
         ${
+          needsApproval
+            ? `<button class="script-approve" type="button" data-approve-script="${escapeText(
+                scriptKey
+              )}" data-approve-kind="${kind}"${approving ? " disabled" : ""}>${
+                approving ? "审批中…" : "审批"
+              }</button>`
+            : ""
+        }
+        ${
           kind === "script"
             ? `<button class="script-promote" type="button" data-promote-script="${escapeText(
                 script.script_id
-              )}"${busy ? " disabled" : ""}>升级为配方</button>`
+              )}"${busy || needsApproval ? " disabled" : ""}>升级为配方</button>`
             : ""
         }
         <button class="script-run" type="button" ${
           kind === "recipe"
             ? `data-run-recipe="${escapeText(script.recipe_slug)}"`
             : `data-run-script="${escapeText(script.script_id)}"`
-        }${busy ? " disabled" : ""}>${busy ? "运行中…" : "运行"}</button>
+        }${busy || needsApproval ? " disabled" : ""}>${
+          busy ? "运行中…" : needsApproval ? "需审批" : "运行"
+        }</button>
       </div>
     </div>`;
 }
@@ -1775,6 +1837,10 @@ function runScript(scriptKey: string, kind: "script" | "recipe"): void {
     (item) => (kind === "recipe" ? item.recipe_slug : item.script_id) === scriptKey
   );
   if (!script) return;
+  if (script.needs_approval) {
+    toast("脚本内容已变化，请先审批");
+    return;
+  }
   scriptBusyKey = makeScriptKey(script, kind);
   scriptLastResult = "";
   scriptCharts = [];
@@ -1830,8 +1896,26 @@ function runNextBatchItem(): void {
     return;
   }
   batchCurrentKey = item.key;
+  if (item.script.needs_approval) {
+    batchFailed += 1;
+    batchNotes.push(`${item.script.name}: 需要重新审批`);
+    runNextBatchItem();
+    return;
+  }
   renderScripts();
   postRunScript(item.script, item.kind);
+}
+
+function approveScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || !scriptKey || scriptBusyKey) return;
+  const key = `${kind}:${scriptKey}`;
+  scriptBusyKey = `approve:${key}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.approve_script",
+    sheet_path: payload.sheet_path,
+    ...(kind === "recipe" ? { recipe_slug: scriptKey } : { script_id: scriptKey }),
+  });
 }
 
 function promoteScript(script: SheetScriptInfo): void {
@@ -2111,11 +2195,55 @@ function bindToolbar(): void {
   aiButton.addEventListener("click", toggleAiPanel);
 
   rowDetailEl.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-delete-row]"
+    const target = event.target as HTMLElement;
+    const addAnnotation = target.closest<HTMLElement>("[data-add-annotation]");
+    if (addAnnotation) {
+      const rowId = addAnnotation.dataset.addAnnotation ?? "";
+      const columnId =
+        rowDetailEl.querySelector<HTMLSelectElement>("#annotation-column")?.value ?? "";
+      const note =
+        rowDetailEl.querySelector<HTMLTextAreaElement>("#annotation-note")?.value.trim() ??
+        "";
+      if (!rowId || !columnId) return;
+      if (!note) {
+        toast("批注内容不能为空");
+        return;
+      }
+      saveOps(
+        [
+          {
+            op: "annotate_cells",
+            cells: [{ row_id: rowId, column_id: columnId, kind: "note", note }],
+          },
+        ],
+        "已添加批注"
+      );
+      return;
+    }
+    const deleteAnnotation = target.closest<HTMLElement>(
+      "[data-delete-annotation]"
     );
-    if (!target) return;
-    const rowId = target.dataset.deleteRow ?? "";
+    if (deleteAnnotation) {
+      const rowId = deleteAnnotation.dataset.deleteAnnotation ?? "";
+      const columnId = deleteAnnotation.dataset.annotationColumn ?? "";
+      const index = Number(deleteAnnotation.dataset.annotationIndex ?? "-1");
+      if (!rowId || !columnId || !Number.isInteger(index) || index < 0) return;
+      saveOps(
+        [
+          {
+            op: "delete_annotation",
+            row_id: rowId,
+            column_id: columnId,
+            index,
+          },
+        ],
+        "已删除批注"
+      );
+      return;
+    }
+    const deleteRow = target.closest<HTMLElement>("[data-delete-row]");
+    if (!deleteRow) return;
+    const rowId = deleteRow.dataset.deleteRow ?? "";
     if (!rowId) return;
     if (!window.confirm("删除这一行？服务端会先保留快照。")) return;
     saveOps([{ op: "delete_rows", row_ids: [rowId] }], "已删除行");
@@ -2297,13 +2425,18 @@ function bindToolbar(): void {
 
   scriptPanelEl.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script]"
+      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script],[data-approve-script]"
     );
     if (!target) return;
     if (target.dataset.runScript) {
       runScript(target.dataset.runScript, "script");
     } else if (target.dataset.runRecipe) {
       runScript(target.dataset.runRecipe, "recipe");
+    } else if (target.dataset.approveScript) {
+      approveScript(
+        target.dataset.approveScript,
+        target.dataset.approveKind === "recipe" ? "recipe" : "script"
+      );
     } else if (target.dataset.promoteScript) {
       const script = scriptPayload.scripts.find(
         (item) => item.script_id === target.dataset.promoteScript
@@ -2484,6 +2617,14 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
         : chartCount > 0
           ? ` · ${chartCount} 张图表`
           : "";
+      if (action === "approve") {
+        scriptBusyKey = "";
+        scriptLastResult = message.message;
+        toast(message.message || "已审批脚本");
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
       if (action === "promote") {
         scriptBusyKey = "";
         scriptLastResult = message.message;
