@@ -54,6 +54,11 @@ _TOOL_LABELS: Dict[str, str] = {
     "wiki_search": "正在检索知识库…",
     "wiki_read": "正在阅读知识页…",
     "doc_propose_diff": "正在生成文档修订建议…",
+    "sheet_read": "正在读取智能表…",
+    "sheet_query": "正在查询智能表…",
+    "sheet_propose_diff": "正在生成智能表修改提案…",
+    "sheet_run_script": "正在运行表格脚本…",
+    "sheet_script_save": "正在保存表格脚本…",
     "web_search": "正在联网搜索…",
     "web_image_search": "正在搜索图片素材…",
     "doc_inspect": "正在检查本地文档…",
@@ -150,6 +155,23 @@ def _build_inline_system_prompt(*, has_selection: bool, tools_enabled: bool) -> 
     return "\n".join(parts)
 
 
+def _build_sheet_system_prompt(*, tools_enabled: bool) -> str:
+    parts = [
+        "你是启明星（Qimingxing）AI 智能表内的协作助手。",
+        "你拥有与主对话一致的长期记忆（L1）、历史记忆召回（L2）、技能经验、近期主会话上下文以及完整知识库视图。",
+        "严格遵守以下表格协作规范：",
+        "1. 回答直接、克制，不要输出 `[emotion:...]` 标签，也不要把整段回复包在 ``` 代码块里。",
+        "2. 用户要求修改表格时，必须调用 `sheet_propose_diff`，携带当前 `sheet_path`、L3 中的 `base_revision` 和 `ops` 数组；不要直接写盘，也不要伪造提案成功。",
+        "3. `ops` 中的行与列必须使用稳定的 `row_id` / `column_id`，不要使用数组下标；不确定时先调用 `sheet_read` 或 `sheet_query` 核实。",
+        "4. 只做问答或分析时，不必生成提案；需要更多行时优先调用 `sheet_query`，不要编造数据。",
+    ]
+    if tools_enabled:
+        parts.append(
+            "5. 涉及历史资料、知识库、最新事实或外部来源时，先调用 `wiki_search`、`wiki_read`、`web_search` 等工具核实，再落笔或生成提案。"
+        )
+    return "\n".join(parts)
+
+
 @dataclass
 class InlineAssistContextBundle:
     messages: List[Dict[str, Any]]
@@ -177,11 +199,16 @@ async def assemble_inline_assist_context(
     instruction: str,
     preset: str,
     history: List[Dict[str, str]],
+    surface_kind: str = "doc",
+    surface_revision: str = "",
+    force_tools: bool = False,
 ) -> InlineAssistContextBundle:
-    """Assemble full QuickEntry-parity context (L1/L2/skills/recent session + live doc + auto wiki recall)."""
+    """Assemble full QuickEntry-parity context (L1/L2/skills/recent session + live surface + auto wiki recall)."""
     resolved_instruction = (instruction or "").strip() or _PRESET_INSTRUCTIONS.get(
         (preset or "").strip().lower(),
-        "请结合当前文档内容给出下一段写作建议。",
+        "请结合当前表格内容给出下一步建议。"
+        if surface_kind == "sheet"
+        else "请结合当前文档内容给出下一段写作建议。",
     )
     retrieval_query = " ".join(
         part
@@ -196,13 +223,13 @@ async def assemble_inline_assist_context(
     # 1. Linked neighbors + auto full-wiki search
     linked_lines: List[str] = []
     seen_wiki_paths: Set[str] = set()
-    if doc_path:
+    if surface_kind == "doc" and doc_path:
         seen_wiki_paths.add(doc_path)
 
     effective_title = doc_title
     effective_markdown = markdown
     if wiki_store is not None and getattr(getattr(config, "wiki", None), "enabled", False):
-        if doc_path:
+        if surface_kind == "doc" and doc_path:
             try:
                 page = await wiki_store.read_page(doc_path)
                 if not effective_title:
@@ -326,7 +353,7 @@ async def assemble_inline_assist_context(
     full_registry = getattr(hub, "tool_registry", None)
     tool_executor = getattr(hub, "tool_executor", None)
     llm_router = getattr(hub, "llm_router", None)
-    wants_tools = should_enable_inline_tools(
+    wants_tools = force_tools or should_enable_inline_tools(
         preset=preset,
         selected_text=selected_text,
         instruction=instruction,
@@ -360,29 +387,47 @@ async def assemble_inline_assist_context(
                 use_tools=True,
             )
 
-    # 4. Build Active Live Document L3 Section
-    doc_revision = compute_body_revision(effective_markdown)
+    # 4. Build Active Surface L3 Section
+    doc_revision = surface_revision or compute_body_revision(effective_markdown)
     doc_excerpt = (effective_markdown or "").strip()
     if len(doc_excerpt) > 16000:
         doc_excerpt = doc_excerpt[:16000] + "\n…（后续内容已截断）"
 
-    doc_l3_lines = [
-        "【当前正在编辑的活文档（行内协作锚点）】",
-        f"- 路径：`{doc_path or '(未保存)'}`",
-        f"- 标题：{effective_title or '未命名文档'}",
-        f"- 当前正文版本 revision：`{doc_revision}`（如调用 `doc_propose_diff`，请使用此 `base_revision`）",
-    ]
-    if linked_lines:
-        doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
-    if doc_excerpt:
-        doc_l3_lines.append("【当前文档全文】\n" + doc_excerpt)
-    if selected_text.strip():
-        doc_l3_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
+    if surface_kind == "sheet":
+        doc_l3_lines = [
+            "【当前正在编辑的 AI 智能表（行内协作锚点）】",
+            f"- 路径：`{doc_path or '(未保存)'}`",
+            f"- 标题：{effective_title or '未命名表格'}",
+            f"- 当前 revision：`{doc_revision}`（调用 `sheet_propose_diff` 时必须使用此 `base_revision`）",
+        ]
+        if linked_lines:
+            doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
+        if doc_excerpt:
+            doc_l3_lines.append("【表格上下文】\n" + doc_excerpt)
+        if selected_text.strip():
+            doc_l3_lines.append("【当前选中】\n" + selected_text.strip()[:4000])
+    else:
+        doc_l3_lines = [
+            "【当前正在编辑的活文档（行内协作锚点）】",
+            f"- 路径：`{doc_path or '(未保存)'}`",
+            f"- 标题：{effective_title or '未命名文档'}",
+            f"- 当前正文版本 revision：`{doc_revision}`（如调用 `doc_propose_diff`，请使用此 `base_revision`）",
+        ]
+        if linked_lines:
+            doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
+        if doc_excerpt:
+            doc_l3_lines.append("【当前文档全文】\n" + doc_excerpt)
+        if selected_text.strip():
+            doc_l3_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
     extra_l3_sections = ["\n\n".join(doc_l3_lines)]
 
-    system_prompt = _build_inline_system_prompt(
-        has_selection=bool(selected_text.strip()),
-        tools_enabled=use_tools,
+    system_prompt = (
+        _build_sheet_system_prompt(tools_enabled=use_tools)
+        if surface_kind == "sheet"
+        else _build_inline_system_prompt(
+            has_selection=bool(selected_text.strip()),
+            tools_enabled=use_tools,
+        )
     )
 
     context_builder = getattr(hub, "context_builder", None)
@@ -452,8 +497,11 @@ async def stream_inline_assist_events(
     instruction: str,
     preset: str,
     history: List[Dict[str, str]],
+    surface_kind: str = "doc",
+    surface_revision: str = "",
+    force_tools: bool = False,
 ) -> AsyncIterator[str]:
-    """Run full-context, tool-capable inline document assist and yield SSE events."""
+    """Run full-context, tool-capable inline surface assist and yield SSE events."""
     llm_router = getattr(hub, "llm_router", None) if hub is not None else None
     if llm_router is None:
         yield _sse({"type": "error", "message": "当前未配置可用的语言模型。"})
@@ -477,6 +525,9 @@ async def stream_inline_assist_events(
         instruction=instruction,
         preset=preset,
         history=history,
+        surface_kind=surface_kind,
+        surface_revision=surface_revision,
+        force_tools=force_tools,
     )
 
     yield _sse(
@@ -537,7 +588,7 @@ async def stream_inline_assist_events(
     ) -> None:
         nonlocal diff_staged
         friendly = label or _TOOL_LABELS.get(tool_name, f"正在调用 {tool_name}…")
-        if tool_name == "doc_propose_diff" and status == "completed":
+        if tool_name in {"doc_propose_diff", "sheet_propose_diff"} and status == "completed":
             diff_staged = True
         await queue.put(
             {

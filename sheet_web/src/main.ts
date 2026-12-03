@@ -1,0 +1,3671 @@
+import "./styles.css";
+
+import { buildFixture } from "./fixtures";
+import { attachmentItems, formatCellValue, rawCellText } from "./format";
+import { VirtualSheetGrid } from "./grid";
+import {
+  proposalHighlights,
+  proposalOpLines,
+  type SheetProposal,
+} from "./proposals";
+import {
+  scriptSignature,
+  scriptStatusLine,
+  type SheetScriptInfo,
+  type SheetScriptsPayload,
+} from "./scripts";
+import {
+  buildDashboardModel,
+  buildGalleryModel,
+  buildGanttModel,
+  buildKanbanModel,
+  buildLineageModel,
+  formatMetricValue,
+  type DashboardModel,
+  type GalleryModel,
+  type GanttModel,
+  type KanbanModel,
+  type LineageItem,
+  type LineageModel,
+  type ViewTone,
+} from "./views";
+import type {
+  IncomingBridgeMessage,
+  OutgoingBridgeMessage,
+  SheetColumn,
+  SheetPayload,
+  SheetRenderMode,
+  SheetRow,
+  SheetSelection,
+  SheetView,
+  SheetFilter,
+} from "./types";
+
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: {
+        qmxSheet?: {
+          postMessage: (message: unknown) => void;
+        };
+      };
+    };
+    QMXSheet?: {
+      receive: (message: IncomingBridgeMessage) => void;
+    };
+  }
+}
+
+type DrawerKind = "row" | "fields" | "ai" | "proposals" | "scripts" | "views";
+
+function byId<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing element #${id}`);
+  return node as T;
+}
+
+const hostAvailable = Boolean(window.webkit?.messageHandlers?.qmxSheet);
+
+const titleEl = byId<HTMLElement>("sheet-title");
+const metaEl = byId<HTMLElement>("sheet-meta");
+const viewTabsEl = byId<HTMLElement>("view-tabs");
+const renderModeTabsEl = byId<HTMLElement>("render-mode-tabs");
+const renderModeContextEl = byId<HTMLElement>("render-mode-context");
+const gridRootEl = byId<HTMLElement>("grid-root");
+const altViewRootEl = byId<HTMLElement>("alt-view-root");
+const searchEl = byId<HTMLInputElement>("grid-search");
+const undoButton = byId<HTMLButtonElement>("undo-button");
+const redoButton = byId<HTMLButtonElement>("redo-button");
+const fieldsButton = byId<HTMLButtonElement>("fields-button");
+const proposalsButton = byId<HTMLButtonElement>("proposals-button");
+const scriptsButton = byId<HTMLButtonElement>("scripts-button");
+const aiButton = byId<HTMLButtonElement>("ai-button");
+const addRowButton = byId<HTMLButtonElement>("add-row-button");
+const largeTableNotice = byId<HTMLElement>("large-table-notice");
+const loadingState = byId<HTMLElement>("loading-state");
+const rowDetailEl = byId<HTMLElement>("row-detail");
+const fieldPanelEl = byId<HTMLElement>("field-panel");
+const aiPanelEl = byId<HTMLElement>("ai-panel");
+const proposalPanelEl = byId<HTMLElement>("proposal-panel");
+const scriptPanelEl = byId<HTMLElement>("script-panel");
+const viewPanelEl = byId<HTMLElement>("view-panel");
+const unsavedDot = byId<HTMLElement>("unsaved-dot");
+const saveLabel = byId<HTMLElement>("save-label");
+const revisionLabel = byId<HTMLElement>("revision-label");
+const rowCountLabel = byId<HTMLElement>("row-count-label");
+const toastEl = byId<HTMLElement>("toast");
+
+let payload: SheetPayload | null = null;
+let activeView = "all";
+let activeRenderMode: SheetRenderMode = "table";
+let altSelectedRowId = "";
+let lineageOpen = true;
+let dirty = false;
+let readOnly = false;
+let activeDrawer: DrawerKind | null = null;
+let openDetailRowId = "";
+let proposals: SheetProposal[] = [];
+let proposalBusyId = "";
+let saveBusy = false;
+type HistoryEntry = {
+  label: string;
+  undoOps: Array<Record<string, unknown>>;
+  redoOps: Array<Record<string, unknown>>;
+};
+let undoStack: HistoryEntry[] = [];
+let redoStack: HistoryEntry[] = [];
+let pendingHistory: {
+  entry: HistoryEntry;
+  mode: "push" | "undo" | "redo";
+} | null = null;
+let aiFillBusy = "";
+let suppressAltClickUntil = 0;
+let ganttDrag: {
+  bar: HTMLElement;
+  track: HTMLElement;
+  pointerId: number;
+  startX: number;
+  startMs: number;
+  endMs: number;
+  rangeStart: number;
+  rangeEnd: number;
+  trackWidth: number;
+  moved: boolean;
+} | null = null;
+type ViewDraft = { mode: "add" | "edit"; viewId: string };
+let viewDraft: ViewDraft | null = null;
+type ScriptDraft = {
+  mode: "add" | "edit";
+  scriptId: string;
+  name: string;
+  description: string;
+  expectedColumns: string;
+  code: string;
+};
+let scriptDraft: ScriptDraft | null = null;
+type FieldDraft = { mode: "add" | "edit"; columnId: string };
+let fieldDraft: FieldDraft | null = null;
+let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
+let scriptBusyKey = "";
+const selectedScriptKeys = new Set<string>();
+const scriptParameterValues: Record<string, Record<string, string>> = {};
+let scriptLastResult = "";
+let scriptCharts: string[] = [];
+let batchQueue: Array<{
+  key: string;
+  kind: "script" | "recipe";
+  script: SheetScriptInfo;
+}> = [];
+let batchRunning = false;
+let batchSuccess = 0;
+let batchFailed = 0;
+let batchCurrentKey = "";
+let batchNotes: string[] = [];
+let aiBusy = false;
+let aiRequestId = "";
+let aiBubbleEl: HTMLElement | null = null;
+let aiStreamEl: HTMLElement | null = null;
+let aiStatusEl: HTMLElement | null = null;
+let aiHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
+let contextTimer: number | undefined;
+let searchTimer: number | undefined;
+let toastTimer: number | undefined;
+let bridgeWaitTimer: number | undefined;
+
+const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
+  onSelectionChange: () => {
+    updateAiContextLabel();
+    scheduleContextChanged();
+  },
+  onOpenRow: (rowId) => openRowDetail(rowId),
+  onEditCell: (rowId, columnId, value) => {
+    const row = payload?.rows.find((item) => item.row_id === rowId);
+    const oldValue = row?.[columnId];
+    if (JSON.stringify(oldValue) === JSON.stringify(value)) return;
+    const redoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value }],
+      },
+    ];
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: oldValue ?? "" }],
+      },
+    ];
+    saveOps(redoOps, "已更新单元格", {
+      label: "编辑单元格",
+      undoOps,
+      redoOps,
+    });
+  },
+  onBulkEdit: (updates, label) => applyBulkUpdates(updates, label),
+});
+
+function postToHost(message: OutgoingBridgeMessage): void {
+  window.webkit?.messageHandlers?.qmxSheet?.postMessage(message);
+}
+
+function scheduleContextChanged(): void {
+  if (!payload) return;
+  if (contextTimer) window.clearTimeout(contextTimer);
+  contextTimer = window.setTimeout(() => {
+    if (!payload) return;
+    let sampleRows = grid.getSampleRows(8);
+    if (
+      altSelectedRowId &&
+      !sampleRows.some((row) => row.row_id === altSelectedRowId)
+    ) {
+      const selectedRow = payload.rows.find((row) => row.row_id === altSelectedRowId);
+      if (selectedRow) sampleRows = [selectedRow, ...sampleRows].slice(0, 8);
+    }
+    postToHost({
+      type: "sheet.context_changed",
+      sheet_path: payload.sheet_path,
+      sheet_title: payload.title,
+      sheet_revision: payload.revision,
+      active_view: activeView,
+      dirty,
+      sheet_schema: { columns: payload.schema.columns },
+      sheet_selection: currentSelection(),
+      sample_rows: sampleRows,
+      bound_scripts: [],
+    });
+  }, 260);
+}
+
+function setTheme(theme: "light" | "dark"): void {
+  document.documentElement.dataset.theme = theme;
+}
+
+function showLoading(label: string): void {
+  loadingState.innerHTML = `<span class="loading-dot"></span><span>${escapeText(
+    label
+  )}</span>`;
+  loadingState.classList.remove("hidden");
+}
+
+function hideLoading(): void {
+  loadingState.classList.add("hidden");
+}
+
+function escapeText(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      case "'":
+        return "&#39;";
+      default:
+        return character;
+    }
+  });
+}
+
+function currentViews(): SheetView[] {
+  if (payload?.views && payload.views.length > 0) return payload.views;
+  return [{ view_id: "all", name: "全部", type: "table" }];
+}
+
+function activeViewDefinition(): SheetView | undefined {
+  return currentViews().find((view) => view.view_id === activeView);
+}
+
+const RENDER_MODES: Array<{ id: SheetRenderMode; label: string }> = [
+  { id: "table", label: "主表格" },
+  { id: "kanban", label: "看板泳道" },
+  { id: "gantt", label: "甘特时间线" },
+  { id: "dashboard", label: "汇总仪表盘" },
+  { id: "gallery", label: "画廊与血缘" },
+];
+
+function normalizeRenderMode(value: unknown): SheetRenderMode {
+  const mode = String(value || "").toLowerCase();
+  if (mode === "kanban" || mode === "gantt" || mode === "dashboard" || mode === "gallery") {
+    return mode;
+  }
+  return "table";
+}
+
+function renderModeBar(): void {
+  renderModeTabsEl.innerHTML = RENDER_MODES.map(
+    (mode) =>
+      `<button class="render-mode${
+        activeRenderMode === mode.id ? " is-active" : ""
+      }" type="button" data-render-mode="${mode.id}" aria-pressed="${
+        activeRenderMode === mode.id
+      }">${mode.label}</button>`
+  ).join("");
+}
+
+function setRenderContext(chips: string[]): void {
+  renderModeContextEl.innerHTML = chips
+    .map((chip) =>
+      chip.trimStart().startsWith("<button")
+        ? chip
+        : `<span class="render-context-chip">${chip}</span>`
+    )
+    .join("");
+}
+
+function tableRenderContext(): string[] {
+  const view = activeViewDefinition();
+  return [
+    `视图：${escapeText(view?.name ?? "全部")}`,
+    `${grid.getRows().length.toLocaleString("zh-CN")} 行`,
+  ];
+}
+
+function applyRenderMode(mode: SheetRenderMode, silent = false): void {
+  if (!payload) return;
+  activeRenderMode = mode;
+  const isAlt = mode !== "table";
+  gridRootEl.classList.toggle("hidden", isAlt);
+  altViewRootEl.classList.toggle("hidden", !isAlt);
+  if (isAlt) {
+    const rows = grid.getRows();
+    if (!altSelectedRowId || !rows.some((row) => row.row_id === altSelectedRowId)) {
+      altSelectedRowId = grid.getSelection().row_ids[0] || rows[0]?.row_id || "";
+    }
+    renderAltView();
+  } else {
+    if (altSelectedRowId) {
+      grid.scrollToRow(altSelectedRowId);
+    } else {
+      updateStatus();
+    }
+    setRenderContext(tableRenderContext());
+  }
+  renderModeBar();
+  updateStatus();
+  if (!silent) scheduleContextChanged();
+}
+
+function selectionForRow(rowId: string): SheetSelection {
+  const row = payload?.rows.find((item) => item.row_id === rowId);
+  const column = payload?.schema.columns[0];
+  if (!row || !column) {
+    return { row_ids: [], column_ids: [], cell_range: "", selected_text: "" };
+  }
+  const text = formatMetricValue(row[column.column_id], column);
+  return {
+    row_ids: [rowId],
+    column_ids: [column.column_id],
+    cell_range: `${rowId}!${column.column_id}`,
+    selected_text: text === "—" ? "" : text,
+  };
+}
+
+function currentSelection(): SheetSelection {
+  if (activeRenderMode !== "table" && altSelectedRowId) {
+    return selectionForRow(altSelectedRowId);
+  }
+  return grid.getSelection();
+}
+
+function renderViewTabs(): void {
+  const views = currentViews();
+  viewTabsEl.innerHTML =
+    views
+      .map(
+        (view) =>
+          `<button class="view-tab${
+            view.view_id === activeView ? " is-active" : ""
+          }" type="button" data-view-id="${escapeText(view.view_id)}">${escapeText(
+            view.name
+          )}</button>`
+      )
+      .join("") +
+    `<button class="view-tab-action" type="button" data-view-add title="新建视图" aria-label="新建视图">+</button>
+     <button class="view-tab-action" type="button" data-view-manage title="管理视图" aria-label="管理视图">⋯</button>`;
+}
+
+function applyView(viewId: string, silent = false): boolean {
+  if (!payload) return false;
+  const view = currentViews().find((item) => item.view_id === viewId);
+  if (!view) return false;
+  activeView = view.view_id;
+  grid.setFilters(view.filters);
+  grid.setSort(view.sort?.column ?? "", view.sort?.direction ?? "asc");
+  renderViewTabs();
+  applyRenderMode(normalizeRenderMode(view.type), true);
+  if (!silent) scheduleContextChanged();
+  return true;
+}
+
+function updateStatus(): void {
+  if (!payload) return;
+  unsavedDot.classList.toggle("hidden", !dirty);
+  saveLabel.textContent = readOnly ? "只读" : dirty ? "未保存" : "已保存";
+  revisionLabel.textContent = payload.revision
+    ? `rev ${payload.revision.slice(0, 12)}`
+    : "";
+  rowCountLabel.textContent = `显示 ${grid.getRows().length} / ${payload.rows.length} 行`;
+}
+
+function setDirty(value: boolean): void {
+  dirty = value;
+  updateStatus();
+}
+
+function maybeShowLargeTableNotice(): void {
+  if (!payload) return;
+  const large = payload.rows.length > 50000;
+  largeTableNotice.classList.toggle("hidden", !large);
+  if (large) {
+    largeTableNotice.textContent = `大表模式 · ${payload.rows.length.toLocaleString(
+      "zh-CN"
+    )} 行：仅渲染可视区域；建议使用筛选、视图或脚本。`;
+  }
+}
+
+function loadPayload(next: SheetPayload): void {
+  const sameSheet = Boolean(payload && payload.sheet_path === next.sheet_path);
+  const preservedMode = sameSheet ? activeRenderMode : null;
+  const preservedView = sameSheet ? activeView : "";
+  const preservedSearch = sameSheet ? searchEl.value : "";
+  const preservedDetailRowId = sameSheet && activeDrawer === "row" ? openDetailRowId : "";
+  if (!sameSheet) {
+    undoStack = [];
+    redoStack = [];
+    pendingHistory = null;
+  }
+  payload = next;
+  const nextViews = next.views?.length
+    ? next.views
+    : [{ view_id: "all", name: "全部", type: "table" }];
+  activeView =
+    (preservedView && nextViews.some((view) => view.view_id === preservedView)
+      ? preservedView
+      : "") ||
+    next.active_view ||
+    nextViews[0]?.view_id ||
+    "all";
+  activeRenderMode = preservedMode ?? "table";
+  if (!sameSheet) {
+    altSelectedRowId = "";
+    lineageOpen = true;
+  }
+  dirty = false;
+  readOnly = Boolean(next.read_only);
+  proposals = [];
+  proposalBusyId = "";
+  if (!sameSheet) {
+    scriptPayload = { scripts: [], recipes: [] };
+    scriptBusyKey = "";
+    scriptLastResult = "";
+    scriptCharts = [];
+    selectedScriptKeys.clear();
+    for (const key of Object.keys(scriptParameterValues)) {
+      delete scriptParameterValues[key];
+    }
+    batchQueue = [];
+    batchRunning = false;
+    batchSuccess = 0;
+    batchFailed = 0;
+    batchCurrentKey = "";
+    batchNotes = [];
+    aiBusy = false;
+    aiRequestId = "";
+    aiBubbleEl = null;
+    aiStreamEl = null;
+    aiStatusEl = null;
+    aiHistory = [];
+    const aiMessages = aiMessagesEl();
+    if (aiMessages) {
+      aiMessages.innerHTML =
+        '<div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>';
+    }
+    scriptsButton.textContent = "脚本配方";
+    closeDrawers();
+  } else if (activeDrawer === "fields" || activeDrawer === "views") {
+    closeDrawers();
+  } else if (activeDrawer === "row") {
+    if (
+      preservedDetailRowId &&
+      next.rows.some((row) => row.row_id === preservedDetailRowId)
+    ) {
+      openRowDetail(preservedDetailRowId);
+    } else {
+      closeDrawers();
+    }
+  }
+  saveBusy = false;
+  aiFillBusy = "";
+  fieldDraft = null;
+  viewDraft = null;
+  if (!sameSheet) scriptDraft = null;
+  updateProposalsButton();
+  setTheme(next.theme ?? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+
+  titleEl.textContent = next.title || "智能表格";
+  metaEl.textContent = `${next.rows.length.toLocaleString("zh-CN")} 行 · ${
+    next.schema.columns.length
+  } 列`;
+  searchEl.value = preservedSearch;
+  grid.setData(next);
+  grid.setReadOnly(readOnly);
+  if (preservedSearch) grid.setSearch(preservedSearch);
+  const view = activeViewDefinition();
+  grid.setFilters(view?.filters ?? []);
+  grid.setSort(view?.sort?.column ?? "", view?.sort?.direction ?? "asc");
+  renderViewTabs();
+  applyRenderMode(preservedMode ?? normalizeRenderMode(view?.type), true);
+  maybeShowLargeTableNotice();
+  hideLoading();
+  updateUndoButtons();
+  if (bridgeWaitTimer) window.clearTimeout(bridgeWaitTimer);
+  scheduleContextChanged();
+}
+
+function toneClass(tone: ViewTone): string {
+  return `tone-${tone}`;
+}
+
+function escapeAttr(value: string): string {
+  return escapeText(value);
+}
+
+function renderFieldLine(field: { column: SheetColumn; display: string }): string {
+  return `<div class="view-field">
+    <span class="view-field-label">${escapeText(field.column.name)}</span>
+    <span class="view-field-value">${escapeText(field.display)}</span>
+  </div>`;
+}
+
+function truncatedNote(text: string): string {
+  return text ? `<div class="alt-note">${escapeText(text)}</div>` : "";
+}
+
+function renderEmptyView(title: string, reason: string): string {
+  return `<section class="alt-empty-view">
+    <div class="alt-empty-card">
+      <span class="alt-empty-kicker">${escapeText(title)}</span>
+      <p>${escapeText(reason)}</p>
+    </div>
+  </section>`;
+}
+
+function renderKanban(model: KanbanModel): string {
+  if (model.lanes.length === 0) {
+    setRenderContext(["看板泳道", "0 张卡片"]);
+    return renderEmptyView("看板泳道", "当前视图没有可用于分组的记录。");
+  }
+  setRenderContext([
+    `泳道：${escapeText(model.groupColumn.name)} (${model.lanes.length})`,
+    `卡片：${model.shownRows.toLocaleString("zh-CN")} / ${model.totalRows.toLocaleString(
+      "zh-CN"
+    )}`,
+  ]);
+  const lanes = model.lanes
+    .map((lane) => {
+      const cards = lane.cards
+        .map(
+          (card) => `<article class="kanban-card ${toneClass(card.tone)}" data-row-id="${escapeAttr(
+            card.rowId
+          )}" draggable="${readOnly ? "false" : "true"}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(
+            card.title
+          )} 的详情">
+            <div class="kanban-card-top">
+              <h3>${escapeText(card.title)}</h3>
+              <span class="kanban-card-open">详情</span>
+            </div>
+            <div class="kanban-card-fields">
+              ${card.fields.map(renderFieldLine).join("")}
+            </div>
+            ${
+              card.highlight
+                ? `<p class="kanban-card-note">${escapeText(card.highlight)}</p>`
+                : ""
+            }
+          </article>`
+        )
+        .join("");
+      return `<section class="kanban-lane" data-kanban-lane data-group-column="${escapeAttr(
+        model.groupColumn.column_id
+      )}" data-group-value="${escapeAttr(lane.label)}">
+        <header class="kanban-lane-header">
+          <div class="kanban-lane-title">
+            <span class="tone-dot ${toneClass(lane.tone)}"></span>
+            <span>${escapeText(lane.label)}</span>
+            <span class="view-count">${lane.count}</span>
+          </div>
+          ${lane.total ? `<span class="kanban-lane-total">${escapeText(lane.total)}</span>` : ""}
+        </header>
+        <div class="kanban-lane-cards">
+          ${cards}
+          <button class="kanban-add" type="button" data-add-row="${escapeAttr(
+            lane.key
+          )}" data-add-row-column="${escapeAttr(
+            model.groupColumn.column_id
+          )}" data-add-row-value="${escapeAttr(lane.label)}">
+            <span>+ 新建记录</span>
+            <span>添加至「${escapeText(lane.label)}」泳道</span>
+          </button>
+        </div>
+        ${lane.truncated ? '<div class="kanban-lane-note">仅显示前 40 张卡片</div>' : ""}
+      </section>`;
+    })
+    .join("");
+  return `<section class="kanban-view">
+    ${truncatedNote(
+      model.truncated ? "数据量较大，看板仅渲染部分卡片；请用筛选缩小范围。" : ""
+    )}
+    <div class="kanban-board" style="grid-template-columns: repeat(${model.lanes.length}, minmax(260px, 1fr))">
+      ${lanes}
+    </div>
+  </section>`;
+}
+
+function renderGantt(model: GanttModel): string {
+  if (model.emptyReason) {
+    setRenderContext(["甘特时间线", `${model.totalRows} 行`]);
+    return renderEmptyView("甘特时间线", model.emptyReason);
+  }
+  setRenderContext([
+    `起止：${escapeText(model.startColumn?.name ?? "开始")} ~ ${escapeText(
+      model.endColumn?.name ?? "结束"
+    )}`,
+    `粒度：月 · ${model.months.length} 列`,
+    `${model.shownRows.toLocaleString("zh-CN")} 条`,
+  ]);
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const monthCells = model.months
+    .map(
+      (month) => `<div class="gantt-month${
+        month.key === currentMonth ? " is-current" : ""
+      }">${escapeText(month.label)}${month.key === currentMonth ? " · 今" : ""}</div>`
+    )
+    .join("");
+  const todayMarker =
+    model.todayPct === null
+      ? ""
+      : `<span class="gantt-today-marker" style="left:${model.todayPct.toFixed(2)}%"></span>`;
+  const rangeStart = model.months[0]?.startMs ?? 0;
+  const rangeEnd = model.months[model.months.length - 1]?.endMs ?? rangeStart;
+  const startColumnId = model.startColumn?.column_id ?? "";
+  const endColumnId = model.endColumn?.column_id ?? "";
+  const groups = model.groups
+    .map((group) => {
+      const rows = group.rows
+        .map(
+          (row) => `<div class="gantt-row-label" data-row-id="${escapeAttr(
+            row.rowId
+          )}" tabindex="0" role="button" aria-label="打开 ${escapeAttr(row.title)} 的详情">
+            <span class="gantt-row-title">${escapeText(row.title)}</span>
+            <span class="gantt-row-meta">${escapeText(row.startLabel)}</span>
+          </div>
+          <div class="gantt-row-track">
+            ${
+              model.todayPct === null
+                ? ""
+                : `<span class="gantt-today-line" style="left:${model.todayPct.toFixed(
+                    2
+                  )}%"></span>`
+            }
+            <button class="gantt-bar ${toneClass(row.tone)}" type="button" data-row-id="${escapeAttr(
+              row.rowId
+            )}" data-start-ms="${row.startMs}" data-end-ms="${
+              row.endMs
+            }" style="left:${row.leftPct.toFixed(2)}%;width:${row.widthPct.toFixed(
+              2
+            )}%" title="${escapeAttr(`${row.title} · ${row.detail}`)}">
+              <span class="gantt-bar-title">${escapeText(row.title)}</span>
+              <span class="gantt-bar-meta">${escapeText(row.endLabel)}</span>
+            </button>
+          </div>`
+        )
+        .join("");
+      return `<div class="gantt-group-label">
+          <span class="tone-dot ${toneClass(group.tone)}"></span>
+          <span>${escapeText(group.label)}</span>
+          <span class="view-count">${group.rows.length} 条</span>
+        </div>
+        <div class="gantt-group-track"></div>
+        ${rows}`;
+    })
+    .join("");
+  return `<section class="gantt-view">
+    ${truncatedNote(model.truncated ? "时间范围或记录较多，甘特仅显示前 300 行与 18 个月。" : "")}
+    <div class="gantt-scroll">
+      <div class="gantt-grid" data-range-start="${rangeStart}" data-range-end="${rangeEnd}" data-start-column="${escapeAttr(
+        startColumnId
+      )}" data-end-column="${escapeAttr(endColumnId)}" style="--month-count:${
+        model.months.length
+      }">
+        <div class="gantt-corner">${escapeText(model.titleColumn?.name ?? "记录")}</div>
+        <div class="gantt-months">${monthCells}${todayMarker}</div>
+        ${groups}
+      </div>
+    </div>
+    <div class="gantt-range">${escapeText(model.rangeLabel)}</div>
+  </section>`;
+}
+
+function renderDashboard(model: DashboardModel): string {
+  if (model.emptyReason) {
+    setRenderContext(["汇总仪表盘", `${model.totalRows} 行`]);
+    return renderEmptyView("汇总仪表盘", model.emptyReason);
+  }
+  setRenderContext([
+    `范围：${model.totalRows.toLocaleString("zh-CN")} 条记录`,
+    model.groupColumn ? `分组：${escapeText(model.groupColumn.name)}` : "",
+    model.measureColumn ? `度量：${escapeText(model.measureColumn.name)}` : "",
+  ].filter(Boolean));
+  const kpis = model.kpis
+    .map(
+      (kpi) => `<article class="dash-kpi ${toneClass(kpi.tone)}">
+        <div class="dash-kpi-top">
+          <span>${escapeText(kpi.label)}</span>
+          <span class="dash-kpi-tag">${escapeText(kpi.tag)}</span>
+        </div>
+        <div class="dash-kpi-value">${escapeText(kpi.value)}</div>
+        <div class="dash-kpi-hint">${escapeText(kpi.hint)}</div>
+      </article>`
+    )
+    .join("");
+  const distribution = model.distribution
+    .map(
+      (item) => `<div class="dash-bar-row">
+        <div class="dash-bar-label">
+          <span class="tone-dot ${toneClass(item.tone)}"></span>
+          <span>${escapeText(item.label)}</span>
+          <span class="view-count">${item.count}</span>
+        </div>
+        <div class="dash-bar-track">
+          <div class="dash-bar-fill ${toneClass(item.tone)}" style="width:${item.percent.toFixed(
+            2
+          )}%"></div>
+        </div>
+        <span class="dash-bar-value">${escapeText(item.value)}</span>
+      </div>`
+    )
+    .join("");
+  const topRows = model.topRows
+    .map(
+      (row) => `<button class="dash-top-row" type="button" data-row-id="${escapeAttr(
+        row.rowId
+      )}">
+        <div class="dash-top-main">
+          <span class="dash-top-title">${escapeText(row.title)}</span>
+          <span class="dash-top-secondary">${escapeText(row.secondary)}</span>
+        </div>
+        <div class="dash-top-bar"><span class="${toneClass(
+          row.tone
+        )}" style="width:${row.percent.toFixed(2)}%"></span></div>
+        <span class="dash-top-value">${escapeText(row.value)}</span>
+      </button>`
+    )
+    .join("");
+  return `<section class="dashboard-view">
+    <div class="dash-kpis">${kpis}</div>
+    <div class="dash-panels">
+      <section class="dash-panel">
+        <header class="dash-panel-header">
+          <div>
+            <h2>${escapeText(model.groupColumn?.name ?? "分组")}分布</h2>
+            <p>按当前视图范围统计</p>
+          </div>
+          <span class="dash-panel-tag">${model.distribution.length} 组</span>
+        </header>
+        <div class="dash-bars">${
+          distribution || '<div class="alt-inline-empty">没有可统计的分组。</div>'
+        }</div>
+      </section>
+      <section class="dash-panel">
+        <header class="dash-panel-header">
+          <div>
+            <h2>重点记录</h2>
+            <p>${escapeText(model.measureColumn?.name ?? "数值字段")} · Top ${
+              model.topRows.length
+            }</p>
+          </div>
+          <span class="dash-panel-tag">降序</span>
+        </header>
+        <div class="dash-top-rows">${
+          topRows || '<div class="alt-inline-empty">当前范围没有可排序的数值。</div>'
+        }</div>
+      </section>
+    </div>
+  </section>`;
+}
+
+function lineageKindLabel(kind: LineageItem["kind"]): string {
+  switch (kind) {
+    case "doc":
+      return "文档";
+    case "view":
+      return "视图";
+    case "formula":
+      return "公式";
+    case "relation":
+      return "关联";
+    case "ai":
+      return "AI";
+    case "script":
+      return "脚本";
+    default:
+      return "来源";
+  }
+}
+
+function renderLineageItems(items: LineageItem[]): string {
+  if (items.length === 0) {
+    return '<div class="alt-inline-empty">暂无关联。</div>';
+  }
+  return items
+    .slice(0, 8)
+    .map(
+      (item) => `<div class="lineage-item ${toneClass(item.tone)}">
+        <div class="lineage-item-top">
+          <span class="lineage-item-label">${escapeText(item.label)}</span>
+          <span class="lineage-kind">${lineageKindLabel(item.kind)}</span>
+        </div>
+        <span class="lineage-item-detail">${escapeText(item.detail)}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function renderLineageRail(lineage: LineageModel | null): string {
+  if (!lineage) {
+    return `<aside class="lineage-rail">
+      <header class="lineage-header">
+        <div><h2>数据血缘链路</h2><p>选择一张卡片查看上下游。</p></div>
+      </header>
+      <div class="alt-inline-empty">尚未选择记录。</div>
+    </aside>`;
+  }
+  return `<aside class="lineage-rail">
+    <header class="lineage-header">
+      <div>
+        <h2>数据血缘链路</h2>
+        <p>当前选中：${escapeText(lineage.title)}</p>
+      </div>
+      <span class="lineage-jumps">${lineage.jumps} 跳</span>
+    </header>
+    <section class="lineage-section">
+      <h3>1 · 上游来源与计算</h3>
+      ${renderLineageItems(lineage.upstream)}
+    </section>
+    <div class="lineage-connector"></div>
+    <section class="lineage-section">
+      <h3>2 · 当前记录</h3>
+      <div class="lineage-current ${toneClass(lineage.tone)}">
+        <div class="lineage-current-top">
+          <span>${escapeText(lineage.title)}</span>
+          <span>${escapeText(lineage.groupLabel)}</span>
+        </div>
+        ${lineage.fields.map(renderFieldLine).join("")}
+      </div>
+    </section>
+    <div class="lineage-connector"></div>
+    <section class="lineage-section">
+      <h3>3 · 下游引用</h3>
+      ${renderLineageItems(lineage.downstream)}
+    </section>
+  </aside>`;
+}
+
+function renderGallery(model: GalleryModel): string {
+  if (model.cards.length === 0) {
+    setRenderContext(["画廊与血缘", "0 张卡片"]);
+    return renderEmptyView("画廊与血缘", "当前视图没有匹配的记录。");
+  }
+  const selected =
+    model.cards.find((card) => card.rowId === altSelectedRowId) ?? model.cards[0];
+  altSelectedRowId = selected.rowId;
+  const selectedRow = payload?.rows.find((row) => row.row_id === selected.rowId);
+  const lineage =
+    payload && selectedRow
+      ? buildLineageModel(payload, selectedRow, activeViewDefinition())
+      : null;
+  setRenderContext([
+    `卡片：${model.shownRows.toLocaleString("zh-CN")} / ${model.totalRows.toLocaleString(
+      "zh-CN"
+    )}`,
+    `<button class="render-context-action" type="button" data-toggle-lineage>血缘面板：${
+      lineageOpen ? "收起" : "展开"
+    }</button>`,
+  ]);
+  const cards = model.cards
+    .map(
+      (card) => `<article class="gallery-card${card.rowId === selected.rowId ? " is-selected" : ""} ${
+        toneClass(card.tone)
+      }" data-row-id="${escapeAttr(card.rowId)}" tabindex="0" role="button" aria-selected="${
+        card.rowId === selected.rowId
+      }">
+        <div class="gallery-card-top">
+          <span class="gallery-group"><span class="tone-dot ${toneClass(
+            card.tone
+          )}"></span>${escapeText(card.groupValue)}</span>
+          <span class="gallery-card-id">${escapeText(card.rowId)}</span>
+        </div>
+        <h3>${escapeText(card.title)}</h3>
+        <div class="gallery-card-fields">${card.fields.map(renderFieldLine).join("")}</div>
+        <footer class="gallery-card-footer">
+          <span>上游 ${card.upstreamCount} · 下游 ${card.downstreamCount}</span>
+          <button class="gallery-detail" type="button" data-open-row="${escapeAttr(
+            card.rowId
+          )}">详情</button>
+        </footer>
+      </article>`
+    )
+    .join("");
+  return `<section class="gallery-view${lineageOpen ? "" : " is-lineage-collapsed"}">
+    <div class="gallery-grid-wrap">
+      ${truncatedNote(
+        model.truncated ? "记录较多，画廊仅显示前 120 张卡片；请用筛选缩小范围。" : ""
+      )}
+      <div class="gallery-grid">${cards}
+        <button class="gallery-add" type="button" data-add-row="">
+          <span>+ 新建记录</span>
+          <span>创建后可建立跨表关联与血缘引用</span>
+        </button>
+      </div>
+    </div>
+    ${lineageOpen ? renderLineageRail(lineage) : ""}
+  </section>`;
+}
+
+function renderAltView(): void {
+  if (!payload) return;
+  const rows = grid.getRows();
+  const view = activeViewDefinition();
+  if (activeRenderMode === "kanban") {
+    altViewRootEl.innerHTML = renderKanban(buildKanbanModel(payload, rows, view));
+  } else if (activeRenderMode === "gantt") {
+    altViewRootEl.innerHTML = renderGantt(buildGanttModel(payload, rows, view));
+  } else if (activeRenderMode === "dashboard") {
+    altViewRootEl.innerHTML = renderDashboard(buildDashboardModel(payload, rows, view));
+  } else if (activeRenderMode === "gallery") {
+    altViewRootEl.innerHTML = renderGallery(buildGalleryModel(payload, rows, view));
+  }
+}
+
+function openRowDetail(rowId: string): void {
+  if (!payload) return;
+  const row = payload.rows.find((item) => item.row_id === rowId);
+  if (!row) return;
+  openDetailRowId = rowId;
+  const rowAnnotations = Array.isArray(row.annotations)
+    ? (row.annotations as Array<Record<string, unknown>>)
+    : [];
+  const fields = payload.schema.columns
+    .map((column) => {
+      const rawValue = row[column.column_id];
+      const value = formatDetailValue(rawValue, column);
+      const numeric =
+        column.type === "number" ||
+        column.type === "currency" ||
+        column.type === "formula" ||
+        column.type === "rollup";
+      if (column.type === "attachment") {
+        const attachments = attachmentItems(rawValue);
+        const items = attachments
+          .map(
+            (item, index) => `<span class="attachment-chip">
+              <button type="button" class="attachment-open" data-open-attachment="${escapeAttr(
+                item.asset_id
+              )}" data-attachment-name="${escapeAttr(item.name)}">${escapeText(
+                item.name
+              )}</button>
+              <span class="attachment-size">${escapeText(
+                formatFileSize(item.size ?? 0)
+              )}</span>
+              ${
+                readOnly
+                  ? ""
+                  : `<button type="button" class="attachment-remove" data-remove-attachment="${escapeAttr(
+                      row.row_id
+                    )}" data-attachment-column="${escapeAttr(
+                      column.column_id
+                    )}" data-attachment-index="${index}" aria-label="移除附件">×</button>`
+              }
+            </span>`
+          )
+          .join("");
+        return `<div class="detail-row">
+          <div class="detail-label">${escapeText(column.name)}</div>
+          <div class="detail-value">${
+            items || `<span class="attachment-empty">未添加附件</span>`
+          }</div>
+        </div>
+        ${
+          readOnly
+            ? ""
+            : `<div class="detail-attachment-actions">
+                 <button type="button" data-upload-attachment="${escapeAttr(
+                   row.row_id
+                 )}" data-attachment-column="${escapeAttr(
+                   column.column_id
+                 )}">+ 上传附件</button>
+               </div>`
+        }`;
+      }
+      const annotations = rowAnnotations
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => item.column_id === column.column_id)
+        .map(
+          ({ item, index }) => `<div class="detail-annotation">
+            <span>${escapeText(String(item.note ?? ""))}</span>
+            ${
+              readOnly
+                ? ""
+                : `<button type="button" data-delete-annotation="${escapeAttr(
+                    row.row_id
+                  )}" data-annotation-column="${escapeAttr(
+                    column.column_id
+                  )}" data-annotation-index="${index}" aria-label="删除批注">×</button>`
+            }
+          </div>`
+        )
+        .join("");
+      return `<div class="detail-row">
+        <div class="detail-label">${escapeText(column.name)}</div>
+        <div class="detail-value${numeric ? " is-number" : ""}">${escapeText(
+          value
+        )}</div>
+      </div>${annotations ? `<div class="detail-annotations">${annotations}</div>` : ""}`;
+    })
+    .join("");
+  const annotationForm = readOnly
+    ? ""
+    : `<div class="annotation-form">
+        <select id="annotation-column" aria-label="批注字段">
+          ${payload.schema.columns
+            .map(
+              (column) =>
+                `<option value="${escapeAttr(column.column_id)}">${escapeText(
+                  column.name
+                )}</option>`
+            )
+            .join("")}
+        </select>
+        <textarea id="annotation-note" placeholder="添加批注…" aria-label="批注内容"></textarea>
+        <button type="button" data-add-annotation="${escapeAttr(
+          row.row_id
+        )}">添加批注</button>
+      </div>`;
+  rowDetailEl.innerHTML = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">行详情</span>
+      <span class="sheet-drawer-subtitle">${escapeText(row.row_id)}</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-body">
+      ${fields || '<div class="ai-empty">没有可展示的字段。</div>'}
+      ${annotationForm}
+      ${
+        readOnly
+          ? ""
+          : `<div class="row-detail-actions">
+               <button class="row-delete-button" type="button" data-delete-row="${escapeText(
+                 row.row_id
+               )}">删除这一行</button>
+             </div>`
+      }
+    </div>
+  `;
+  openDrawer("row");
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatRelationValue(column: SheetColumn, value: unknown): string {
+  const targets = payload?.relation_targets?.[column.column_id] ?? [];
+  const ids = Array.isArray(value)
+    ? value.map((item) => rawCellText(item)).filter(Boolean)
+    : rawCellText(value)
+        .split(/[、,，]/)
+        .filter(Boolean);
+  return ids
+    .map((rowId) => targets.find((target) => target.row_id === rowId)?.display || rowId)
+    .join("、");
+}
+
+function formatDetailValue(value: unknown, column: SheetColumn): string {
+  if (column.type === "checkbox") return value ? "✓ 已勾选" : "未勾选";
+  if (column.type === "multi_select") return rawCellText(value);
+  if (column.type === "long_text") return rawCellText(value);
+  if (column.type === "relation") return formatRelationValue(column, value) || "—";
+  return formatCellValue(value, column) || "—";
+}
+
+const FIELD_TYPES = [
+  "text",
+  "long_text",
+  "select",
+  "multi_select",
+  "date",
+  "number",
+  "currency",
+  "checkbox",
+  "url",
+  "wikilink",
+  "ai",
+  "formula",
+  "relation",
+  "lookup",
+  "rollup",
+  "attachment",
+];
+
+function nextColumnId(): string {
+  const existing = new Set(
+    (payload?.schema.columns ?? []).map((column) => column.column_id)
+  );
+  let index = (payload?.schema.columns.length ?? 0) + 1;
+  while (existing.has(`c_${index}`)) index += 1;
+  return `c_${index}`;
+}
+
+function fieldTypeOptions(selected: string): string {
+  return FIELD_TYPES.map(
+    (type) =>
+      `<option value="${type}"${type === selected ? " selected" : ""}>${type}</option>`
+  ).join("");
+}
+
+function buildFieldsPanel(): void {
+  if (!payload) return;
+  const columns = payload.schema.columns;
+  const draft = fieldDraft;
+  const editing = draft?.mode === "edit"
+    ? columns.find((column) => column.column_id === draft.columnId)
+    : undefined;
+  const draftName = editing?.name ?? "";
+  const draftType = editing?.type ?? "text";
+  const draftOptions = Array.isArray(editing?.options)
+    ? editing.options.join("、")
+    : "";
+  const draftFormula = editing?.formula ?? "";
+  const rawAi = editing?.ai as unknown;
+  const draftAiPrompt =
+    typeof rawAi === "string"
+      ? rawAi
+      : rawAi && typeof rawAi === "object"
+        ? String(
+            (rawAi as Record<string, unknown>).prompt ??
+              (rawAi as Record<string, unknown>).instruction ??
+              ""
+          )
+        : "";
+  const relationConfig =
+    editing?.relation && typeof editing.relation === "object"
+      ? (editing.relation as Record<string, unknown>)
+      : {};
+  const lookupConfig =
+    editing?.lookup && typeof editing.lookup === "object"
+      ? (editing.lookup as Record<string, unknown>)
+      : {};
+  const rollupConfig =
+    editing?.rollup && typeof editing.rollup === "object"
+      ? (editing.rollup as Record<string, unknown>)
+      : {};
+  const relationTable = String(relationConfig.table_path ?? "");
+  const relationDisplay = String(relationConfig.display_column ?? "");
+  const relationColumn = String(
+    lookupConfig.relation_column ?? rollupConfig.relation_column ?? ""
+  );
+  const targetColumn = String(
+    lookupConfig.target_column ?? rollupConfig.target_column ?? ""
+  );
+  const aggregate = String(rollupConfig.aggregate ?? "sum");
+  const configClass = (types: string[]): string =>
+    types.includes(String(draftType)) ? " is-visible" : "";
+  const form = draft
+    ? `<div class="field-form">
+        <div class="field-form-title">${draft.mode === "add" ? "新增字段" : "编辑字段"}</div>
+        <div class="field-form-row">
+          <label for="field-name">名称</label>
+          <input id="field-name" value="${escapeAttr(draftName)}" placeholder="字段名称" />
+        </div>
+        <div class="field-form-row">
+          <label for="field-type">类型</label>
+          <select id="field-type">${fieldTypeOptions(draftType)}</select>
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "select",
+          "multi_select",
+        ])}">
+          <label for="field-options">选项</label>
+          <input id="field-options" value="${escapeAttr(
+            draftOptions
+          )}" placeholder="select / multi_select 用逗号分隔" />
+        </div>
+        <div class="field-form-row field-config${configClass(["formula"])}">
+          <label for="field-formula">公式</label>
+          <input id="field-formula" value="${escapeAttr(
+            draftFormula
+          )}" placeholder="formula 类型可填写表达式" />
+        </div>
+        <div class="field-form-row field-config${configClass(["ai"])}">
+          <label for="field-ai">AI 提示</label>
+          <input id="field-ai" value="${escapeAttr(
+            draftAiPrompt
+          )}" placeholder="ai 类型填写生成规则/提示词" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "relation",
+        ])}">
+          <label for="field-relation-table">关联表</label>
+          <input id="field-relation-table" value="${escapeAttr(
+            relationTable
+          )}" placeholder="suppliers.qtable.json" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "relation",
+        ])}">
+          <label for="field-relation-display">显示列</label>
+          <input id="field-relation-display" value="${escapeAttr(
+            relationDisplay
+          )}" placeholder="name" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "lookup",
+          "rollup",
+        ])}">
+          <label for="field-relation-column">关联列</label>
+          <input id="field-relation-column" value="${escapeAttr(
+            relationColumn
+          )}" placeholder="relation column id" />
+        </div>
+        <div class="field-form-row field-config${configClass([
+          "lookup",
+          "rollup",
+        ])}">
+          <label for="field-target-column">目标列</label>
+          <input id="field-target-column" value="${escapeAttr(
+            targetColumn
+          )}" placeholder="target column id/name" />
+        </div>
+        <div class="field-form-row field-config${configClass(["rollup"])}">
+          <label for="field-aggregate">聚合</label>
+          <select id="field-aggregate">${["sum", "avg", "min", "max", "count"]
+            .map(
+              (item) =>
+                `<option value="${item}"${
+                  item === aggregate ? " selected" : ""
+                }>${item}</option>`
+            )
+            .join("")}</select>
+        </div>
+        <div class="field-form-actions">
+          <button class="field-cancel" type="button" data-field-cancel>取消</button>
+          <button class="field-save" type="button" data-field-save>保存字段</button>
+        </div>
+      </div>`
+    : "";
+  const items = columns
+    .map(
+      (column) => `<div class="field-item">
+        <div class="field-item-main">
+          <span class="field-name">${escapeText(column.name)}</span>
+          <span class="field-type">${escapeText(String(column.type))}</span>
+          <span class="field-id">${escapeText(column.column_id)}</span>
+        </div>
+        <div class="field-item-actions">
+          ${
+            column.type === "ai"
+              ? `<button type="button" data-ai-fill="${escapeAttr(
+                  column.column_id
+                )}"${aiFillBusy === column.column_id ? " disabled" : ""}>${
+                  aiFillBusy === column.column_id ? "生成中…" : "生成"
+                }</button>`
+              : ""
+          }
+          <button type="button" data-field-edit="${escapeAttr(
+            column.column_id
+          )}">编辑</button>
+          <button type="button" data-field-delete="${escapeAttr(
+            column.column_id
+          )}">删除</button>
+        </div>
+      </div>`
+    )
+    .join("");
+  fieldPanelEl.innerHTML = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">字段</span>
+      <span class="sheet-drawer-subtitle">${columns.length} 列</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-body">
+      ${form}
+      <button class="field-add" type="button" data-field-add>+ 新增字段</button>
+      ${items || '<div class="ai-empty">尚未声明字段。</div>'}
+    </div>
+  `;
+}
+
+function nextViewId(): string {
+  const existing = new Set(currentViews().map((view) => view.view_id));
+  let index = currentViews().length + 1;
+  while (existing.has(`view_${index}`)) index += 1;
+  return `view_${index}`;
+}
+
+function viewColumnOptions(selected: string, blankLabel: string): string {
+  const columns = payload?.schema.columns ?? [];
+  return (
+    `<option value="">${blankLabel}</option>` +
+    columns
+      .map(
+        (column) =>
+          `<option value="${escapeAttr(column.column_id)}"${
+            column.column_id === selected ? " selected" : ""
+          }>${escapeText(column.name)}</option>`
+      )
+      .join("")
+  );
+}
+
+function filterOperatorOptions(selected: string): string {
+  const options: Array<[string, string]> = [
+    ["eq", "等于"],
+    ["ne", "不等于"],
+    ["contains", "包含"],
+    ["not_contains", "不包含"],
+    ["gt", "大于"],
+    ["gte", "大于等于"],
+    ["lt", "小于"],
+    ["lte", "小于等于"],
+    ["is_empty", "为空"],
+    ["is_not_empty", "不为空"],
+    ["in", "属于"],
+    ["not_in", "不属于"],
+  ];
+  return options
+    .map(
+      ([value, label]) =>
+        `<option value="${value}"${
+          value === selected ? " selected" : ""
+        }>${label}</option>`
+    )
+    .join("");
+}
+
+function viewFilterRow(filter?: SheetFilter): string {
+  return `<div class="view-filter-row">
+    <select class="filter-column" aria-label="筛选字段">${viewColumnOptions(
+      filter?.column ?? "",
+      "选择字段"
+    )}</select>
+    <select class="filter-op" aria-label="筛选条件">${filterOperatorOptions(
+      String(filter?.op ?? "eq")
+    )}</select>
+    <input class="filter-value" value="${escapeAttr(
+      filter?.value === undefined || filter?.value === null
+        ? ""
+        : String(filter.value)
+    )}" placeholder="值" aria-label="筛选值" />
+    <button type="button" data-remove-filter aria-label="移除筛选">×</button>
+  </div>`;
+}
+
+function buildViewsPanel(): void {
+  if (!payload) return;
+  const views = currentViews();
+  const draft = viewDraft;
+  const editing = draft?.mode === "edit"
+    ? views.find((view) => view.view_id === draft.viewId)
+    : undefined;
+  const viewName = editing?.name ?? "新视图";
+  const viewType = normalizeRenderMode(editing?.type);
+  const groupBy = String(editing?.group_by ?? "");
+  const titleColumn = String(editing?.title_column ?? "");
+  const startColumn = String(editing?.start_column ?? "");
+  const endColumn = String(editing?.end_column ?? "");
+  const measureColumn = String(editing?.measure_column ?? "");
+  const cardFields = Array.isArray(editing?.card_fields)
+    ? editing.card_fields.join(", ")
+    : "";
+  const filters = Array.isArray(editing?.filters) ? editing.filters : [];
+  const sortColumn = editing?.sort?.column ?? "";
+  const sortDirection = editing?.sort?.direction ?? "asc";
+  const form = draft
+    ? `<div class="field-form">
+        <div class="field-form-title">${draft.mode === "add" ? "新建视图" : "编辑视图"}</div>
+        <div class="field-form-row">
+          <label for="view-name">名称</label>
+          <input id="view-name" value="${escapeAttr(viewName)}" placeholder="视图名称" />
+        </div>
+        <div class="field-form-row">
+          <label for="view-type">类型</label>
+          <select id="view-type">
+            ${[
+              ["table", "主表格"],
+              ["kanban", "看板泳道"],
+              ["gantt", "甘特时间线"],
+              ["dashboard", "汇总仪表盘"],
+              ["gallery", "画廊与血缘"],
+            ]
+              .map(
+                ([value, label]) =>
+                  `<option value="${value}"${
+                    value === viewType ? " selected" : ""
+                  }>${label}</option>`
+              )
+              .join("")}
+          </select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-group">分组列</label>
+          <select id="view-group">${viewColumnOptions(groupBy, "自动 / 不分组")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-title">标题列</label>
+          <select id="view-title">${viewColumnOptions(titleColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-start">开始列</label>
+          <select id="view-start">${viewColumnOptions(startColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-end">结束列</label>
+          <select id="view-end">${viewColumnOptions(endColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-measure">度量列</label>
+          <select id="view-measure">${viewColumnOptions(measureColumn, "自动")}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="view-cards">卡片字段</label>
+          <input id="view-cards" value="${escapeAttr(
+            cardFields
+          )}" placeholder="column_id, column_id" />
+        </div>
+        <div class="view-filter-section">
+          <div class="view-filter-heading">
+            <span>筛选条件</span>
+            <button type="button" data-add-filter>+ 添加</button>
+          </div>
+          <div id="view-filter-rows">${filters.map(viewFilterRow).join("")}</div>
+        </div>
+        <div class="field-form-row">
+          <label for="view-sort-column">排序</label>
+          <div class="view-sort-row">
+            <select id="view-sort-column">${viewColumnOptions(
+              sortColumn,
+              "不排序"
+            )}</select>
+            <select id="view-sort-direction">
+              <option value="asc"${
+                sortDirection === "asc" ? " selected" : ""
+              }>升序</option>
+              <option value="desc"${
+                sortDirection === "desc" ? " selected" : ""
+              }>降序</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-form-actions">
+          <button class="field-cancel" type="button" data-view-cancel>取消</button>
+          <button class="field-save" type="button" data-view-save>保存视图</button>
+        </div>
+      </div>`
+    : "";
+  const items = views
+    .map(
+      (view) => `<div class="view-item">
+        <div class="view-item-main">
+          <span class="view-item-name">${escapeText(view.name)}</span>
+          <span class="view-item-type">${escapeText(
+            normalizeRenderMode(view.type)
+          )}${view.view_id === activeView ? " · 当前" : ""}</span>
+        </div>
+        <div class="view-item-actions">
+          <button type="button" data-view-edit="${escapeAttr(
+            view.view_id
+          )}">编辑</button>
+          <button type="button" data-view-delete="${escapeAttr(
+            view.view_id
+          )}"${views.length <= 1 ? " disabled" : ""}>删除</button>
+        </div>
+      </div>`
+    )
+    .join("");
+  viewPanelEl.innerHTML = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">视图</span>
+      <span class="sheet-drawer-subtitle">${views.length} 个</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>
+    <div class="drawer-body">
+      ${form}
+      <button class="field-add" type="button" data-view-add-panel>+ 新建视图</button>
+      ${items}
+    </div>
+  `;
+}
+
+function openViewPanel(mode: "manage" | "add" | "edit", viewId = ""): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  viewDraft =
+    mode === "manage"
+      ? null
+      : {
+          mode: mode === "add" ? "add" : "edit",
+          viewId: mode === "add" ? nextViewId() : viewId,
+        };
+  buildViewsPanel();
+  openDrawer("views");
+}
+
+function buildAiPanel(): void {
+  aiPanelEl.innerHTML = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">协同 ⌘J</span>
+      <span class="sheet-drawer-subtitle" id="ai-context-label">未选择</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>
+    <div class="ai-messages" id="ai-messages">
+      <div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>
+    </div>
+    <div class="ai-composer">
+      <textarea id="ai-input" rows="1" placeholder="描述你想做的修改…"></textarea>
+      <button class="ai-send" id="ai-send" type="button">发送</button>
+    </div>
+  `;
+  const sendButton = aiPanelEl.querySelector<HTMLButtonElement>("#ai-send");
+  const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
+  if (sendButton) sendButton.addEventListener("click", sendAiPrompt);
+  if (input) {
+    input.addEventListener("keydown", (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        sendAiPrompt();
+      }
+    });
+  }
+  updateAiContextLabel();
+}
+
+function aiMessagesEl(): HTMLElement | null {
+  return aiPanelEl.querySelector<HTMLElement>("#ai-messages");
+}
+
+function appendAiMessage(
+  text: string,
+  role: "user" | "system" | "assistant"
+): HTMLElement | null {
+  const messages = aiMessagesEl();
+  if (!messages) return null;
+  const empty = messages.querySelector(".ai-empty");
+  if (empty) empty.remove();
+  const item = document.createElement("div");
+  item.className = `ai-message ${role}`;
+  item.textContent = text;
+  messages.appendChild(item);
+  messages.scrollTop = messages.scrollHeight;
+  return item;
+}
+
+function updateAiContextLabel(): void {
+  const label = aiPanelEl.querySelector<HTMLElement>("#ai-context-label");
+  if (!label) return;
+  const selection = currentSelection();
+  if (selection.row_ids.length === 0) {
+    label.textContent = "未选择";
+    return;
+  }
+  const column = selection.column_ids[0] ?? "";
+  label.textContent = `${selection.row_ids[0]}${column ? ` · ${column}` : ""}`;
+}
+
+function setAiBusy(busy: boolean): void {
+  aiBusy = busy;
+  const button = aiPanelEl.querySelector<HTMLButtonElement>("#ai-send");
+  if (button) {
+    button.disabled = busy;
+    button.textContent = busy ? "生成中…" : "发送";
+  }
+}
+
+function startAssistantBubble(): void {
+  const bubble = appendAiMessage("", "assistant");
+  if (!bubble) return;
+  bubble.classList.add("is-streaming");
+  const status = document.createElement("div");
+  status.className = "ai-status";
+  status.textContent = "正在思考…";
+  const text = document.createElement("div");
+  text.className = "ai-text";
+  bubble.appendChild(status);
+  bubble.appendChild(text);
+  aiBubbleEl = bubble;
+  aiStatusEl = status;
+  aiStreamEl = text;
+}
+
+function finishAssistantBubble(message: string, ok: boolean): void {
+  if (!aiBubbleEl) startAssistantBubble();
+  if (!aiBubbleEl) return;
+  if (aiStatusEl) {
+    aiStatusEl.remove();
+    aiStatusEl = null;
+  }
+  if (aiStreamEl) {
+    aiStreamEl.textContent = message || aiStreamEl.textContent;
+    if (!aiStreamEl.textContent) aiStreamEl.textContent = ok ? "已完成。" : "生成失败。";
+  }
+  aiBubbleEl.classList.remove("is-streaming");
+  aiBubbleEl.classList.toggle("is-error", !ok);
+  aiBubbleEl = null;
+  aiStreamEl = null;
+}
+
+function sendAiPrompt(): void {
+  const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
+  const prompt = input?.value.trim() ?? "";
+  if (!prompt) {
+    toast("先输入你想让 AI 做什么");
+    return;
+  }
+  if (aiBusy) {
+    toast("上一轮还在生成，请稍候");
+    return;
+  }
+  if (!payload) return;
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能使用表内 AI");
+    return;
+  }
+  const history = aiHistory.slice(-8);
+  aiRequestId = `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  appendAiMessage(prompt, "user");
+  aiHistory.push({ role: "user", content: prompt });
+  startAssistantBubble();
+  setAiBusy(true);
+  postToHost({
+    type: "sheet.ask_ai",
+    request_id: aiRequestId,
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    prompt,
+    selection: currentSelection(),
+    sample_rows: grid.getSampleRows(8),
+    active_view: activeView,
+    history,
+  });
+  if (input) {
+    input.value = "";
+    input.focus();
+  }
+}
+
+function updateProposalsButton(): void {
+  proposalsButton.textContent = proposals.length
+    ? `AI 提案 · ${proposals.length}`
+    : "AI 提案";
+  proposalsButton.classList.toggle("has-proposals", proposals.length > 0);
+}
+
+function requestProposals(): void {
+  if (!payload) return;
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能查看 AI 提案");
+    return;
+  }
+  postToHost({
+    type: "sheet.refresh_proposals",
+    sheet_path: payload.sheet_path,
+  });
+}
+
+function fillAIColumn(columnId: string): void {
+  if (!payload || !columnId) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  if (aiFillBusy) {
+    toast("已有 AI 列正在生成");
+    return;
+  }
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能生成 AI 列");
+    return;
+  }
+  aiFillBusy = columnId;
+  buildFieldsPanel();
+  const selection = currentSelection();
+  toast("正在生成 AI 列…");
+  postToHost({
+    type: "sheet.ai_fill",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    column_id: columnId,
+    row_ids: selection.row_ids,
+    limit: 20,
+  });
+}
+
+function saveOps(
+  ops: Array<Record<string, unknown>>,
+  successMessage = "已保存",
+  history?: HistoryEntry,
+  historyMode: "push" | "undo" | "redo" = "push"
+): boolean {
+  if (!payload) return false;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return false;
+  }
+  if (saveBusy) {
+    toast("正在保存，请稍候");
+    return false;
+  }
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能编辑");
+    return false;
+  }
+  saveBusy = true;
+  pendingHistory = history ? { entry: history, mode: historyMode } : null;
+  toast("正在保存…");
+  postToHost({
+    type: "sheet.save_ops",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    ops,
+  });
+  // Keep the message available to the save-result handler for one turn.
+  pendingSaveMessage = successMessage;
+  return true;
+}
+
+function applyBulkUpdates(
+  updates: Array<{ rowId: string; columnId: string; value: unknown }>,
+  label: string
+): void {
+  if (!payload || updates.length === 0) return;
+  const rows = new Map(payload.rows.map((row) => [row.row_id, row] as const));
+  const changes: Array<{
+    row_id: string;
+    column_id: string;
+    oldValue: unknown;
+    newValue: unknown;
+  }> = [];
+  for (const update of updates) {
+    const row = rows.get(update.rowId);
+    if (!row) continue;
+    const oldValue = row[update.columnId];
+    if (JSON.stringify(oldValue) === JSON.stringify(update.value)) continue;
+    changes.push({
+      row_id: update.rowId,
+      column_id: update.columnId,
+      oldValue,
+      newValue: update.value,
+    });
+  }
+  if (changes.length === 0) return;
+  const redoOps = [
+    {
+      op: "update_cells",
+      cells: changes.map((change) => ({
+        row_id: change.row_id,
+        column_id: change.column_id,
+        value: change.newValue,
+      })),
+    },
+  ];
+  const undoOps = [
+    {
+      op: "update_cells",
+      cells: changes.map((change) => ({
+        row_id: change.row_id,
+        column_id: change.column_id,
+        value: change.oldValue ?? "",
+      })),
+    },
+  ];
+  saveOps(redoOps, `已${label}`, {
+    label,
+    undoOps,
+    redoOps,
+  });
+}
+
+function updateUndoButtons(): void {
+  undoButton.disabled = undoStack.length === 0 || saveBusy;
+  redoButton.disabled = redoStack.length === 0 || saveBusy;
+}
+
+function undoLast(): void {
+  if (saveBusy) return;
+  const entry = undoStack.pop();
+  if (!entry) return;
+  if (!saveOps(entry.undoOps, `已撤销：${entry.label}`, entry, "undo")) {
+    undoStack.push(entry);
+    updateUndoButtons();
+  }
+}
+
+function redoLast(): void {
+  if (saveBusy) return;
+  const entry = redoStack.pop();
+  if (!entry) return;
+  if (!saveOps(entry.redoOps, `已重做：${entry.label}`, entry, "redo")) {
+    redoStack.push(entry);
+    updateUndoButtons();
+  }
+}
+
+let pendingSaveMessage = "已保存";
+
+function renderProposals(): void {
+  const header = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">AI 提案</span>
+      <span class="sheet-drawer-subtitle">${proposals.length} 项待审阅</span>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>`;
+  const body = proposals.length
+    ? proposals
+        .map((proposal) => {
+          const busy = proposalBusyId === proposal.proposal_id;
+          const ops = proposalOpLines(proposal)
+            .map((line) => `<div class="proposal-op">${escapeText(line)}</div>`)
+            .join("");
+          const title = proposal.summary || "AI 修改提案";
+          const base = proposal.base_revision
+            ? ` · base ${escapeText(proposal.base_revision.slice(0, 12))}`
+            : "";
+          return `
+            <div class="proposal-card">
+              <div class="proposal-title">${escapeText(title)}</div>
+              <div class="proposal-meta">${proposal.ops.length} 项操作${base}</div>
+              <div class="proposal-ops">${ops || '<div class="proposal-op">空提案</div>'}</div>
+              <div class="proposal-actions">
+                <button class="proposal-button" type="button" data-proposal-reject="${escapeText(
+                  proposal.proposal_id
+                )}"${busy ? " disabled" : ""}>拒绝</button>
+                <button class="proposal-button primary" type="button" data-proposal-apply="${escapeText(
+                  proposal.proposal_id
+                )}"${busy ? " disabled" : ""}>${busy ? "处理中…" : "接受"}</button>
+              </div>
+            </div>`;
+        })
+        .join("")
+    : `<div class="ai-empty">没有待审阅的 AI 提案。修改提案会出现在这里。</div>
+       <button class="proposal-refresh" type="button" data-refresh-proposals>刷新提案</button>`;
+  proposalPanelEl.innerHTML = `${header}<div class="drawer-body proposal-body">${body}</div>`;
+}
+
+function toggleProposalsPanel(): void {
+  if (!payload) return;
+  if (activeDrawer === "proposals") {
+    closeDrawers();
+    return;
+  }
+  renderProposals();
+  openDrawer("proposals");
+  requestProposals();
+}
+
+function applyProposal(proposalId: string): void {
+  if (!proposalId || proposalBusyId) return;
+  proposalBusyId = proposalId;
+  renderProposals();
+  postToHost({ type: "sheet.apply_proposal", proposal_id: proposalId });
+}
+
+function rejectProposal(proposalId: string): void {
+  if (!proposalId || proposalBusyId) return;
+  proposalBusyId = proposalId;
+  renderProposals();
+  postToHost({ type: "sheet.reject_proposal", proposal_id: proposalId });
+}
+
+function updateScriptsButton(): void {
+  const total = scriptPayload.scripts.length + scriptPayload.recipes.length;
+  scriptsButton.textContent = total ? `脚本配方 · ${total}` : "脚本配方";
+  scriptsButton.classList.toggle("has-proposals", total > 0);
+}
+
+function requestScripts(): void {
+  if (!payload) return;
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能查看脚本配方");
+    return;
+  }
+  postToHost({ type: "sheet.refresh_scripts", sheet_path: payload.sheet_path });
+}
+
+function makeScriptKey(script: SheetScriptInfo, kind: "script" | "recipe"): string {
+  return `${kind}:${kind === "recipe" ? script.recipe_slug : script.script_id}`;
+}
+
+function parameterInputValue(script: SheetScriptInfo, key: string, name: string): string {
+  const override = scriptParameterValues[key]?.[name];
+  if (override !== undefined) return override;
+  const value = script.parameters[name];
+  if (value === undefined || value === null) return "";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function scriptParametersFor(script: SheetScriptInfo, key: string): Record<string, unknown> {
+  const values = scriptParameterValues[key] ?? {};
+  const result: Record<string, unknown> = {};
+  for (const name of Object.keys(script.parameters ?? {})) {
+    const defaultValue = script.parameters[name];
+    if (values[name] === undefined) {
+      result[name] = defaultValue;
+      continue;
+    }
+    const raw = values[name];
+    if (typeof defaultValue === "number") {
+      const parsed = Number(raw);
+      result[name] = Number.isFinite(parsed) ? parsed : raw;
+    } else if (typeof defaultValue === "boolean") {
+      result[name] = raw === "true" || raw === "1";
+    } else if (defaultValue !== null && typeof defaultValue === "object") {
+      try {
+        result[name] = JSON.parse(raw);
+      } catch {
+        result[name] = raw;
+      }
+    } else {
+      result[name] = raw;
+    }
+  }
+  return result;
+}
+
+function scriptRow(script: SheetScriptInfo, kind: "script" | "recipe"): string {
+  const key = makeScriptKey(script, kind);
+  const scriptKey = kind === "recipe" ? script.recipe_slug : script.script_id;
+  const busy = scriptBusyKey === key || batchCurrentKey === key;
+  const needsApproval = Boolean(script.needs_approval);
+  const approving = scriptBusyKey === `approve:${key}`;
+  const selected = selectedScriptKeys.has(key);
+  const statusLine = scriptStatusLine(script);
+  const paramNames = Object.keys(script.parameters ?? {});
+  const params = paramNames.length
+    ? `<details class="script-params-wrap">
+         <summary>参数 (${paramNames.length})</summary>
+         <div class="script-params">
+           ${paramNames
+             .map(
+               (name) => `<label class="script-param">
+                 <span>${escapeText(name)}</span>
+                 <input type="text" data-param-script="${escapeText(key)}" data-param-name="${escapeText(
+                   name
+                 )}" value="${escapeText(parameterInputValue(script, key, name))}" />
+               </label>`
+             )
+             .join("")}
+         </div>
+       </details>`
+    : "";
+  return `
+    <div class="script-row${selected ? " is-selected" : ""}">
+      <input class="script-select" type="checkbox" data-select-key="${escapeText(
+        key
+      )}"${selected ? " checked" : ""}${batchRunning ? " disabled" : ""} aria-label="选择脚本" />
+      <div class="script-info">
+        <div class="script-name">${escapeText(script.name || scriptKey)}</div>
+        <div class="script-meta">${escapeText(scriptSignature(script))}</div>
+        ${
+          statusLine
+            ? `<div class="script-status${needsApproval ? " needs-approval" : ""}">${escapeText(
+                statusLine
+              )}</div>`
+            : ""
+        }
+        ${script.description ? `<div class="script-description">${escapeText(script.description)}</div>` : ""}
+        ${params}
+      </div>
+      <div class="script-actions">
+        ${
+          kind === "script"
+            ? `<button class="script-edit" type="button" data-edit-script="${escapeText(
+                script.script_id
+              )}"${busy ? " disabled" : ""}>编辑</button>`
+            : ""
+        }
+        <button class="script-delete" type="button" data-delete-script="${escapeText(
+          scriptKey
+        )}" data-script-kind="${kind}"${busy ? " disabled" : ""}>删除</button>
+        ${
+          needsApproval
+            ? `<button class="script-approve" type="button" data-approve-script="${escapeText(
+                scriptKey
+              )}" data-approve-kind="${kind}"${approving ? " disabled" : ""}>${
+                approving ? "审批中…" : "审批"
+              }</button>`
+            : ""
+        }
+        ${
+          kind === "script"
+            ? `<button class="script-promote" type="button" data-promote-script="${escapeText(
+                script.script_id
+              )}"${busy || needsApproval ? " disabled" : ""}>升级为配方</button>`
+            : ""
+        }
+        <button class="script-run" type="button" ${
+          kind === "recipe"
+            ? `data-run-recipe="${escapeText(script.recipe_slug)}"`
+            : `data-run-script="${escapeText(script.script_id)}"`
+        }${busy || needsApproval ? " disabled" : ""}>${
+          busy ? "运行中…" : needsApproval ? "需审批" : "运行"
+        }</button>
+      </div>
+    </div>`;
+}
+
+function extractChartImages(metadata: Record<string, unknown>): string[] {
+  const raw = metadata.charts;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) =>
+      item && typeof item === "object"
+        ? (item as { data_url?: unknown }).data_url
+        : null
+    )
+    .filter(
+      (value): value is string =>
+        typeof value === "string" && value.startsWith("data:image/")
+    )
+    .slice(0, 3);
+}
+
+function nextScriptId(): string {
+  const existing = new Set(scriptPayload.scripts.map((script) => script.script_id));
+  let index = scriptPayload.scripts.length + 1;
+  while (existing.has(`script_${index}`)) index += 1;
+  return `script_${index}`;
+}
+
+function scriptEditorForm(): string {
+  const draft = scriptDraft;
+  if (!draft) return "";
+  return `<div class="script-editor">
+    <div class="field-form-title">${draft.mode === "add" ? "新建脚本" : "编辑脚本"}</div>
+    <div class="field-form-row">
+      <label for="script-name">名称</label>
+      <input id="script-name" value="${escapeAttr(draft.name)}" placeholder="脚本名称" />
+    </div>
+    <div class="field-form-row">
+      <label for="script-id">脚本 ID</label>
+      <input id="script-id" value="${escapeAttr(
+        draft.scriptId
+      )}" placeholder="script_id"${draft.mode === "edit" ? " disabled" : ""} />
+    </div>
+    <div class="field-form-row">
+      <label for="script-columns">预期列</label>
+      <input id="script-columns" value="${escapeAttr(
+        draft.expectedColumns
+      )}" placeholder="名称, 金额" />
+    </div>
+    <div class="field-form-row">
+      <label for="script-description">说明</label>
+      <input id="script-description" value="${escapeAttr(
+        draft.description
+      )}" placeholder="可选" />
+    </div>
+    <textarea id="script-code" class="script-code" spellcheck="false" aria-label="脚本代码">${escapeText(
+      draft.code
+    )}</textarea>
+    <div class="field-form-actions">
+      <button class="field-cancel" type="button" data-cancel-script>取消</button>
+      <button class="field-save" type="button" data-save-script>${
+        draft.mode === "add" ? "创建脚本" : "保存脚本"
+      }</button>
+    </div>
+  </div>`;
+}
+
+function startScriptEditor(mode: "add" | "edit", script?: SheetScriptInfo): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  scriptDraft =
+    mode === "edit" && script
+      ? {
+          mode: "edit",
+          scriptId: script.script_id,
+          name: script.name,
+          description: script.description,
+          expectedColumns: script.expected_columns.join(", "),
+          code: script.code ?? "",
+        }
+      : {
+          mode: "add",
+          scriptId: nextScriptId(),
+          name: "新表格脚本",
+          description: "",
+          expectedColumns: "",
+          code: `import json
+import os
+
+with open(json.loads(os.environ["QMX_INPUT_PATHS"])[0], encoding="utf-8") as handle:
+    snapshot = json.load(handle)
+
+out_dir = os.environ["QMX_OUT_DIR"]
+with open(os.path.join(out_dir, "output_diff.json"), "w", encoding="utf-8") as handle:
+    json.dump({"summary": "脚本结果", "ops": []}, handle, ensure_ascii=False)
+`,
+        };
+  renderScripts();
+}
+
+function saveScriptDraft(): void {
+  if (!payload || !scriptDraft || scriptBusyKey) return;
+  const name =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-name")?.value.trim() ?? "";
+  const scriptId =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-id")?.value.trim() ?? "";
+  const expectedColumns = (
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-columns")?.value ?? ""
+  )
+    .split(/[,，、]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const description =
+    scriptPanelEl.querySelector<HTMLInputElement>("#script-description")?.value.trim() ??
+    "";
+  const code =
+    scriptPanelEl.querySelector<HTMLTextAreaElement>("#script-code")?.value ?? "";
+  if (!name || !scriptId || !code.trim()) {
+    toast("脚本名称、ID 和代码不能为空");
+    return;
+  }
+  scriptBusyKey = `save:${scriptId}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.save_script",
+    sheet_path: payload.sheet_path,
+    script_id: scriptId,
+    name,
+    code,
+    description,
+    expected_columns: expectedColumns,
+  });
+}
+
+function deleteScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || scriptBusyKey) return;
+  if (!window.confirm(`删除${kind === "recipe" ? "配方" : "脚本"}「${scriptKey}」？`)) {
+    return;
+  }
+  scriptBusyKey = `delete:${kind}:${scriptKey}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.delete_script",
+    sheet_path: payload.sheet_path,
+    ...(kind === "recipe" ? { recipe_slug: scriptKey } : { script_id: scriptKey }),
+  });
+}
+
+function renderScripts(): void {
+  const header = `
+    <div class="sheet-drawer-header">
+      <span class="sheet-drawer-title">脚本配方</span>
+      <span class="sheet-drawer-subtitle">${scriptPayload.scripts.length + scriptPayload.recipes.length} 个</span>
+      <button class="script-new" type="button" data-new-script>+ 新建</button>
+      <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
+    </div>`;
+  const batchBar =
+    selectedScriptKeys.size > 0 || batchRunning
+      ? `<div class="script-batch-bar">
+           <span>已选 ${selectedScriptKeys.size} 项${
+             batchRunning
+               ? ` · 运行中（成功 ${batchSuccess} / 失败 ${batchFailed}）`
+               : ""
+           }</span>
+           <button class="script-batch-run" type="button" data-run-batch${
+             batchRunning ? " disabled" : ""
+           }>批量运行</button>
+           <button class="script-batch-clear" type="button" data-clear-scripts${
+             batchRunning ? " disabled" : ""
+           }>清空</button>
+         </div>`
+      : "";
+  const sections: string[] = [];
+  if (scriptPayload.scripts.length > 0) {
+    sections.push(`
+      <div class="script-section">
+        <div class="script-section-title">表内脚本</div>
+        ${scriptPayload.scripts.map((item) => scriptRow(item, "script")).join("")}
+      </div>`);
+  }
+  if (scriptPayload.recipes.length > 0) {
+    sections.push(`
+      <div class="script-section">
+        <div class="script-section-title">复用配方</div>
+        ${scriptPayload.recipes.map((item) => scriptRow(item, "recipe")).join("")}
+      </div>`);
+  }
+  const charts = scriptCharts.length
+    ? `<div class="script-charts">${scriptCharts
+        .map(
+          (src, index) =>
+            `<img src="${escapeText(src)}" alt="脚本图表 ${index + 1}" loading="lazy" />`
+        )
+        .join("")}</div>`
+    : "";
+  const lastResult =
+    scriptLastResult || charts
+      ? `<div class="script-last-result">${
+          scriptLastResult ? `<div>${escapeText(scriptLastResult)}</div>` : ""
+        }${charts}</div>`
+      : "";
+  const body = `${scriptEditorForm()}${
+    sections.length
+      ? `${batchBar}${lastResult}${sections.join("")}
+       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>
+       <div class="script-hint">脚本在 Seatbelt 沙箱中运行，结果会进入 AI 提案队列。</div>`
+      : `<div class="ai-empty">当前表还没有保存的脚本或匹配配方。</div>
+       <button class="proposal-refresh" type="button" data-refresh-scripts>刷新脚本列表</button>`
+  }`;
+  scriptPanelEl.innerHTML = `${header}<div class="drawer-body script-body">${body}</div>`;
+}
+
+function toggleScriptsPanel(): void {
+  if (!payload) return;
+  if (activeDrawer === "scripts") {
+    closeDrawers();
+    return;
+  }
+  renderScripts();
+  openDrawer("scripts");
+  requestScripts();
+}
+
+function postRunScript(script: SheetScriptInfo, kind: "script" | "recipe"): void {
+  if (!payload) return;
+  const key = makeScriptKey(script, kind);
+  const scriptKey = kind === "recipe" ? script.recipe_slug : script.script_id;
+  postToHost({
+    type: "sheet.run_script",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    ...(kind === "recipe"
+      ? { recipe_slug: scriptKey }
+      : { script_id: scriptKey }),
+    timeout_sec: 60,
+    parameters: scriptParametersFor(script, key),
+  });
+}
+
+function runScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || !scriptKey || scriptBusyKey || batchRunning) return;
+  const script = (kind === "recipe" ? scriptPayload.recipes : scriptPayload.scripts).find(
+    (item) => (kind === "recipe" ? item.recipe_slug : item.script_id) === scriptKey
+  );
+  if (!script) return;
+  if (script.needs_approval) {
+    toast("脚本内容已变化，请先审批");
+    return;
+  }
+  scriptBusyKey = makeScriptKey(script, kind);
+  scriptLastResult = "";
+  scriptCharts = [];
+  renderScripts();
+  postRunScript(script, kind);
+}
+
+function runSelectedScripts(): void {
+  if (!payload || batchRunning) return;
+  const items: Array<{
+    key: string;
+    kind: "script" | "recipe";
+    script: SheetScriptInfo;
+  }> = [];
+  for (const script of scriptPayload.scripts) {
+    const key = makeScriptKey(script, "script");
+    if (selectedScriptKeys.has(key)) items.push({ key, kind: "script", script });
+  }
+  for (const script of scriptPayload.recipes) {
+    const key = makeScriptKey(script, "recipe");
+    if (selectedScriptKeys.has(key)) items.push({ key, kind: "recipe", script });
+  }
+  if (items.length === 0) {
+    toast("先选择要运行的脚本或配方");
+    return;
+  }
+  batchQueue = items;
+  batchRunning = true;
+  batchSuccess = 0;
+  batchFailed = 0;
+  batchCurrentKey = "";
+  batchNotes = [];
+  scriptLastResult = "";
+  scriptCharts = [];
+  selectedScriptKeys.clear();
+  renderScripts();
+  runNextBatchItem();
+}
+
+function runNextBatchItem(): void {
+  if (!batchRunning) return;
+  const item = batchQueue.shift();
+  if (!item) {
+    batchRunning = false;
+    batchCurrentKey = "";
+    scriptLastResult = [
+      `批量完成：成功 ${batchSuccess} / 失败 ${batchFailed}`,
+      ...batchNotes,
+    ].join("\n");
+    renderScripts();
+    toast(scriptLastResult);
+    requestProposals();
+    return;
+  }
+  batchCurrentKey = item.key;
+  if (item.script.needs_approval) {
+    batchFailed += 1;
+    batchNotes.push(`${item.script.name}: 需要重新审批`);
+    runNextBatchItem();
+    return;
+  }
+  renderScripts();
+  postRunScript(item.script, item.kind);
+}
+
+function approveScript(scriptKey: string, kind: "script" | "recipe"): void {
+  if (!payload || !scriptKey || scriptBusyKey) return;
+  const key = `${kind}:${scriptKey}`;
+  scriptBusyKey = `approve:${key}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.approve_script",
+    sheet_path: payload.sheet_path,
+    ...(kind === "recipe" ? { recipe_slug: scriptKey } : { script_id: scriptKey }),
+  });
+}
+
+function promoteScript(script: SheetScriptInfo): void {
+  if (!payload || scriptBusyKey || batchRunning) return;
+  scriptBusyKey = `promote:${script.script_id}`;
+  renderScripts();
+  postToHost({
+    type: "sheet.promote_script",
+    sheet_path: payload.sheet_path,
+    script_id: script.script_id,
+    recipe_slug: script.script_id,
+    expected_columns: script.expected_columns,
+  });
+}
+
+function openDrawer(kind: DrawerKind): void {
+  activeDrawer = kind;
+  const panels: Array<[DrawerKind, HTMLElement]> = [
+    ["row", rowDetailEl],
+    ["fields", fieldPanelEl],
+    ["ai", aiPanelEl],
+    ["proposals", proposalPanelEl],
+    ["scripts", scriptPanelEl],
+    ["views", viewPanelEl],
+  ];
+  panels.forEach(([name, element]) => {
+    const active = name === kind;
+    element.classList.toggle("hidden", false);
+    element.classList.toggle("is-open", active);
+    if (!active) element.setAttribute("aria-hidden", "true");
+    else element.removeAttribute("aria-hidden");
+  });
+  if (kind === "ai") {
+    const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
+    window.setTimeout(() => input?.focus(), 40);
+  }
+}
+
+function closeDrawers(): void {
+  activeDrawer = null;
+  openDetailRowId = "";
+  [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl, viewPanelEl].forEach(
+    (element) => {
+      element.classList.remove("is-open");
+      element.setAttribute("aria-hidden", "true");
+    }
+  );
+}
+
+function toggleFieldsDrawer(): void {
+  if (!payload) return;
+  if (activeDrawer === "fields") {
+    closeDrawers();
+    return;
+  }
+  fieldDraft = null;
+  buildFieldsPanel();
+  openDrawer("fields");
+}
+
+function toggleAiPanel(): void {
+  if (!payload) return;
+  if (activeDrawer === "ai") {
+    closeDrawers();
+    return;
+  }
+  if (!aiPanelEl.querySelector("#ai-input")) buildAiPanel();
+  openDrawer("ai");
+}
+
+function toast(message: string): void {
+  toastEl.textContent = message;
+  toastEl.classList.remove("hidden");
+  window.requestAnimationFrame(() => toastEl.classList.add("is-visible"));
+  if (toastTimer) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove("is-visible");
+    window.setTimeout(() => toastEl.classList.add("hidden"), 160);
+  }, 2200);
+}
+
+function bindToolbar(): void {
+  searchEl.addEventListener("input", () => {
+    if (searchTimer) window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      grid.setSearch(searchEl.value);
+      if (activeRenderMode !== "table") {
+        if (
+          altSelectedRowId &&
+          !grid.getRows().some((row) => row.row_id === altSelectedRowId)
+        ) {
+          altSelectedRowId = "";
+        }
+        renderAltView();
+      }
+      updateStatus();
+      scheduleContextChanged();
+    }, 160);
+  });
+
+  renderModeTabsEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-render-mode]");
+    if (!target) return;
+    const mode = normalizeRenderMode(target.dataset.renderMode);
+    if (mode !== activeRenderMode) applyRenderMode(mode);
+  });
+
+  renderModeContextEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-toggle-lineage]"
+    );
+    if (!target) return;
+    lineageOpen = !lineageOpen;
+    renderAltView();
+  });
+
+  altViewRootEl.addEventListener("dragstart", (event) => {
+    if (readOnly) return;
+    const card = (event.target as HTMLElement).closest<HTMLElement>(".kanban-card");
+    if (!card) return;
+    const rowId = card.dataset.rowId ?? "";
+    if (!rowId) return;
+    card.classList.add("is-dragging");
+    event.dataTransfer?.setData("text/plain", rowId);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  });
+
+  altViewRootEl.addEventListener("dragend", () => {
+    altViewRootEl
+      .querySelectorAll(".is-dragging")
+      .forEach((node) => node.classList.remove("is-dragging"));
+    altViewRootEl
+      .querySelectorAll(".is-drop-target")
+      .forEach((node) => node.classList.remove("is-drop-target"));
+  });
+
+  altViewRootEl.addEventListener("dragover", (event) => {
+    if (readOnly) return;
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    lane.classList.add("is-drop-target");
+  });
+
+  altViewRootEl.addEventListener("dragleave", (event) => {
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    const related = event.relatedTarget as Node | null;
+    if (!related || !lane.contains(related)) lane.classList.remove("is-drop-target");
+  });
+
+  altViewRootEl.addEventListener("drop", (event) => {
+    if (readOnly) return;
+    const lane = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-kanban-lane]"
+    );
+    if (!lane) return;
+    event.preventDefault();
+    lane.classList.remove("is-drop-target");
+    const rowId =
+      event.dataTransfer?.getData("text/plain") ||
+      altViewRootEl.querySelector<HTMLElement>(".kanban-card.is-dragging")?.dataset
+        .rowId ||
+      "";
+    const columnId = lane.dataset.groupColumn ?? "";
+    const laneValue = lane.dataset.groupValue ?? "";
+    if (!rowId || !columnId || !payload) return;
+    const column = payload.schema.columns.find(
+      (item) => item.column_id === columnId
+    );
+    const row = payload.rows.find((item) => item.row_id === rowId);
+    if (!column || !row) return;
+    const current = row[columnId];
+    if (Array.isArray(current)) {
+      if (current.map((item) => String(item)).includes(laneValue)) return;
+    } else if (String(current ?? "") === laneValue) {
+      return;
+    }
+    let next: unknown = laneValue === "未填写" ? "" : laneValue;
+    if (column.type === "checkbox") next = laneValue === "已勾选";
+    else if (column.type === "multi_select") next = laneValue ? [laneValue] : [];
+    const redoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: next }],
+      },
+    ];
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: current ?? "" }],
+      },
+    ];
+    saveOps(redoOps, `已移动到「${laneValue}」`, {
+      label: "移动卡片",
+      undoOps,
+      redoOps,
+    });
+    altViewRootEl
+      .querySelectorAll(".is-dragging")
+      .forEach((node) => node.classList.remove("is-dragging"));
+  });
+
+  altViewRootEl.addEventListener("pointerdown", (event) => {
+    if (readOnly || event.button !== 0) return;
+    const bar = (event.target as HTMLElement).closest<HTMLElement>(".gantt-bar");
+    if (!bar) return;
+    const track = bar.closest<HTMLElement>(".gantt-row-track");
+    const grid = bar.closest<HTMLElement>("[data-range-start]");
+    if (!track || !grid) return;
+    const startMs = Number(bar.dataset.startMs);
+    const endMs = Number(bar.dataset.endMs);
+    const rangeStart = Number(grid.dataset.rangeStart);
+    const rangeEnd = Number(grid.dataset.rangeEnd);
+    if (
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs) ||
+      !Number.isFinite(rangeStart) ||
+      !Number.isFinite(rangeEnd) ||
+      rangeEnd <= rangeStart
+    ) {
+      return;
+    }
+    ganttDrag = {
+      bar,
+      track,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startMs,
+      endMs,
+      rangeStart,
+      rangeEnd,
+      trackWidth: Math.max(1, track.getBoundingClientRect().width),
+      moved: false,
+    };
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("is-dragging");
+    event.preventDefault();
+  });
+
+  altViewRootEl.addEventListener("pointermove", (event) => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    if (!drag.moved && Math.abs(deltaX) < 3) return;
+    drag.moved = true;
+    const totalMs = drag.rangeEnd - drag.rangeStart;
+    const dayMs = 86_400_000;
+    const deltaDays = Math.round((deltaX / drag.trackWidth) * (totalMs / dayMs));
+    const duration = drag.endMs - drag.startMs;
+    let nextStart = drag.startMs + deltaDays * dayMs;
+    nextStart = Math.max(
+      drag.rangeStart,
+      Math.min(drag.rangeStart + totalMs - duration, nextStart)
+    );
+    const nextEnd = nextStart + duration;
+    drag.bar.style.left = `${(((nextStart - drag.rangeStart) / totalMs) * 100).toFixed(2)}%`;
+    drag.bar.style.width = `${Math.max(
+      0.8,
+      ((nextEnd - nextStart) / totalMs) * 100
+    ).toFixed(2)}%`;
+    drag.bar.dataset.pendingStartMs = String(nextStart);
+    drag.bar.dataset.pendingEndMs = String(nextEnd);
+  });
+
+  const finishGanttDrag = (event: PointerEvent): void => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    ganttDrag = null;
+    drag.bar.classList.remove("is-dragging");
+    try {
+      drag.bar.releasePointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture may already be released.
+    }
+    if (!drag.moved) return;
+    suppressAltClickUntil = Date.now() + 350;
+    const nextStart = Number(drag.bar.dataset.pendingStartMs);
+    const nextEnd = Number(drag.bar.dataset.pendingEndMs);
+    const grid = drag.bar.closest<HTMLElement>("[data-range-start]");
+    const startColumn = grid?.dataset.startColumn ?? "";
+    const endColumn = grid?.dataset.endColumn ?? "";
+    const rowId = drag.bar.dataset.rowId ?? "";
+    if (
+      !rowId ||
+      !startColumn ||
+      !payload ||
+      !Number.isFinite(nextStart) ||
+      !Number.isFinite(nextEnd)
+    ) {
+      return;
+    }
+    const date = (value: number): string =>
+      new Date(value).toISOString().slice(0, 10);
+    const cells =
+      endColumn && endColumn !== startColumn
+        ? [
+            { row_id: rowId, column_id: startColumn, value: date(nextStart) },
+            { row_id: rowId, column_id: endColumn, value: date(nextEnd) },
+          ]
+        : [{ row_id: rowId, column_id: startColumn, value: date(nextStart) }];
+    const row = payload.rows.find((item) => item.row_id === rowId);
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: cells.map((cell) => ({
+          row_id: cell.row_id,
+          column_id: cell.column_id,
+          value: row?.[cell.column_id] ?? "",
+        })),
+      },
+    ];
+    const redoOps = [{ op: "update_cells", cells }];
+    saveOps(redoOps, "已调整时间", {
+      label: "调整甘特时间",
+      undoOps,
+      redoOps,
+    });
+  };
+
+  altViewRootEl.addEventListener("pointerup", finishGanttDrag);
+  altViewRootEl.addEventListener("pointercancel", (event) => {
+    const drag = ganttDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    ganttDrag = null;
+    drag.bar.classList.remove("is-dragging");
+  });
+
+  altViewRootEl.addEventListener("click", (event) => {
+    if (Date.now() < suppressAltClickUntil) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-toggle-lineage]")) {
+      lineageOpen = !lineageOpen;
+      renderAltView();
+      return;
+    }
+    const detail = target.closest<HTMLElement>("[data-open-row]");
+    if (detail) {
+      event.stopPropagation();
+      const rowId = detail.dataset.openRow ?? "";
+      if (rowId) openRowDetail(rowId);
+      return;
+    }
+    const add = target.closest<HTMLElement>("[data-add-row]");
+    if (add) {
+      const row: Record<string, unknown> = {};
+      const columnId = add.dataset.addRowColumn ?? "";
+      const value = add.dataset.addRowValue ?? "";
+      if (columnId && value && value !== "未填写") {
+        const column = payload?.schema.columns.find(
+          (item) => item.column_id === columnId
+        );
+        row[columnId] =
+          column?.type === "checkbox"
+            ? value === "已勾选"
+            : column?.type === "multi_select"
+              ? [value]
+              : value;
+      }
+      saveOps([{ op: "insert_rows", rows: [row] }], "已新增一行");
+      return;
+    }
+    const rowTarget = target.closest<HTMLElement>("[data-row-id]");
+    if (!rowTarget) return;
+    const rowId = rowTarget.dataset.rowId ?? "";
+    if (!rowId) return;
+    altSelectedRowId = rowId;
+    scheduleContextChanged();
+    if (activeRenderMode === "gallery") {
+      renderAltView();
+    } else {
+      openRowDetail(rowId);
+    }
+  });
+
+  altViewRootEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-row-id]");
+    if (!target || target.closest("button")) return;
+    event.preventDefault();
+    target.click();
+  });
+
+  viewTabsEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-view-add]")) {
+      openViewPanel("add");
+      return;
+    }
+    if (target.closest("[data-view-manage]")) {
+      openViewPanel("manage");
+      return;
+    }
+    const viewTarget = target.closest<HTMLElement>("[data-view-id]");
+    if (!viewTarget) return;
+    applyView(viewTarget.dataset.viewId ?? "");
+  });
+
+  viewPanelEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-add-filter]")) {
+      viewPanelEl
+        .querySelector("#view-filter-rows")
+        ?.insertAdjacentHTML("beforeend", viewFilterRow());
+      return;
+    }
+    if (target.closest("[data-remove-filter]")) {
+      target.closest(".view-filter-row")?.remove();
+      return;
+    }
+    const add = target.closest<HTMLElement>("[data-view-add-panel]");
+    if (add) {
+      viewDraft = { mode: "add", viewId: nextViewId() };
+      buildViewsPanel();
+      return;
+    }
+    const edit = target.closest<HTMLElement>("[data-view-edit]");
+    if (edit) {
+      viewDraft = { mode: "edit", viewId: edit.dataset.viewEdit ?? "" };
+      buildViewsPanel();
+      return;
+    }
+    const cancel = target.closest<HTMLElement>("[data-view-cancel]");
+    if (cancel) {
+      viewDraft = null;
+      buildViewsPanel();
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-view-delete]");
+    if (remove) {
+      const viewId = remove.dataset.viewDelete ?? "";
+      const remaining = currentViews().filter((view) => view.view_id !== viewId);
+      if (remaining.length === 0) {
+        toast("至少保留一个视图");
+        return;
+      }
+      if (!window.confirm(`删除视图「${
+        currentViews().find((view) => view.view_id === viewId)?.name ?? viewId
+      }」？`)) {
+        return;
+      }
+      if (activeView === viewId) {
+        activeView = remaining[0].view_id;
+        activeRenderMode = normalizeRenderMode(remaining[0].type);
+      }
+      viewDraft = null;
+      saveOps([{ op: "delete_view", view_id: viewId }], "已删除视图");
+      return;
+    }
+    const save = target.closest<HTMLElement>("[data-view-save]");
+    if (!save || !viewDraft || !payload) return;
+    const name =
+      viewPanelEl.querySelector<HTMLInputElement>("#view-name")?.value.trim() ??
+      "";
+    if (!name) {
+      toast("视图名称不能为空");
+      return;
+    }
+    const type = normalizeRenderMode(
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-type")?.value
+    );
+    const existing = viewDraft.mode === "edit"
+      ? currentViews().find((view) => view.view_id === viewDraft?.viewId)
+      : undefined;
+    const view: Record<string, unknown> = {
+      view_id: viewDraft.viewId,
+      name,
+      type,
+      filters: existing?.filters ?? [],
+    };
+    const groupBy =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-group")?.value ?? "";
+    const titleColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-title")?.value ?? "";
+    const startColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-start")?.value ?? "";
+    const endColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-end")?.value ?? "";
+    const measureColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-measure")?.value ?? "";
+    const cardFields = (
+      viewPanelEl.querySelector<HTMLInputElement>("#view-cards")?.value ?? ""
+    )
+      .split(/[,，、]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const filters: SheetFilter[] = [];
+    viewPanelEl
+      .querySelectorAll<HTMLElement>(".view-filter-row")
+      .forEach((filterRow) => {
+        const column =
+          filterRow.querySelector<HTMLSelectElement>(".filter-column")?.value ?? "";
+        const op =
+          filterRow.querySelector<HTMLSelectElement>(".filter-op")?.value ?? "eq";
+        const rawValue =
+          filterRow.querySelector<HTMLInputElement>(".filter-value")?.value ?? "";
+        if (!column) return;
+        const filter: SheetFilter = { column, op };
+        if (!["is_empty", "is_not_empty"].includes(op)) {
+          filter.value =
+            op === "in" || op === "not_in"
+              ? rawValue
+                  .split(/[,，、]/)
+                  .map((item) => item.trim())
+                  .filter(Boolean)
+              : rawValue;
+        }
+        filters.push(filter);
+      });
+    const sortColumn =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-sort-column")?.value ?? "";
+    const sortDirection =
+      viewPanelEl.querySelector<HTMLSelectElement>("#view-sort-direction")?.value ===
+      "desc"
+        ? "desc"
+        : "asc";
+    view.filters = filters;
+    if (sortColumn) view.sort = { column: sortColumn, direction: sortDirection };
+    if (groupBy) view.group_by = groupBy;
+    if (titleColumn) view.title_column = titleColumn;
+    if (startColumn) view.start_column = startColumn;
+    if (endColumn) view.end_column = endColumn;
+    if (measureColumn) view.measure_column = measureColumn;
+    if (cardFields.length > 0) view.card_fields = cardFields;
+    activeView = viewDraft.viewId;
+    activeRenderMode = type;
+    saveOps([{ op: "set_view", view }], "已保存视图");
+  });
+
+  fieldsButton.addEventListener("click", toggleFieldsDrawer);
+  proposalsButton.addEventListener("click", toggleProposalsPanel);
+  scriptsButton.addEventListener("click", toggleScriptsPanel);
+  aiButton.addEventListener("click", toggleAiPanel);
+  undoButton.addEventListener("click", undoLast);
+  redoButton.addEventListener("click", redoLast);
+
+  document.addEventListener("keydown", (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest("input, textarea, select, [contenteditable='true']")
+    ) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redoLast();
+      else undoLast();
+    } else if (key === "y") {
+      event.preventDefault();
+      redoLast();
+    }
+  });
+
+  rowDetailEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const upload = target.closest<HTMLElement>("[data-upload-attachment]");
+    if (upload) {
+      const rowId = upload.dataset.uploadAttachment ?? "";
+      const columnId = upload.dataset.attachmentColumn ?? "";
+      if (!payload || !rowId || !columnId) return;
+      if (!hostAvailable) {
+        toast("需要桌面宿主连接才能选择附件");
+        return;
+      }
+      postToHost({
+        type: "sheet.pick_attachment",
+        sheet_path: payload.sheet_path,
+        row_id: rowId,
+        column_id: columnId,
+      });
+      return;
+    }
+    const open = target.closest<HTMLElement>("[data-open-attachment]");
+    if (open) {
+      const assetId = open.dataset.openAttachment ?? "";
+      if (!assetId) return;
+      postToHost({
+        type: "sheet.open_attachment",
+        asset_id: assetId,
+        name: open.dataset.attachmentName ?? assetId,
+      });
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-remove-attachment]");
+    if (remove) {
+      const rowId = remove.dataset.removeAttachment ?? "";
+      const columnId = remove.dataset.attachmentColumn ?? "";
+      const index = Number(remove.dataset.attachmentIndex ?? "-1");
+      const row = payload?.rows.find((item) => item.row_id === rowId);
+      if (!row || !columnId || !Number.isInteger(index) || index < 0) return;
+      const previous = attachmentItems(row[columnId]);
+      const remaining = previous.filter((_, itemIndex) => itemIndex !== index);
+      const redoOps = [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value: remaining }],
+        },
+      ];
+      const undoOps = [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value: previous }],
+        },
+      ];
+      saveOps(redoOps, "已移除附件", {
+        label: "移除附件",
+        undoOps,
+        redoOps,
+      });
+      return;
+    }
+    const addAnnotation = target.closest<HTMLElement>("[data-add-annotation]");
+    if (addAnnotation) {
+      const rowId = addAnnotation.dataset.addAnnotation ?? "";
+      const columnId =
+        rowDetailEl.querySelector<HTMLSelectElement>("#annotation-column")?.value ?? "";
+      const note =
+        rowDetailEl.querySelector<HTMLTextAreaElement>("#annotation-note")?.value.trim() ??
+        "";
+      if (!rowId || !columnId) return;
+      if (!note) {
+        toast("批注内容不能为空");
+        return;
+      }
+      saveOps(
+        [
+          {
+            op: "annotate_cells",
+            cells: [{ row_id: rowId, column_id: columnId, kind: "note", note }],
+          },
+        ],
+        "已添加批注"
+      );
+      return;
+    }
+    const deleteAnnotation = target.closest<HTMLElement>(
+      "[data-delete-annotation]"
+    );
+    if (deleteAnnotation) {
+      const rowId = deleteAnnotation.dataset.deleteAnnotation ?? "";
+      const columnId = deleteAnnotation.dataset.annotationColumn ?? "";
+      const index = Number(deleteAnnotation.dataset.annotationIndex ?? "-1");
+      if (!rowId || !columnId || !Number.isInteger(index) || index < 0) return;
+      saveOps(
+        [
+          {
+            op: "delete_annotation",
+            row_id: rowId,
+            column_id: columnId,
+            index,
+          },
+        ],
+        "已删除批注"
+      );
+      return;
+    }
+    const deleteRow = target.closest<HTMLElement>("[data-delete-row]");
+    if (!deleteRow) return;
+    const rowId = deleteRow.dataset.deleteRow ?? "";
+    if (!rowId) return;
+    if (!window.confirm("删除这一行？服务端会先保留快照。")) return;
+    saveOps([{ op: "delete_rows", row_ids: [rowId] }], "已删除行");
+  });
+
+  fieldPanelEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const add = target.closest<HTMLElement>("[data-field-add]");
+    if (add) {
+      if (readOnly) {
+        toast("当前为只读视图");
+        return;
+      }
+      fieldDraft = { mode: "add", columnId: nextColumnId() };
+      buildFieldsPanel();
+      return;
+    }
+    const fill = target.closest<HTMLElement>("[data-ai-fill]");
+    if (fill) {
+      fillAIColumn(fill.dataset.aiFill ?? "");
+      return;
+    }
+    const edit = target.closest<HTMLElement>("[data-field-edit]");
+    if (edit) {
+      const columnId = edit.dataset.fieldEdit ?? "";
+      if (!columnId) return;
+      if (readOnly) {
+        toast("当前为只读视图");
+        return;
+      }
+      fieldDraft = { mode: "edit", columnId };
+      buildFieldsPanel();
+      return;
+    }
+    const cancel = target.closest<HTMLElement>("[data-field-cancel]");
+    if (cancel) {
+      fieldDraft = null;
+      buildFieldsPanel();
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-field-delete]");
+    if (remove) {
+      const columnId = remove.dataset.fieldDelete ?? "";
+      const column = payload?.schema.columns.find(
+        (item) => item.column_id === columnId
+      );
+      if (!column) return;
+      if (!window.confirm(`删除字段「${column.name}」？服务端会先保留快照。`)) return;
+      fieldDraft = null;
+      saveOps([{ op: "delete_column", column_id: columnId }], "已删除字段");
+      return;
+    }
+    const save = target.closest<HTMLElement>("[data-field-save]");
+    if (!save) return;
+    if (!fieldDraft || !payload) return;
+    const name =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-name")?.value.trim() ??
+      "";
+    if (!name) {
+      toast("字段名称不能为空");
+      return;
+    }
+    const type =
+      fieldPanelEl.querySelector<HTMLSelectElement>("#field-type")?.value ||
+      "text";
+    const options = (
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-options")?.value ?? ""
+    )
+      .split(/[,，、]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const formula =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-formula")?.value.trim() ??
+      "";
+    const aiPrompt =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-ai")?.value.trim() ?? "";
+    const editingColumn = payload.schema.columns.find(
+      (column) => column.column_id === fieldDraft?.columnId
+    );
+    const existingAi = editingColumn?.ai;
+    const aiConfig =
+      type === "ai"
+        ? {
+            ...(existingAi && typeof existingAi === "object" ? existingAi : {}),
+            prompt: aiPrompt,
+          }
+        : null;
+    const relationTable =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-table")?.value.trim() ??
+      "";
+    const relationDisplay =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-display")?.value.trim() ??
+      "";
+    const relationColumn =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-relation-column")?.value.trim() ??
+      "";
+    const targetColumn =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-target-column")?.value.trim() ??
+      "";
+    const aggregate =
+      fieldPanelEl.querySelector<HTMLSelectElement>("#field-aggregate")?.value ||
+      "sum";
+    const relationConfig =
+      type === "relation" && relationTable
+        ? {
+            table_path: relationTable,
+            display_column: relationDisplay || "name",
+          }
+        : null;
+    const lookupConfig =
+      type === "lookup" && relationColumn
+        ? {
+            relation_column: relationColumn,
+            target_column: targetColumn,
+          }
+        : null;
+    const rollupConfig =
+      type === "rollup" && relationColumn
+        ? {
+            relation_column: relationColumn,
+            target_column: targetColumn,
+            aggregate,
+          }
+        : null;
+    if (fieldDraft.mode === "add") {
+      const column: Record<string, unknown> = {
+        column_id: fieldDraft.columnId,
+        name,
+        type,
+      };
+      if ((type === "select" || type === "multi_select") && options.length > 0) {
+        column.options = options;
+      }
+      if (type === "formula" && formula) column.formula = formula;
+      if (aiConfig) column.ai = aiConfig;
+      if (relationConfig) column.relation = relationConfig;
+      if (lookupConfig) column.lookup = lookupConfig;
+      if (rollupConfig) column.rollup = rollupConfig;
+      saveOps([{ op: "add_column", column }], "已新增字段");
+    } else {
+      const patch: Record<string, unknown> = {
+        name,
+        type,
+        options:
+          type === "select" || type === "multi_select" ? options : [],
+      };
+      patch.formula = type === "formula" ? formula : "";
+      if (aiConfig) patch.ai = aiConfig;
+      if (relationConfig) patch.relation = relationConfig;
+      if (lookupConfig) patch.lookup = lookupConfig;
+      if (rollupConfig) patch.rollup = rollupConfig;
+      saveOps(
+        [
+          {
+            op: "update_column",
+            column_id: fieldDraft.columnId,
+            patch,
+          },
+        ],
+        "已更新字段"
+      );
+    }
+  });
+
+  fieldPanelEl.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement) || target.id !== "field-type") return;
+    const type = target.value;
+    const setVisible = (id: string, visible: boolean): void => {
+      const field = fieldPanelEl.querySelector<HTMLElement>(`#${id}`);
+      field?.closest(".field-form-row")?.classList.toggle("is-visible", visible);
+    };
+    setVisible("field-options", type === "select" || type === "multi_select");
+    setVisible("field-formula", type === "formula");
+    setVisible("field-ai", type === "ai");
+    setVisible("field-relation-table", type === "relation");
+    setVisible("field-relation-display", type === "relation");
+    setVisible("field-relation-column", type === "lookup" || type === "rollup");
+    setVisible("field-target-column", type === "lookup" || type === "rollup");
+    setVisible("field-aggregate", type === "rollup");
+  });
+
+  scriptPanelEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-run-script],[data-run-recipe],[data-refresh-scripts],[data-run-batch],[data-clear-scripts],[data-promote-script],[data-approve-script],[data-new-script],[data-edit-script],[data-delete-script],[data-save-script],[data-cancel-script]"
+    );
+    if (!target) return;
+    if (target.hasAttribute("data-new-script")) {
+      startScriptEditor("add");
+      return;
+    }
+    if (target.dataset.editScript) {
+      const script = scriptPayload.scripts.find(
+        (item) => item.script_id === target.dataset.editScript
+      );
+      if (script) startScriptEditor("edit", script);
+      return;
+    }
+    if (target.dataset.deleteScript) {
+      deleteScript(
+        target.dataset.deleteScript,
+        target.dataset.scriptKind === "recipe" ? "recipe" : "script"
+      );
+      return;
+    }
+    if (target.hasAttribute("data-save-script")) {
+      saveScriptDraft();
+      return;
+    }
+    if (target.hasAttribute("data-cancel-script")) {
+      scriptDraft = null;
+      renderScripts();
+      return;
+    }
+    if (target.dataset.runScript) {
+      runScript(target.dataset.runScript, "script");
+    } else if (target.dataset.runRecipe) {
+      runScript(target.dataset.runRecipe, "recipe");
+    } else if (target.dataset.approveScript) {
+      approveScript(
+        target.dataset.approveScript,
+        target.dataset.approveKind === "recipe" ? "recipe" : "script"
+      );
+    } else if (target.dataset.promoteScript) {
+      const script = scriptPayload.scripts.find(
+        (item) => item.script_id === target.dataset.promoteScript
+      );
+      if (script) promoteScript(script);
+    } else if (target.hasAttribute("data-run-batch")) {
+      runSelectedScripts();
+    } else if (target.hasAttribute("data-clear-scripts")) {
+      selectedScriptKeys.clear();
+      renderScripts();
+    } else if (target.hasAttribute("data-refresh-scripts")) {
+      requestScripts();
+    }
+  });
+
+  scriptPanelEl.addEventListener("change", (event) => {
+    const input = (event.target as HTMLElement).closest<HTMLInputElement>(
+      "[data-select-key]"
+    );
+    if (!input) return;
+    const key = input.dataset.selectKey ?? "";
+    if (!key) return;
+    if (input.checked) selectedScriptKeys.add(key);
+    else selectedScriptKeys.delete(key);
+    renderScripts();
+  });
+
+  scriptPanelEl.addEventListener("input", (event) => {
+    const input = (event.target as HTMLElement).closest<HTMLInputElement>(
+      "[data-param-script]"
+    );
+    if (!input) return;
+    const key = input.dataset.paramScript ?? "";
+    const name = input.dataset.paramName ?? "";
+    if (!key || !name) return;
+    scriptParameterValues[key] = {
+      ...(scriptParameterValues[key] ?? {}),
+      [name]: input.value,
+    };
+  });
+
+  proposalPanelEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-proposal-apply],[data-proposal-reject],[data-refresh-proposals]"
+    );
+    if (!target) return;
+    if (target.dataset.proposalApply) {
+      applyProposal(target.dataset.proposalApply);
+    } else if (target.dataset.proposalReject) {
+      rejectProposal(target.dataset.proposalReject);
+    } else if (target.hasAttribute("data-refresh-proposals")) {
+      requestProposals();
+    }
+  });
+
+  addRowButton.addEventListener("click", () => {
+    if (readOnly) {
+      toast("当前为只读视图");
+      return;
+    }
+    saveOps([{ op: "insert_rows", rows: [{}] }], "已新增一行");
+  });
+
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-close-drawer]")) {
+      closeDrawers();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
+      event.preventDefault();
+      toggleAiPanel();
+      return;
+    }
+    if (event.key === "Escape" && activeDrawer) {
+      event.preventDefault();
+      closeDrawers();
+    }
+  });
+}
+
+function fixtureFromUrl(): SheetPayload {
+  const params = new URLSearchParams(window.location.search);
+  const parse = (key: string, fallback: number, min: number, max: number): number => {
+    const raw = Number(params.get(key));
+    if (!Number.isFinite(raw)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(raw)));
+  };
+  const rows = parse("rows", 1000, 0, 100000);
+  const columns = parse("cols", 30, 1, 60);
+  const title = params.get("title") || "项目跟踪 · Demo";
+  return buildFixture(rows, columns, title);
+}
+
+function handleHostMessage(message: IncomingBridgeMessage): void {
+  switch (message.type) {
+    case "sheet.load": {
+      const { type: _type, ...rest } = message;
+      loadPayload(rest as SheetPayload);
+      break;
+    }
+    case "sheet.set_theme":
+      setTheme(message.theme);
+      break;
+    case "sheet.mark_saved":
+      if (payload) {
+        payload.revision = message.revision;
+        setDirty(false);
+        updateStatus();
+        scheduleContextChanged();
+      }
+      break;
+    case "sheet.focus_row":
+      grid.scrollToRow(message.row_id);
+      openRowDetail(message.row_id);
+      break;
+    case "sheet.set_view":
+      applyView(message.view_id);
+      break;
+    case "sheet.set_read_only":
+      readOnly = message.read_only;
+      grid.setReadOnly(readOnly);
+      updateStatus();
+      break;
+    case "sheet.proposals": {
+      const previousCount = proposals.length;
+      const incoming = Array.isArray(message.proposals) ? message.proposals : [];
+      const currentRevision = payload?.revision ?? "";
+      proposals = currentRevision
+        ? incoming.filter(
+            (proposal) =>
+              !proposal.base_revision ||
+              proposal.base_revision === currentRevision
+          )
+        : incoming;
+      if (
+        proposalBusyId &&
+        !proposals.some((proposal) => proposal.proposal_id === proposalBusyId)
+      ) {
+        proposalBusyId = "";
+      }
+      grid.setProposalHighlights(proposalHighlights(proposals));
+      updateProposalsButton();
+      if (activeDrawer === "proposals") {
+        renderProposals();
+      } else if (previousCount === 0 && proposals.length > 0) {
+        toast(`有 ${proposals.length} 项 AI 提案待审阅`);
+      }
+      break;
+    }
+    case "sheet.scripts": {
+      scriptPayload = {
+        scripts: Array.isArray(message.scripts) ? message.scripts : [],
+        recipes: Array.isArray(message.recipes) ? message.recipes : [],
+      };
+      const available = new Set(
+        [
+          ...scriptPayload.scripts.map((item) => makeScriptKey(item, "script")),
+          ...scriptPayload.recipes.map((item) => makeScriptKey(item, "recipe")),
+        ]
+      );
+      for (const key of Array.from(selectedScriptKeys)) {
+        if (!available.has(key)) selectedScriptKeys.delete(key);
+      }
+      updateScriptsButton();
+      if (activeDrawer === "scripts") renderScripts();
+      break;
+    }
+    case "sheet.script_result": {
+      const metadata = message.metadata ?? {};
+      const action = String(metadata.action ?? "");
+      const summaryText = String(metadata.summary_text ?? "").trim();
+      const chartCount = Number(metadata.chart_count ?? 0);
+      const detail = summaryText
+        ? ` · ${summaryText}`
+        : chartCount > 0
+          ? ` · ${chartCount} 张图表`
+          : "";
+      if (action === "save_script" || action === "delete_script") {
+        scriptBusyKey = "";
+        scriptDraft = null;
+        scriptLastResult = message.message;
+        toast(
+          message.message ||
+            (message.ok ? "脚本已保存" : "脚本操作失败")
+        );
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
+      if (action === "approve") {
+        scriptBusyKey = "";
+        scriptLastResult = message.message;
+        toast(message.message || "已审批脚本");
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
+      if (action === "promote") {
+        scriptBusyKey = "";
+        scriptLastResult = message.message;
+        toast(message.message || "已升级为配方");
+        if (message.ok) requestScripts();
+        if (activeDrawer === "scripts") renderScripts();
+        break;
+      }
+      if (batchRunning) {
+        if (message.ok) batchSuccess += 1;
+        else batchFailed += 1;
+        scriptCharts = [...scriptCharts, ...extractChartImages(metadata)].slice(0, 6);
+        const note = `${message.message || (message.ok ? "脚本完成" : "脚本失败")}${detail}`;
+        batchNotes.push(note);
+        scriptLastResult = note;
+        batchCurrentKey = "";
+        if (activeDrawer === "scripts") renderScripts();
+        runNextBatchItem();
+        break;
+      }
+      scriptBusyKey = "";
+      scriptCharts = extractChartImages(metadata);
+      scriptLastResult = `${message.message || (message.ok ? "脚本运行完成" : "脚本运行失败")}${detail}`;
+      if (activeDrawer === "scripts") renderScripts();
+      toast(scriptLastResult);
+      if (message.ok) requestProposals();
+      break;
+    }
+    case "sheet.ai_meta": {
+      if (message.request_id !== aiRequestId) break;
+      if (aiStatusEl) {
+        const parts = [
+          message.facts_count > 0 ? `记忆 ${message.facts_count}` : "",
+          message.wiki_count > 0 ? `知识 ${message.wiki_count}` : "",
+          message.tools_enabled ? "工具已启用" : "",
+        ].filter(Boolean);
+        if (parts.length > 0) aiStatusEl.textContent = parts.join(" · ");
+      }
+      break;
+    }
+    case "sheet.ai_status": {
+      if (message.request_id !== aiRequestId) break;
+      if (aiStatusEl) {
+        aiStatusEl.textContent = message.label || message.status || "正在处理…";
+      }
+      break;
+    }
+    case "sheet.ai_chunk": {
+      if (message.request_id !== aiRequestId) break;
+      if (!aiStreamEl) startAssistantBubble();
+      if (aiStatusEl) aiStatusEl.textContent = "正在生成…";
+      if (aiStreamEl) {
+        aiStreamEl.textContent += message.text;
+        const messages = aiMessagesEl();
+        if (messages) messages.scrollTop = messages.scrollHeight;
+      }
+      break;
+    }
+    case "sheet.ai_done": {
+      if (message.request_id !== aiRequestId) break;
+      const text = String(message.text || "").trim();
+      finishAssistantBubble(text, true);
+      aiHistory.push({ role: "assistant", content: text || "已完成。" });
+      aiHistory = aiHistory.slice(-12);
+      aiRequestId = "";
+      setAiBusy(false);
+      if (message.diff_staged) {
+        toast("已生成智能表提案，可在 AI 提案中审阅");
+        requestProposals();
+      } else {
+        toast("AI 已完成");
+      }
+      break;
+    }
+    case "sheet.ai_error": {
+      if (message.request_id !== aiRequestId) break;
+      finishAssistantBubble(message.message || "生成失败。", false);
+      aiRequestId = "";
+      setAiBusy(false);
+      toast(message.message || "智能表 AI 生成失败");
+      break;
+    }
+    case "sheet.save_result": {
+      saveBusy = false;
+      if (pendingHistory) {
+        const { entry, mode } = pendingHistory;
+        if (message.ok) {
+          if (mode === "push") {
+            undoStack.push(entry);
+            redoStack = [];
+          } else if (mode === "undo") {
+            redoStack.push(entry);
+          } else {
+            undoStack.push(entry);
+          }
+        } else if (mode === "undo") {
+          undoStack.push(entry);
+        } else if (mode === "redo") {
+          redoStack.push(entry);
+        }
+        pendingHistory = null;
+      }
+      updateUndoButtons();
+      if (message.ok) {
+        toast(pendingSaveMessage || "已保存");
+        if (activeDrawer === "fields" || activeDrawer === "views") {
+          closeDrawers();
+        } else if (activeDrawer === "row") {
+          if (
+            openDetailRowId &&
+            payload?.rows.some((row) => row.row_id === openDetailRowId)
+          ) {
+            openRowDetail(openDetailRowId);
+          } else {
+            closeDrawers();
+          }
+        }
+        fieldDraft = null;
+        viewDraft = null;
+      } else {
+        toast(message.message || "保存失败");
+      }
+      break;
+    }
+    case "sheet.ai_fill_result": {
+      aiFillBusy = "";
+      if (activeDrawer === "fields") buildFieldsPanel();
+      if (message.ok) {
+        toast(message.message || `已生成 ${message.filled} 行 AI 列值`);
+        if (message.proposal_id) requestProposals();
+      } else {
+        toast(message.message || "AI 列生成失败");
+      }
+      break;
+    }
+    case "sheet.attachment_picked": {
+      if (!message.ok || !message.asset) {
+        toast(message.message || "上传附件失败");
+        break;
+      }
+      const row = payload?.rows.find((item) => item.row_id === message.row_id);
+      if (!row) break;
+      const column = payload?.schema.columns.find(
+        (item) => item.column_id === message.column_id
+      );
+      if (!column) break;
+      const previous = attachmentItems(row[message.column_id]);
+      const next = [...previous];
+      if (!next.some((item) => item.asset_id === message.asset?.asset_id)) {
+        next.push(message.asset);
+      }
+      const redoOps = [
+        {
+          op: "update_cells",
+          cells: [
+            {
+              row_id: message.row_id,
+              column_id: message.column_id,
+              value: next,
+            },
+          ],
+        },
+      ];
+      const undoOps = [
+        {
+          op: "update_cells",
+          cells: [
+            {
+              row_id: message.row_id,
+              column_id: message.column_id,
+              value: previous,
+            },
+          ],
+        },
+      ];
+      saveOps(redoOps, "已添加附件", {
+        label: "添加附件",
+        undoOps,
+        redoOps,
+      });
+      break;
+    }
+    case "sheet.attachment_result": {
+      toast(message.message || (message.ok ? "附件已打开" : "打开附件失败"));
+      break;
+    }
+    case "sheet.proposal_result":
+      proposalBusyId = "";
+      if (message.ok) {
+        proposals = proposals.filter(
+          (proposal) => proposal.proposal_id !== message.proposal_id
+        );
+        grid.setProposalHighlights(proposalHighlights(proposals));
+        updateProposalsButton();
+        if (activeDrawer === "proposals") renderProposals();
+        toast(message.message || "提案已处理");
+      } else {
+        if (activeDrawer === "proposals") renderProposals();
+        toast(message.message || "提案处理失败");
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function bootstrap(): void {
+  window.QMXSheet = { receive: handleHostMessage };
+  bindToolbar();
+  renderModeBar();
+  setTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  postToHost({ type: "sheet.ready" });
+
+  if (hostAvailable) {
+    showLoading("等待宿主载入智能表…");
+    bridgeWaitTimer = window.setTimeout(() => {
+      if (!payload) {
+        showLoading("等待宿主载入智能表…（可用 ?rows=1000 本地预览）");
+      }
+    }, 4000);
+  } else {
+    loadPayload(fixtureFromUrl());
+  }
+}
+
+bootstrap();

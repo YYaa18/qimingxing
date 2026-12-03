@@ -14,6 +14,10 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var wikiError = ""
     @Published private(set) var wikiHistory: [String] = []
     @Published private(set) var wikiSaveState: WikiSaveState = .idle
+    @Published private(set) var sheetSummaries: [SheetSummary] = []
+    @Published private(set) var sheetPayload: [String: Any]?
+    @Published private(set) var sheetLoading = false
+    @Published private(set) var sheetError = ""
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
@@ -48,6 +52,13 @@ final class WorkspaceStore: ObservableObject {
         self.wikiPage = wikiPage
         self.wikiCounts = ["topic": previewWikiPages.count]
         self.wikiHistory = wikiPage == nil ? [] : ["topics/previous-topic.md"]
+    }
+
+    init(previewSheetSummaries: [SheetSummary], sheetPayload: [String: Any]?) {
+        self.brainClient = nil
+        self.fileURL = nil
+        self.sheetSummaries = previewSheetSummaries
+        self.sheetPayload = sheetPayload
     }
 
     private func observe() {
@@ -171,13 +182,15 @@ final class WorkspaceStore: ObservableObject {
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
         async let journal = brainClient.fetchWikiIndex(kind: "journal")
         async let sources = brainClient.fetchWikiIndex(kind: "source")
-        let (d, t, j, s) = await (docs, topics, journal, sources)
+        async let sheets = brainClient.fetchSheetIndex()
+        let (d, t, j, s, sheetItems) = await (docs, topics, journal, sources, sheets)
         wikiCounts = [
             "doc": d.count,
             "topic": t.count,
             "journal": j.count,
             "source": s.count,
         ]
+        sheetSummaries = sheetItems
     }
 
     func loadWiki(kind: String) async {
@@ -190,6 +203,42 @@ final class WorkspaceStore: ObservableObject {
         if pages.isEmpty {
             wikiError = "知识库暂时为空，完成任务后会自动沉淀。"
         }
+    }
+
+    // MARK: - Smart Tables
+
+    func loadSheetIndex() async {
+        guard let brainClient else { return }
+        sheetLoading = true
+        sheetError = ""
+        defer { sheetLoading = false }
+        let items = await brainClient.fetchSheetIndex()
+        sheetSummaries = items
+        if items.isEmpty {
+            sheetError = "还没有智能表。后续从 QuickEntry 沉淀或导入 CSV/XLSX 后会出现在这里。"
+        }
+    }
+
+    func loadSheet(path: String) async {
+        guard let brainClient else { return }
+        if (sheetPayload?["sheet_path"] as? String) != path {
+            sheetPayload = nil
+        }
+        sheetLoading = true
+        sheetError = ""
+        defer { sheetLoading = false }
+        if let payload = await brainClient.fetchSheetPayload(path: path) {
+            sheetPayload = payload
+        } else {
+            sheetPayload = nil
+            sheetError = "读取智能表失败：\(path)"
+            brainClient.liveSheetBridge.sendClearContext()
+        }
+    }
+
+    func clearSheet() {
+        sheetPayload = nil
+        sheetError = ""
     }
 
     func refreshWiki(kind: String, query: String = "") async {

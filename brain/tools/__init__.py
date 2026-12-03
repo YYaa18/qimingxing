@@ -67,6 +67,13 @@ from brain.tools.orchestration_tools import (
 )
 from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
+from brain.tools.sheet_tools import (
+    SheetProposeDiffTool,
+    SheetQueryTool,
+    SheetReadTool,
+    SheetRunScriptTool,
+    SheetScriptSaveTool,
+)
 from brain.tools.shell_tool import ShellTool
 from brain.tools.skill_tools import (
     SkillDiscoverTool,
@@ -140,6 +147,11 @@ def build_default_tool_registry(
     registry.register(InboxScanTool(config))
     registry.register(WorkHistoryInspectTool())
     registry.register(DocInspectTool())
+    registry.register(SheetReadTool())
+    registry.register(SheetQueryTool())
+    registry.register(SheetProposeDiffTool())
+    registry.register(SheetRunScriptTool())
+    registry.register(SheetScriptSaveTool())
     registry.register(SheetTransformTool())
     registry.register(PDFOpsTool())
     registry.register(DocGenerateTool())
@@ -223,6 +235,11 @@ __all__ = [
     "PDFOpsTool",
     "ScheduleTaskTool",
     "SearchProvider",
+    "SheetProposeDiffTool",
+    "SheetQueryTool",
+    "SheetReadTool",
+    "SheetRunScriptTool",
+    "SheetScriptSaveTool",
     "SheetTransformTool",
     "ShellTool",
     "PythonSandboxTool",

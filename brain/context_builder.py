@@ -122,6 +122,7 @@ class BuildStats:
     l3_section_tokens: int = 0
     l3_skills_tokens: int = 0
     l3_attachments_tokens: int = 0
+    l3_context_refs_tokens: int = 0
     total_tokens: int = 0
     total_with_tools: int = 0
     tools_tokens: int = 0
@@ -208,6 +209,7 @@ class ContextBuilder:
         categories: Optional[Dict[str, MemoryCategory]] = None,
         recalled_skills: Optional[List[MemorySkill]] = None,
         extra_l3_sections: Optional[List[str]] = None,
+        context_refs_l3: Optional[str] = None,
         retrieval_ms: float = 0.0,
         system_base_prompt: str = BASE_SYSTEM_PROMPT,
         resolved_budget: Optional[Any] = None,
@@ -269,12 +271,16 @@ class ContextBuilder:
             recall_cap = int(resolved_budget.recall_cap)
             skills_cap = int(resolved_budget.skills_cap)
             attachments_cap = int(resolved_budget.attachments_cap)
+            context_refs_cap = int(
+                getattr(resolved_budget, "context_refs_cap", attachments_cap)
+            )
             desktop_cap = int(resolved_budget.desktop_cap)
             l3_total_cap = int(resolved_budget.l3_total_cap)
         else:
             recall_cap = self.budget.l3_recall_tokens
             skills_cap = self.budget.l3_skills_tokens
             attachments_cap = self.budget.l3_attachments_tokens
+            context_refs_cap = self.budget.l3_context_refs_tokens
             desktop_cap = self.budget.l3_desktop_ocr_tokens
             l3_total_cap = 0  # legacy mode: no separate L3 total cap
 
@@ -295,6 +301,12 @@ class ContextBuilder:
             if extra_text:
                 extra_text += "\n\n" + SOURCE_ATTRIBUTION_REMINDER
                 l3_blocks.append(("attachments", 2, extra_text))
+
+        refs_text = str(context_refs_l3 or "").strip()
+        if refs_text and context_refs_cap > 0:
+            refs_text = truncate_to_tokens(refs_text, context_refs_cap)
+            if refs_text:
+                l3_blocks.append(("context_refs", 2, refs_text))
 
         expand_tl = needs_full_timeline(user_text)
         stats.timeline_expanded = expand_tl
@@ -317,6 +329,9 @@ class ContextBuilder:
         )
         stats.l3_attachments_tokens = sum(
             self.meter.count(text) for kind, _, text in l3_blocks if kind == "attachments"
+        )
+        stats.l3_context_refs_tokens = sum(
+            self.meter.count(text) for kind, _, text in l3_blocks if kind == "context_refs"
         )
 
         final_user_content = self._apply_ocr_budget(

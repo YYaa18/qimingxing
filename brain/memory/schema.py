@@ -251,4 +251,18 @@ CREATE TABLE IF NOT EXISTS wiki_links (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wiki_links_dst ON wiki_links(dst_path);
+
+CREATE TABLE IF NOT EXISTS sheet_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    sheet_path TEXT NOT NULL,
+    base_revision TEXT NOT NULL,
+    ops_json TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+
+CREATE INDEX IF NOT EXISTS idx_sheet_proposals_path_status
+    ON sheet_proposals(sheet_path, status, created_at DESC);
 """

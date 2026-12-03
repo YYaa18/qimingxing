@@ -690,6 +690,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 payload.text,
                 force_screen=False,
                 attachments=list(payload.attachments or []),
+                context_refs=list(payload.context_refs or []),
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
             )
@@ -743,6 +744,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 turn_id,
                 user_text,
                 force_screen=True,
+                context_refs=list(payload.context_refs or []),
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
             )

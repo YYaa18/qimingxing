@@ -143,7 +143,8 @@ class WikiIndexMixin:
             conn.execute(
                 "DELETE FROM memory_fts WHERE item_type = 'wiki'"
             )
-            conn.execute("DELETE FROM wiki_links")
+            # Smart Table links share wiki_links; a wiki reindex must not wipe them.
+            conn.execute("DELETE FROM wiki_links WHERE relation != 'sheet_wikilink'")
             conn.commit()
 
 

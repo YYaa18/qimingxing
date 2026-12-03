@@ -3,7 +3,7 @@
 > **Single Source of Truth**: [`design-tokens.json`](../design-tokens.json)
 > **Stitch Project**: `projects/12669618342539363563`
 > **Stitch Design System**: `assets/canvas_node_node_mcp-ds-node-assets1102733204978141809`
-> **Last Synced**: `2026-12-02T13:20:06Z` (18 screens + 1 design system)
+> **Last Synced**: `2026-12-03T02:29:50Z` (32 screens + 1 design system)
 
 ---
 
@@ -58,7 +58,7 @@ Calibrated warm obsidian surfaces (never inverted light values, never pure `#000
 
 ## 3. Typography Rules (Native macOS Optical Stack)
 
-Both SwiftUI (`DesignSystem.swift`) and the offline TipTap WebView (`LiveDocEditorView`) map the exact scale from `design-tokens.json` onto native macOS optical fonts (never web fallback `Inter`):
+Both SwiftUI (`DesignSystem.swift`) and embedded WebViews (`editor_web/` & `sheet_web/`) map the exact scale from `design-tokens.json` onto native macOS optical fonts (never web fallback `Inter`):
 
 - **Primary Sans Stack:** `-apple-system`, `SF Pro Display`, `SF Pro Text`, `PingFang SC`, sans-serif.
 - **Monospace Stack:** `SF Mono`, `ui-monospace`, `Menlo`, monospace with `tabular-nums` strictly for timestamps, file paths, and counters.
@@ -78,89 +78,92 @@ Both SwiftUI (`DesignSystem.swift`) and the offline TipTap WebView (`LiveDocEdit
 
 - **Default Flagship Window Size:** `1200 × 780` (clamped dynamically to `78% × 80%` of the active screen's `visibleFrame`, capped at `1360 × 880`; min `820 × 540`).
 - **3-Pane Proportion:**
-  1. **Left Navigation Rail (`176px`, `#F5F3EE` / `#111110`):** Translucent macOS sidebar with thin monochrome SF Symbols and right-aligned tabular counts.
+  1. **Left Navigation Rail (`204px`, `#F5F3EE` / `#111110`):** Translucent macOS sidebar with thin monochrome SF Symbols and right-aligned tabular counts.
   2. **Middle List Column (`256px`, `#FAF9F6` / `#161614`, collapsible via `⌘\`):** Quiet search input, crisp header icon actions (no full-width colored `+ New` banner), underline filter tabs (`tabs-horizontal`), and scannable list rows.
-  3. **Hero Main Stage (`flex: 1`, `#FFFDF9` / `#1C1C19`):** Quiet `44px` single top toolbar, centered `760px–780px` editorial canvas (expanding smoothly in Focus Mode `⌘\`), and a `36px` default-collapsed bottom neighbors strip.
+  3. **Hero Main Stage (`flex: 1`, `#FFFDF9` / `#1C1C19`):** Quiet `44px` single top toolbar, centered `760px–780px` editorial canvas for documents/threads (or fluid wide canvas for Smart Tables), and a `36px` default-collapsed bottom neighbors strip.
 - **Controls:** `30px` button height, `7px` button radius, `28px` icon buttons, `40px` collapsed historical turn rows, `56px` deliverable artifact rows, `36px` spacing between expanded conversation turns.
 
 ---
 
 ## 5. Commercial Anti-Patterns (Strictly Banned)
 
-- **Zero Tailwind / AI-Template Clichés:** No `#2563EB` default blue, no `#18181B` cold zinc, no `#059669` neon emerald, no purple/cyan gradients, no glowing borders, no `✨` sparkle icons.
+- **Zero Tailwind / AI-Template Clichés:** No `#2563EB` default blue, no `#18181B` cold zinc, no `#059669` neon emerald, no purple/cyan gradients, no glowing borders, no `✨` / `sparkles` icons.
 - **Zero Box-in-Box / Pill Soup:** No colored left-border callout boxes on user questions, no full-width colored `+ New Document` bars, no green `已保存` pill badges, no colorful tag pills.
 - **Zero Ant-Text:** Nothing below `12px`.
-- **Zero Fictional SaaS Chrome:** Qimingxing is a local-first single-user macOS desktop app — never render user avatars, workspace/team switchers, cloud sync/latency badges, or duplicate bottom AI prompt boxes inside document editors.
+- **Zero Fictional SaaS Chrome:** Qimingxing is a local-first single-user macOS desktop app — never render user avatars, workspace/team switchers, cloud sync/latency badges, or Excel ribbons.
 
 ---
 
 ## 6. Real Qimingxing Workspace Information Architecture (Source of Truth)
 
-### Left Navigation Rail (`176px`)
-- **Header:** `MorningStarMark` (`14px`) + `工作区` (`14px` Semibold).
+### Left Navigation Rail (`204px`)
+- **Header:** `MorningStarMark` (`14px`) + `工作区` (`13.5px` Semibold) + `⌘K` global quick-jump trigger.
 - **Group 1 — 用户工作区:**
   - `文档` (`docs/*.md`, origin filter `全部 / 人工创建 / AI 产出`, inline `/ai` & `⌘J` assist, delete confirmation)
-  - `表格` (`待开发` placeholder; hides middle list column when active)
+  - `表格` (`sheets/*.qtable.json`, AI Smart Table workbench with persisted Python sandbox recipes & multi-view support; see ADR-0003)
   - `产物` (deliverable files with quiet `AI 产出` / `人工创建` origin badges)
 - **Group 2 — AI 沉淀:**
   - `今天` (`sun.max`, Today Hub) · `对话` (`bubble.left.and.bubble.right`) · `任务` (`clock`)
   - *Hairline divider*
   - `日记` (`calendar`) · `主题库` (`books.vertical`) · `来源库` (`link`)
 
-### Middle List Column (`256px`, collapsible via `⌘\`, hidden on `表格`)
-- **用户工作区 (`文档 / 产物`):** Quiet search input, crisp header icon actions (`square.and.pencil` 新建文档 + `arrow.clockwise` 刷新), minimal underline origin/tag filter tabs (`全部 / 人工创建 / AI 产出`), and scannable rows.
-- **AI 沉淀 (`今天 / 对话 / 任务 / 日记 / 主题库 / 来源库`):** Contextual search input, day-grouped conversation threads, background tasks (with quiet `6px` status dot), daily journal entries, topic pages, and source library entries.
-
-### Hero Main Stage (`flex: 1`, centered `760–780px` column)
-- **Live Document View (`docs/*.md` & `WikiStore` local `.md`):**
-  - `44px` topbar: `⌘\` list toggle, back arrow, monospace path (`docs/xxx.md` or `topics/xxx.md`), silent save indicator (invisible when saved; `6px` warm amber dot when dirty), `</>` source mode toggle, privacy lock icon, monochrome dark `协作` primary CTA, and `•••` menu (including delete confirmation).
-  - Canvas: `26px` display title inside editor, TipTap WYSIWYG blocks, `#2F4F7F` understated `[[wikilink]]` links, editorial Inline Diff review bar (`待审阅 N 处修改` · `全部接受` / `全部拒绝`) with muted terracotta/forest tints, and dark `#1C1B18` floating selection Bubble Menu (`润色 | 精简 | 改写 | B | I | 链接`).
-  - Bottom `36px` collapsed neighbors strip: `关联：N 主题 · M 来源 · K 避坑 ⌄`.
-- **Editor Micro-Interaction Specs (Plan B & 4-Stage Inline AI):**
-  - **行内 AI 协作全链路状态 (`780×837`):** Full 4-stage state machine for `/ai` and `⌘J` (`等待` → `生成` → `待确认` → `落盘`), aligned 1-to-1 with Protocol v1.0 `surface.action` streaming and diff confirmation.
-  - **斜杠菜单方案 B (`520×342` + `780×520`):** Left-right linked preview dual-pane slash command palette with a complete miniature preview atlas covering all remaining 6 insertable block/reference items.
-- **Long-Thread Conversation View:**
-  - `44px` topbar: `⌘\` toggle, date & turn count (`今天 · 共 N 轮`), borderless dropdown `本线程目录 (N 轮) ⌄`, copy icon, monochrome dark `继续对话` primary CTA.
-  - Canvas: when turns `> 3`, earlier turns collapse into `40px` single-row summary rows; recent turns expand with clean editorial typography (`你 · HH:MM` metadata + `16.5px Semibold` question heading, NO left colored bar), book-like `15px` AI answers with hairline tables, quiet top-right `沉淀为活文档` (`POST /api/wiki/page` into `docs/` with `origin: "ai"`) + `复制` actions (hover-emphasized), and neutral `#EFECE6` source chips.
-  - **继续对话方案 B (`760×180`):** Bottom continuation dock combining contextual follow-up suggestion chips with a compact refined input capsule.
-- **Background Task & Artifact Detail View:**
-  - `44px` topbar: `⌘\` toggle, `后台任务 · MM月DD日 HH:mm`, secondary `打开产物目录` button.
-  - Canvas: `24px` title, quiet inline status + 3-step trajectory (`规划 — 执行 — 验收`) + `沙箱隔离` tag, understated knowledge promotion bar (`已自动沉淀至知识库主题：…` + `打开活文档 →` in `#2F4F7F`), `执行结论` summary & hairline table, and `56px` native deliverable rows (`快速预览` · `复制文件` · `在访达显示`).
-- **Secondary Workspace Views (`1440×900`):**
-  - `今天工作区首页 · Today Hub`, `产物库与来源库 · Artifacts & Sources`, `日记 · Daily Journal`, `主题库 · Topic Library`, and `表格工作台（待开发）· Tables Placeholder`.
+### Hero Main Stage Surfaces
+- **Live Document View (`live_doc`, `docs/*.md` & `WikiStore`):**
+  - `44px` topbar, `26px` display title inside editor, TipTap WYSIWYG blocks, `#2F4F7F` `[[wikilink]]` chips, right-margin `240px` revision sidebar, **Inline AI 4-Stage Lifecycle** (`等待 / 生成 / 待确认 / 落盘`), and **Slash Menu Plan B** (`520×342` left-right linked preview dual-pane + 6-item miniature preview atlas).
+- **AI Smart Table View (`live_sheet`, `sheets/*.qtable.json`, 9-Screen Suite — ADR-0003):**
+  - Lightweight AI-native structured information table (NO Excel coordinate grid or ribbon): typed comprehensive columns (`文本 / 长文本 / 单多选状态 / 日期 / 数字货币 / 复选框 / 链接与[[双链]] / AI 智能列 / 轻公式 / 跨表关联`), field config popover (`960×475`), record inspector slide-over drawer, dedicated in-table `⌘J` collaboration panel with non-destructive Diff review, and **persisted reusable Python sandbox script & recipe batch runner** (`sheets/<slug>.scripts/` + `sheets/_recipes/`).
+  - Multi-view extensions over the same `.qtable.json` model: Kanban Swimlane (`看板泳道视图`), Gantt Timeline (`甘特时间线视图`), Summary Dashboard (`汇总仪表盘视图`), and Gallery & Lineage (`画廊与血缘视图`).
+- **Long-Thread Conversation & Background Task Views:**
+  - Thread view with `>3` earlier-turn quiet fold, `本线程目录 (N 轮)`, `沉淀为活文档`, and **Continue Chat Plan B** (`760×180` follow-up chips + refined composer).
+  - Task detail with 3-segment Dawn Indigo micro-track, knowledge promotion margin note, and native deliverables hairline table.
 
 ---
 
 ## 7. QuickEntry Floating Panel & System Settings
 
-- **QuickEntry Floating Panel (`760pt` width, Redesign `1A+2B+3B+4B`):**
-  - Re-skinned from the `760×716` current baseline to the `760×582` **Warm Morning Paper + Dawn Indigo** floating workbench (`1A+2B+3B+4B`), eliminating cold zinc/blue chrome while preserving fast keyboard-first capture.
-  - **1A Expandable Multi-File Drawer (`760×270`):** Dedicated drawer for managing multiple attached local files/screenshots without crowding the prompt composer.
-  - **Model Picker Dual-Column Drawer (`760×205`):** Full-width dual-column drawer for clean provider/model switching without nested popover clutter.
-- **System Settings (`1440×1024`):**
-  - Aligned to the `1440×1024` desktop workbench baseline using the same Warm Morning Paper tonal hierarchy (`#F5F3EE` sidebar + `#FFFDF9` detail canvas), covering General, Models, Skills, Browser, Worker Profiles, and Permissions/Diagnostics.
+- **QuickEntry Floating Panel (`760pt` width, `1A+2B+3B+4B` + Cross-Workspace Context States 1–5):**
+  - Warm Morning Paper + Dawn Indigo floating workbench (`760×582`) with `1A` expandable multi-file/context drawer (`760×270`) and full-width dual-column model picker drawer (`760×205`).
+  - **Cross-Workspace Fast Q&A & Direct Jump (States 1–5):** Users can query any Smart Table / Live Document directly from QuickEntry without opening Workspace (auto-recalled or explicitly attached via `@` context picker `760×410`), run cross-table sandbox verification (`760×415`), preview promoting results into a new Smart Table / appending with column mapping (`760×433` / `760×503`) or into a Live Document with `[[wikilink]]` insertion (`760×503`), and jump directly into Workspace (`打开智能表 →`).
+- **System Settings (`1440×1024` design / `920×700` default macOS window):**
+  - Standalone macOS Preferences window with centered 9-tab topbar and unified Warm Morning Paper `editorialSection` layout across all panes.
 
 ---
 
-## 8. Complete Stitch Screen Inventory (18 Screens, Synced 2026-12-02)
+## 8. Complete Stitch Screen Inventory (32 Screens, Synced 2026-12-03)
 
-| # | Category | Screen Title | Dimensions | Stitch Screen ID |
-| :--- | :--- | :--- | :--- | :--- |
-| 01 | `workspace_core` | 活文档工作台 · Live Document Workbench | `1440×1024` | `node_12222238834528172674` |
-| 02 | `workspace_core` | 长对话工作台 · Long-Thread Conversation | `1440×1024` | `node_11203123917726494245` |
-| 03 | `workspace_core` | 专注写作与协同模式 · Focus Mode | `1440×1706` | `node_12145402412110562187` |
-| 04 | `workspace_core` | 后台任务与产物详情 · Background Task & Artifact Detail | `1440×1024` | `node_3964534131471626188` |
-| 05 | `workspace_secondary` | 今天工作区首页 · Today Hub | `1440×900` | `node_14870184791371232885` |
-| 06 | `workspace_secondary` | 产物库与来源库 · Artifacts & Sources | `1440×900` | `node_10665519316996893606` |
-| 07 | `workspace_secondary` | 日记 · Daily Journal | `1440×900` | `node_16557621764332989403` |
-| 08 | `workspace_secondary` | 主题库 · Topic Library | `1440×900` | `node_2131336278260307966` |
-| 09 | `workspace_secondary` | 表格工作台（待开发）· Tables Placeholder | `1440×900` | `node_17808475334974634389` |
-| 10 | `editor_interaction` | 行内 AI 协作全链路状态 · 等待 / 生成 / 待确认 / 落盘 | `780×837` | `node_11460387850232513427` |
-| 11 | `editor_interaction` | 斜杠菜单方案 B · 左右联动预览双面板 | `520×342` | `node_8904383401654287191` |
-| 12 | `editor_interaction` | 斜杠菜单方案 B · 其余 6 项右侧微缩预览图集 | `780×520` | `node_18065479682301340811` |
-| 13 | `editor_interaction` | 继续对话方案 B · 追问芯片 + 精炼输入舱 | `760×180` | `node_123223615523040105` |
-| 14 | `quick_entry` | QuickEntry 现状 · 悬浮快问浮窗 (760pt) | `760×716` | `node_4346167757325829368` |
-| 15 | `quick_entry` | QuickEntry 重构终版 · 晨雾暖纸 + 拂晓深靛 (1A+2B+3B+4B) | `760×582` | `node_8761474849777157071` |
-| 16 | `quick_entry` | QuickEntry 1A 展开态参考 · 多文件管理抽屉 | `760×270` | `node_15893407966077434133` |
-| 17 | `quick_entry` | QuickEntry 模型选择展开态参考 · 全宽双列抽屉 | `760×205` | `node_10338313184665746490` |
-| 18 | `settings` | 系统设置 · Settings | `1440×1024` | `node_14401495567757821697` |
+> **Local source of truth**: the 32 DESIGN_V2 HTML exports live in `.stitch/designs/` and are tracked in git. They embed the v2.1.0 Tailwind config, but still reference the Tailwind Play CDN and Google Fonts; offline they are source references, not self-contained renderings.
+
+| # | Category | Screen Title | Dimensions | Stitch Screen ID | 本地 HTML |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 01 | `workspace_core` | 活文档工作台 · Live Document Workbench | `1440×1024` | `node_12222238834528172674` | `.stitch/designs/01-live-doc-workbench.html` |
+| 02 | `workspace_core` | 长对话工作台 · Long-Thread Conversation | `1440×1024` | `node_11203123917726494245` | `.stitch/designs/02-long-thread-conversation.html` |
+| 03 | `workspace_core` | 专注写作与协同模式 · Focus Mode | `1440×1706` | `node_12145402412110562187` | `.stitch/designs/03-focus-mode.html` |
+| 04 | `workspace_core` | 后台任务与产物详情 · Background Task & Artifact Detail | `1440×1024` | `node_3964534131471626188` | `.stitch/designs/04-task-artifact-detail.html` |
+| 05 | `workspace_secondary` | 今天工作区首页 · Today Hub | `1440×1024` | `node_14870184791371232885` | `.stitch/designs/05-today-hub.html` |
+| 06 | `workspace_secondary` | 产物库与来源库 · Artifacts & Sources | `1440×1024` | `node_10665519316996893606` | `.stitch/designs/06-artifacts-and-sources.html` |
+| 07 | `workspace_secondary` | 日记 · Daily Journal | `1440×1024` | `node_16557621764332989403` | `.stitch/designs/07-daily-journal.html` |
+| 08 | `workspace_secondary` | 主题库 · Topic Library | `1440×1024` | `node_2131336278260307966` | `.stitch/designs/08-topic-library.html` |
+| 09 | `smart_table` | 智能表格工作台 · AI Smart Table Workbench | `1440×1024` | `node_4909882446176492879` | `.stitch/designs/09-smart-table-workbench.html` |
+| 10 | `smart_table` | 多维表格 · 新增字段列配置浮层（AI 字段 / 公式 / 跨表关联） | `960×475` | `node_14930960852269516339` | `.stitch/designs/10-smart-table-field-config.html` |
+| 11 | `smart_table` | 智能表格 · 看板泳道视图 | `1440×1024` | `node_8650787517844459746` | `.stitch/designs/11-smart-table-kanban-view.html` |
+| 12 | `smart_table` | 智能表格 · 甘特时间线视图 | `1440×1024` | `node_8579624866811367281` | `.stitch/designs/12-smart-table-gantt-view.html` |
+| 13 | `smart_table` | 智能表格 · 汇总仪表盘视图 | `1440×1024` | `node_4335992204287203414` | `.stitch/designs/13-smart-table-dashboard-view.html` |
+| 14 | `smart_table` | 智能表格 · 画廊与血缘视图 | `1440×1024` | `node_6033481810180362663` | `.stitch/designs/14-smart-table-gallery-lineage-view.html` |
+| 15 | `smart_table` | 智能表格 · 卡片展开行详情抽屉 | `1440×1024` | `node_11106955010588915705` | `.stitch/designs/15-smart-table-record-inspector.html` |
+| 16 | `smart_table` | 智能表格 · 脚本配方批量执行面板 | `1440×1024` | `node_10726624116431763608` | `.stitch/designs/16-smart-table-script-recipe-runner.html` |
+| 17 | `smart_table` | 智能表格 · 协同 ⌘J 对话面板 | `1440×1024` | `node_8829389850655877306` | `.stitch/designs/17-smart-table-inline-ai-panel.html` |
+| 18 | `editor_interaction` | 行内 AI 协作全链路状态 · 等待 / 生成 / 待确认 / 落盘 | `780×837` | `node_11460387850232513427` | `.stitch/designs/18-inline-ai-lifecycle.html` |
+| 19 | `editor_interaction` | 斜杠菜单方案 B · 左右联动预览双面板 | `520×342` | `node_8904383401654287191` | `.stitch/designs/19-slash-menu-plan-b-dual-pane.html` |
+| 20 | `editor_interaction` | 斜杠菜单方案 B · 其余 6 项右侧微缩预览图集 | `780×520` | `node_18065479682301340811` | `.stitch/designs/20-slash-menu-plan-b-preview-atlas.html` |
+| 21 | `editor_interaction` | 继续对话方案 B · 追问芯片 + 精炼输入舱 | `760×180` | `node_123223615523040105` | `.stitch/designs/21-continue-chat-plan-b.html` |
+| 22 | `quick_entry` | QuickEntry 重构终版 · 晨雾暖纸 + 拂晓深靛 (1A+2B+3B+4B) | `760×582` | `node_8761474849777157071` | `.stitch/designs/22-quick-entry-redesign-final.html` |
+| 23 | `quick_entry` | QuickEntry 1A 展开态参考 · 多文件管理抽屉 | `760×270` | `node_15893407966077434133` | `.stitch/designs/23-quick-entry-1a-files-drawer.html` |
+| 24 | `quick_entry` | QuickEntry 模型选择展开态参考 · 全宽双列抽屉 | `760×205` | `node_10338313184665746490` | `.stitch/designs/24-quick-entry-model-picker-drawer.html` |
+| 25 | `quick_entry` | QuickEntry 跨工作区免打开问答与 @ 上下文引用态 | `760×549` | `node_12065480222614208671` | `.stitch/designs/25-quick-entry-cross-workspace-qa.html` |
+| 26 | `quick_entry` | QuickEntry 状态 1 · @ 工作区上下文选择器浮层 | `760×410` | `node_7382156421062215686` | `.stitch/designs/26-quick-entry-state-1-at-picker.html` |
+| 27 | `quick_entry` | QuickEntry 状态 2 · 跨表沙箱核对与推理中 | `760×415` | `node_10262676749941875093` | `.stitch/designs/27-quick-entry-state-2-sandbox-verify.html` |
+| 28 | `quick_entry` | QuickEntry 状态 3 · 沉淀为智能表 / 活文档确认抽屉 | `760×433` | `node_229995153901806781` | `.stitch/designs/28-quick-entry-state-3-promote-drawer.html` |
+| 29 | `quick_entry` | QuickEntry 状态 4 · 追加至现有表列映射预览态 | `760×503` | `node_7979943858689714560` | `.stitch/designs/29-quick-entry-state-4-append-mapping.html` |
+| 30 | `quick_entry` | QuickEntry 状态 5 · 沉淀为活文档与双链插入预览态 | `760×503` | `node_1765176040030861640` | `.stitch/designs/30-quick-entry-state-5-promote-doc-preview.html` |
+| 31 | `settings` | 系统设置 · Settings | `1440×1024` | `node_14401495567757821697` | `.stitch/designs/31-system-settings.html` |
+| 32 | `design_spec` | SwiftUI DesignSystem Token 映射规范 (v2.1.0) | `960×1256` | `node_17263266599642859712` | `.stitch/designs/32-swiftui-token-mapping-spec.html` |

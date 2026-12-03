@@ -809,6 +809,13 @@
           "title": "Data",
           "type": "object"
         },
+        "context_refs": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceContextRef"
+          },
+          "title": "Context Refs",
+          "type": "array"
+        },
         "turn_mode": {
           "anyOf": [
             {
@@ -869,6 +876,13 @@
             "type": "string"
           },
           "title": "Attachments",
+          "type": "array"
+        },
+        "context_refs": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceContextRef"
+          },
+          "title": "Context Refs",
           "type": "array"
         },
         "turn_mode": {
@@ -1449,6 +1463,37 @@
       "title": "SheetPreview",
       "type": "object"
     },
+    "SheetSelection": {
+      "description": "Cell/range selection for a live_sheet surface.\n\nRows and columns are addressed by stable IDs rather than display indexes so\nsorting, filtering, and concurrent edits cannot silently retarget a\nselection.",
+      "properties": {
+        "row_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Row Ids",
+          "type": "array"
+        },
+        "column_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Column Ids",
+          "type": "array"
+        },
+        "cell_range": {
+          "default": "",
+          "title": "Cell Range",
+          "type": "string"
+        },
+        "selected_text": {
+          "default": "",
+          "title": "Selected Text",
+          "type": "string"
+        }
+      },
+      "title": "SheetSelection",
+      "type": "object"
+    },
     "SourceItem": {
       "properties": {
         "title": {
@@ -1554,7 +1599,10 @@
             "timeout",
             "host_disconnected",
             "invalid_args",
-            "execution_failed"
+            "execution_failed",
+            "stale_revision",
+            "proposal_expired",
+            "not_found"
           ],
           "title": "Error Code",
           "type": "string"
@@ -1631,6 +1679,58 @@
           "default": "",
           "title": "Surrounding Excerpt",
           "type": "string"
+        },
+        "sheet_path": {
+          "default": "",
+          "title": "Sheet Path",
+          "type": "string"
+        },
+        "sheet_title": {
+          "default": "",
+          "title": "Sheet Title",
+          "type": "string"
+        },
+        "sheet_revision": {
+          "default": "",
+          "title": "Sheet Revision",
+          "type": "string"
+        },
+        "active_view": {
+          "default": "",
+          "title": "Active View",
+          "type": "string"
+        },
+        "sheet_schema": {
+          "additionalProperties": true,
+          "title": "Sheet Schema",
+          "type": "object"
+        },
+        "sheet_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SheetSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sample_rows": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Sample Rows",
+          "type": "array"
+        },
+        "bound_scripts": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Bound Scripts",
+          "type": "array"
         }
       },
       "title": "SurfaceContextChangedPayload",
@@ -2479,6 +2579,59 @@
         }
       },
       "title": "UIStatePayload",
+      "type": "object"
+    },
+    "WorkspaceContextRef": {
+      "description": "Typed QuickEntry reference to a workspace resource.\n\n`ref` is a workspace-relative path (`.qtable.json`, `.md`, recipe slug, …)\nvalidated by the corresponding store before any content is injected.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "ref": {
+          "title": "Ref",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "view_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "View Id"
+        },
+        "mode": {
+          "default": "explicit",
+          "enum": [
+            "explicit",
+            "auto",
+            "pinned"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "title": "WorkspaceContextRef",
       "type": "object"
     }
   }

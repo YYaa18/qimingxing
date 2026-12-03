@@ -1,0 +1,294 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>多维表格 · 新增字段列配置浮层（AI 字段 / 公式 / 跨表关联）</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface-window text-text-primary font-body antialiased p-5 m-0">
+  <div class="w-[920px] flex flex-col gap-md">
+
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-sm">
+        <span class="font-title text-title-lg text-text-primary">点击表头「+」新增字段列 · 三种核心配置浮层</span>
+        <span data-design-text-token="mono-sm" class="px-sm py-0.5 rounded bg-surface-canvas border border-border font-mono text-mono-sm text-text-tertiary">300px Popover × 3</span>
+      </div>
+      <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">Warm Morning Paper + Dawn Indigo</span>
+    </div>
+
+    <!-- 3 Popovers Side-by-Side -->
+    <div class="grid grid-cols-3 gap-md items-stretch">
+
+      <!-- Popover 1: AI Auto Field -->
+      <section class="rounded-xl bg-surface-canvas border border-border shadow-[0_16px_40px_rgba(28,27,24,0.10)] overflow-hidden flex flex-col justify-between" aria-label="AI 自动字段配置">
+        <div class="flex flex-col">
+          <!-- Popover Header -->
+          <div class="h-10 px-md bg-surface-list border-b border-border flex items-center justify-between">
+            <span class="font-label text-label-sm font-semibold text-accent-indigo">✦ 新增 AI 自动字段</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+          </div>
+
+          <div class="p-md flex flex-col gap-sm">
+            <!-- Field Type Switcher -->
+            <div class="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-surface-subtle">
+              <button type="button" class="h-6 rounded bg-surface-canvas text-accent-indigo font-label text-label-sm font-medium shadow-sm">AI 字段</button>
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">fx 公式</button>
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">跨表关联</button>
+            </div>
+
+            <!-- Field Name -->
+            <div class="flex flex-col gap-1">
+              <label for="ai-col-name" class="font-label text-label-sm text-text-tertiary">字段名称</label>
+              <input id="ai-col-name" type="text" value="AI 风险研判" class="h-8 px-sm rounded border border-border bg-surface-canvas font-body text-body-sm text-text-primary focus:ring-0 focus:border-accent-indigo">
+            </div>
+
+            <!-- Context Column Chips -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">引用上下文列</span>
+              <div class="flex flex-wrap gap-1">
+                <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm">@转化 ROI</span>
+                <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm">@月度消耗</span>
+                <span class="px-1.5 py-0.5 rounded bg-accent-soft text-accent-indigo font-mono text-mono-sm">@合同到期</span>
+              </div>
+            </div>
+
+            <!-- Prompt Input -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">推理提示词</span>
+              <div class="p-sm rounded-md border border-border bg-surface-list/60 font-body text-label-sm text-text-primary leading-relaxed">
+                结合 ROI 与合同到期日，判断是否存在投放风险并给出 1 句动作建议。
+              </div>
+            </div>
+
+            <!-- Trigger Mode -->
+            <div class="p-sm rounded-md bg-surface-list border border-border/70 flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">新增/改行时自动推理</span>
+              <span class="px-1.5 py-0.5 rounded bg-diff-add-bg text-diff-add-text font-label text-label-sm font-medium">待审阅态</span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="h-11 px-md bg-surface-list border-t border-border flex items-center justify-between">
+          <button type="button" class="h-7 px-sm rounded bg-surface-subtle text-text-secondary font-label text-label-sm">取消</button>
+          <button type="button" class="h-7 px-sm rounded bg-primary text-on-primary font-label text-label-sm font-medium">创建并填充 42 行</button>
+        </footer>
+      </section>
+
+      <!-- Popover 2: Formula Field -->
+      <section class="rounded-xl bg-surface-canvas border border-border shadow-[0_16px_40px_rgba(28,27,24,0.10)] overflow-hidden flex flex-col justify-between" aria-label="公式字段配置">
+        <div class="flex flex-col">
+          <!-- Popover Header -->
+          <div class="h-10 px-md bg-surface-list border-b border-border flex items-center justify-between">
+            <span class="font-label text-label-sm font-semibold text-text-primary">fx 新增公式字段</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+          </div>
+
+          <div class="p-md flex flex-col gap-sm">
+            <!-- Field Type Switcher -->
+            <div class="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-surface-subtle">
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">AI 字段</button>
+              <button type="button" class="h-6 rounded bg-surface-canvas text-accent-indigo font-label text-label-sm font-medium shadow-sm">fx 公式</button>
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">跨表关联</button>
+            </div>
+
+            <!-- Field Name -->
+            <div class="flex flex-col gap-1">
+              <label for="fx-col-name" class="font-label text-label-sm text-text-tertiary">字段名称</label>
+              <input id="fx-col-name" type="text" value="建议调整预算" class="h-8 px-sm rounded border border-border bg-surface-canvas font-body text-body-sm text-text-primary focus:ring-0 focus:border-accent-indigo">
+            </div>
+
+            <!-- Formula Expression -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">计算表达式</span>
+              <div class="p-sm rounded-md border border-accent-indigo/40 bg-surface-list font-mono text-mono-sm text-text-primary leading-relaxed">
+                IF({转化 ROI} &lt; 1.2, {月度消耗} * 0.5, {月度消耗})
+              </div>
+            </div>
+
+            <!-- Insertable Variables -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">点击插入字段变量</span>
+              <div class="flex flex-wrap gap-1">
+                <span class="px-1.5 py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-secondary">{转化 ROI}</span>
+                <span class="px-1.5 py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-secondary">{月度消耗}</span>
+                <span class="px-1.5 py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-secondary">{状态}</span>
+              </div>
+            </div>
+
+            <!-- Live Preview -->
+            <div class="p-sm rounded-md bg-diff-add-bg/70 flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-diff-add-text">第 1 行实时计算预览</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm font-semibold text-diff-add-text tabular-nums">¥24,100</span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="h-11 px-md bg-surface-list border-t border-border flex items-center justify-between">
+          <button type="button" class="h-7 px-sm rounded bg-surface-subtle text-text-secondary font-label text-label-sm">取消</button>
+          <button type="button" class="h-7 px-md rounded bg-primary text-on-primary font-label text-label-sm font-medium">创建公式列</button>
+        </footer>
+      </section>
+
+      <!-- Popover 3: Cross-Table Link Field -->
+      <section class="rounded-xl bg-surface-canvas border border-border shadow-[0_16px_40px_rgba(28,27,24,0.10)] overflow-hidden flex flex-col justify-between" aria-label="跨表关联字段配置">
+        <div class="flex flex-col">
+          <!-- Popover Header -->
+          <div class="h-10 px-md bg-surface-list border-b border-border flex items-center justify-between">
+            <span class="font-label text-label-sm font-semibold text-text-primary">↗ 新增跨表关联</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Esc</span>
+          </div>
+
+          <div class="p-md flex flex-col gap-sm">
+            <!-- Field Type Switcher -->
+            <div class="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-surface-subtle">
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">AI 字段</button>
+              <button type="button" class="h-6 rounded text-text-secondary font-label text-label-sm">fx 公式</button>
+              <button type="button" class="h-6 rounded bg-surface-canvas text-accent-indigo font-label text-label-sm font-medium shadow-sm">跨表关联</button>
+            </div>
+
+            <!-- Target Table -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">关联目标数据表</span>
+              <button type="button" class="h-8 px-sm rounded border border-border bg-surface-list/60 flex items-center justify-between text-left">
+                <span class="font-body text-body-sm font-medium text-accent-indigo truncate">11月采购与合同台账</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">▾</span>
+              </button>
+            </div>
+
+            <!-- Match Key -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">自动匹配主键</span>
+              <div class="px-sm py-1.5 rounded border border-border/80 bg-surface-list/50 font-mono text-mono-sm text-text-secondary">
+                渠道名称 ↔ 关联渠道
+              </div>
+            </div>
+
+            <!-- Lookup Columns -->
+            <div class="flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">同步带出引用字段</span>
+              <div class="flex flex-col gap-1">
+                <label class="inline-flex items-center gap-xs font-label text-label-sm text-text-primary">
+                  <input type="checkbox" checked class="w-3.5 h-3.5 rounded-sm border-border text-accent-indigo focus:ring-0">
+                  <span>供应商名称</span>
+                </label>
+                <label class="inline-flex items-center gap-xs font-label text-label-sm text-text-primary">
+                  <input type="checkbox" checked class="w-3.5 h-3.5 rounded-sm border-border text-accent-indigo focus:ring-0">
+                  <span>合同到期日</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Backlink Toggle -->
+            <div class="p-sm rounded-md bg-accent-soft/50 flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo">目标表同步建立反向引用</span>
+              <span class="font-mono text-mono-sm text-accent-indigo font-medium">ON</span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="h-11 px-md bg-surface-list border-t border-border flex items-center justify-between">
+          <button type="button" class="h-7 px-sm rounded bg-surface-subtle text-text-secondary font-label text-label-sm">取消</button>
+          <button type="button" class="h-7 px-md rounded bg-primary text-on-primary font-label text-label-sm font-medium">创建关联列</button>
+        </footer>
+      </section>
+
+    </div>
+  </div>
+
+
+</body></html>

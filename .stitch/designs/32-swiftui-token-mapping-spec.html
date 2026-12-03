@@ -1,0 +1,359 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>启明星 · SwiftUI DesignSystem Token 映射规范 (v2.1.0)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface-window text-text-primary font-body antialiased p-6 m-0">
+  <div class="w-[912px] mx-auto flex flex-col gap-lg">
+
+    <!-- Header -->
+    <header class="pb-md border-b border-border flex items-end justify-between gap-md">
+      <div class="flex flex-col gap-xs">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium text-accent-indigo">QIMINGXING MACOS ENGINEERING SPEC · v2.1.0</span>
+        <h1 class="font-headline text-headline-lg text-text-primary">SwiftUI DesignSystem Token 映射规范</h1>
+        <p class="font-body text-body-sm text-text-secondary">覆盖 Warm Morning Paper + Dawn Indigo 90/8/2 色彩体系、排版阶梯、间距圆角及 QuickEntry / 智能表格工作台组件映射。</p>
+      </div>
+      <div class="px-md py-sm rounded-md bg-surface-canvas border border-border flex flex-col items-end shrink-0">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">enum QMXTheme</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">macOS 14+ · SwiftUI + AppKit</span>
+      </div>
+    </header>
+
+    <!-- Section 1: Color Tokens (90 / 8 / 2) -->
+    <section class="rounded-xl bg-surface-canvas border border-border overflow-hidden flex flex-col">
+      <div class="px-lg py-sm bg-surface-list border-b border-border flex items-center justify-between">
+        <h2 class="font-title text-title-lg text-text-primary">01 · 色彩语义 Token（90% 暖纸基面 / 8% 晨曦靛交互 / 2% 审阅状态）</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">QMXTheme.Colors</span>
+      </div>
+
+      <table class="w-full border-collapse text-left">
+        <thead>
+          <tr class="border-b border-border bg-surface-list/40">
+            <th scope="col" class="py-sm pl-lg pr-md font-label text-label-sm text-text-tertiary font-medium">色块与 Web Token</th>
+            <th scope="col" class="py-sm px-md font-label text-label-sm text-text-tertiary font-medium">Hex / Alpha</th>
+            <th scope="col" class="py-sm px-md font-label text-label-sm text-text-tertiary font-medium">SwiftUI 静态映射</th>
+            <th scope="col" class="py-sm pl-md pr-lg font-label text-label-sm text-text-tertiary font-medium">适用场景（QuickEntry / 智能表格）</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border/70">
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-surface-window border border-border shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">surface-window</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#F5F3EE</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.surfaceWindow</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">左侧导航栏、窗口底座、规范画布底色</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-surface-list border border-border shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">surface-list</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#FAF9F6</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.surfaceList</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">QuickEntry 1A 上下文带 / 4B 底栏、抽屉顶栏</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-surface-canvas border border-border shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">surface-canvas</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#FFFDF9</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.surfaceCanvas</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">主阅读纸面、QuickEntry 主舞台、表格单元格区</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-surface-subtle border border-border shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">surface-subtle</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#EFECE6</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.surfaceSubtle</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">Hover 底色、次级按钮、快捷键键帽 (esc)</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-border shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">border / outline</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#E5E2DC</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.hairlineBorder</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">1px / 0.5pt 极细分割线与面板描边</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-primary shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">primary / text-primary</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#1C1B18</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.inkPrimary</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">墨炭主文字、主 CTA 实心按钮底色（配 #FFFDF9 字）</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-accent-indigo shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">accent-indigo / soft</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#2F4F7F / #EAEFF5</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.dawnIndigo</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">@ 引用芯片、[[双链]]、直达跳转链接、选中态徽标</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-diff-add-text shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">diff-add-text / bg</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#246340 / #EAF2ED</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.diffAdd</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">AI 列新增/待审阅块、Seatbelt 沙箱完成态、覆盖更新</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-sm bg-diff-remove-text shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">diff-remove-text / bg</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#9E3326 / #F8ECE9</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.diffRemove</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">低 ROI 异常值 (0.84×)、合同到期风险提示、删除线</td>
+          </tr>
+          <tr>
+            <td class="py-sm pl-lg pr-md">
+              <div class="flex items-center gap-sm">
+                <span class="w-4 h-4 rounded-none bg-surface-card-yellow border border-border-card-yellow shrink-0"></span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary">surface-card-yellow / border</span>
+              </div>
+            </td>
+            <td class="py-sm px-md font-mono text-mono-sm text-text-secondary">#FBF5DC / #E6DCB8</td>
+            <td class="py-sm px-md font-mono text-mono-sm text-accent-indigo">QMXColors.cardYellow</td>
+            <td class="py-sm pl-md pr-lg font-body text-body-sm text-text-secondary">智能表格看板/仪表盘/画廊/抽屉默认浅黄矩形卡片与描边</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 2: Typography & Layout Metrics Side-by-Side -->
+    <div class="grid grid-cols-12 gap-lg">
+      <!-- Typography Ladder (7 cols) -->
+      <section class="col-span-7 rounded-xl bg-surface-canvas border border-border overflow-hidden flex flex-col">
+        <div class="px-lg py-sm bg-surface-list border-b border-border flex items-center justify-between">
+          <h2 class="font-title text-title-lg text-text-primary">02 · 排版阶梯（禁用 &lt; 12pt 字号）</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">QMXTheme.Fonts</span>
+        </div>
+
+        <div class="divide-y divide-border/70 px-lg">
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span class="font-headline text-headline-md text-text-primary">headline-md · 22pt</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">行详情标题 · 视图主标题</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.system(size: 22, weight: .bold)</span>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span class="font-title text-title-lg text-text-primary">title-lg · 16.5pt</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">QuickEntry 输入栏 · 分区标题</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.system(size: 16.5, weight: .semibold)</span>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span class="font-body text-body-md text-text-primary">body-md · 15pt</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">QuickEntry 结论正文</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.system(size: 15, weight: .regular)</span>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span class="font-body text-body-sm text-text-primary">body-sm · 13.5pt</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">表格单元格 · 抽屉字段值</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.system(size: 13.5, weight: .medium)</span>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-primary truncate">label-sm · 12pt（下限）</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">上下文带 · 徽标 · 页脚</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.system(size: 12, weight: .regular)</span>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <div class="flex flex-col min-w-0">
+              <span class="font-mono text-mono-sm text-text-primary truncate">mono-sm · 12pt tabular</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary truncate">金额 · ROI · 日期 · 路径</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo shrink-0">.monospacedDigit()</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Window & Geometry Specs (5 cols) -->
+      <section class="col-span-5 rounded-xl bg-surface-canvas border border-border overflow-hidden flex flex-col">
+        <div class="px-lg py-sm bg-surface-list border-b border-border flex items-center justify-between">
+          <h2 class="font-title text-title-lg text-text-primary">03 · 窗口、圆角与间距</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">QMXMetrics</span>
+        </div>
+
+        <div class="p-lg flex flex-col gap-md">
+          <div class="divide-y divide-border/70 border-y border-border/70">
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">QuickEntry 浮窗宽度</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">760 pt (NSPanel)</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">浮窗 / 抽屉外圆角</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">12 pt (rounded-xl)</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">按钮 / 芯片圆角</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">7 pt / 4 pt</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">表格卡片 / 抽屉圆角</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">0 pt (rounded-none)</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">表格抽屉宽度</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">540–560 pt (docked)</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">泳道 / 分区虚线分隔</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">1pt dashed (4, 4)</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">极细描边线宽</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">1 / displayScale</span>
+            </div>
+            <div class="py-2 flex items-center justify-between">
+              <span class="font-body text-body-sm text-text-secondary">间距栅格 (xs/sm/md/lg)</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary tabular-nums">4 / 8 / 16 / 24 pt</span>
+            </div>
+          </div>
+
+          <!-- Shadow & NSPanel Note -->
+          <div class="p-sm rounded-md bg-accent-soft/60 border-l-2 border-accent-indigo flex flex-col gap-1">
+            <span class="font-label text-label-sm font-medium text-accent-indigo">NSPanel 浮窗投影规范</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary">.shadow(color: inkPrimary.opacity(0.12), radius: 30, y: 12)</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+  </div>
+
+
+</body></html>

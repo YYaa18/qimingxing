@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+from typing import Any, AsyncIterator, Dict, List, Optional
+
+from brain.wiki.inline_assist import stream_inline_assist_events
+
+
+def _cell_text(value: Any, limit: int = 400) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        try:
+            text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            text = str(value)
+    else:
+        text = str(value)
+    text = text.strip()
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def build_sheet_assist_context(
+    table: Any,
+    *,
+    selection: Optional[Dict[str, Any]] = None,
+    active_view: str = "",
+    client_revision: str = "",
+) -> tuple[str, str]:
+    """Build a bounded, server-sourced sheet anchor for the in-sheet AI panel."""
+    selection = selection if isinstance(selection, dict) else {}
+    row_ids = [
+        str(item)
+        for item in (selection.get("row_ids") or [])
+        if str(item).strip()
+    ][:4]
+    column_ids = [
+        str(item)
+        for item in (selection.get("column_ids") or [])
+        if str(item).strip()
+    ][:4]
+    rows_by_id = {
+        str(row.get("row_id") or ""): row
+        for row in (getattr(table, "rows", None) or [])
+        if isinstance(row, dict)
+    }
+    selected_rows = [rows_by_id[row_id] for row_id in row_ids if row_id in rows_by_id]
+    if not selected_rows:
+        selected_rows = [
+            row
+            for row in (getattr(table, "rows", None) or [])
+            if isinstance(row, dict)
+        ][:6]
+
+    columns: List[Dict[str, Any]] = []
+    for column in (getattr(table, "columns", None) or [])[:60]:
+        if not isinstance(column, dict):
+            continue
+        item: Dict[str, Any] = {
+            "column_id": str(column.get("column_id") or ""),
+            "name": str(column.get("name") or ""),
+            "type": str(column.get("type") or "text"),
+        }
+        options = column.get("options")
+        if isinstance(options, list) and options:
+            item["options"] = [str(option) for option in options[:30]]
+        if column.get("formula"):
+            item["formula"] = str(column.get("formula"))[:300]
+        columns.append(item)
+
+    sample_rows: List[Dict[str, Any]] = []
+    for row in selected_rows[:6]:
+        sample: Dict[str, Any] = {"row_id": str(row.get("row_id") or "")}
+        for column in columns:
+            key = column["column_id"]
+            if not key:
+                continue
+            value = _cell_text(row.get(key))
+            if value:
+                sample[key] = value
+        sample_rows.append(sample)
+
+    selected_text = _cell_text(selection.get("selected_text"), limit=4000)
+    if not selected_text:
+        for row in selected_rows[:1]:
+            for column_id in column_ids[:1]:
+                selected_text = _cell_text(row.get(column_id), limit=4000)
+                if selected_text:
+                    break
+
+    views = [
+        {
+            "view_id": str(item.get("view_id") or ""),
+            "name": str(item.get("name") or ""),
+            "type": str(item.get("type") or "table"),
+        }
+        for item in (getattr(table, "views", None) or [])
+        if isinstance(item, dict)
+    ][:20]
+
+    payload: Dict[str, Any] = {
+        "sheet_path": table.path,
+        "title": table.title,
+        "revision": table.revision,
+        "row_count": len(getattr(table, "rows", None) or []),
+        "column_count": len(getattr(table, "columns", None) or []),
+        "columns": columns,
+        "views": views,
+        "active_view": str(active_view or ""),
+        "selection": {
+            "row_ids": row_ids,
+            "column_ids": column_ids,
+            "selected_text": selected_text,
+        },
+        "sample_rows": sample_rows,
+    }
+    if client_revision and client_revision != table.revision:
+        payload["client_revision_note"] = (
+            f"客户端 revision `{client_revision}` 已过期；"
+            f"当前磁盘 revision 为 `{table.revision}`，生成提案必须使用后者。"
+        )
+    context = (
+        "以下是当前智能表的只读快照。修改表格时使用 `sheet_propose_diff`；"
+        "只读分析可调用 `sheet_read` / `sheet_query`。\n"
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), indent=2)
+    )
+    if len(context) > 16000:
+        context = context[:16000] + "\n…（表格上下文已截断）"
+    return context, selected_text
+
+
+async def stream_sheet_assist_events(
+    *,
+    hub: Any,
+    wiki_store: Any,
+    config: Any,
+    sheet_path: str,
+    sheet_title: str,
+    sheet_revision: str,
+    sheet_context: str,
+    selected_text: str,
+    instruction: str,
+    history: List[Dict[str, str]],
+) -> AsyncIterator[str]:
+    """Delegate to the shared inline-assist loop with sheet-specific prompting/tool detection."""
+    async for event in stream_inline_assist_events(
+        hub=hub,
+        wiki_store=wiki_store,
+        config=config,
+        doc_path=sheet_path,
+        doc_title=sheet_title,
+        markdown=sheet_context,
+        selected_text=selected_text,
+        instruction=instruction,
+        preset="sheet",
+        history=history,
+        surface_kind="sheet",
+        surface_revision=sheet_revision,
+        force_tools=True,
+    ):
+        yield event

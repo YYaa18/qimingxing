@@ -1,0 +1,448 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>智能表格 · 汇总仪表盘视图</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-surface-window text-text-primary font-body antialiased selection:bg-accent-soft selection:text-text-primary">
+  <div class="min-h-screen w-full flex bg-surface-window">
+
+    <!-- 1. Left Navigation Rail (204px · Verbatim) -->
+    <aside class="w-[204px] shrink-0 min-h-screen bg-surface-window border-r border-border flex flex-col select-none">
+      <div class="h-[44px] px-md flex items-center justify-between shrink-0">
+        <svg width="44" height="12" viewBox="0 0 44 12" fill="none" aria-hidden="true">
+          <circle cx="6" cy="6" r="5" fill="#FF5F57" stroke="#E0443E" stroke-width="0.5"></circle>
+          <circle cx="22" cy="6" r="5" fill="#FEBC2E" stroke="#D89E24" stroke-width="0.5"></circle>
+          <circle cx="38" cy="6" r="5" fill="#28C840" stroke="#1AAB29" stroke-width="0.5"></circle>
+        </svg>
+        <div class="flex items-center gap-xs">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" class="text-accent-indigo shrink-0" aria-hidden="true"><path d="M8 1.5L9.6 6.4L14.5 8L9.6 9.6L8 14.5L6.4 9.6L1.5 8L6.4 6.4L8 1.5Z" fill="currentColor"></path></svg>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg font-semibold text-text-primary">工作区</span>
+          <button type="button" aria-label="收起侧栏" class="w-6 h-6 rounded hover:bg-surface-subtle flex items-center justify-center text-text-tertiary hover:text-text-primary"><svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button>
+        </div>
+      </div>
+
+      <div class="px-sm pb-xs">
+        <button type="button" class="w-full h-7 px-sm rounded-md bg-surface-canvas/75 hover:bg-surface-canvas border border-border/70 flex items-center justify-between text-text-tertiary">
+          <span class="flex items-center gap-xs"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5L13.5 13.5"></path></svg><span data-design-text-token="label-sm" class="font-label text-label-sm">跳转或搜索…</span></span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm">⌘K</span>
+        </button>
+      </div>
+
+      <nav class="flex-1 px-sm py-xs flex flex-col gap-md" aria-label="主导航">
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary"><span data-design-text-token="label-sm" class="font-label text-label-sm">用户工作区</span><span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span></div>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"></path><path d="M9.5 2.5V6H13M5.5 8.5h5M5.5 11h3.5"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">文档</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">12</span></a>
+          <a href="#" aria-current="page" class="flex items-center justify-between px-sm py-1.5 rounded-md bg-surface-canvas border border-border/70 shadow-sm text-text-primary font-medium"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0 text-accent-indigo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M2 6.5h12M6 6.5V13M10 6.5V13"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">表格</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo tabular-nums">4</span></a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2L13.5 5v6L8 14 2.5 11V5L8 2Z"></path><path d="M2.5 5L8 8l5.5-3M8 8v6"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">产物</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">9</span></a>
+        </div>
+        <div class="flex flex-col gap-0.5">
+          <div class="px-xs pb-xs flex items-center justify-between text-text-tertiary"><span data-design-text-token="label-sm" class="font-label text-label-sm">AI 沉淀</span><span data-design-text-token="label-sm" class="font-label text-label-sm">▾</span></div>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"></circle><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">今天</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">3</span></a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H6l-3.5 2.5V4Z"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">对话</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">14</span></a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 5v3l2 1.5"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">任务</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">6</span></a>
+          <div class="my-1 border-t border-border/70"></div>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10.5" rx="1.5"></rect><path d="M2.5 6.5h11M5.5 1.8v2.2M10.5 1.8v2.2"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">日记</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">12</span></a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"></path><path d="M6 2.5v11"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">主题库</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">19</span></a>
+          <a href="#" class="flex items-center justify-between px-sm py-1.5 rounded-md text-text-secondary hover:bg-surface-subtle hover:text-text-primary"><span class="flex items-center gap-sm"><svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1 1"></path><path d="M9.5 6.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1-1"></path></svg><span data-design-text-token="label-lg" class="font-label text-label-lg">来源库</span></span><span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">34</span></a>
+        </div>
+      </nav>
+    </aside>
+
+    <!-- 2. Main Summary Dashboard Workbench -->
+    <main class="flex-1 min-w-0 min-h-screen bg-surface-canvas flex flex-col">
+      <!-- Tier 1: Sheet Tabs Bar (44px) -->
+      <header class="h-[44px] px-md bg-surface-list border-b border-border flex items-center justify-between shrink-0 gap-md">
+        <div class="flex items-center gap-xs min-w-0">
+          <button type="button" class="h-8 px-sm rounded-t-md bg-surface-canvas border-x border-t border-border text-text-primary font-label text-label-sm font-semibold whitespace-nowrap">Q4 渠道投放台账</button>
+          <button type="button" class="h-8 px-sm rounded-md hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">11月采购与合同台账</button>
+          <button type="button" class="h-8 px-sm rounded-md hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">重点客户跟进</button>
+          <button type="button" class="h-7 w-7 rounded hover:bg-surface-subtle text-text-tertiary font-label text-label-lg flex items-center justify-center" title="新建数据表">+</button>
+        </div>
+        <div class="flex items-center gap-xs shrink-0">
+          <button type="button" class="h-7 px-sm rounded bg-diff-add-bg text-diff-add-text font-label text-label-sm font-medium">全部接受 12 处 AI 研判</button>
+          <button type="button" class="h-7 px-sm rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium">脚本配方 (2)</button>
+          <button type="button" class="h-7 px-md rounded bg-primary text-on-primary font-label text-label-sm">协同 ⌘J</button>
+        </div>
+      </header>
+
+      <!-- Tier 2: View Switcher & Dashboard Controls (40px) -->
+      <div class="h-10 px-md bg-surface-canvas border-b border-border flex items-center justify-between shrink-0 gap-md">
+        <div class="flex items-center gap-xs h-full">
+          <button type="button" class="h-7 px-sm rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">主表格视图</button>
+          <button type="button" class="h-7 px-sm rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">看板泳道</button>
+          <button type="button" class="h-7 px-sm rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">甘特时间线</button>
+          <button type="button" class="h-7 px-sm rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium whitespace-nowrap">汇总仪表盘</button>
+          <button type="button" class="h-7 px-sm rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">画廊与血缘</button>
+          <span class="w-px h-4 bg-border mx-xs" aria-hidden="true"></span>
+          <button type="button" class="h-7 px-xs rounded hover:bg-surface-subtle text-text-tertiary font-label text-label-sm whitespace-nowrap">+ 视图</button>
+        </div>
+        <div class="flex items-center gap-xs shrink-0">
+          <button type="button" class="h-7 px-sm rounded bg-accent-soft/70 text-accent-indigo font-label text-label-sm font-medium whitespace-nowrap">范围：全部 42 条记录</button>
+          <button type="button" class="h-7 px-sm rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm whitespace-nowrap">+ 添加统计卡片</button>
+          <div class="flex items-center gap-1.5 h-7 px-sm rounded border border-border bg-surface-list">
+            <span class="font-label text-label-sm text-text-secondary whitespace-nowrap">卡片底色</span>
+            <button type="button" data-card-color="#FBF5DC" data-card-border="#E6DCB8" title="浅黄（默认）" class="w-3.5 h-3.5 bg-surface-card-yellow border border-accent-indigo ring-1 ring-accent-indigo rounded-none shrink-0"></button>
+            <button type="button" data-card-color="#EAF2ED" data-card-border="#C8DDD0" title="浅青" class="w-3.5 h-3.5 bg-diff-add-bg border border-border rounded-none shrink-0 hover:border-accent-indigo"></button>
+            <button type="button" data-card-color="#EAEFF5" data-card-border="#C9D6E6" title="浅蓝" class="w-3.5 h-3.5 bg-accent-soft border border-border rounded-none shrink-0 hover:border-accent-indigo"></button>
+            <button type="button" data-card-color="#F8ECE9" data-card-border="#E4C8C1" title="浅粉" class="w-3.5 h-3.5 bg-diff-remove-bg border border-border rounded-none shrink-0 hover:border-accent-indigo"></button>
+            <button type="button" data-card-color="#F5F3EE" data-card-border="#E0DDD5" title="浅灰" class="w-3.5 h-3.5 bg-surface-window border border-border rounded-none shrink-0 hover:border-accent-indigo"></button>
+            <label class="flex items-center gap-1 cursor-pointer pl-0.5 border-l border-border">
+              <input type="color" id="custom-card-color" value="#FBF5DC" class="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer" title="自定义卡片底色">
+              <span class="font-label text-label-sm text-text-tertiary whitespace-nowrap">自定义</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tier 3: White-Canvas Rectangular Summary Dashboard -->
+      <div class="flex-1 overflow-y-auto bg-surface-canvas p-md flex flex-col gap-md">
+
+        <!-- Row 1: 4 KPI Metric Cards -->
+        <div class="grid grid-cols-4 gap-md">
+          <div class="dash-card rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-text-tertiary">月度总消耗</span>
+              <span class="px-xs py-0.5 rounded-none bg-surface-canvas border border-border text-text-secondary font-label text-label-sm">42 渠道</span>
+            </div>
+            <div class="font-display text-headline-md font-bold text-text-primary tabular-nums">¥289,400</div>
+            <div class="font-label text-label-sm text-diff-add-text">较上月预算节省 ¥18,600</div>
+          </div>
+
+          <div class="dash-card rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-text-tertiary">加权平均 ROI</span>
+              <span class="px-xs py-0.5 rounded-none bg-diff-add-bg text-diff-add-text font-label text-label-sm">达标</span>
+            </div>
+            <div class="font-display text-headline-md font-bold text-diff-add-text tabular-nums">2.86×</div>
+            <div class="font-label text-label-sm text-text-secondary">投放中均值 3.41× · 预警均值 0.90×</div>
+          </div>
+
+          <div class="dash-card rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-text-tertiary">异常预警渠道</span>
+              <span class="px-xs py-0.5 rounded-none bg-diff-remove-bg text-diff-remove-text font-label text-label-sm">需处理</span>
+            </div>
+            <div class="font-display text-headline-md font-bold text-diff-remove-text tabular-nums">2 个</div>
+            <div class="font-label text-label-sm text-text-secondary">涉及月度消耗 ¥63,400（占比 21.9%）</div>
+          </div>
+
+          <div class="dash-card rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-text-tertiary">风险研判记录</span>
+              <span class="px-xs py-0.5 rounded-none bg-accent-soft text-accent-indigo font-label text-label-sm">待审阅</span>
+            </div>
+            <div class="font-display text-headline-md font-bold text-accent-indigo tabular-nums">12 处</div>
+            <div class="font-label text-label-sm text-text-secondary">已完成跨表合同核对</div>
+          </div>
+        </div>
+
+        <!-- Row 2: Channel ROI Breakdown (7 cols) + Supplier Budget Share (5 cols) -->
+        <div class="grid grid-cols-12 gap-md pt-sm border-t border-dashed border-border">
+          <section class="dash-card col-span-7 rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-md">
+            <div class="flex items-center justify-between pb-xs border-b border-dashed border-border">
+              <div>
+                <h2 class="font-title text-body-sm font-semibold text-text-primary">重点渠道月度消耗与 ROI 对比</h2>
+                <p class="font-label text-label-sm text-text-tertiary">按公式字段 {转化 ROI} 降序</p>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">Top 6 渠道</span>
+            </div>
+
+            <div class="flex flex-col gap-sm">
+              <!-- Bar 1 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">搜索 · AI 办公套件词</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-diff-add-bg border-r-2 border-diff-add-text" style="width: 82%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥54,100</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-add-text tabular-nums">4.12×</span>
+              </div>
+              <!-- Bar 2 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">知乎 · 专业技术专栏</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-diff-add-bg border-r-2 border-diff-add-text" style="width: 68%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥36,500</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-add-text tabular-nums">3.42×</span>
+              </div>
+              <!-- Bar 3 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">B站 · 桌面工具测评</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-accent-soft border-r-2 border-accent-indigo" style="width: 64%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥62,000</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-add-text tabular-nums">3.18×</span>
+              </div>
+              <!-- Bar 4 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">即刻 · 产品人社群赞助</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-accent-soft border-r-2 border-accent-indigo" style="width: 59%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥24,000</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-add-text tabular-nums">2.94×</span>
+              </div>
+              <!-- Bar 5 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">Newsletter · 效率周刊</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-diff-remove-bg border-r-2 border-diff-remove-text" style="width: 19%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥15,200</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-remove-text tabular-nums">0.96×</span>
+              </div>
+              <!-- Bar 6 -->
+              <div class="flex items-center gap-sm">
+                <span class="w-40 font-label text-label-sm text-text-primary truncate shrink-0">小红书 · 职场效率词包</span>
+                <div class="flex-1 h-5 rounded-none bg-surface-canvas border border-border/70 relative overflow-hidden">
+                  <div class="h-full bg-diff-remove-bg border-r-2 border-diff-remove-text" style="width: 17%;"></div>
+                </div>
+                <span data-design-text-token="mono-sm" class="w-16 text-right font-mono text-mono-sm text-text-primary tabular-nums">¥48,200</span>
+                <span data-design-text-token="mono-sm" class="w-12 text-right font-mono text-mono-sm text-diff-remove-text tabular-nums">0.84×</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="dash-card col-span-5 rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-md">
+            <div class="flex items-center justify-between pb-xs border-b border-dashed border-border">
+              <div>
+                <h2 class="font-title text-body-sm font-semibold text-text-primary">跨表供应商预算占比</h2>
+                <p class="font-label text-label-sm text-text-tertiary">关联自「11月采购与合同台账」</p>
+              </div>
+              <span class="px-xs py-0.5 rounded-none bg-surface-canvas border border-border text-accent-indigo font-label text-label-sm">跨表汇总</span>
+            </div>
+
+            <div class="flex flex-col gap-sm">
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-text-primary">直投账户（搜索 + V2EX）</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary tabular-nums">¥85,100 · 29.4%</span>
+                </div>
+                <div class="h-2 rounded-none bg-surface-canvas border border-border/60 overflow-hidden"><div class="h-full bg-accent-indigo rounded-none" style="width: 29.4%;"></div></div>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-text-primary">极客映像</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary tabular-nums">¥62,000 · 21.4%</span>
+                </div>
+                <div class="h-2 rounded-none bg-surface-canvas border border-border/60 overflow-hidden"><div class="h-full bg-accent-indigo rounded-none" style="width: 21.4%;"></div></div>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-diff-remove-text">星辰传媒（含预警）</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-diff-remove-text tabular-nums">¥48,200 · 16.7%</span>
+                </div>
+                <div class="h-2 rounded-none bg-surface-canvas border border-border/60 overflow-hidden"><div class="h-full bg-diff-remove-text rounded-none" style="width: 16.7%;"></div></div>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-text-primary">知行内容工坊</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary tabular-nums">¥36,500 · 12.6%</span>
+                </div>
+                <div class="h-2 rounded-none bg-surface-canvas border border-border/60 overflow-hidden"><div class="h-full bg-diff-add-text rounded-none" style="width: 12.6%;"></div></div>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-label text-label-sm text-text-primary">即刻商业化 &amp; 其他</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary tabular-nums">¥57,600 · 19.9%</span>
+                </div>
+                <div class="h-2 rounded-none bg-surface-canvas border border-border/60 overflow-hidden"><div class="h-full bg-text-tertiary rounded-none" style="width: 19.9%;"></div></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Row 3: Contract Expiry Window (6 cols) + Pending Action Queue (6 cols) -->
+        <div class="grid grid-cols-12 gap-md pt-sm border-t border-dashed border-border">
+          <section class="dash-card col-span-6 rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-sm">
+            <div class="flex items-center justify-between pb-xs border-b border-dashed border-border">
+              <h2 class="font-title text-body-sm font-semibold text-text-primary">合同到期提醒（未来 30 天）</h2>
+              <span class="font-label text-label-sm text-text-tertiary">3 份待续签/终止</span>
+            </div>
+            <div class="divide-y divide-dashed divide-border">
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">小红书 · 职场效率词包（星辰传媒）</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-diff-remove-text">2026-12-10 到期 · 剩余 8 天</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none border border-border bg-surface-canvas text-text-primary font-label text-label-sm">暂缓续签</button>
+              </div>
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">播客 · 独立开发者访谈（声浪播客网）</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary">2026-12-18 到期 · 剩余 16 天</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none border border-border bg-surface-canvas text-text-primary font-label text-label-sm">待复盘</button>
+              </div>
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">Newsletter · 效率周刊（少数派共创）</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary">2026-12-25 到期 · 剩余 23 天</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none border border-border bg-surface-canvas text-text-primary font-label text-label-sm">更换落地页</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="dash-card col-span-6 rounded-none bg-surface-card-yellow border border-border-card-yellow p-md flex flex-col gap-sm">
+            <div class="flex items-center justify-between pb-xs border-b border-dashed border-border">
+              <h2 class="font-title text-body-sm font-semibold text-text-primary">待确认调整建议</h2>
+              <button type="button" class="px-xs py-0.5 rounded-none bg-surface-canvas border border-border text-diff-add-text font-label text-label-sm font-medium">全部采纳 (12)</button>
+            </div>
+            <div class="divide-y divide-dashed divide-border">
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">小红书 · 职场效率词包</div>
+                  <div class="font-label text-label-sm text-text-secondary">晚间点击成本 +41%，建议暂停旧素材并缩减 50% 预算</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none bg-surface-canvas border border-border text-text-primary font-label text-label-sm shrink-0">采纳</button>
+              </div>
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">搜索 · AI 办公套件词</div>
+                  <div class="font-label text-label-sm text-text-secondary">高意向词稳定（4.12×），建议扩充 15 个长尾办公场景词</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none bg-surface-canvas border border-border text-text-primary font-label text-label-sm shrink-0">采纳</button>
+              </div>
+              <div class="py-sm flex items-center justify-between gap-sm">
+                <div>
+                  <div class="font-body text-body-sm font-medium text-text-primary">Newsletter · 效率周刊</div>
+                  <div class="font-label text-label-sm text-text-secondary">打开率正常但落地页跳出高，建议切换至 B 版落地页</div>
+                </div>
+                <button type="button" class="h-7 px-sm rounded-none bg-surface-canvas border border-border text-text-primary font-label text-label-sm shrink-0">采纳</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+      </div>
+    </main>
+  </div>
+  <script>
+    (function () {
+      const cards = document.querySelectorAll('.dash-card');
+      const swatches = document.querySelectorAll('[data-card-color]');
+      const customInput = document.getElementById('custom-card-color');
+      const applyColor = (bg, border) => {
+        cards.forEach((c) => {
+          c.style.backgroundColor = bg;
+          if (border) c.style.borderColor = border;
+        });
+      };
+      swatches.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          swatches.forEach((b) => b.classList.remove('ring-1', 'ring-accent-indigo', 'border-accent-indigo'));
+          btn.classList.add('ring-1', 'ring-accent-indigo', 'border-accent-indigo');
+          applyColor(btn.dataset.cardColor, btn.dataset.cardBorder);
+          if (customInput) customInput.value = btn.dataset.cardColor;
+        });
+      });
+      if (customInput) {
+        customInput.addEventListener('input', (e) => {
+          swatches.forEach((b) => b.classList.remove('ring-1', 'ring-accent-indigo', 'border-accent-indigo'));
+          applyColor(e.target.value, '#D5D1C8');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

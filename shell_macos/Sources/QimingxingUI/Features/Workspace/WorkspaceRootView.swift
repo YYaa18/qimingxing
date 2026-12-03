@@ -29,9 +29,8 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         self == .docs || isKnowledge
     }
 
-    var isPlaceholder: Bool {
-        self == .sheets
-    }
+    /// Sheets graduated from the placeholder in Phase 1b-2.
+    var isPlaceholder: Bool { false }
 
     var wikiKind: String {
         switch self {
@@ -98,6 +97,9 @@ struct WorkspaceRootView: View {
     @State var pendingDeleteDoc: PendingDeleteDoc? = nil
     @State var showUserWorkspaceGroup = true
     @State var showAISedimentGroup = true
+    @State var isImportingSheet = false
+    @State var sheetTransferMessage = ""
+    @State var sheetTransferIsError = false
     static let todayHubID = "__today_hub__"
 
     @State var showQuickJump = false
@@ -140,7 +142,11 @@ struct WorkspaceRootView: View {
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider().opacity(0.6)
             }
-            if !isListCollapsed && !filter.isPlaceholder {
+            if !isListCollapsed && filter == .sheets {
+                sheetListColumn
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Divider().opacity(0.6)
+            } else if !isListCollapsed && !filter.isPlaceholder {
                 timelineColumn
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider().opacity(0.6)
@@ -159,15 +165,27 @@ struct WorkspaceRootView: View {
             }
         }
         .onAppear {
+            if let request = brainClient.liveSheetBridge.pendingOpenRequest {
+                handleSheetOpenRequest(request)
+            }
             Task {
                 await store.loadWikiCounts()
-                if filter.isDocumentBacked {
+                if filter == .sheets {
+                    await store.loadSheetIndex()
+                    if selectedID == nil {
+                        selectedID = store.sheetSummaries.first?.path
+                    }
+                    if let path = selectedID {
+                        await store.loadSheet(path: path)
+                    }
+                } else if filter.isDocumentBacked {
                     await store.loadWiki(kind: filter.wikiKind)
                 } else if filter == .today {
                     await loadTodayHubData()
                 }
             }
-            if selectedID == nil && !filter.isDocumentBacked && !filter.isPlaceholder {
+            if selectedID == nil && !filter.isDocumentBacked
+                && filter != .sheets && !filter.isPlaceholder {
                 selectedID = filter == .today ? Self.todayHubID : filteredEntries.first?.id
             }
         }
@@ -175,7 +193,29 @@ struct WorkspaceRootView: View {
             selectedOriginFilter = ""
             let preservedID = pendingSelectionID
             pendingSelectionID = nil
-            if filter.isDocumentBacked {
+            if filter == .sheets {
+                brainClient.liveDocBridge.sendClearContext()
+                brainClient.liveSheetBridge.sendClearContext()
+                selectedWikiTag = ""
+                expandedNeighborSections.removeAll()
+                pitfallItem = nil
+                wikiSourceMode = false
+                selectedID = preservedID
+                Task {
+                    await store.loadSheetIndex()
+                    if selectedID == nil
+                        || !store.sheetSummaries.contains(where: { $0.path == selectedID }) {
+                        selectedID = store.sheetSummaries.first?.path
+                    }
+                    if let path = selectedID {
+                        await store.loadSheet(path: path)
+                    } else {
+                        store.clearSheet()
+                    }
+                }
+            } else if filter.isDocumentBacked {
+                brainClient.liveSheetBridge.sendClearContext()
+                store.clearSheet()
                 selectedID = preservedID
                 selectedWikiTag = ""
                 expandedNeighborSections.removeAll()
@@ -184,6 +224,8 @@ struct WorkspaceRootView: View {
                 Task { await store.loadWiki(kind: filter.wikiKind) }
             } else {
                 brainClient.liveDocBridge.sendClearContext()
+                brainClient.liveSheetBridge.sendClearContext()
+                store.clearSheet()
                 if let preservedID {
                     selectedID = preservedID
                     if filter == .today {
@@ -198,7 +240,18 @@ struct WorkspaceRootView: View {
             }
         }
         .onChange(of: search) { _ in
-            if filter.isDocumentBacked {
+            if filter == .sheets {
+                if let selectedID,
+                   filteredSheetSummaries.contains(where: { $0.path == selectedID }) {
+                    return
+                }
+                selectedID = filteredSheetSummaries.first?.path
+                if let path = selectedID {
+                    Task { await store.loadSheet(path: path) }
+                } else {
+                    store.clearSheet()
+                }
+            } else if filter.isDocumentBacked {
                 let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
                 Task {
                     if query.isEmpty {
@@ -220,8 +273,12 @@ struct WorkspaceRootView: View {
         .onReceive(brainClient.liveDocBridge.$pendingOpenRequest.compactMap { $0 }) { req in
             handleLiveDocOpenRequest(req)
         }
+        .onReceive(brainClient.liveSheetBridge.$pendingOpenRequest.compactMap { $0 }) { req in
+            handleSheetOpenRequest(req)
+        }
         .onDisappear {
             brainClient.liveDocBridge.sendClearContext()
+            brainClient.liveSheetBridge.sendClearContext()
         }
         .alert(
             "删除文档？",
@@ -263,6 +320,22 @@ struct WorkspaceRootView: View {
         selectedID = id
     }
 
+    func handleSheetOpenRequest(_ req: SheetOpenRequest) {
+        brainClient.liveSheetBridge.pendingOpenRequest = nil
+        navigate(to: .sheets, selecting: req.sheetPath)
+        Task {
+            if store.sheetSummaries.isEmpty {
+                await store.loadSheetIndex()
+            }
+            selectedID = req.sheetPath
+            await store.loadSheet(path: req.sheetPath)
+            if !req.focusRowId.isEmpty {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                brainClient.liveSheetBridge.focusRow(req.focusRowId)
+            }
+        }
+    }
+
     func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
         brainClient.liveDocBridge.pendingOpenRequest = nil
         let targetFilter: WorkspaceFilter
@@ -290,7 +363,7 @@ struct WorkspaceRootView: View {
     @ViewBuilder
     var detail: some View {
         if filter == .sheets {
-            sheetsPlaceholderView
+            sheetDetailView
         } else if filter.isDocumentBacked {
             if let page = store.wikiPage {
                 wikiDetail(page)

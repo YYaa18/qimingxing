@@ -23,6 +23,7 @@ from brain.app.routes.mcp import build_mcp_router
 from brain.app.routes.memory import build_memory_router
 from brain.app.routes.models import build_models_router
 from brain.app.routes.settings import build_settings_router
+from brain.app.routes.sheet import build_sheet_router
 from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
 from brain.app.routes.worker_profiles import build_worker_profiles_router
@@ -390,9 +391,14 @@ def create_app(
                 content_type = (
                     request.headers.get("content-type", "").split(";")[0] or ""
                 ).strip().lower()
+                multipart_paths = {
+                    "/api/artifacts",
+                    "/api/sheet/asset",
+                    "/api/sheet/import",
+                }
                 allowed = (
                     {"multipart/form-data"}
-                    if request.url.path == "/api/artifacts"
+                    if request.url.path in multipart_paths
                     else {"application/json"}
                 )
                 if content_type not in allowed:
@@ -453,6 +459,8 @@ def create_app(
     app.include_router(build_worker_profiles_router(deps=deps))
 
     app.include_router(build_wiki_router(deps=deps))
+
+    app.include_router(build_sheet_router(deps=deps))
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

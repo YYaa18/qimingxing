@@ -169,6 +169,57 @@ enum UIPreviewDumper {
         )
         render(qeEmpty, size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight), to: outputDir.appendingPathComponent("quick_entry_empty.png"))
 
+        let inputStateContext = QuickEntryInputState()
+        inputStateContext.isExpanded = false
+        inputStateContext.contextRefs = [
+            QuickEntryContextRef(
+                kind: "live_sheet",
+                ref: "projects.qtable.json",
+                title: "Q4 渠道投放台账",
+                subtitle: "42 行 · 9 列",
+                revision: "abc123def456",
+                viewId: nil,
+                mode: "explicit"
+            ),
+            QuickEntryContextRef(
+                kind: "live_doc",
+                ref: "docs/q4-channel-review.md",
+                title: "Q4 渠道复盘",
+                subtitle: "活文档",
+                revision: "def456abc123",
+                viewId: nil,
+                mode: "explicit"
+            )
+        ]
+        let qeContext = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputStateContext,
+            onClose: {}
+        )
+        render(
+            qeContext,
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + 36),
+            to: outputDir.appendingPathComponent("quick_entry_context_refs.png")
+        )
+
+        let inputStatePicker = QuickEntryInputState()
+        inputStatePicker.isExpanded = false
+        let qeContextPicker = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputStatePicker,
+            onClose: {},
+            previewShowContextPicker: true
+        )
+        render(
+            qeContextPicker,
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + 236),
+            to: outputDir.appendingPathComponent("quick_entry_context_picker.png")
+        )
+
         // 1b. Quick Entry Model Picker Drawer (Stitch Screen 17)
         let modelDrawerClient = BrainClient(
             httpBase: "http://127.0.0.1:18790",
@@ -1020,6 +1071,56 @@ enum UIPreviewDumper {
         render(workspaceView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace.png"))
         let workspaceRichView = WorkspaceRootView(store: workspaceStore, brainClient: client, initialFilter: .conversations)
         render(workspaceRichView, size: CGSize(width: 920, height: 900), to: outputDir.appendingPathComponent("workspace_rich.png"))
+
+        let sheetStore = WorkspaceStore(
+            previewSheetSummaries: [
+                SheetSummary(
+                    path: "projects.qtable.json",
+                    title: "Q4 渠道投放台账",
+                    revision: "abc123def456",
+                    rowCount: 42,
+                    columnCount: 9
+                ),
+                SheetSummary(
+                    path: "procurement.qtable.json",
+                    title: "11月采购与合同台账",
+                    revision: "def456abc123",
+                    rowCount: 18,
+                    columnCount: 7
+                )
+            ],
+            sheetPayload: [
+                "sheet_path": "projects.qtable.json",
+                "title": "Q4 渠道投放台账",
+                "revision": "abc123def456",
+                "schema": [
+                    "columns": [
+                        ["column_id": "name", "name": "渠道与项目", "type": "text"],
+                        ["column_id": "status", "name": "状态", "type": "select"],
+                        ["column_id": "amount", "name": "月度消耗", "type": "currency"]
+                    ]
+                ],
+                "views": [
+                    ["view_id": "all", "name": "全部", "type": "table"]
+                ],
+                "rows": [
+                    ["row_id": "r1", "name": "小红书 · 职场效率词包", "status": "异常预警", "amount": "48200"],
+                    ["row_id": "r2", "name": "Newsletter · 效率周刊", "status": "投放中", "amount": "15200"]
+                ],
+                "active_view": "all",
+                "read_only": true
+            ]
+        )
+        let sheetView = WorkspaceRootView(
+            store: sheetStore,
+            brainClient: client,
+            initialFilter: .sheets
+        )
+        render(
+            sheetView,
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workspace_sheets.png")
+        )
 
         let wikiPages = [
             WikiPageSummary(

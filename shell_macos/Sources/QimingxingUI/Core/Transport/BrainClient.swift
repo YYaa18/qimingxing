@@ -71,6 +71,7 @@ final class BrainClient: ObservableObject {
     private let audioPlayer: AudioStreamPlayer
     private let hostCapabilityDispatcher: HostCapabilityDispatcher
     let liveDocBridge: LiveDocSurfaceBridge
+    let liveSheetBridge: LiveSheetSurfaceBridge
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -89,7 +90,8 @@ final class BrainClient: ObservableObject {
         desktopActions: DesktopActions,
         audioPlayer: AudioStreamPlayer,
         hostCapabilityDispatcher: HostCapabilityDispatcher? = nil,
-        liveDocBridge: LiveDocSurfaceBridge? = nil
+        liveDocBridge: LiveDocSurfaceBridge? = nil,
+        liveSheetBridge: LiveSheetSurfaceBridge? = nil
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
@@ -104,6 +106,7 @@ final class BrainClient: ObservableObject {
             ]
         )
         self.liveDocBridge = liveDocBridge ?? LiveDocSurfaceBridge()
+        self.liveSheetBridge = liveSheetBridge ?? LiveSheetSurfaceBridge()
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing
@@ -113,6 +116,9 @@ final class BrainClient: ObservableObject {
             self.clientInstanceId = generated
         }
         self.liveDocBridge.onSendSurfaceContext = { [weak self] payload in
+            self?.sendSurfaceContextChanged(payload)
+        }
+        self.liveSheetBridge.onSendSurfaceContext = { [weak self] payload in
             self?.sendSurfaceContextChanged(payload)
         }
     }
@@ -154,7 +160,7 @@ final class BrainClient: ObservableObject {
                 "native_desktop": true,
                 "audio_output": true,
                 "host_capabilities": hostCapabilityDispatcher.declaredCapabilities,
-                "surfaces": ["live_doc"]
+                "surfaces": ["live_doc", "live_sheet"]
             ]
         ]
     }
@@ -255,7 +261,8 @@ final class BrainClient: ObservableObject {
         attachments: [StagedAttachment] = [],
         includeScreen: Bool = false,
         turnMode: TurnMode? = nil,
-        sourceText: String? = nil
+        sourceText: String? = nil,
+        contextRefs: [[String: Any]] = []
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
@@ -284,6 +291,9 @@ final class BrainClient: ObservableObject {
             ]
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if !contextRefs.isEmpty {
+                p["context_refs"] = contextRefs
+            }
             sendEnvelope(type: "input.action", payload: p, turnId: turnId)
         } else {
             var p: [String: Any] = ["text": effectiveText]
@@ -292,6 +302,9 @@ final class BrainClient: ObservableObject {
             }
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if !contextRefs.isEmpty {
+                p["context_refs"] = contextRefs
+            }
             sendEnvelope(type: "input.text", payload: p, turnId: turnId)
         }
         scheduleTurnAckWatchdog(turnId)
@@ -833,17 +846,25 @@ final class BrainClient: ObservableObject {
         let timeoutMs = (payload["timeout_ms"] as? Int) ?? 8000
         let activeSocket = webSocketTask
         let optionalTurnId: String? = turnId.isEmpty ? nil : turnId
-        let bridge = liveDocBridge
+        let docBridge = liveDocBridge
+        let sheetBridge = liveSheetBridge
 
         Task { @MainActor [weak self] in
             let outcome: SurfaceActionOutcome
-            if surfaceType == "live_doc" {
-                outcome = await bridge.handleSurfaceAction(
+            switch surfaceType {
+            case "live_doc":
+                outcome = await docBridge.handleSurfaceAction(
                     action: action,
                     args: args,
                     timeoutMs: timeoutMs
                 )
-            } else {
+            case "live_sheet":
+                outcome = await sheetBridge.handleSurfaceAction(
+                    action: action,
+                    args: args,
+                    timeoutMs: timeoutMs
+                )
+            default:
                 outcome = .failure(
                     errorCode: "not_supported",
                     message: "不支持的协同表面：\(surfaceType)"
@@ -1256,6 +1277,638 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    static func sheetSummary(from obj: [String: Any]) -> SheetSummary? {
+        guard let path = obj["path"] as? String, !path.isEmpty else { return nil }
+        return SheetSummary(
+            path: path,
+            title: (obj["title"] as? String) ?? path,
+            revision: (obj["revision"] as? String) ?? "",
+            rowCount: (obj["row_count"] as? Int)
+                ?? (obj["row_count"] as? NSNumber)?.intValue ?? 0,
+            columnCount: (obj["column_count"] as? Int)
+                ?? (obj["column_count"] as? NSNumber)?.intValue ?? 0
+        )
+    }
+
+    func fetchSheetIndex() async -> [SheetSummary] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/index")
+        components?.queryItems = [URLQueryItem(name: "limit", value: "200")]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items.compactMap(Self.sheetSummary)
+        } catch {
+            return []
+        }
+    }
+
+    func fillAIColumn(
+        path: String,
+        baseRevision: String,
+        columnId: String,
+        rowIds: [String],
+        limit: Int = 20
+    ) async -> (ok: Bool, message: String, proposalId: String, filled: Int) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/ai_fill") else {
+            return (false, "接口地址无效", "", 0)
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+            "column_id": columnId,
+            "row_ids": rowIds,
+            "limit": limit,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "AI 列参数无法序列化", "", 0)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (
+                    (obj["ok"] as? Bool) ?? true,
+                    (obj["message"] as? String) ?? "",
+                    (obj["proposal_id"] as? String) ?? "",
+                    (obj["filled"] as? Int) ?? 0
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "AI 列生成失败"
+            return (false, detail, "", 0)
+        } catch {
+            return (false, error.localizedDescription, "", 0)
+        }
+    }
+
+    func writeSheet(
+        path: String,
+        baseRevision: String,
+        table: [String: Any]? = nil,
+        ops: [[String: Any]]? = nil
+    ) async -> (ok: Bool, message: String, path: String, revision: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet") else {
+            return (false, "接口地址无效", path, "")
+        }
+        var payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+        ]
+        if let table {
+            payload["table"] = table
+        } else if let ops {
+            payload["ops"] = ops
+        } else {
+            return (false, "没有可写入的表格内容", path, "")
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "表格内容无法序列化", path, "")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? path,
+                    (obj["revision"] as? String) ?? ""
+                )
+            }
+            if status == 409 {
+                let current = (obj["current_revision"] as? String) ?? ""
+                return (
+                    false,
+                    current.isEmpty
+                        ? "表格已被其他操作修改，请刷新后重试。"
+                        : "表格已被其他操作修改（当前 \(current)），请刷新后重试。",
+                    path,
+                    current
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "写入表格失败"
+            return (false, detail, path, "")
+        } catch {
+            return (false, error.localizedDescription, path, "")
+        }
+    }
+
+    func fetchSheetPayload(path: String) async -> [String: Any]? {
+        var components = URLComponents(string: "\(httpBase)/api/sheet")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return nil }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return JSONHelper.dict(from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    func createSheet(title: String) async -> (ok: Bool, message: String, path: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/create") else {
+            return (false, "接口地址无效", "")
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["title": title]) else {
+            return (false, "表格名称无法序列化", "")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? ""
+                )
+            }
+            return (false, (obj["detail"] as? String) ?? "新建表格失败", "")
+        } catch {
+            return (false, error.localizedDescription, "")
+        }
+    }
+
+    func deleteSheet(path: String) async -> (ok: Bool, message: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else {
+            return (false, "接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "删除表格失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func importSheet(
+        fileURL: URL
+    ) async -> (ok: Bool, message: String, path: String, title: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/import") else {
+            return (false, "接口地址无效", "", "")
+        }
+        let accessing = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { fileURL.stopAccessingSecurityScopedResource() }
+        }
+        guard let fileData = try? Data(contentsOf: fileURL) else {
+            return (false, "无法读取所选文件", "", "")
+        }
+        guard fileData.count <= 32 * 1024 * 1024 else {
+            return (false, "文件超过 32 MB 上限", "", "")
+        }
+        let filename = fileURL.lastPathComponent
+        let ext = fileURL.pathExtension.lowercased()
+        let mime: String
+        switch ext {
+        case "csv":
+            mime = "text/csv"
+        case "txt":
+            mime = "text/plain"
+        case "xlsx", "xlsm":
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        default:
+            return (false, "仅支持 CSV、TXT、XLSX、XLSM", "", "")
+        }
+        let safeFilename = filename
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+        let rawTitle = fileURL.deletingPathExtension().lastPathComponent
+        let safeTitle = rawTitle
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ text: String) {
+            body.append(Data(text.utf8))
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n")
+        append("Content-Type: \(mime)\r\n\r\n")
+        body.append(fileData)
+        append("\r\n")
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"title\"\r\n\r\n")
+        append("\(safeTitle)\r\n")
+        append("--\(boundary)--\r\n")
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "multipart/form-data; boundary=\(boundary)",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? "",
+                    (obj["title"] as? String) ?? safeTitle
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "导入表格失败"
+            return (false, detail, "", "")
+        } catch {
+            return (false, error.localizedDescription, "", "")
+        }
+    }
+
+    func exportSheet(
+        path: String,
+        format: String
+    ) async -> (ok: Bool, message: String, data: Data, filename: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/export")
+        components?.queryItems = [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "format", value: format),
+        ]
+        guard let url = components?.url else {
+            return (false, "接口地址无效", Data(), "")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                let detail = (JSONHelper.dict(from: data)?["detail"] as? String)
+                    ?? "导出表格失败"
+                return (false, detail, Data(), "")
+            }
+            let stem = path
+                .replacingOccurrences(of: ".qtable.json", with: "")
+                .replacingOccurrences(of: ".json", with: "")
+            let name = URL(fileURLWithPath: stem).lastPathComponent
+            let suffix = format == "xlsx" ? ".xlsx" : ".csv"
+            return (true, "", data, "\(name)\(suffix)")
+        } catch {
+            return (false, error.localizedDescription, Data(), "")
+        }
+    }
+
+    func uploadSheetAsset(
+        fileURL: URL,
+        sheetPath: String
+    ) async -> (ok: Bool, message: String, asset: [String: Any]?) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/asset") else {
+            return (false, "接口地址无效", nil)
+        }
+        let accessing = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { fileURL.stopAccessingSecurityScopedResource() }
+        }
+        guard let fileData = try? Data(contentsOf: fileURL) else {
+            return (false, "无法读取所选附件", nil)
+        }
+        guard fileData.count <= 50 * 1024 * 1024 else {
+            return (false, "附件超过 50 MB 上限", nil)
+        }
+        let filename = fileURL.lastPathComponent
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ text: String) {
+            body.append(Data(text.utf8))
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"path\"\r\n\r\n")
+        append("\(sheetPath)\r\n")
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n")
+        append("Content-Type: application/octet-stream\r\n\r\n")
+        body.append(fileData)
+        append("\r\n")
+        append("--\(boundary)--\r\n")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "multipart/form-data; boundary=\(boundary)",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (true, "", obj)
+            }
+            return (
+                false,
+                (obj["detail"] as? String) ?? "上传附件失败",
+                nil
+            )
+        } catch {
+            return (false, error.localizedDescription, nil)
+        }
+    }
+
+    func downloadSheetAsset(
+        assetId: String
+    ) async -> (ok: Bool, message: String, data: Data) {
+        guard let encoded = assetId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/asset/\(encoded)") else {
+            return (false, "附件地址无效", Data())
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                return (false, "打开附件失败", Data())
+            }
+            return (true, "", data)
+        } catch {
+            return (false, error.localizedDescription, Data())
+        }
+    }
+
+    func fetchSheetProposals(path: String) async -> [[String: Any]] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/proposals")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items
+        } catch {
+            return []
+        }
+    }
+
+    func applySheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
+        guard let encoded = proposalId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/proposals/\(encoded)/apply")
+        else {
+            return (false, "提案 ID 无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "应用提案失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func fetchSheetScripts(path: String) async -> [String: Any] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/scripts")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return [:] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return JSONHelper.dict(from: data) ?? [:]
+        } catch {
+            return [:]
+        }
+    }
+
+    func runSheetScript(
+        path: String,
+        baseRevision: String,
+        scriptId: String,
+        recipeSlug: String,
+        parameters: [String: Any] = [:]
+    ) async -> [String: Any] {
+        guard let url = URL(string: "\(httpBase)/api/sheet/run_script") else {
+            return ["ok": false, "message": "接口地址无效"]
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+            "script_id": scriptId,
+            "recipe_slug": recipeSlug,
+            "timeout_sec": 60,
+            "parameters": parameters,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return ["ok": false, "message": "脚本参数无法序列化"]
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var result = JSONHelper.dict(from: data) ?? [:]
+            if status != 200 {
+                result["ok"] = false
+                if result["message"] == nil {
+                    result["message"] = (result["output"] as? String)
+                        ?? (result["detail"] as? String)
+                        ?? "脚本运行失败"
+                }
+            }
+            return result
+        } catch {
+            return ["ok": false, "message": error.localizedDescription]
+        }
+    }
+
+    func promoteSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String,
+        expectedColumns: [String]
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts/promote") else {
+            return (false, "接口地址无效")
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "script_id": scriptId,
+            "recipe_slug": recipeSlug,
+            "expected_columns": expectedColumns,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "配方参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已升级为复用配方")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "升级配方失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func saveSheetScript(
+        path: String,
+        scriptId: String,
+        name: String,
+        code: String,
+        description: String,
+        expectedColumns: [String]
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts") else {
+            return (false, "接口地址无效")
+        }
+        let payload: [String: Any] = [
+            "path": path,
+            "script_id": scriptId,
+            "scope": "script",
+            "name": name,
+            "description": description,
+            "code": code,
+            "expected_columns": expectedColumns,
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "脚本参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (true, (obj["summary"] as? String) ?? "脚本已保存")
+            }
+            return ((obj["ok"] as? Bool) ?? false, (obj["output"] as? String) ?? "保存脚本失败")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func deleteSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String
+    ) async -> (ok: Bool, message: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/scripts")
+        var items = [URLQueryItem(name: "path", value: path)]
+        if recipeSlug.isEmpty {
+            items.append(URLQueryItem(name: "script_id", value: scriptId))
+        } else {
+            items.append(URLQueryItem(name: "recipe_slug", value: recipeSlug))
+        }
+        components?.queryItems = items
+        guard let url = components?.url else {
+            return (false, "接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已删除脚本")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "删除脚本失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func approveSheetScript(
+        path: String,
+        scriptId: String,
+        recipeSlug: String
+    ) async -> (ok: Bool, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/scripts/approve") else {
+            return (false, "接口地址无效")
+        }
+        var payload: [String: Any] = ["path": path]
+        if recipeSlug.isEmpty {
+            payload["script_id"] = scriptId
+        } else {
+            payload["recipe_slug"] = recipeSlug
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "审批参数无法序列化")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "已审批脚本")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "审批脚本失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func rejectSheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
+        guard let encoded = proposalId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/proposals/\(encoded)")
+        else {
+            return (false, "提案 ID 无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "拒绝提案失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     enum WikiSaveResult: Sendable {
         case saved(WikiPageDetail)
         case conflict(currentRevision: String)
@@ -1523,6 +2176,100 @@ final class BrainClient: ObservableObject {
                 case "error":
                     finished = true
                     let msg = (obj["message"] as? String) ?? "行内协作生成失败。"
+                    onError(msg)
+                    return
+                default:
+                    break
+                }
+            }
+            if !finished && !Task.isCancelled {
+                onDone(accumulated, false)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled {
+                onError(error.localizedDescription)
+            }
+        }
+    }
+
+    func streamSheetAssist(
+        sheetPath: String,
+        baseRevision: String,
+        prompt: String,
+        selection: [String: Any],
+        activeView: String,
+        history: [[String: String]],
+        onMeta: (@MainActor (Int, Int, Int, Bool) -> Void)? = nil,
+        onStatus: (@MainActor (String, String, String) -> Void)? = nil,
+        onChunk: @escaping @MainActor (String) -> Void,
+        onDone: @escaping @MainActor (String, Bool) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) async {
+        guard let url = URL(string: "\(httpBase)/api/sheet/assist") else {
+            onError("智能表协作服务地址无效。")
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let payload: [String: Any] = [
+            "path": sheetPath,
+            "base_revision": baseRevision,
+            "prompt": prompt,
+            "selection": selection,
+            "active_view": activeView,
+            "history": history,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                onError("智能表协作服务返回 HTTP \(status)")
+                return
+            }
+            var accumulated = ""
+            var finished = false
+            for try await rawLine in bytes.lines {
+                if Task.isCancelled { return }
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let data = jsonStr.data(using: .utf8),
+                      let obj = JSONHelper.dict(from: data),
+                      let type = obj["type"] as? String
+                else { continue }
+
+                switch type {
+                case "meta":
+                    let facts = (obj["facts_count"] as? Int) ?? 0
+                    let memories = (obj["memories_count"] as? Int) ?? 0
+                    let wiki = (obj["wiki_count"] as? Int) ?? 0
+                    let tools = (obj["tools_enabled"] as? Bool) ?? false
+                    onMeta?(facts, memories, wiki, tools)
+                case "status":
+                    let st = (obj["status"] as? String) ?? "running"
+                    let tool = (obj["tool"] as? String) ?? ""
+                    let label = (obj["label"] as? String) ?? ""
+                    onStatus?(st, tool, label)
+                case "delta":
+                    if let chunk = obj["text"] as? String, !chunk.isEmpty {
+                        accumulated += chunk
+                        onChunk(chunk)
+                    }
+                case "done":
+                    finished = true
+                    let finalText = (obj["text"] as? String) ?? accumulated
+                    let diffStaged = (obj["diff_staged"] as? Bool) ?? false
+                    onDone(finalText, diffStaged)
+                    return
+                case "error":
+                    finished = true
+                    let msg = (obj["message"] as? String) ?? "智能表协作生成失败。"
                     onError(msg)
                     return
                 default:

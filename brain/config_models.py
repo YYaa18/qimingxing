@@ -254,6 +254,7 @@ class ContextBudgetConfig:
     l3_recall_tokens: int = 800
     l3_skills_tokens: int = 1000
     l3_attachments_tokens: int = 2000
+    l3_context_refs_tokens: int = 2000
     l3_desktop_ocr_tokens: int = 2000
     l3_total_ratio: float = 0.35            # max share of total_input
 

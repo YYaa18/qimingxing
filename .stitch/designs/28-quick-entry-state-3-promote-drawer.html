@@ -1,0 +1,193 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickEntry 状态 3 · 沉淀为智能表 / 活文档确认抽屉</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <!-- QuickEntry State 3: Save Answer as Smart Table / Live Doc Drawer (760pt) -->
+  <div class="w-[760px] rounded-xl bg-surface-canvas border border-border shadow-[0_24px_60px_rgba(28,27,24,0.12)] overflow-hidden flex flex-col">
+
+    <!-- 1. Compact Top Context Echo (from the answered stage) -->
+    <div class="px-lg py-sm bg-surface-list/70 border-b border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-sm min-w-0">
+        <svg class="w-4 h-4 text-text-primary shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 1L9.6 6.4L15 8L9.6 9.6L8 15L6.4 9.6L1 8L6.4 6.4L8 1Z"></path>
+        </svg>
+        <span class="font-label text-label-lg text-text-primary truncate">对比 @Q4渠道投放台账 和 @11月采购与合同台账 · 核对结果</span>
+      </div>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary shrink-0">4 列 · 3 行</span>
+    </div>
+
+    <!-- 2. Condensed Answer Preview -->
+    <div class="px-xl py-md bg-surface-canvas border-b border-border flex flex-col gap-sm">
+      <div class="flex items-center justify-between">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">待沉淀内容预览</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-diff-add-text">已含异常标记与双链溯源</span>
+      </div>
+      <div class="p-sm rounded-md bg-surface-list/60 border border-border/70 flex items-center justify-between gap-md">
+        <div class="flex items-center gap-md min-w-0">
+          <span class="font-body text-body-sm font-medium text-text-primary">小红书信息流</span>
+          <span class="px-1.5 py-0.5 rounded bg-diff-remove-bg text-diff-remove-text font-mono text-mono-sm font-semibold tabular-nums">0.84×</span>
+          <span class="font-body text-body-sm text-text-secondary truncate">星辰传媒 · 2026-12-10（8 天后到期）</span>
+        </div>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary shrink-0">+ 其余 2 条渠道</span>
+      </div>
+    </div>
+
+    <!-- 3. Bottom-Anchored Save / Materialize Confirmation Drawer -->
+    <div class="w-full bg-surface-canvas flex flex-col">
+      <!-- Drawer Header with Target Type Switcher -->
+      <div class="px-lg py-sm bg-surface-list border-b border-border/70 flex items-center justify-between gap-md">
+        <div class="flex items-center gap-xs">
+          <button type="button" class="px-sm py-1 rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium">沉淀为新智能表</button>
+          <button type="button" class="px-sm py-1 rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm">追加至现有表</button>
+          <button type="button" class="px-sm py-1 rounded hover:bg-surface-subtle text-text-secondary font-label text-label-sm">沉淀为活文档</button>
+        </div>
+        <button type="button" class="font-label text-label-sm text-text-secondary hover:text-text-primary">取消 ▾</button>
+      </div>
+
+      <!-- Drawer Form Body -->
+      <div class="px-xl py-md flex flex-col gap-md">
+        <div class="grid grid-cols-2 gap-md">
+          <div class="flex flex-col gap-xs">
+            <label for="table-name" class="font-label text-label-sm text-text-tertiary">产物名称</label>
+            <input id="table-name" type="text" value="Q4低效渠道与到期合同核对表" class="h-8 px-sm rounded border border-border bg-surface-canvas font-body text-body-sm text-text-primary focus:ring-0 focus:border-accent-indigo">
+          </div>
+          <div class="flex flex-col gap-xs">
+            <label for="table-path" class="font-label text-label-sm text-text-tertiary">工作区落盘路径</label>
+            <input id="table-path" type="text" value="sheets/q4-low-roi-audit.csv" class="h-8 px-sm rounded border border-border bg-surface-list font-mono text-mono-sm text-text-secondary focus:ring-0 focus:border-accent-indigo">
+          </div>
+        </div>
+
+        <!-- Provenance & Script Binding Options -->
+        <div class="p-sm rounded-md bg-accent-soft/45 border border-accent-indigo/15 flex items-center justify-between gap-md">
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <span class="font-label text-label-sm font-medium text-text-primary">自动写入来源双链与复用配方</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-secondary truncate">溯源: [[Q4渠道投放台账]] + [[11月采购与合同台账]] · 配方: 渠道周报清洗 v2</span>
+          </div>
+          <span class="px-sm py-0.5 rounded bg-surface-canvas border border-border font-label text-label-sm text-accent-indigo shrink-0">已开启</span>
+        </div>
+
+        <!-- Action Row -->
+        <div class="flex items-center justify-between pt-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">落盘后可在工作区「智能表格」中继续运行 Python 脚本或人工审阅</span>
+          <div class="flex items-center gap-sm shrink-0">
+            <button type="button" class="h-7 px-md rounded bg-surface-subtle hover:bg-border text-text-primary font-label text-label-sm font-medium transition-colors duration-fast">仅保存至工作区</button>
+            <button type="button" class="h-7 px-md rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-sm font-medium transition-colors duration-fast">沉淀并打开智能表 →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. 4B Unified Compact Footer -->
+    <footer class="h-[48px] px-lg bg-surface-list border-t border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-xs">
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary">复制</button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary">沉淀为活文档</button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <button type="button" class="px-sm h-7 rounded bg-accent-soft text-accent-indigo font-label text-label-sm font-medium">沉淀为智能表 ▴</button>
+      </div>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">⌘S 快速落盘</span>
+    </footer>
+
+  </div>
+
+
+</body></html>

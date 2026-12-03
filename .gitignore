@@ -24,4 +24,6 @@ design_redesign/
 # Generated L2 eval snapshots
 /evals/reports/
 node_modules/
-.stitch/designs/
+# DESIGN_V2 HTML exports are the tracked UI source of truth; screenshots stay local.
+.stitch/designs/*
+!.stitch/designs/*.html

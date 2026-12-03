@@ -1,0 +1,199 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第一拆 · 方案 A：单行静默上下文带（支持 10–50 文件聚合）</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <div class="w-[760px] rounded-xl bg-surface-canvas border border-border shadow-[0_20px_50px_rgba(28,27,24,0.10)] overflow-visible flex flex-col relative">
+    <!-- 输入栏 (64px) -->
+    <div class="h-[64px] px-lg flex items-center gap-md border-b border-border/70">
+      <svg class="w-4 h-4 text-text-primary shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M8 1L9.6 6.4L15 8L9.6 9.6L8 15L6.4 9.6L1 8L6.4 6.4L8 1Z"></path>
+      </svg>
+      <input type="text" placeholder="问启明星任何问题，或输入内容协同当前文档…" aria-label="悬浮快问输入框" class="flex-1 bg-transparent border-none p-0 text-[20px] leading-[28px] font-normal text-text-primary placeholder:text-text-tertiary focus:ring-0">
+      <span data-design-text-token="mono-sm" class="px-sm py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-tertiary shrink-0">esc</span>
+    </div>
+
+    <!-- 合并后的单行静默上下文带 (36px): 多文件自动聚合为计数触发器 -->
+    <div class="h-[36px] px-lg bg-surface-list border-b border-border/70 flex items-center justify-between gap-md">
+      <div class="flex items-center gap-sm min-w-0">
+        <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"></path>
+          <path d="M6 2.5v11"></path>
+        </svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo font-medium shrink-0">desktop-roadmap.md</span>
+        <span class="text-border" aria-hidden="true">·</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate">选区「从系统外挂转向自有工作台」</span>
+      </div>
+
+      <div class="flex items-center gap-sm shrink-0">
+        <!-- 10–50 个文件时自动聚合为单一可点击计数 -->
+        <button type="button" class="inline-flex items-center gap-1.5 px-sm py-0.5 rounded bg-accent-soft text-accent-indigo font-medium transition-colors duration-fast">
+          <svg class="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11.5 7.5l-4.6 4.6a2.5 2.5 0 0 1-3.5-3.5l5.3-5.3a1.7 1.7 0 0 1 2.4 2.4L6.2 10.6a.9.9 0 0 1-1.2-1.2l4.2-4.2"></path>
+          </svg>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">14 个文件 · 18.4 MB ▾</span>
+        </button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">插入模式</span>
+      </div>
+    </div>
+
+    <!-- 点击「14 个文件 ▾」展开的全宽文件管理抽屉（双列排版，消除左侧留白，轻松承载 10–50 个文件） -->
+    <div class="w-full bg-surface-canvas flex flex-col">
+      <div class="px-lg py-sm bg-surface-list/70 border-b border-border/70 flex items-center justify-between gap-md">
+        <div class="flex items-center gap-md">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-primary font-medium">已附加 14 个文件（18.4 / 25 MB）</span>
+          <input type="text" placeholder="筛选文件名…" aria-label="筛选已附加文件" class="w-[180px] bg-surface-canvas border border-border rounded px-sm py-0.5 text-label-sm font-label text-text-primary placeholder:text-text-tertiary focus:ring-0 focus:border-accent-indigo/50">
+        </div>
+        <div class="flex items-center gap-md">
+          <button type="button" class="font-label text-label-sm text-error hover:underline">
+            <span data-design-text-token="label-sm">清空全部</span>
+          </button>
+          <button type="button" class="font-label text-label-sm text-accent-indigo hover:underline">
+            <span data-design-text-token="label-sm">收起 ▴</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="max-h-[168px] overflow-y-auto px-lg py-sm grid grid-cols-2 gap-x-xl divide-y divide-border/50">
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">ADR-0001-bridge.pdf</span>
+          <span class="flex items-center gap-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">1.4 MB</span>
+            <button type="button" class="text-text-tertiary hover:text-text-primary">×</button>
+          </span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">HostCapabilityProtocol.swift</span>
+          <span class="flex items-center gap-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">42 KB</span>
+            <button type="button" class="text-text-tertiary hover:text-text-primary">×</button>
+          </span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">Q4-benchmark-raw.csv</span>
+          <span class="flex items-center gap-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">3.8 MB</span>
+            <button type="button" class="text-text-tertiary hover:text-text-primary">×</button>
+          </span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">WorkspaceRootView.swift</span>
+          <span class="flex items-center gap-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">28 KB</span>
+            <button type="button" class="text-text-tertiary hover:text-text-primary">×</button>
+          </span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">screenshot-2026-12.png</span>
+          <span class="flex items-center gap-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary tabular-nums">640 KB</span>
+            <button type="button" class="text-text-tertiary hover:text-text-primary">×</button>
+          </span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary truncate">其余 9 个文件…（滚动查看）</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>

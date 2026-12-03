@@ -30,7 +30,8 @@ let package = Package(
             dependencies: ["QMXObjCShims"],
             path: "Sources/QimingxingUI",
             resources: [
-                .copy("Resources/LiveDocEditor")
+                .copy("Resources/LiveDocEditor"),
+                .copy("Resources/LiveSheetTable")
             ],
             swiftSettings: qmxSwiftSettings,
             linkerSettings: [

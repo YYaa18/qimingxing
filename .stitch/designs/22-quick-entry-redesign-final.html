@@ -1,0 +1,382 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QuickEntry 重构终版 · 晨雾暖纸 + 拂晓深靛</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="33bcfb53ad696167===../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1C1B18',
+        'on-primary': '#FFFDF9',
+        'primary-hover': '#2E2C27',
+        'secondary': '#5F5B53',
+        'on-secondary': '#FFFDF9',
+        'accent-indigo': '#2F4F7F',
+        'accent-indigo-dark': '#7BA0D0',
+        'accent-soft': '#EAEFF5',
+        'surface-window': '#F5F3EE',
+        'surface-list': '#FAF9F6',
+        'surface-canvas': '#FFFDF9',
+        'surface-subtle': '#EFECE6',
+        'surface-card-yellow': '#FBF5DC',
+        'border-card-yellow': '#E6DCB8',
+        'surface': '#FFFDF9',
+        'on-surface': '#1C1B18',
+        'on-surface-variant': '#5F5B53',
+        'background': '#F5F3EE',
+        'text-primary': '#1C1B18',
+        'text-secondary': '#5F5B53',
+        'text-tertiary': '#6B665D',
+        'border': '#E5E2DC',
+        'outline': '#E5E2DC',
+        'diff-remove-bg': '#F8ECE9',
+        'diff-remove-text': '#9E3326',
+        'diff-add-bg': '#EAF2ED',
+        'diff-add-text': '#246340',
+        'success': '#246340',
+        'error': '#9E3326',
+      },
+      borderRadius: {
+        'none': '0px',
+        'sm': '4px',
+        'DEFAULT': '7px',
+        'md': '8px',
+        'lg': '10px',
+        'xl': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '16px',
+        'lg': '24px',
+        'xl': '32px',
+        '2xl': '48px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Noto Sans SC"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"Noto Sans SC"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'display-md': ['26px', { lineHeight: '34px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.015em', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '30px', letterSpacing: '-0.01em', fontWeight: '700' }],
+        'headline-sm': ['18.5px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-lg': ['16.5px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-lg': ['15.5px', { lineHeight: '27px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '26px', fontWeight: '400' }],
+        'body-sm': ['13.5px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12.5px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '18px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'fast': '120ms',
+        'standard': '200ms',
+      },
+      transitionDelay: {
+        'fast': '0ms',
+        'standard': '0ms',
+      },
+      transitionTimingFunction: {
+        'fast': 'ease-out',
+        'standard': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-transparent text-text-primary font-body antialiased p-0 m-0">
+  <!-- FloatingQuickEntryPanel: 760pt 宽, Warm Morning Paper + Dawn Indigo -->
+  <div class="w-[760px] rounded-xl bg-surface-canvas border border-border shadow-[0_24px_60px_rgba(28,27,24,0.12)] overflow-hidden flex flex-col">
+
+    <!-- 1. 输入栏 (64px) -->
+    <div class="h-[64px] px-lg flex items-center gap-md border-b border-border/70 shrink-0">
+      <svg class="w-4 h-4 text-text-primary shrink-0" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M8 1L9.6 6.4L15 8L9.6 9.6L8 15L6.4 9.6L1 8L6.4 6.4L8 1Z"></path>
+      </svg>
+      <input type="text" placeholder="问启明星任何问题，或输入内容协同当前文档…" aria-label="悬浮快问输入框" class="flex-1 bg-transparent border-none p-0 text-[20px] leading-[28px] font-normal text-text-primary placeholder:text-text-tertiary focus:ring-0">
+      <span data-design-text-token="mono-sm" class="px-sm py-0.5 rounded bg-surface-subtle font-mono text-mono-sm text-text-tertiary shrink-0">esc</span>
+    </div>
+
+    <!-- 2. 第一拆 (方案 A)：单行静默上下文带 + 可展开全宽双列文件管理抽屉 -->
+    <div class="h-[36px] px-lg bg-surface-list border-b border-border/70 flex items-center justify-between gap-md shrink-0">
+      <div class="flex items-center gap-sm min-w-0">
+        <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"></path>
+          <path d="M6 2.5v11"></path>
+        </svg>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-accent-indigo font-medium shrink-0">desktop-roadmap.md</span>
+        <span class="text-border" aria-hidden="true">·</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary truncate">选区「从系统外挂转向自有工作台」</span>
+      </div>
+
+      <div class="flex items-center gap-sm shrink-0">
+        <button id="qe-files-trigger" type="button" onclick="toggleQEDrawer(&#39;qe-files-drawer&#39;)" class="inline-flex items-center gap-1.5 px-sm py-0.5 rounded bg-accent-soft text-accent-indigo font-medium hover:bg-accent-indigo hover:text-on-primary transition-colors duration-fast">
+          <svg class="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11.5 7.5l-4.6 4.6a2.5 2.5 0 0 1-3.5-3.5l5.3-5.3a1.7 1.7 0 0 1 2.4 2.4L6.2 10.6a.9.9 0 0 1-1.2-1.2l4.2-4.2"></path>
+          </svg>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">14 个文件 · 18.4 MB ▾</span>
+        </button>
+        <span class="text-border" aria-hidden="true">·</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">插入模式</span>
+      </div>
+    </div>
+
+    <!-- 可展开的全宽双列文件管理抽屉（默认收起） -->
+    <div id="qe-files-drawer" class="hidden w-full bg-surface-canvas border-b border-border flex-col">
+      <div class="px-lg py-sm bg-surface-list/70 border-b border-border/70 flex items-center justify-between gap-md">
+        <div class="flex items-center gap-md">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-primary font-medium">已附加 14 个文件（18.4 / 25 MB）</span>
+          <input type="text" placeholder="筛选文件名…" aria-label="筛选已附加文件" class="w-[180px] bg-surface-canvas border border-border rounded px-sm py-0.5 text-label-sm font-label text-text-primary placeholder:text-text-tertiary focus:ring-0 focus:border-accent-indigo/50">
+        </div>
+        <div class="flex items-center gap-md">
+          <button type="button" class="font-label text-label-sm text-error hover:underline">清空全部</button>
+          <button type="button" onclick="toggleQEDrawer(&#39;qe-files-drawer&#39;)" class="font-label text-label-sm text-accent-indigo hover:underline">收起 ▴</button>
+        </div>
+      </div>
+      <div class="max-h-[144px] overflow-y-auto px-lg py-sm grid grid-cols-2 gap-x-xl">
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">ADR-0001-bridge.pdf</span>
+          <span class="flex items-center gap-sm shrink-0"><span class="font-mono text-mono-sm text-text-tertiary tabular-nums">1.4 MB</span><button type="button" class="text-text-tertiary hover:text-text-primary">×</button></span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm border-b border-border/50">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">HostCapabilityProtocol.swift</span>
+          <span class="flex items-center gap-sm shrink-0"><span class="font-mono text-mono-sm text-text-tertiary tabular-nums">42 KB</span><button type="button" class="text-text-tertiary hover:text-text-primary">×</button></span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-primary truncate">Q4-benchmark-raw.csv</span>
+          <span class="flex items-center gap-sm shrink-0"><span class="font-mono text-mono-sm text-text-tertiary tabular-nums">3.8 MB</span><button type="button" class="text-text-tertiary hover:text-text-primary">×</button></span>
+        </div>
+        <div class="py-1.5 flex items-center justify-between gap-sm">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary truncate">其余 11 个文件…（滚动查看）</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. 主舞台 liveStage (单一主滚动流，彻底取消双层滚动) -->
+    <div class="px-xl py-lg flex flex-col gap-md bg-surface-canvas">
+      <!-- 第二拆 (方案 B)：16.5px 提问锚点 + 静默单行工具状态 -->
+      <div class="flex flex-col gap-xs">
+        <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-text-primary">
+          结合 ADR-0001 和当前选区，总结原生工作台相对系统外挂的核心性能收益
+        </h2>
+        <div class="flex items-center gap-sm text-text-tertiary">
+          <svg class="w-3.5 h-3.5 text-success shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.5"></circle>
+            <path d="M5.7 8l1.6 1.6 3-3.2"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">已完成本地知识库检索与 14 个附件解析</span>
+          <span class="text-border" aria-hidden="true">·</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">2.4s</span>
+        </div>
+      </div>
+
+      <!-- 正文流式输出 (15px body-md) -->
+      <div class="flex flex-col gap-sm">
+        <h3 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-text-primary">原生工作台与外挂模式性能对比</h3>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-text-primary">
+          从系统外挂迁移至 Swift 原生工作台后，核心瓶颈从「跨进程上下文重建」收敛为「本地 SQLite FTS5 + 内存增量索引」，冷启动与检索延迟均有数量级下降：
+        </p>
+      </div>
+
+      <!-- 第二拆 (方案 B)：印刷级内联表格（与工作区 100% 同源） -->
+      <div class="pt-xs flex flex-col gap-xs">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">指标明细 · Metrics</span>
+          <div class="flex items-center gap-md">
+            <button type="button" class="font-label text-label-sm text-accent-indigo hover:underline underline-offset-4">
+              <span data-design-text-token="label-sm">复制 Markdown</span>
+            </button>
+            <button type="button" class="font-label text-label-sm text-text-secondary hover:text-text-primary">
+              <span data-design-text-token="label-sm">收起 ▴</span>
+            </button>
+          </div>
+        </div>
+
+        <table class="w-full border-collapse text-left">
+          <thead>
+            <tr class="border-b border-border">
+              <th scope="col" class="py-sm pr-md font-label text-label-sm text-text-tertiary font-medium">评估指标</th>
+              <th scope="col" class="py-sm px-md font-label text-label-sm text-text-tertiary font-medium">外挂基线</th>
+              <th scope="col" class="py-sm px-md font-label text-label-sm text-text-tertiary font-medium">原生工作台</th>
+              <th scope="col" class="py-sm pl-md font-label text-label-sm text-text-tertiary font-medium text-right">降幅</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border/70">
+            <tr>
+              <td class="py-sm pr-md font-body text-body-sm text-text-primary">冷启动耗时</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-secondary tabular-nums">1,420 ms</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-primary font-medium tabular-nums">280 ms</td>
+              <td class="py-sm pl-md font-mono text-mono-sm text-diff-add-text text-right tabular-nums">-80%</td>
+            </tr>
+            <tr>
+              <td class="py-sm pr-md font-body text-body-sm text-text-primary">内存常驻占用</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-secondary tabular-nums">312 MB</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-primary font-medium tabular-nums">96 MB</td>
+              <td class="py-sm pl-md font-mono text-mono-sm text-diff-add-text text-right tabular-nums">-69%</td>
+            </tr>
+            <tr>
+              <td class="py-sm pr-md font-body text-body-sm text-text-primary">本地检索 P95</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-secondary tabular-nums">84 ms</td>
+              <td class="py-sm px-md font-mono text-mono-sm text-text-primary font-medium tabular-nums">11 ms</td>
+              <td class="py-sm pl-md font-mono text-mono-sm text-diff-add-text text-right tabular-nums">-87%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 第三拆 (方案 B)：单行静默汇总 + 按需展开 -->
+      <div class="pt-sm border-t border-border/70 flex flex-col gap-sm">
+        <div class="flex items-center justify-between gap-md">
+          <button type="button" onclick="toggleQEDrawer(&#39;qe-sources-drawer&#39;)" class="inline-flex items-center gap-sm text-text-secondary hover:text-accent-indigo transition-colors duration-fast">
+            <svg class="w-3.5 h-3.5 text-text-tertiary" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6.5 9.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1 1"></path>
+              <path d="M9.5 6.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1-1"></path>
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">参考 2 处来源 · 附 1 张大表与 1 张图片 ▾</span>
+          </button>
+
+          <button type="button" class="font-label text-label-sm text-accent-indigo hover:underline underline-offset-4 shrink-0">
+            <span data-design-text-token="label-sm">预览 5×12 大表 →</span>
+          </button>
+        </div>
+
+        <div id="qe-sources-drawer" class="hidden flex-col gap-xs pt-xs border-t border-border/50 text-label-sm font-label text-text-secondary">
+          <div class="flex items-center gap-md">
+            <span class="font-mono text-mono-sm text-text-tertiary">[1]</span>
+            <span class="font-mono text-mono-sm text-text-primary">ADR-0001-bridge.pdf · p.4</span>
+            <span class="text-border">·</span>
+            <span class="font-mono text-mono-sm text-text-tertiary">[2]</span>
+            <span class="font-mono text-mono-sm text-text-primary">topics/desktop-roadmap.md</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-mono-sm text-text-primary">screenshot-2026-12.png (640 KB)</span>
+            <button type="button" class="text-accent-indigo hover:underline">查看原图 →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 模型选择展开态 (方案 C)：与 1A 文件抽屉同源的全宽双列上推抽屉（默认收起） -->
+    <div id="qe-model-drawer" class="hidden w-full bg-surface-canvas border-t border-border flex-col">
+      <div class="px-lg py-sm bg-surface-list/80 border-b border-border/70 flex items-center justify-between">
+        <div class="flex items-center gap-md">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-primary font-medium">切换推理模型</span>
+          <span class="text-border" aria-hidden="true">|</span>
+          <label class="inline-flex items-center gap-xs cursor-pointer">
+            <input type="checkbox" checked class="rounded border-border text-accent-indigo focus:ring-0 w-3.5 h-3.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-secondary">开启深度思考 (Extended Thinking)</span>
+          </label>
+        </div>
+        <div class="flex items-center gap-md">
+          <a href="#" class="font-label text-label-sm text-accent-indigo hover:underline">模型设置 →</a>
+          <button type="button" onclick="toggleQEDrawer(&#39;qe-model-drawer&#39;)" class="font-label text-label-sm text-text-secondary hover:text-text-primary">收起 ▾</button>
+        </div>
+      </div>
+
+      <div class="px-lg py-sm grid grid-cols-2 gap-x-xl">
+        <div class="flex flex-col divide-y divide-border/50">
+          <div class="py-1.5 flex items-center justify-between gap-sm bg-accent-soft/50 px-sm rounded">
+            <span class="flex items-center gap-sm">
+              <svg class="w-3.5 h-3.5 text-accent-indigo shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 8.5l3 3 6-6.5"></path></svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary font-medium">Claude 3.7 Sonnet</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-accent-indigo">200K · 云端</span>
+          </div>
+          <button type="button" class="py-1.5 px-sm flex items-center justify-between gap-sm hover:bg-surface-list text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary pl-5">DeepSeek R1</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">64K · 推理</span>
+          </button>
+          <button type="button" class="py-1.5 px-sm flex items-center justify-between gap-sm hover:bg-surface-list text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary pl-5">GPT-4o</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-text-tertiary">128K · 快速</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col divide-y divide-border/50">
+          <button type="button" class="py-1.5 px-sm flex items-center justify-between gap-sm hover:bg-surface-list text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary">Qwen 2.5 32B (MLX)</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-diff-add-text">本地 · 离线</span>
+          </button>
+          <button type="button" class="py-1.5 px-sm flex items-center justify-between gap-sm hover:bg-surface-list text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-primary">Llama 3.3 70B (Ollama)</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-diff-add-text">本地 · 离线</span>
+          </button>
+          <div class="py-1.5 px-sm flex items-center justify-between gap-sm">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-tertiary">本地模型已就绪 · 零外发</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. 第四拆 (方案 B)：操作栏与底栏合二为一的 48px 智能紧凑底栏 -->
+    <div class="h-[48px] px-lg bg-surface-list border-t border-border/70 flex items-center justify-between gap-md shrink-0">
+      <!-- 左侧：结果主动作 + 次级动作 -->
+      <div class="flex items-center gap-sm">
+        <button type="button" class="inline-flex items-center gap-1.5 h-7 px-md rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-fast">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm font-medium">原位替换</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm opacity-75">⌘↩</span>
+        </button>
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary hover:text-text-primary transition-colors duration-fast">
+          <span data-design-text-token="label-sm">复制</span>
+        </button>
+        <button type="button" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-secondary hover:text-text-primary transition-colors duration-fast">
+          <span data-design-text-token="label-sm">沉淀活文档</span>
+        </button>
+        <a href="#" class="px-sm font-label text-label-sm text-accent-indigo hover:underline underline-offset-4">
+          <span data-design-text-token="label-sm">工作区 →</span>
+        </a>
+      </div>
+
+      <!-- 右侧：模型切换 + 高频输入工具 -->
+      <div class="flex items-center gap-xs text-text-secondary">
+        <button type="button" onclick="toggleQEDrawer(&#39;qe-model-drawer&#39;)" class="px-sm h-7 rounded hover:bg-surface-subtle font-label text-label-sm text-text-tertiary hover:text-text-primary mr-xs transition-colors duration-fast">
+          <span data-design-text-token="label-sm">Sonnet 3.7 ▾</span>
+        </button>
+        <button type="button" title="语音输入" class="w-7 h-7 rounded hover:bg-surface-subtle hover:text-text-primary flex items-center justify-center transition-colors duration-fast">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="4" height="7" rx="2"></rect><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5"></path></svg>
+        </button>
+        <button type="button" title="添加附件" class="w-7 h-7 rounded hover:bg-surface-subtle hover:text-text-primary flex items-center justify-center transition-colors duration-fast">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 7.5l-4.6 4.6a2.5 2.5 0 0 1-3.5-3.5l5.3-5.3a1.7 1.7 0 0 1 2.4 2.4L6.2 10.6a.9.9 0 0 1-1.2-1.2l4.2-4.2"></path></svg>
+        </button>
+        <button type="button" title="看屏/圈选问答" class="w-7 h-7 rounded hover:bg-surface-subtle hover:text-text-primary flex items-center justify-center transition-colors duration-fast">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="9" rx="1.5"></rect><path d="M5.5 14h5"></path></svg>
+        </button>
+        <button type="button" title="新对话" class="w-7 h-7 rounded hover:bg-surface-subtle hover:text-text-primary flex items-center justify-center transition-colors duration-fast">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"></path></svg>
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    function toggleQEDrawer(id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      if (el.classList.contains('hidden')) {
+        el.classList.remove('hidden');
+        el.classList.add('flex');
+      } else {
+        el.classList.add('hidden');
+        el.classList.remove('flex');
+      }
+    }
+  </script>
+
+
+</body></html>
