@@ -330,25 +330,28 @@ done
 echo "🐍 打包独立 Python 3.12 运行时..."
 PY_DEST="${APP_BUNDLE}/Contents/Resources/python"
 cp -R "${PY_HOME}" "${PY_DEST}"
+# Leading "/" anchors each pattern to the site-packages root. Without it rsync
+# matches at every depth and drops real modules — e.g. "_pytest*" removed
+# numpy/_pytesttester.py, which made `import numpy` fail inside the bundle.
 rsync -a \
   --exclude '__pycache__' \
   --exclude '*.pyc' \
   --exclude '*.pyo' \
   --exclude '.DS_Store' \
-  --exclude 'pytest*' \
-  --exclude '_pytest*' \
-  --exclude 'pluggy*' \
-  --exclude 'iniconfig*' \
-  --exclude '__editable__*' \
-  --exclude 'qimingxing*.dist-info' \
-  --exclude 'qimingxing.egg-info' \
-  --exclude 'PyObjCTest*' \
-  --exclude 'pip' \
-  --exclude 'pip-*' \
-  --exclude 'setuptools' \
-  --exclude 'setuptools-*' \
-  --exclude '_distutils_hack' \
-  --exclude 'distutils-precedence.pth' \
+  --exclude '/pytest*' \
+  --exclude '/_pytest*' \
+  --exclude '/pluggy*' \
+  --exclude '/iniconfig*' \
+  --exclude '/__editable__*' \
+  --exclude '/qimingxing*.dist-info' \
+  --exclude '/qimingxing.egg-info' \
+  --exclude '/PyObjCTest*' \
+  --exclude '/pip' \
+  --exclude '/pip-*' \
+  --exclude '/setuptools' \
+  --exclude '/setuptools-*' \
+  --exclude '/_distutils_hack' \
+  --exclude '/distutils-precedence.pth' \
   "${SITE_SRC}/" "${PY_DEST}/lib/python3.12/site-packages/"
 
 # Drop build-only packages copied with the host Python or venv. The packaged
