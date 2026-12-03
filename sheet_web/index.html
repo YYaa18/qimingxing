@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Qimingxing AI Smart Table</title>
+  </head>
+  <body>
+    <div id="app" class="sheet-app">
+      <header class="sheet-toolbar">
+        <div class="title-block">
+          <h1 id="sheet-title" class="sheet-title">智能表格</h1>
+          <span id="sheet-meta" class="sheet-meta"></span>
+        </div>
+        <nav id="view-tabs" class="view-tabs" aria-label="表格视图"></nav>
+        <div class="toolbar-spacer"></div>
+        <input
+          id="grid-search"
+          class="search-input"
+          type="search"
+          placeholder="搜索表格…"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="搜索表格"
+        />
+        <button id="fields-button" class="toolbar-button" type="button">字段</button>
+        <button id="proposals-button" class="toolbar-button" type="button">AI 提案</button>
+        <button id="ai-button" class="toolbar-button" type="button">⌘J 协同</button>
+        <button id="add-row-button" class="toolbar-button primary" type="button">
+          + 新建行
+        </button>
+      </header>
+
+      <div id="large-table-notice" class="large-table-notice hidden" role="status"></div>
+
+      <main class="sheet-surface">
+        <div id="grid-root" class="grid-root" aria-label="智能表格"></div>
+        <div id="loading-state" class="loading-state">
+          <span class="loading-dot"></span>
+          <span>正在载入智能表…</span>
+        </div>
+
+        <aside id="row-detail" class="sheet-drawer hidden" aria-label="行详情"></aside>
+        <aside id="field-panel" class="sheet-drawer hidden" aria-label="字段"></aside>
+        <aside id="ai-panel" class="sheet-drawer ai-panel hidden" aria-label="协同 AI"></aside>
+        <aside
+          id="proposal-panel"
+          class="sheet-drawer proposal-panel hidden"
+          aria-label="AI 提案"
+        ></aside>
+      </main>
+
+      <footer class="sheet-statusbar">
+        <span id="save-state" class="save-state">
+          <span id="unsaved-dot" class="unsaved-dot hidden"></span>
+          <span id="save-label">已保存</span>
+        </span>
+        <span id="revision-label" class="status-meta"></span>
+        <span class="status-spacer"></span>
+        <span id="row-count-label" class="status-meta"></span>
+      </footer>
+
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

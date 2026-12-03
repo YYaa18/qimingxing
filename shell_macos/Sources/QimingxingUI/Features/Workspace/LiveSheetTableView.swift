@@ -1,0 +1,249 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Resolves the bundled offline `sheet_web` single-file Smart Table HTML.
+enum LiveSheetTableResources {
+    static func indexHTMLURL() -> URL? {
+        if let mainURL = Bundle.main.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "LiveSheetTable"
+        ) {
+            return mainURL
+        }
+        if let modURL = Bundle.module.url(
+            forResource: "index",
+            withExtension: "html",
+            subdirectory: "LiveSheetTable"
+        ) {
+            return modURL
+        }
+        return nil
+    }
+}
+
+/// Workspace main-stage wrapper that injects the current SwiftUI color scheme.
+struct WorkspaceSmartTablePane: View {
+    let payload: [String: Any]
+    let bridge: LiveSheetSurfaceBridge
+    let onFetchProposals: @MainActor (String) async -> [[String: Any]]
+    let onApplyProposal: @MainActor (String) async -> (Bool, String)
+    let onRejectProposal: @MainActor (String) async -> (Bool, String)
+    let onProposalApplied: @MainActor () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if QMXTheme.isHeadlessDump || LiveSheetTableResources.indexHTMLURL() == nil {
+            sheetFallback
+        } else {
+            LiveSheetWebViewRepresentable(
+                payload: payload,
+                theme: colorScheme == .dark ? "dark" : "light",
+                bridge: bridge,
+                onFetchProposals: onFetchProposals,
+                onApplyProposal: onApplyProposal,
+                onRejectProposal: onRejectProposal,
+                onProposalApplied: onProposalApplied
+            )
+        }
+    }
+
+    private var sheetFallback: some View {
+        let title = (payload["title"] as? String) ?? "智能表"
+        let rows = (payload["rows"] as? [[String: Any]])?.count ?? 0
+        let columns = ((payload["schema"] as? [String: Any])?["columns"] as? [[String: Any]])?.count ?? 0
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(QMXTheme.textPrimary)
+            Text("\(rows) 行 · \(columns) 列")
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(QMXTheme.textTertiary)
+            Text("智能表 WebView 资源不可用，已回退为静态摘要。")
+                .font(.system(size: 14))
+                .foregroundStyle(QMXTheme.textSecondary)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(QMXTheme.surface)
+    }
+}
+
+private final class SheetScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
+    let payload: [String: Any]
+    let theme: String
+    let bridge: LiveSheetSurfaceBridge
+    let onFetchProposals: @MainActor (String) async -> [[String: Any]]
+    let onApplyProposal: @MainActor (String) async -> (Bool, String)
+    let onRejectProposal: @MainActor (String) async -> (Bool, String)
+    let onProposalApplied: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let controller = WKUserContentController()
+        controller.add(
+            SheetScriptMessageHandler(target: context.coordinator),
+            name: "qmxSheet"
+        )
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.navigationDelegate = context.coordinator
+        context.coordinator.webView = webView
+
+        bridge.attach(webView: webView)
+
+        if let htmlURL = LiveSheetTableResources.indexHTMLURL() {
+            webView.loadFileURL(
+                htmlURL,
+                allowingReadAccessTo: htmlURL.deletingLastPathComponent()
+            )
+        }
+        context.coordinator.syncSheetIfNeeded(payload: payload, theme: theme)
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        bridge.attach(webView: webView)
+        context.coordinator.syncSheetIfNeeded(payload: payload, theme: theme)
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "qmxSheet")
+        coordinator.parent.bridge.detach(webView: webView)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var parent: LiveSheetWebViewRepresentable
+        weak var webView: WKWebView?
+
+        private var loadedPath = ""
+        private var loadedRevision = ""
+        private var appliedTheme = ""
+
+        init(parent: LiveSheetWebViewRepresentable) {
+            self.parent = parent
+        }
+
+        func syncSheetIfNeeded(payload: [String: Any], theme: String) {
+            let path = (payload["sheet_path"] as? String) ?? ""
+            let revision = (payload["revision"] as? String) ?? ""
+            if path != loadedPath || revision != loadedRevision {
+                loadedPath = path
+                loadedRevision = revision
+                appliedTheme = theme
+                var themedPayload = payload
+                themedPayload["theme"] = theme
+                parent.bridge.loadSheet(themedPayload)
+                requestProposals()
+            } else if theme != appliedTheme {
+                appliedTheme = theme
+                parent.bridge.setTheme(theme)
+            }
+        }
+
+        private func requestProposals() {
+            let path = (parent.payload["sheet_path"] as? String) ?? ""
+            guard !path.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let items = await self.parent.onFetchProposals(path)
+                self.parent.bridge.sendProposals(items)
+            }
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard message.name == "qmxSheet",
+                  let dict = message.body as? [String: Any],
+                  let type = dict["type"] as? String
+            else { return }
+
+            switch type {
+            case "sheet.ready":
+                parent.bridge.markSheetReady()
+                requestProposals()
+            case "sheet.context_changed":
+                parent.bridge.sendContextChanged(dict)
+            case "sheet.refresh_proposals":
+                requestProposals()
+            case "sheet.apply_proposal":
+                let proposalId = (dict["proposal_id"] as? String) ?? ""
+                guard !proposalId.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onApplyProposal(proposalId)
+                    self.parent.bridge.sendProposalResult(
+                        proposalId: proposalId,
+                        ok: result.0,
+                        message: result.1
+                    )
+                    if result.0 {
+                        self.parent.onProposalApplied()
+                        self.requestProposals()
+                    }
+                }
+            case "sheet.reject_proposal":
+                let proposalId = (dict["proposal_id"] as? String) ?? ""
+                guard !proposalId.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onRejectProposal(proposalId)
+                    self.parent.bridge.sendProposalResult(
+                        proposalId: proposalId,
+                        ok: result.0,
+                        message: result.1
+                    )
+                    if result.0 {
+                        self.requestProposals()
+                    }
+                }
+            default:
+                break
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+        ) {
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}

@@ -1,0 +1,122 @@
+---
+status: proposed
+---
+
+# AI Smart Table Workbench (`live_sheet`), Persisted Sandbox Recipes & QuickEntry Cross-Workspace Context on Protocol v1.0
+
+We are introducing Qimingxing's second collaborative desktop surface—**AI Smart Table (`live_sheet`)**—under `用户工作区 · 表格`, backed by a lightweight offline single-file web bundle (`sheet_web/`), a structured local-first JSON table store (`sheets/<slug>.qtable.json`) with value-level lossless CSV/XLSX import & export, **persisted reusable Python sandbox scripts & recipes** executed inside Seatbelt `python_sandbox`, full v1 AI action parity for schema/row/cell/view operations via additive Protocol v1.0 `surface.*` events, and **QuickEntry cross-workspace context (`context_refs`)** for zero-open multi-table/doc Q&A and one-click Workspace navigation. The design reuses ADR-0002's non-destructive Inline Diff review model: AI proposals never write table data directly; the web editor applies accepted proposals through an optimistic-locked `PUT /api/sheet`.
+
+## Context & Product Positioning
+
+1. **Comprehensive Daily Information, Not an Excel Clone**: Daily desktop tables hold mixed operational information (project tracking, client/vendor ledgers, research comparisons, long-form notes, status tags, local attachments, `[[wikilink]]` references, and numeric metrics), not just coordinate-based financial grids.
+2. **AI Action Parity for v1 Surfaces**: Every v1 operation available to a human in the Smart Table UI (column add/update/delete, row insert/delete, cell update, view switching, AI-column batch fill, cell annotation, and Python sandbox script runs) must be invocable by AI through deterministic, reviewable protocols. Table lifecycle (`create`/`delete`) and view CRUD are explicit follow-up ops, not silently implied by "full parity".
+3. **Persisted Reusable Python Recipes**: One-off LLM scripts in chat drift across runs and waste tokens on recurring table schemas (weekly campaign exports, monthly invoice ledgers). Table scripts persist as versioned local `.py` assets bound to a table or promoted to a workspace-wide reusable recipe library with column-signature matching.
+4. **Clear Boundary Between In-Surface Collaboration and QuickEntry**:
+   - **Smart Table (`live_sheet`)** owns its own in-table `⌘J` AI collaboration panel, field config, record inspector, script batch runner, and non-destructive Inline Diff review (mirroring `live_doc`).
+   - **QuickEntry** remains the global fast entry point (`⌥Space`): users can ask questions across one or more Smart Tables / Live Documents *without opening Workspace* (via automatic recall or explicit `@` `context_refs`), preview promoting/appending answers into tables or docs, and jump directly into the target Workspace surface when deeper editing is needed.
+
+## Considered Options
+
+- **Embed a full Excel-compatible spreadsheet kernel (e.g., Univer / Handsontable) vs. a lightweight AI Smart Table bundle (`sheet_web/`)**:
+  - Chosen: **`sheet_web/`** (Vite + `vite-plugin-singlefile` offline bundle, target `< 250 KB` raw, sharing `design-tokens.json` v2.1.0 Warm Morning Paper variables, portable across macOS `WKWebView` and future Windows `WebView2`).
+  - Rejected: Heavy Excel kernels introduce multi-megabyte bundles, rigid ribbon chrome, and awkward customization for AI columns, record drawers, and warm editorial Inline Diff overlays.
+- **Use `.csv` / `.xlsx` directly as the primary working store vs. `.qtable.json` with value-level lossless CSV/XLSX import & export**:
+  - Chosen: **`sheets/<slug>.qtable.json`** as the workspace source of truth, paired with CSV/XLSX import & export and SQLite FTS metadata indexing.
+  - Rejected: Plain `.csv` cannot preserve column types, AI column rules, view filters, cell traceability, or `[[wikilink]]` references; raw `.xlsx` complicates deterministic revision hashing and cell-level diff staging.
+- **Run ad-hoc Python snippets per turn vs. persisted table scripts & workspace recipes**:
+  - Chosen: Two-tier persistence (`sheets/<slug>.scripts/` for table-bound scripts and `sheets/_recipes/<recipe_slug>/` with `script.py` + `recipe.json` metadata including `expected_columns` signature and parameter schema). All executions run fail-closed inside Seatbelt `python_sandbox` and emit structured diff proposals rather than mutating the table directly.
+- **One `sheet_read` tool with a mode argument vs. separate `sheet_read` / `sheet_query` tools**:
+  - Chosen: **two static tools** (`sheet_read` for schema/rows/summary; `sheet_query` for filtered/sorted/paginated queries), matching the mental model of "peek at a table" vs. "ask a question of it". Both are registered in `ROUTER_TOOL_NAMES` and the relevant Worker packs so the static tool surface remains deterministic.
+- **Store unopened-surface Pending Proposals as files vs. SQLite rows**:
+  - Chosen: **SQLite `sheet_proposals`** in `qimingxing_memory.db`, with TTL, max-count, and revision revalidation. This reuses the existing disposable-index/cleanup lifecycle and avoids scanning `sheets/` for transient review state.
+- **Treat pandas/numpy/matplotlib as opportunistic sandbox modules vs. declared recipe runtime dependencies**:
+  - Chosen: **declare `pandas` and `numpy`** in `pyproject.toml` so persisted recipes have a stable runtime; `matplotlib` remains optional and chart generation must degrade gracefully. `openpyxl` is already a declared dependency.
+
+## Architecture & Protocol Decisions (Protocol v1.0 Additive)
+
+### 1. Local Storage Layout (Under `WikiStore` Root)
+
+- `sheets/<slug>.qtable.json`: canonical table document. Required top-level fields: `schema_version`, `title`, `schema` (columns with stable `column_id`, `type`, `name`, `options`, optional `ai` rules and `formula`), `views`, `rows` (each row carries a stable `row_id`), `ai_columns`, `origin`, `linked_docs`, `revision`.
+- `sheets/<slug>.scripts/<script_id>.py` (+ `.meta.json`): table-bound persisted Python scripts with last-run metrics and parameter defaults.
+- `sheets/_recipes/<recipe_slug>/{script.py, recipe.json}`: cross-table reusable Python recipes with `expected_columns` signature for schema matching on newly imported tables.
+- `sheets/.snapshots/<slug>/<revision>.qtable.json`: destructive-operation snapshots, retained N versions or 7 days.
+- `sheet_proposals` (SQLite, `qimingxing_memory.db`): `proposal_id`, `sheet_path`, `base_revision`, `ops_json`, `summary`, `created_at`, `expires_at`, `status`.
+- `SheetStore` root is `WikiConfig.root_dir / "sheets"`. It is **not** a `WikiStore` page root: `sheets/` never joins `docs/topics/Journal/sources` FTS scans, and `SheetStore` owns its own path guard (`resolve()` containment, symlink refusal, sensitive-path rejection).
+- Optimistic lock: `sheet_revision = sha256(canonical_json_bytes_without_revision)[:12]`. Canonicalization is UTF-8, sorted keys, compact separators (`(",", ":")`), `ensure_ascii=False`, LF; the top-level `revision` field is excluded to avoid self-reference. Money/decimal values are stored as decimal strings so Python, Swift, and JS hash the same bytes. `PUT /api/sheet` returns `409 Conflict` with `{detail, current_revision}` on mismatch.
+- `sheet_web` build artifact is committed as a single `shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html` and packaged with `Package.swift` `.copy(...)`, mirroring `LiveDocEditor`; CI must not require Node.
+
+### 2. `live_sheet` Surface Protocol (`PROTOCOL_VERSION = "1.0"`)
+
+- **Handshake**: `ClientCapabilities.surfaces` extends additively to `["live_doc", "live_sheet"]`. The macOS shell only declares `live_sheet` when `LiveSheetSurfaceBridge` is installed and `sheet_web` can accept `sheet.propose_diff`.
+- **`surface.context_changed` (L3 Bounded Injection)**: the existing flat payload gains optional `sheet_path`, `sheet_title`, `sheet_revision`, `active_view`, `sheet_schema`, `sheet_selection` (`{row_ids, column_ids, range, selected_text}`), `sample_rows` (≤ 8 rows, redacted, per-cell character cap), and `bound_scripts`. Never touches L0/L1 system prompt.
+- **Broker generalization**: `SurfaceBroker.update_context` accepts an active payload when `doc_path` **or** `sheet_path` is present; `ActiveSurfaceSnapshot` stores generic `resource_path/resource_title/resource_revision` plus type-specific fields. `format_l3_context` branches on `surface_type` and renders a sheet-specific block that instructs the model to call `sheet_propose_diff` with the current `sheet_path` and `base_revision`. `brain/hub/turns.py` injects both active surfaces (doc + sheet) into the same L3 tail; `brain/worker_runner.py` keeps the same `on_surface_action` injection seam already used for background tasks.
+- **`surface.action` vocabulary**: `sheet.open` (`{sheet_path, view_id?, focus_row_id?}`) and `sheet.propose_diff` (`{proposal_id, sheet_path, base_revision, summary, ops}`). Error codes additively extend the existing literal with `stale_revision`, `proposal_expired`, and `not_found`.
+- **Cold-start jump**: `surface.action` requires an online Host declaring the surface, so QuickEntry "jump into Workspace" cannot use `sheet.open` when Workspace is closed. Mirror the existing `open_qimingxing_ui` behavior: try `sheet.open`; on `not_supported`, request `ui.command("open_workspace", {"sheet_path": ...})`. `open_qimingxing_ui` gains a `sheet_path` argument for this fallback.
+
+### 3. Static Router/Worker Tools (KV-Cache Safe)
+
+- `sheet_read` (**safe, concurrency-safe**): `path`, `mode` (`schema` / `rows` / `summary`), `limit`, `offset`, `columns`, `include_views`. Reads disk only (never the editor's unsaved buffer), redacts secrets, caps columns/rows/cell characters, and returns a bounded text rendering plus structured metadata.
+- `sheet_query` (**safe, concurrency-safe**): `path`, `filters` (`eq`, `ne`, `contains`, `not_contains`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`, `is_empty`, `is_not_empty`), `sort`, `limit`, `offset`, `columns`, `search`. Returns `matched`, `returned`, `truncated`, and rows; caps `limit` and total scanned rows.
+- `sheet_propose_diff` (**confirm**): stages atomic ops (`add_column`, `update_column`, `delete_column`, `update_cells`, `insert_rows`, `delete_rows`, `set_view`, `annotate_cells`) with `base_revision` verification. `update_cells`/`delete_rows` address rows by stable `row_id`, never by array index. Destructive actions (`delete_column`, bulk `delete_rows`) require explicit diff confirmation and a snapshot backup before any disk write. When a `live_sheet` surface is open, the proposal is dispatched via `sheet.propose_diff`; when no surface is open, it is persisted to SQLite `sheet_proposals` and offered on next open.
+- `sheet_run_script` (**confirm**): loads a persisted `.py`, writes a read-only table snapshot into the sandbox `input_paths`, runs `python_sandbox` with a scratch `output_dir`, validates `output_diff.json` against the same op schema (never trusts script output), and converts the validated diff into a proposal. Honors `timeout_sec ≤ 60`, memory 1024 MB, output 50 MB, and stdout 6000-character caps.
+- Tool registration: Phase 1a adds `sheet_read` / `sheet_query` to `ROUTER_TOOL_NAMES` in sorted order and to the `knowledge_wiki` and `doc_office` Worker packs. `sheet_propose_diff` and `sheet_run_script` join the same static lists in Phase 1c/2 and are never injected/removed dynamically at runtime. Adding a static tool changes the prompt prefix once on upgrade.
+- `sheet_transform` remains the ad-hoc deterministic CSV/XLSX tool (`merge`/`filter`/`dedupe`/`rename`/`group_aggregate`/`convert`); it never reads or writes `.qtable.json`.
+
+### 4. QuickEntry Cross-Workspace Context (`context_refs`)
+
+- `input.text` gains an optional additive field `context_refs: List[WorkspaceContextRef]` with `{kind, ref, revision?, view_id?, mode}`. `kind` covers `live_sheet`, `live_doc`, `recipe`, `topic`, `journal`, `source`, `artifact`, `thread`; `mode` is `explicit` / `auto` / `pinned`. `input.action` (`ask_with_screen`) carries the same field so screen + refs do not lose context.
+- Caps: at most 8 refs; per-ref summary tokens bounded by `l3_context_refs_tokens` (default 2000, reusing the existing L3 attachment cap when unset); refs are sorted deterministically by `(kind, ref)` before injection to preserve KV prefix stability.
+- Server-side validation is mandatory: `SheetStore`/`WikiStore` containment checks, symlink refusal, sensitive-path rejection, and `redact_secrets` on all rendered cell/text snippets.
+- `context_refs` replaces the ad-hoc `LinkedLiveDocContext` prompt prefix currently assembled in Swift; `attachments` remains the artifact-ID channel. `WorkspaceContextAssembler` hooks into `ContextBuilder`'s `extra_l3_sections` path and participates in `_fit_l3_blocks` priority (after capability catalog/intent hints, before desktop OCR).
+
+### 5. Scripts, Recipes & Sandbox Contract
+
+- `python_sandbox` provides the isolation primitives: AST pre-check (`scan_python_code`), Seatbelt `(deny default)` with `(deny network*)`, read-only `input_paths`, write-only `work_dir`/`output_dir`, RLIMIT memory/CPU/file-size, process-group kill on timeout, and output-extension allowlist.
+- Persisted scripts must be re-approved when their content changes. Approval is keyed by script hash (`script_id` + SHA-256 of source), not by tool name alone, so editing a recipe cannot inherit a prior approval.
+- Runtime guarantee: `pandas` and `numpy` become declared dependencies; `openpyxl` is already declared; `matplotlib` stays optional (`MPLBACKEND=Agg` when available). Recipes that need optional modules must degrade with an explicit message rather than crash.
+- `output_diff.json` is validated against the `sheet_propose_diff` op vocabulary before staging; arbitrary script output cannot bypass revision checks, row-ID validation, destructive-op confirmation, or size caps.
+- A script run captures the table revision at snapshot time. If the live table revision changes before the proposal is accepted, the proposal is marked `stale_revision` and must be regenerated.
+
+### 6. CSV / XLSX Import & Export
+
+- "Lossless" is scoped to supported cell values and column types. XLSX styling, formulas, merged cells, hidden sheets, and data validation are not round-tripped; qtable-only features (views, AI columns, relations, annotations) are never exported into CSV/XLSX.
+- Import: first named sheet by default (explicit `sheet_name` optional), header row, deterministic type inference, duplicate-header disambiguation, blank-row handling, and formula cells mapped to cached values (with the formula string preserved in an `origin` sidecar when available).
+- Export: CSV uses `utf-8-sig` for Excel/CJK compatibility and standard quoting/newline rules; XLSX uses minimal styling (bold header, frozen header row). A sidecar JSON or explicit warning documents dropped qtable-only fields.
+
+### 7. Indexing
+
+- `memory_fts` indexes table-level search tokens with `item_type="sheet"` (title, column names, bounded cell text), not one FTS row per cell.
+- `[[wikilink]]` references inside cells reuse `wiki_links` with `relation="sheet_wikilink"` and `src_path="sheets/<slug>.qtable.json"`, updated incrementally on `PUT /api/sheet`.
+- FTS/link rows are disposable; `.qtable.json` remains the source of truth and can rebuild indexes on demand.
+
+### 8. Size & Performance Budgets
+
+- **Frontend code bundle**: `sheet_web/index.html` ≤ **250 KB raw** (`wc -c`), enforced in CI once `sheet_web/` lands. Gzip size is tracked only as a trend, not a gate: the bundle is loaded via `WKWebView.loadFileURL`, so gzip does not reduce install size or parse cost. Reference: `LiveDocEditor/index.html` is ~750 KB raw / ~243 KB `gzip -9`.
+- **Table data scale** (not part of the bundle budget):
+  - Interactive editing: **10k rows × 30 columns**, open < 1.5 s, scroll at 60 fps, filter < 300 ms.
+  - Read-only / query: **50k rows**, paged queries and filters remain usable.
+  - Above 50k rows: use filter/view/script/export paths; the UI shows a large-table notice instead of attempting full DOM rendering.
+- **Read tool budgets**: 200 rows per page, 50k scanned rows, 32 MB per `.qtable.json`; exceeding returns an explicit error rather than silently truncating.
+- **Virtualization is mandatory**: render only the visible viewport plus a small buffer; never one DOM node per cell for large tables.
+
+## Phased Implementation Plan (Aligned with 32-Screen Stitch v2.1 Suite)
+
+- **Phase 0 (Completed, b9ea465)**: `WorkspaceRootView.swift` was split into `WorkspaceRootView.swift` plus six cohesive extension files (`+SidebarAndQuickJump`, `+Timeline`, `+ThreadDetail`, `+TodayAndEmptyStates`, `+TaskAndArtifactDetail`, `+WikiLiveDoc`). No further split is required.
+- **Phase 1a (Brain Foundation, this iteration)**: additive `surface.context_changed` sheet fields; `SurfaceBroker` / `format_l3_context` / `turns.py` generalization; read-only `SheetStore` with canonical revision and path guards; `sheet_read` + `sheet_query`; `ROUTER_TOOL_NAMES` / Worker pack registration; `protocol.schema.json` regeneration; regression tests. No Swift or Web changes yet.
+- **Phase 1b-1 (Completed, this iteration)**: `sheet_web/` Vite single-file scaffold, virtual scrolling grid, sticky header/first column, search/sort/view filters, row-detail/field/AI drawers, `QMXSheet` bridge contract, 1k/10k/50k fixtures, committed `Resources/LiveSheetTable/index.html`, and the 250 KB raw gate. Measured in headless Chrome at 1280×800: 40.3 KB raw / 12.9 KB gzip; 10k search ~0.19 s (including 160 ms debounce), sort ~0.07 s; 50k load ~0.13 s; 26 DOM rows.
+- **Phase 1b-2 (Implemented, this iteration)**: read-only `GET /api/sheet` + `GET /api/sheet/index` (loopback-only, `SheetStore` path guards), `LiveSheetSurfaceBridge`, macOS handshake adds `live_sheet`, Workspace sheet list + `WorkspaceSmartTablePane`, loading real `.qtable.json`, `sheet.open` / `sheet.focus_row`, and `sheet.context_changed` forwarding. `WKWebView` performance re-measurement is still pending.
+- **Phase 1b-3 (Implemented, this iteration)**: `WorkspaceContextRef` + `context_refs` on `input.text` / `input.action`; `WorkspaceContextAssembler` with bounded L3 injection and server-side path validation; QuickEntry `@` picker, context strip and ref removal; promote/append preview drawer (live doc, new sheet, append to existing sheet). Actual table write and column-mapping persistence remain Phase 1c.
+- **Phase 1c-1 (Implemented, this iteration)**: `SheetStore.save_table` / `apply_ops` with optimistic locking, atomic writes and `.snapshots` retention; `PUT /api/sheet` (full table or ops); SQLite `sheet_proposals`; `sheet_propose_diff`; proposal list/apply/reject API.
+- **Phase 1c-2a (Implemented, this iteration)**: CSV/XLSX import & export; `POST /api/sheet/import` + `GET /api/sheet/export`; `memory_fts` sheet rows (`item_type='sheet'`) and cell `[[wikilink]]` links (`relation='sheet_wikilink'`).
+- **Phase 1c-2b (Implemented, this iteration)**: `sheet_web` AI proposal drawer with per-proposal Accept/Reject; host bridge `sheet.proposals` / `sheet.refresh_proposals` / `sheet.apply_proposal` / `sheet.reject_proposal`; accepting a proposal calls the proposal apply API and reloads the table.
+- **Phase 2 (Persisted Python Sandbox Scripts & Recipe Library)**: `sheets/<slug>.scripts/` + `sheets/_recipes/` persistence, `sheet_run_script` Seatbelt integration, column-signature matching, and Script Recipe Batch Runner panel (Screen 16).
+- **Phase 3 (Multi-View Renderers on Shared `.qtable.json` Model)**: pure frontend view renderers over the same canonical table schema: Kanban Swimlane (Screen 11), Gantt Timeline (Screen 12), Summary Dashboard (Screen 13), and Gallery & Lineage (Screen 14).
+
+## Consequences
+
+- Keeps `PROTOCOL_VERSION = "1.0"` with zero breaking changes to existing macOS v1.9.0 clients. Adding static tools changes the prompt prefix once on upgrade, then remains stable.
+- Preserves L0/L1 KV prefix cache stability via static tool schemas and bounded L3 context injection; sheet and doc contexts coexist in the same L3 tail.
+- Reuses Seatbelt `python_sandbox` fail-closed isolation so persisted table scripts never gain network or out-of-sandbox disk access; declared `pandas`/`numpy` dependencies increase install size and CI time, so they must be covered by sandbox tests.
+- Establishes `sheet_web/` alongside `editor_web/` as portable offline WebView bundles reusable on Windows `WebView2`.
+- `sheets/` stays outside `WikiStore` page roots, so `.qtable.json` files never pollute Markdown FTS/index/listing behavior.
+- Deliverables must include `protocol.schema.json` regeneration, a `docs/protocol-sheet.md` (or an extended `docs/protocol-surface.md`), and corresponding `GLOSSARY.md` entries for AI Smart Table, Table Recipe, Sheet Proposal, and Context Ref.

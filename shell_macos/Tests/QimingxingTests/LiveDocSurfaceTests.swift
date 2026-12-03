@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class LiveDocSurfaceTests: XCTestCase {
-    func testBrainClientHelloDeclaresLiveDocSurface() {
+    func testBrainClientHelloDeclaresBothCollaborativeSurfaces() {
         let client = BrainClient(
             httpBase: "http://127.0.0.1:18790",
             wsURLString: "ws://127.0.0.1:18790/ws",
@@ -14,7 +14,7 @@ final class LiveDocSurfaceTests: XCTestCase {
         let hello = client.buildHelloPayload()
         let caps = hello["capabilities"] as? [String: Any]
         let surfaces = caps?["surfaces"] as? [String]
-        XCTAssertEqual(surfaces, ["live_doc"])
+        XCTAssertEqual(surfaces, ["live_doc", "live_sheet"])
     }
 
     func testOfflineLiveDocEditorBundleExistsAndHasNoExternalCDN() throws {

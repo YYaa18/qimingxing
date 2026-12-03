@@ -26,6 +26,7 @@ from protocol.models import (
     SystemCaptureDonePayload,
     SystemCapturePreparePayload,
     SystemErrorPayload,
+    WorkspaceContextRef,
     make_envelope,
 )
 
@@ -49,6 +50,7 @@ from brain.rich_content import (
 from brain.stream_parser import CardEvent, EmotionEvent, StreamParser, TextEvent
 from brain.tools import ToolExecutionContext
 from brain.tools.base import ToolTraceStep
+from brain.workspace_context import WorkspaceContextAssembler
 from brain.worker import build_router_registry
 
 from brain.hub.tool_schema import build_turn_tools_schema
@@ -171,6 +173,7 @@ class TurnStreamMixin:
         *,
         force_screen: bool,
         attachments: Optional[List[str]] = None,
+        context_refs: Optional[List[WorkspaceContextRef]] = None,
         turn_mode: str = "default",
         source_text: str = "",
     ) -> None:
@@ -183,6 +186,7 @@ class TurnStreamMixin:
                 user_text,
                 force_screen=force_screen,
                 attachments=attachments,
+                context_refs=context_refs,
                 turn_mode=turn_mode,
                 source_text=source_text,
             )
@@ -299,6 +303,7 @@ class TurnStreamMixin:
         *,
         force_screen: bool = False,
         attachments: Optional[List[str]] = None,
+        context_refs: Optional[List[WorkspaceContextRef]] = None,
         turn_mode: str = "default",
         source_text: str = "",
     ) -> None:
@@ -313,6 +318,7 @@ class TurnStreamMixin:
         artifact_id_to_burn = ""
         artifacts_to_burn: List[str] = list(attachments or [])
         extra_l3_sections: List[str] = []
+        context_refs_l3: str = ""
         cancel_event = asyncio.Event()
         self._turn_cancel_events[turn_id] = cancel_event
 
@@ -589,12 +595,20 @@ class TurnStreamMixin:
                 extra_l3_sections.append(attached_manifest)
 
             if getattr(self, "surface_broker", None) is not None:
-                surface_l3 = self.surface_broker.format_l3_context(
-                    preferred_client_id=conn.client_id,
-                    redact_fn=self.config.redact_secrets,
-                )
-                if surface_l3:
-                    extra_l3_sections.append(surface_l3)
+                for surface_type in ("live_doc", "live_sheet"):
+                    surface_l3 = self.surface_broker.format_l3_context(
+                        surface_type=surface_type,
+                        preferred_client_id=conn.client_id,
+                        redact_fn=self.config.redact_secrets,
+                    )
+                    if surface_l3:
+                        extra_l3_sections.append(surface_l3)
+
+            if context_refs:
+                context_refs_l3 = await WorkspaceContextAssembler(
+                    self.config,
+                    self.memory_backend,
+                ).build(context_refs)
 
             # Router-only capability routing context. Insert first so file OCR
             # or long attachment previews cannot truncate it away.
@@ -704,6 +718,7 @@ class TurnStreamMixin:
                 categories=categories_map if self.memory_backend is not None else None,
                 recalled_skills=recalled_skills,
                 extra_l3_sections=extra_l3_sections,
+                context_refs_l3=context_refs_l3 or None,
                 retrieval_ms=retrieval_ms,
                 system_base_prompt=effective_system_prompt,
                 resolved_budget=resolved_budget,

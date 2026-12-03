@@ -375,6 +375,9 @@ extension WorkspaceRootView {
     }
 
     func countFor(_ item: WorkspaceFilter) -> Int {
+        if item == .sheets {
+            return store.sheetSummaries.count
+        }
         if item.isDocumentBacked {
             return store.wikiCounts[item.wikiKind] ?? 0
         }

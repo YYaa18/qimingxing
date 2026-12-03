@@ -11,7 +11,11 @@ def test_input_text_keeps_legacy_payload_valid() -> None:
 
     assert payload.turn_mode is None
     assert payload.source_text is None
-    assert payload.model_dump(exclude_none=True) == {"text": "hello", "attachments": []}
+    assert payload.model_dump(exclude_none=True) == {
+        "text": "hello",
+        "attachments": [],
+        "context_refs": [],
+    }
 
 
 def test_input_text_accepts_rewrite_mode_and_source() -> None:

@@ -27,6 +27,68 @@ struct LinkedLiveDocContext: Equatable, Sendable {
     }
 }
 
+struct QuickEntryContextRef: Identifiable, Equatable, Sendable {
+    let kind: String
+    let ref: String
+    let title: String
+    let subtitle: String
+    let revision: String?
+    let viewId: String?
+    let mode: String
+
+    var id: String { "\(kind):\(ref)" }
+    var displayLabel: String { title.isEmpty ? ref : title }
+
+    var badge: String {
+        switch kind {
+        case "live_sheet", "sheet": return "智能表"
+        case "live_doc", "doc": return "活文档"
+        case "topic": return "主题库"
+        case "journal": return "日记"
+        case "source": return "来源库"
+        case "recipe": return "配方"
+        default: return kind
+        }
+    }
+
+    var payload: [String: Any] {
+        var result: [String: Any] = [
+            "kind": kind,
+            "ref": ref,
+            "mode": mode,
+        ]
+        if let revision, !revision.isEmpty {
+            result["revision"] = revision
+        }
+        if let viewId, !viewId.isEmpty {
+            result["view_id"] = viewId
+        }
+        return result
+    }
+}
+
+struct QuickEntryContextCandidate: Identifiable, Equatable, Sendable {
+    let kind: String
+    let ref: String
+    let title: String
+    let subtitle: String
+    let revision: String?
+
+    var id: String { "\(kind):\(ref)" }
+
+    var asRef: QuickEntryContextRef {
+        QuickEntryContextRef(
+            kind: kind,
+            ref: ref,
+            title: title,
+            subtitle: subtitle,
+            revision: revision,
+            viewId: nil,
+            mode: "explicit"
+        )
+    }
+}
+
 struct QuickEntryLaunchPayload: Sendable {
     let prefillText: String
     let linkedLiveDoc: LinkedLiveDocContext?
@@ -45,6 +107,7 @@ final class QuickEntryInputState: ObservableObject {
     @Published var uploadingNames: [String] = []
     @Published var capturedSelection: CapturedSelectionContext? = nil
     @Published var linkedLiveDoc: LinkedLiveDocContext? = nil
+    @Published var contextRefs: [QuickEntryContextRef] = []
     @Published var sourceContext: TurnSourceContext? = nil
     @Published var ghostWriteTurnId: String? = nil
     @Published var activeTurnMode: TurnMode? = nil

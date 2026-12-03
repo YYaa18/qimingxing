@@ -26,6 +26,7 @@ class ResolvedContextBudget:
     recall_cap: int
     skills_cap: int
     attachments_cap: int
+    context_refs_cap: int
     desktop_cap: int
     tool_loop_max: int
     source: str
@@ -110,6 +111,7 @@ def resolve_context_budget(
     recall_cap = min(cfg.l3_recall_tokens, l3_total_cap)
     skills_cap = min(cfg.l3_skills_tokens, l3_total_cap)
     attachments_cap = min(cfg.l3_attachments_tokens, l3_total_cap)
+    context_refs_cap = min(cfg.l3_context_refs_tokens, l3_total_cap)
     desktop_cap = min(cfg.l3_desktop_ocr_tokens, l3_total_cap)
 
     tool_loop_max = min(
@@ -133,6 +135,7 @@ def resolve_context_budget(
         recall_cap=recall_cap,
         skills_cap=skills_cap,
         attachments_cap=attachments_cap,
+        context_refs_cap=context_refs_cap,
         desktop_cap=desktop_cap,
         tool_loop_max=tool_loop_max,
         source=(

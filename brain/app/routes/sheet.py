@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import logging
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+
+from brain.app.routes._deps import RouteDeps
+from brain.sheet.indexer import SheetIndexer
+from brain.sheet.store import (
+    MAX_TABLE_BYTES,
+    SheetNotFoundError,
+    SheetPathError,
+    SheetRevisionConflict,
+    SheetStore,
+    SheetStoreError,
+)
+
+logger = logging.getLogger("qimingxing.sheet.api")
+
+
+def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
+    router = APIRouter()
+
+    def _store() -> SheetStore:
+        root = Path(str(deps.config.wiki.root_dir)).expanduser() / "sheets"
+        return SheetStore(root)
+
+    def _require_loopback(request: Request) -> None:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Sheets are loopback-only.")
+
+    @router.get("/api/sheet/index")
+    async def sheet_index(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            limit = max(1, min(500, int(request.query_params.get("limit") or 100)))
+        except ValueError:
+            limit = 100
+        try:
+            items = _store().list_tables(limit=limit)
+        except SheetStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse({"items": items})
+
+    @router.get("/api/sheet")
+    async def sheet_detail(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        try:
+            table = _store().read_table(path)
+        except SheetPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SheetStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        active_view = ""
+        if table.views:
+            first = table.views[0]
+            if isinstance(first, dict):
+                active_view = str(first.get("view_id") or "").strip()
+
+        return JSONResponse(
+            {
+                "sheet_path": table.path,
+                "title": table.title,
+                "revision": table.revision,
+                "schema": {"columns": table.columns},
+                "views": table.views,
+                "rows": table.rows,
+                "active_view": active_view,
+                "read_only": False,
+            }
+        )
+
+    @router.put("/api/sheet")
+    async def sheet_save(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        base_revision = str(body.get("base_revision") or "").strip()
+        table_payload = body.get("table")
+        ops = body.get("ops")
+        if table_payload is None and ops is None:
+            raise HTTPException(
+                status_code=400,
+                detail="table or ops is required.",
+            )
+        if table_payload is not None and not isinstance(table_payload, dict):
+            raise HTTPException(status_code=400, detail="table must be an object.")
+        if ops is not None and not isinstance(ops, list):
+            raise HTTPException(status_code=400, detail="ops must be an array.")
+
+        store = _store()
+        try:
+            if ops is not None:
+                new_raw, summaries = store.apply_ops(
+                    path,
+                    ops,
+                    base_revision=base_revision,
+                )
+                table = store.save_table(
+                    path,
+                    new_raw,
+                    base_revision=base_revision,
+                )
+            else:
+                summaries = []
+                table = store.save_table(
+                    path,
+                    table_payload,
+                    base_revision=base_revision,
+                )
+        except SheetRevisionConflict as exc:
+            return JSONResponse(
+                {
+                    "detail": "Revision conflict",
+                    "current_revision": exc.current_revision,
+                },
+                status_code=409,
+            )
+        except SheetPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SheetStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        await SheetIndexer.index_table(deps.backend, table)
+        return JSONResponse(
+            {
+                "sheet_path": table.path,
+                "title": table.title,
+                "revision": table.revision,
+                "row_count": table.row_count,
+                "column_count": len(table.columns),
+                "summaries": summaries,
+            }
+        )
+
+    @router.post("/api/sheet/import")
+    async def sheet_import(
+        request: Request,
+        file: UploadFile = File(...),
+        title: str = Form(""),
+        sheet_name: str = Form(""),
+    ) -> JSONResponse:
+        _require_loopback(request)
+        filename = str(file.filename or "")
+        suffix = Path(filename).suffix.lower()
+        data = await file.read()
+        if len(data) > MAX_TABLE_BYTES:
+            raise HTTPException(status_code=413, detail="File is too large.")
+        store = _store()
+        default_title = title.strip() or Path(filename).stem or "导入表格"
+        try:
+            if suffix in {".csv", ".txt"}:
+                table = store.import_csv(
+                    data.decode("utf-8-sig", errors="replace"),
+                    title=default_title,
+                )
+            elif suffix in {".xlsx", ".xlsm"}:
+                table = store.import_xlsx(
+                    data,
+                    title=default_title,
+                    sheet_name=sheet_name.strip() or None,
+                )
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only .csv, .txt, .xlsx and .xlsm are supported.",
+                )
+        except SheetStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await SheetIndexer.index_table(deps.backend, table)
+        return JSONResponse(
+            {
+                "sheet_path": table.path,
+                "title": table.title,
+                "revision": table.revision,
+                "row_count": table.row_count,
+                "column_count": len(table.columns),
+            },
+            status_code=201,
+        )
+
+    @router.get("/api/sheet/export")
+    async def sheet_export(request: Request) -> Response:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        fmt = str(request.query_params.get("format") or "").strip().lower()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        if not fmt:
+            fmt = "xlsx" if path.lower().endswith((".xlsx", ".xlsm")) else "csv"
+        store = _store()
+        try:
+            if fmt == "csv":
+                content = store.export_csv(path)
+                media_type = "text/csv; charset=utf-8"
+                suffix = ".csv"
+            elif fmt in {"xlsx", "xlsm"}:
+                content = store.export_xlsx(path)
+                media_type = (
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+                suffix = ".xlsx"
+            else:
+                raise HTTPException(status_code=400, detail="format must be csv or xlsx.")
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        filename = f"{Path(path).name.replace('.qtable.json', '')}{suffix}"
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            },
+        )
+
+    def _proposal_backend():
+        backend = deps.backend
+        if backend is None or not hasattr(backend, "create_sheet_proposal"):
+            raise HTTPException(status_code=503, detail="Proposal store is unavailable.")
+        return backend
+
+    @router.get("/api/sheet/proposals")
+    async def sheet_proposals(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        include_expired = str(
+            request.query_params.get("include_expired") or ""
+        ).lower() in {"1", "true", "yes"}
+        items = await _proposal_backend().list_sheet_proposals(
+            path,
+            include_expired=include_expired,
+        )
+        return JSONResponse({"items": items})
+
+    @router.post("/api/sheet/proposals/{proposal_id}/apply")
+    async def sheet_proposal_apply(proposal_id: str, request: Request) -> JSONResponse:
+        _require_loopback(request)
+        backend = _proposal_backend()
+        proposal = await backend.get_sheet_proposal(proposal_id)
+        if proposal is None or proposal.get("status") != "pending":
+            raise HTTPException(status_code=404, detail="Proposal not found.")
+        if float(proposal.get("expires_at") or 0) < time.time():
+            await backend.finish_sheet_proposal(proposal_id, "expired")
+            raise HTTPException(status_code=409, detail="Proposal expired.")
+        store = _store()
+        try:
+            new_raw, summaries = store.apply_ops(
+                proposal["sheet_path"],
+                proposal["ops"],
+                base_revision=proposal["base_revision"],
+            )
+            table = store.save_table(
+                proposal["sheet_path"],
+                new_raw,
+                base_revision=proposal["base_revision"],
+            )
+        except SheetRevisionConflict as exc:
+            return JSONResponse(
+                {
+                    "detail": "Revision conflict",
+                    "current_revision": exc.current_revision,
+                },
+                status_code=409,
+            )
+        except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await backend.finish_sheet_proposal(proposal_id, "applied")
+        await SheetIndexer.index_table(deps.backend, table)
+        return JSONResponse(
+            {
+                "proposal_id": proposal_id,
+                "sheet_path": table.path,
+                "title": table.title,
+                "revision": table.revision,
+                "row_count": table.row_count,
+                "column_count": len(table.columns),
+                "summaries": summaries,
+                "status": "applied",
+            }
+        )
+
+    @router.delete("/api/sheet/proposals/{proposal_id}")
+    async def sheet_proposal_reject(proposal_id: str, request: Request) -> JSONResponse:
+        _require_loopback(request)
+        backend = _proposal_backend()
+        proposal = await backend.get_sheet_proposal(proposal_id)
+        if proposal is None or proposal.get("status") != "pending":
+            raise HTTPException(status_code=404, detail="Proposal not found.")
+        await backend.finish_sheet_proposal(proposal_id, "rejected")
+        return JSONResponse({"proposal_id": proposal_id, "status": "rejected"})
+
+    return router

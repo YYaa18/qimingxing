@@ -1,0 +1,109 @@
+/** @vitest-environment jsdom */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { buildFixture } from "../src/fixtures";
+import { VirtualSheetGrid } from "../src/grid";
+
+class FakeResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+beforeAll(() => {
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    value: FakeResizeObserver,
+    configurable: true,
+  });
+  if (!globalThis.requestAnimationFrame) {
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: (callback: FrameRequestCallback) =>
+        window.setTimeout(() => callback(performance.now()), 0),
+      configurable: true,
+    });
+  }
+  if (!globalThis.cancelAnimationFrame) {
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: (handle: number) => window.clearTimeout(handle),
+      configurable: true,
+    });
+  }
+});
+
+function mount(clientHeight = 400) {
+  document.body.innerHTML = '<div id="root"></div>';
+  const root = document.getElementById("root") as HTMLElement;
+  const onSelectionChange = vi.fn();
+  const onOpenRow = vi.fn();
+  const grid = new VirtualSheetGrid(root, { onSelectionChange, onOpenRow });
+  const scroll = root.querySelector(".grid-scroll") as HTMLElement;
+  Object.defineProperty(scroll, "clientHeight", {
+    value: clientHeight,
+    configurable: true,
+  });
+  return { root, scroll, grid, onSelectionChange, onOpenRow };
+}
+
+describe("VirtualSheetGrid", () => {
+  it("renders a sticky header and virtual rows", () => {
+    const { root, grid } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    expect(root.querySelectorAll(".grid-header-cell")).toHaveLength(9);
+    expect(root.querySelectorAll(".grid-row")).toHaveLength(10);
+    expect(root.querySelector(".grid-row")?.getAttribute("style")).toContain("top:0px");
+    expect(grid.getSampleRows(2)).toHaveLength(2);
+  });
+
+  it("selects cells and opens row details from the row index", () => {
+    const { root, grid, onSelectionChange, onOpenRow } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    const cell = root.querySelector<HTMLElement>('.grid-cell[data-column-id="name"]');
+    expect(cell).not.toBeNull();
+    cell?.click();
+    expect(grid.getSelection().row_ids).toEqual(["r000001"]);
+    expect(grid.getSelection().column_ids).toEqual(["name"]);
+    expect(onSelectionChange).toHaveBeenCalled();
+
+    root.querySelector<HTMLElement>(".grid-cell.row-index")?.click();
+    expect(onOpenRow).toHaveBeenCalledWith("r000001");
+  });
+
+  it("filters rows through search and re-renders the viewport", async () => {
+    const { root, scroll, grid } = mount();
+    grid.setData(buildFixture(1000, 8));
+
+    grid.setSearch("项目 001");
+    expect(grid.getRows()).toHaveLength(1);
+    expect(root.querySelectorAll(".grid-row")).toHaveLength(1);
+
+    grid.setData(buildFixture(1000, 8));
+    scroll.scrollTop = 3600;
+    scroll.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+
+    const rendered = root.querySelectorAll(".grid-row").length;
+    expect(rendered).toBeGreaterThan(5);
+    expect(rendered).toBeLessThan(40);
+    expect(root.querySelector(".grid-row")?.getAttribute("style")).not.toContain("top:0px");
+  });
+
+  it("sorts from the header and shows the direction indicator", () => {
+    const { root, grid } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    const indicator = () =>
+      root.querySelector(
+        '.grid-header-cell[data-column-id="amount"] .sort-indicator'
+      )?.textContent;
+    root
+      .querySelector<HTMLElement>('.grid-header-cell[data-column-id="amount"]')
+      ?.click();
+    expect(indicator()).toBe("↑");
+    root
+      .querySelector<HTMLElement>('.grid-header-cell[data-column-id="amount"]')
+      ?.click();
+    expect(indicator()).toBe("↓");
+  });
+});

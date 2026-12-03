@@ -17,7 +17,7 @@ final class WorkspaceWikiTests: XCTestCase {
         )
         XCTAssertTrue(WorkspaceFilter.docs.isDocumentBacked)
         XCTAssertFalse(WorkspaceFilter.docs.isKnowledge)
-        XCTAssertTrue(WorkspaceFilter.sheets.isPlaceholder)
+        XCTAssertFalse(WorkspaceFilter.sheets.isPlaceholder)
         XCTAssertTrue(WorkspaceFilter.journal.isKnowledge)
         XCTAssertTrue(WorkspaceFilter.topics.isKnowledge)
         XCTAssertTrue(WorkspaceFilter.sources.isKnowledge)

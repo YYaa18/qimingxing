@@ -1,0 +1,108 @@
+import type { SheetProposal } from "./proposals";
+
+export type SheetColumnType =
+  | "text"
+  | "long_text"
+  | "select"
+  | "multi_select"
+  | "date"
+  | "number"
+  | "currency"
+  | "checkbox"
+  | "url"
+  | "wikilink"
+  | "ai"
+  | "formula"
+  | "relation";
+
+export interface SheetColumn {
+  column_id: string;
+  name: string;
+  type: SheetColumnType | string;
+  options?: string[];
+  width?: number;
+  ai?: Record<string, unknown>;
+  formula?: string;
+}
+
+export interface SheetView {
+  view_id: string;
+  name: string;
+  type?: string;
+  filters?: SheetFilter[];
+}
+
+export interface SheetFilter {
+  column: string;
+  op: string;
+  value?: unknown;
+}
+
+export interface SheetRow {
+  row_id: string;
+  [key: string]: unknown;
+}
+
+export interface SheetSchema {
+  columns: SheetColumn[];
+}
+
+export interface SheetPayload {
+  sheet_path: string;
+  title: string;
+  revision: string;
+  schema: SheetSchema;
+  views?: SheetView[];
+  rows: SheetRow[];
+  active_view?: string;
+  theme?: "light" | "dark";
+  read_only?: boolean;
+}
+
+export interface SheetSelection {
+  row_ids: string[];
+  column_ids: string[];
+  cell_range: string;
+  selected_text: string;
+}
+
+export interface SheetContextMessage {
+  type: "sheet.context_changed";
+  sheet_path: string;
+  sheet_title: string;
+  sheet_revision: string;
+  active_view: string;
+  dirty: boolean;
+  sheet_schema: SheetSchema;
+  sheet_selection: SheetSelection;
+  sample_rows: SheetRow[];
+  bound_scripts: Array<Record<string, unknown>>;
+}
+
+export type IncomingBridgeMessage =
+  | ({ type: "sheet.load" } & SheetPayload)
+  | { type: "sheet.set_theme"; theme: "light" | "dark" }
+  | { type: "sheet.mark_saved"; revision: string }
+  | { type: "sheet.focus_row"; row_id: string }
+  | { type: "sheet.set_view"; view_id: string }
+  | { type: "sheet.set_read_only"; read_only: boolean }
+  | { type: "sheet.proposals"; proposals: SheetProposal[] }
+  | {
+      type: "sheet.proposal_result";
+      proposal_id: string;
+      ok: boolean;
+      message: string;
+    };
+
+export type OutgoingBridgeMessage =
+  | { type: "sheet.ready" }
+  | SheetContextMessage
+  | {
+      type: "sheet.ask_ai";
+      prompt: string;
+      selection: SheetSelection;
+      sample_rows: SheetRow[];
+    }
+  | { type: "sheet.refresh_proposals"; sheet_path: string }
+  | { type: "sheet.apply_proposal"; proposal_id: string }
+  | { type: "sheet.reject_proposal"; proposal_id: string };

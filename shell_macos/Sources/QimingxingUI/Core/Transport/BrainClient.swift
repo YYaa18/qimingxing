@@ -71,6 +71,7 @@ final class BrainClient: ObservableObject {
     private let audioPlayer: AudioStreamPlayer
     private let hostCapabilityDispatcher: HostCapabilityDispatcher
     let liveDocBridge: LiveDocSurfaceBridge
+    let liveSheetBridge: LiveSheetSurfaceBridge
     private var audioStreamActive = false
 
     private var webSocketTask: URLSessionWebSocketTask?
@@ -89,7 +90,8 @@ final class BrainClient: ObservableObject {
         desktopActions: DesktopActions,
         audioPlayer: AudioStreamPlayer,
         hostCapabilityDispatcher: HostCapabilityDispatcher? = nil,
-        liveDocBridge: LiveDocSurfaceBridge? = nil
+        liveDocBridge: LiveDocSurfaceBridge? = nil,
+        liveSheetBridge: LiveSheetSurfaceBridge? = nil
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
@@ -104,6 +106,7 @@ final class BrainClient: ObservableObject {
             ]
         )
         self.liveDocBridge = liveDocBridge ?? LiveDocSurfaceBridge()
+        self.liveSheetBridge = liveSheetBridge ?? LiveSheetSurfaceBridge()
         let key = "qmx.clientInstanceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
             self.clientInstanceId = existing
@@ -113,6 +116,9 @@ final class BrainClient: ObservableObject {
             self.clientInstanceId = generated
         }
         self.liveDocBridge.onSendSurfaceContext = { [weak self] payload in
+            self?.sendSurfaceContextChanged(payload)
+        }
+        self.liveSheetBridge.onSendSurfaceContext = { [weak self] payload in
             self?.sendSurfaceContextChanged(payload)
         }
     }
@@ -154,7 +160,7 @@ final class BrainClient: ObservableObject {
                 "native_desktop": true,
                 "audio_output": true,
                 "host_capabilities": hostCapabilityDispatcher.declaredCapabilities,
-                "surfaces": ["live_doc"]
+                "surfaces": ["live_doc", "live_sheet"]
             ]
         ]
     }
@@ -255,7 +261,8 @@ final class BrainClient: ObservableObject {
         attachments: [StagedAttachment] = [],
         includeScreen: Bool = false,
         turnMode: TurnMode? = nil,
-        sourceText: String? = nil
+        sourceText: String? = nil,
+        contextRefs: [[String: Any]] = []
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
@@ -284,6 +291,9 @@ final class BrainClient: ObservableObject {
             ]
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if !contextRefs.isEmpty {
+                p["context_refs"] = contextRefs
+            }
             sendEnvelope(type: "input.action", payload: p, turnId: turnId)
         } else {
             var p: [String: Any] = ["text": effectiveText]
@@ -292,6 +302,9 @@ final class BrainClient: ObservableObject {
             }
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if !contextRefs.isEmpty {
+                p["context_refs"] = contextRefs
+            }
             sendEnvelope(type: "input.text", payload: p, turnId: turnId)
         }
         scheduleTurnAckWatchdog(turnId)
@@ -833,17 +846,25 @@ final class BrainClient: ObservableObject {
         let timeoutMs = (payload["timeout_ms"] as? Int) ?? 8000
         let activeSocket = webSocketTask
         let optionalTurnId: String? = turnId.isEmpty ? nil : turnId
-        let bridge = liveDocBridge
+        let docBridge = liveDocBridge
+        let sheetBridge = liveSheetBridge
 
         Task { @MainActor [weak self] in
             let outcome: SurfaceActionOutcome
-            if surfaceType == "live_doc" {
-                outcome = await bridge.handleSurfaceAction(
+            switch surfaceType {
+            case "live_doc":
+                outcome = await docBridge.handleSurfaceAction(
                     action: action,
                     args: args,
                     timeoutMs: timeoutMs
                 )
-            } else {
+            case "live_sheet":
+                outcome = await sheetBridge.handleSurfaceAction(
+                    action: action,
+                    args: args,
+                    timeoutMs: timeoutMs
+                )
+            default:
                 outcome = .failure(
                     errorCode: "not_supported",
                     message: "不支持的协同表面：\(surfaceType)"
@@ -1253,6 +1274,105 @@ final class BrainClient: ObservableObject {
             return items.compactMap(Self.wikiSummary)
         } catch {
             return []
+        }
+    }
+
+    static func sheetSummary(from obj: [String: Any]) -> SheetSummary? {
+        guard let path = obj["path"] as? String, !path.isEmpty else { return nil }
+        return SheetSummary(
+            path: path,
+            title: (obj["title"] as? String) ?? path,
+            revision: (obj["revision"] as? String) ?? "",
+            rowCount: (obj["row_count"] as? Int)
+                ?? (obj["row_count"] as? NSNumber)?.intValue ?? 0,
+            columnCount: (obj["column_count"] as? Int)
+                ?? (obj["column_count"] as? NSNumber)?.intValue ?? 0
+        )
+    }
+
+    func fetchSheetIndex() async -> [SheetSummary] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/index")
+        components?.queryItems = [URLQueryItem(name: "limit", value: "200")]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items.compactMap(Self.sheetSummary)
+        } catch {
+            return []
+        }
+    }
+
+    func fetchSheetPayload(path: String) async -> [String: Any]? {
+        var components = URLComponents(string: "\(httpBase)/api/sheet")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return nil }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return JSONHelper.dict(from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    func fetchSheetProposals(path: String) async -> [[String: Any]] {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/proposals")
+        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        guard let url = components?.url else { return [] }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]] else { return [] }
+            return items
+        } catch {
+            return []
+        }
+    }
+
+    func applySheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
+        guard let encoded = proposalId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/proposals/\(encoded)/apply")
+        else {
+            return (false, "提案 ID 无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "应用提案失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func rejectSheetProposal(proposalId: String) async -> (ok: Bool, message: String) {
+        guard let encoded = proposalId.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ),
+              let url = URL(string: "\(httpBase)/api/sheet/proposals/\(encoded)")
+        else {
+            return (false, "提案 ID 无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200 {
+                return (true, "")
+            }
+            let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "拒绝提案失败"
+            return (false, detail)
+        } catch {
+            return (false, error.localizedDescription)
         }
     }
 

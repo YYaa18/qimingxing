@@ -221,9 +221,24 @@ class SystemHotkeyTriggeredPayload(ProtocolModel):
 # ---------------------------------------------------------------------------
 
 
+class WorkspaceContextRef(ProtocolModel):
+    """Typed QuickEntry reference to a workspace resource.
+
+    `ref` is a workspace-relative path (`.qtable.json`, `.md`, recipe slug, …)
+    validated by the corresponding store before any content is injected.
+    """
+
+    kind: str
+    ref: str
+    revision: Optional[str] = None
+    view_id: Optional[str] = None
+    mode: Literal["explicit", "auto", "pinned"] = "explicit"
+
+
 class InputTextPayload(ProtocolModel):
     text: str
     attachments: List[str] = Field(default_factory=list)
+    context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
 
@@ -232,6 +247,7 @@ class InputActionPayload(ProtocolModel):
     action: str
     card_id: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
+    context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
 
@@ -619,6 +635,9 @@ SURFACE_ACTION_ERROR_CODES = (
     "host_disconnected",
     "invalid_args",
     "execution_failed",
+    "stale_revision",
+    "proposal_expired",
+    "not_found",
 )
 
 SurfaceActionErrorCode = Literal[
@@ -632,6 +651,9 @@ SurfaceActionErrorCode = Literal[
     "host_disconnected",
     "invalid_args",
     "execution_failed",
+    "stale_revision",
+    "proposal_expired",
+    "not_found",
 ]
 
 
@@ -643,10 +665,25 @@ class SurfaceSelection(ProtocolModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
 
+class SheetSelection(ProtocolModel):
+    """Cell/range selection for a live_sheet surface.
+
+    Rows and columns are addressed by stable IDs rather than display indexes so
+    sorting, filtering, and concurrent edits cannot silently retarget a
+    selection.
+    """
+
+    row_ids: List[str] = Field(default_factory=list)
+    column_ids: List[str] = Field(default_factory=list)
+    cell_range: str = ""
+    selected_text: str = ""
+
+
 class SurfaceContextChangedPayload(ProtocolModel):
     surface_id: str = "workspace_live_doc"
     surface_type: str = "live_doc"
     active: bool = True
+    # live_doc fields (unchanged, additive Protocol v1.0)
     doc_path: str = ""
     doc_title: str = ""
     doc_revision: str = ""
@@ -654,6 +691,15 @@ class SurfaceContextChangedPayload(ProtocolModel):
     heading_path: List[str] = Field(default_factory=list)
     selection: Optional[SurfaceSelection] = None
     surrounding_excerpt: str = ""
+    # live_sheet fields (additive, ignored by older clients)
+    sheet_path: str = ""
+    sheet_title: str = ""
+    sheet_revision: str = ""
+    active_view: str = ""
+    sheet_schema: Dict[str, Any] = Field(default_factory=dict)
+    sheet_selection: Optional[SheetSelection] = None
+    sample_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    bound_scripts: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class SurfaceActionPayload(ProtocolModel):

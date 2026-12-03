@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -8,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from protocol.models import (
+    SheetSelection,
     SurfaceActionPayload,
     SurfaceActionResultPayload,
     SurfaceContextChangedPayload,
@@ -19,6 +21,71 @@ logger = logging.getLogger("qimingxing.platform.surface_broker")
 _MAX_SELECTED_TEXT_CHARS = 2000
 _MAX_EXCERPT_CHARS = 1500
 _MAX_HEADINGS = 8
+_MAX_SAMPLE_ROWS = 8
+_MAX_SCHEMA_COLUMNS = 60
+_MAX_CELL_CHARS = 500
+_MAX_BOUND_SCRIPTS = 12
+
+
+def _truncate_text(text: str, limit: int) -> str:
+    value = str(text or "")
+    if len(value) <= limit:
+        return value
+    return value[:limit] + "…(truncated)"
+
+
+def _bounded_cell(value: Any) -> Any:
+    if isinstance(value, str):
+        return _truncate_text(value, _MAX_CELL_CHARS)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    try:
+        rendered = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        rendered = str(value)
+    return _truncate_text(rendered, _MAX_CELL_CHARS)
+
+
+def _bounded_schema(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    schema = dict(raw)
+    columns = schema.get("columns")
+    if isinstance(columns, list) and len(columns) > _MAX_SCHEMA_COLUMNS:
+        schema["columns"] = columns[:_MAX_SCHEMA_COLUMNS]
+    return schema
+
+
+def _bounded_sample_rows(raw: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    rows: List[Dict[str, Any]] = []
+    for item in raw[:_MAX_SAMPLE_ROWS]:
+        if not isinstance(item, dict):
+            continue
+        rows.append(
+            {
+                str(key): _bounded_cell(value)
+                for key, value in item.items()
+            }
+        )
+    return rows
+
+
+def _bounded_bound_scripts(raw: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    scripts: List[Dict[str, Any]] = []
+    for item in raw[:_MAX_BOUND_SCRIPTS]:
+        if not isinstance(item, dict):
+            continue
+        scripts.append(
+            {
+                str(key): _bounded_cell(value)
+                for key, value in item.items()
+            }
+        )
+    return scripts
 
 
 @dataclass
@@ -35,16 +102,40 @@ class ActiveSurfaceSnapshot:
     client_id: str
     surface_id: str
     surface_type: str
-    doc_path: str
-    doc_title: str
-    doc_revision: str
+    doc_path: str = ""
+    doc_title: str = ""
+    doc_revision: str = ""
     dirty: bool = False
     heading_path: List[str] = field(default_factory=list)
     selected_text: str = ""
     selection_from: int = 0
     selection_to: int = 0
     surrounding_excerpt: str = ""
+    sheet_path: str = ""
+    sheet_title: str = ""
+    sheet_revision: str = ""
+    active_view: str = ""
+    sheet_schema: Dict[str, Any] = field(default_factory=dict)
+    sheet_selection: Optional[SheetSelection] = None
+    sample_rows: List[Dict[str, Any]] = field(default_factory=list)
+    bound_scripts: List[Dict[str, Any]] = field(default_factory=list)
     updated_at: float = field(default_factory=time.monotonic)
+
+    @property
+    def resource_path(self) -> str:
+        return self.sheet_path or self.doc_path
+
+    @property
+    def resource_title(self) -> str:
+        return self.sheet_title or self.doc_title
+
+    @property
+    def resource_revision(self) -> str:
+        return self.sheet_revision or self.doc_revision
+
+    @property
+    def is_sheet(self) -> bool:
+        return self.surface_type == "live_sheet"
 
 
 @dataclass
@@ -103,23 +194,68 @@ class SurfaceBroker:
         client_id: str,
         payload: SurfaceContextChangedPayload,
     ) -> Optional[ActiveSurfaceSnapshot]:
-        """Update or clear the active Surface Context for a connected client."""
+        """Update or clear the active Surface Context for a connected client.
+
+        `live_doc` and `live_sheet` share one flat additive payload; the broker
+        keys snapshots by `(client_id, surface_type)` so both surfaces can be
+        active at the same time on the same host.
+        """
         surface_type = str(payload.surface_type or "live_doc").strip() or "live_doc"
+        is_sheet = surface_type == "live_sheet"
         key = (client_id, surface_type)
         doc_path = str(payload.doc_path or "").strip()
-        if not payload.active or not doc_path:
+        sheet_path = str(payload.sheet_path or "").strip()
+        resource_path = (sheet_path or doc_path) if is_sheet else doc_path
+        if not payload.active or not resource_path:
             self._contexts.pop(key, None)
             return None
 
+        if is_sheet:
+            raw_selection = payload.sheet_selection
+            selected_text = _truncate_text(
+                str(raw_selection.selected_text if raw_selection else "").strip(),
+                _MAX_SELECTED_TEXT_CHARS,
+            )
+            sheet_selection = (
+                SheetSelection(
+                    row_ids=[str(item) for item in (raw_selection.row_ids or [])][:200],
+                    column_ids=[
+                        str(item) for item in (raw_selection.column_ids or [])
+                    ][:200],
+                    cell_range=str(raw_selection.cell_range or "").strip(),
+                    selected_text=selected_text,
+                )
+                if raw_selection is not None
+                else None
+            )
+            snapshot = ActiveSurfaceSnapshot(
+                client_id=client_id,
+                surface_id=str(payload.surface_id or "workspace_live_sheet").strip()
+                or "workspace_live_sheet",
+                surface_type=surface_type,
+                sheet_path=resource_path,
+                sheet_title=str(payload.sheet_title or "").strip(),
+                sheet_revision=str(payload.sheet_revision or "").strip(),
+                active_view=str(payload.active_view or "").strip(),
+                sheet_schema=_bounded_schema(payload.sheet_schema),
+                sheet_selection=sheet_selection,
+                sample_rows=_bounded_sample_rows(payload.sample_rows),
+                bound_scripts=_bounded_bound_scripts(payload.bound_scripts),
+                dirty=bool(payload.dirty),
+                selected_text=selected_text,
+            )
+            self._contexts[key] = snapshot
+            return snapshot
+
         sel = payload.selection
-        selected_text = str(sel.selected_text if sel else "").strip()
-        if len(selected_text) > _MAX_SELECTED_TEXT_CHARS:
-            selected_text = selected_text[:_MAX_SELECTED_TEXT_CHARS] + "…(truncated)"
-
-        excerpt = str(payload.surrounding_excerpt or "").strip()
-        if len(excerpt) > _MAX_EXCERPT_CHARS:
-            excerpt = excerpt[:_MAX_EXCERPT_CHARS] + "…(truncated)"
-
+        selected_text = _truncate_text(
+            str(sel.selected_text if sel else "").strip(),
+            _MAX_SELECTED_TEXT_CHARS,
+        )
+        excerpt = _truncate_text(
+            str(payload.surrounding_excerpt or "").strip(),
+            _MAX_EXCERPT_CHARS,
+        )
         headings = [
             str(h).strip()
             for h in (payload.heading_path or [])
@@ -185,6 +321,9 @@ class SurfaceBroker:
         def _clean(text: str) -> str:
             return redact_fn(text) if redact_fn is not None else text
 
+        if snap.is_sheet:
+            return self._format_sheet_l3_context(snap, _clean)
+
         status_label = "有未保存修改" if snap.dirty else "已保存"
         lines = [
             "【当前打开的活文档（Live Document Surface）】",
@@ -206,6 +345,93 @@ class SurfaceBroker:
             lines.append(f"```text\n{_clean(snap.surrounding_excerpt)}\n```")
         lines.append(
             "（当用户要求改写、润色、补充或修改上述文档时，应优先调用 `doc_propose_diff` 并携带上面的 `doc_path` 与 `base_revision`，变更会以 Inline Diff 审阅层呈现在文档内由用户确认。）"
+        )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_sheet_l3_context(
+        snap: ActiveSurfaceSnapshot,
+        clean: Callable[[str], str],
+    ) -> str:
+        status_label = "有未保存修改" if snap.dirty else "已保存"
+        lines = [
+            "【当前打开的智能表（Live Sheet Surface）】",
+            f"- 表格路径: {snap.sheet_path}",
+        ]
+        if snap.sheet_title:
+            lines.append(f"- 标题: {clean(snap.sheet_title)}")
+        if snap.sheet_revision:
+            lines.append(
+                f"- 当前修订号 (base_revision): {snap.sheet_revision}（状态：{status_label}）"
+            )
+        if snap.active_view:
+            lines.append(f"- 当前视图: {clean(snap.active_view)}")
+
+        columns = snap.sheet_schema.get("columns")
+        if isinstance(columns, list) and columns:
+            rendered_columns: List[str] = []
+            for column in columns[:30]:
+                if not isinstance(column, dict):
+                    continue
+                name = str(
+                    column.get("name")
+                    or column.get("title")
+                    or column.get("column_id")
+                    or ""
+                ).strip()
+                column_type = str(column.get("type") or "").strip()
+                if not name:
+                    continue
+                rendered_columns.append(
+                    f"{clean(name)} ({clean(column_type)})" if column_type else clean(name)
+                )
+            if rendered_columns:
+                lines.append(
+                    f"- 列 ({len(columns)}): " + "、".join(rendered_columns)
+                )
+
+        selection = snap.sheet_selection
+        if selection is not None:
+            selected_parts: List[str] = []
+            if selection.cell_range:
+                selected_parts.append(f"范围={clean(selection.cell_range)}")
+            if selection.row_ids:
+                selected_parts.append(
+                    "rows=" + ", ".join(clean(item) for item in selection.row_ids[:10])
+                )
+            if selection.column_ids:
+                selected_parts.append(
+                    "columns="
+                    + ", ".join(clean(item) for item in selection.column_ids[:10])
+                )
+            if selected_parts:
+                lines.append("- 用户当前选中: " + "；".join(selected_parts))
+            if selection.selected_text:
+                lines.append("- 选中文本:")
+                lines.append(f"```text\n{clean(selection.selected_text)}\n```")
+
+        if snap.sample_rows:
+            lines.append("- 样例行（最多 8 行，已截断）:")
+            lines.append(
+                "```json\n"
+                + clean(json.dumps(snap.sample_rows, ensure_ascii=False, indent=2))
+                + "\n```"
+            )
+
+        if snap.bound_scripts:
+            script_names = [
+                str(item.get("name") or item.get("script_id") or "").strip()
+                for item in snap.bound_scripts
+                if isinstance(item, dict)
+            ]
+            script_names = [name for name in script_names if name]
+            if script_names:
+                lines.append(
+                    "- 已绑定脚本: " + "、".join(clean(name) for name in script_names[:10])
+                )
+
+        lines.append(
+            "（当用户要求修改、补充、批量填充或清洗上述智能表时，应优先调用 `sheet_propose_diff` 并携带上面的 `sheet_path` 与 `base_revision`；变更会以 Inline Diff 审阅层呈现在表格内由用户确认。）"
         )
         return "\n".join(lines)
 
