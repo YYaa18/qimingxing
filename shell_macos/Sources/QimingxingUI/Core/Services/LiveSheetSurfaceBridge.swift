@@ -108,6 +108,67 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         sendToSheet(message)
     }
 
+    func sendAIMeta(
+        requestId: String,
+        factsCount: Int,
+        memoriesCount: Int,
+        wikiCount: Int,
+        toolsEnabled: Bool
+    ) {
+        sendToSheet([
+            "type": "sheet.ai_meta",
+            "request_id": requestId,
+            "facts_count": factsCount,
+            "memories_count": memoriesCount,
+            "wiki_count": wikiCount,
+            "tools_enabled": toolsEnabled,
+        ])
+    }
+
+    func sendAIStatus(requestId: String, status: String, tool: String, label: String) {
+        sendToSheet([
+            "type": "sheet.ai_status",
+            "request_id": requestId,
+            "status": status,
+            "tool": tool,
+            "label": label,
+        ])
+    }
+
+    func sendAIChunk(requestId: String, text: String) {
+        sendToSheet([
+            "type": "sheet.ai_chunk",
+            "request_id": requestId,
+            "text": text,
+        ])
+    }
+
+    func sendAIDone(requestId: String, text: String, diffStaged: Bool) {
+        sendToSheet([
+            "type": "sheet.ai_done",
+            "request_id": requestId,
+            "text": text,
+            "diff_staged": diffStaged,
+        ])
+    }
+
+    func sendAIError(requestId: String, message: String) {
+        sendToSheet([
+            "type": "sheet.ai_error",
+            "request_id": requestId,
+            "message": message,
+        ])
+    }
+
+    func sendSaveResult(ok: Bool, message: String, revision: String) {
+        sendToSheet([
+            "type": "sheet.save_result",
+            "ok": ok,
+            "message": message,
+            "revision": revision,
+        ])
+    }
+
     func sendContextChanged(_ raw: [String: Any]) {
         if let sheetPath = raw["sheet_path"] as? String {
             activeSheetPath = sheetPath
@@ -177,7 +238,7 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         case "sheet.propose_diff":
             return .failure(
                 errorCode: "not_supported",
-                message: "智能表写回将在 Phase 1c 接入；当前仅支持只读浏览。"
+                message: "智能表提案由 sheet_propose_diff 工具进入提案队列；surface action 写回尚未启用。"
             )
 
         default:

@@ -30,6 +30,7 @@ export interface VisibleRange {
 export interface GridCallbacks {
   onSelectionChange: (selection: SheetSelection) => void;
   onOpenRow: (rowId: string) => void;
+  onEditCell?: (rowId: string, columnId: string, value: unknown) => void;
 }
 
 export function computeVisibleRange(input: VisibleRangeInput): VisibleRange {
@@ -240,6 +241,7 @@ export class VirtualSheetGrid {
   private sort: { columnId: string; direction: "asc" | "desc" } | null = null;
   private activeCell: { rowId: string; columnId: string } | null = null;
   private selectedRowId = "";
+  private readOnly = false;
   private proposedCells = new Set<string>();
   private proposedRows = new Set<string>();
   private start = -1;
@@ -276,6 +278,7 @@ export class VirtualSheetGrid {
     this.sort = null;
     this.activeCell = null;
     this.selectedRowId = "";
+    this.readOnly = Boolean(payload.read_only);
     this.proposedCells = new Set<string>();
     this.proposedRows = new Set<string>();
     this.scrollEl.scrollTop = 0;
@@ -286,6 +289,10 @@ export class VirtualSheetGrid {
   setSearch(query: string): void {
     this.search = String(query || "");
     this.apply(false);
+  }
+
+  setReadOnly(readOnly: boolean): void {
+    this.readOnly = Boolean(readOnly);
   }
 
   setFilters(filters: SheetFilter[] | undefined): void {
@@ -416,12 +423,26 @@ export class VirtualSheetGrid {
       if (!rowId || !columnId) return;
       this.activeCell = { rowId, columnId };
       this.selectedRowId = rowId;
-      this.renderVisible(true);
+      this.rowsEl
+        .querySelectorAll(".grid-cell.is-selected")
+        .forEach((node) => node.classList.remove("is-selected"));
+      this.rowsEl
+        .querySelectorAll(".grid-row.is-row-selected")
+        .forEach((node) => node.classList.remove("is-row-selected"));
+      cell.classList.add("is-selected");
+      cell.closest(".grid-row")?.classList.add("is-row-selected");
       this.emitSelection();
     });
 
     this.rowsEl.addEventListener("dblclick", (event) => {
-      const row = (event.target as HTMLElement).closest<HTMLElement>(".grid-row");
+      const target = event.target as HTMLElement;
+      const cell = target.closest<HTMLElement>(".grid-cell[data-column-id]");
+      if (cell) {
+        event.preventDefault();
+        this.beginEdit(cell.dataset.rowId ?? "", cell.dataset.columnId ?? "");
+        return;
+      }
+      const row = target.closest<HTMLElement>(".grid-row");
       const rowId = row?.dataset.rowId ?? "";
       if (rowId) this.callbacks.onOpenRow(rowId);
     });
@@ -432,8 +453,140 @@ export class VirtualSheetGrid {
     this.resizeObserver.observe(this.root);
   }
 
+  private beginEdit(rowId: string, columnId: string): void {
+    if (this.readOnly || !rowId || !columnId || !this.callbacks.onEditCell) return;
+    const row = this.allRows.find((item) => item.row_id === rowId);
+    const column = this.columns.find((item) => item.column_id === columnId);
+    if (!row || !column) return;
+    if (column.type === "formula" || column.type === "ai") return;
+    const value = row[columnId];
+    if (column.type === "checkbox") {
+      this.callbacks.onEditCell(rowId, columnId, !Boolean(value));
+      return;
+    }
+    const cell = Array.from(
+      this.rowsEl.querySelectorAll<HTMLElement>(".grid-cell[data-column-id]")
+    ).find(
+      (item) =>
+        item.dataset.rowId === rowId && item.dataset.columnId === columnId
+    );
+    if (!cell || cell.querySelector(".cell-editor")) return;
+
+    const original = rawCellText(value);
+    let editor: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+    if (column.type === "select") {
+      const select = document.createElement("select");
+      select.className = "cell-editor";
+      const options = Array.isArray(column.options) ? [...column.options] : [];
+      if (original && !options.includes(original)) options.unshift(original);
+      for (const option of options) {
+        const node = document.createElement("option");
+        node.value = option;
+        node.textContent = option;
+        select.appendChild(node);
+      }
+      select.value = original;
+      editor = select;
+    } else if (column.type === "long_text") {
+      const textarea = document.createElement("textarea");
+      textarea.className = "cell-editor";
+      textarea.rows = 2;
+      textarea.value = original;
+      editor = textarea;
+    } else {
+      const input = document.createElement("input");
+      input.className = "cell-editor";
+      input.value =
+        column.type === "date" ? original.slice(0, 10) : original;
+      input.type =
+        column.type === "date"
+          ? "date"
+          : column.type === "number" || column.type === "currency"
+            ? "text"
+            : "text";
+      if (column.type === "number" || column.type === "currency") {
+        input.inputMode = "decimal";
+      }
+      editor = input;
+    }
+
+    let done = false;
+    const restore = (): void => {
+      this.renderVisible(true);
+    };
+    const commit = (): void => {
+      if (done) return;
+      done = true;
+      const raw = editor.value;
+      if (raw === original) {
+        restore();
+        return;
+      }
+      let next: unknown = raw;
+      if (column.type === "number" || column.type === "currency") {
+        const cleaned = raw.replace(/[¥￥,\s]/g, "");
+        if (cleaned === "") {
+          next = "";
+        } else if (column.type === "currency") {
+          const number = Number(cleaned);
+          if (!Number.isFinite(number)) {
+            restore();
+            return;
+          }
+          next = cleaned;
+        } else {
+          const number = Number(cleaned);
+          if (!Number.isFinite(number)) {
+            restore();
+            return;
+          }
+          next = number;
+        }
+      } else if (column.type === "multi_select") {
+        next = raw
+          .split(/[、,，]/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+      }
+      restore();
+      this.callbacks.onEditCell?.(rowId, columnId, next);
+    };
+    const cancel = (): void => {
+      if (done) return;
+      done = true;
+      restore();
+    };
+
+    editor.addEventListener("blur", commit);
+    editor.addEventListener("keydown", (event: Event) => {
+      const keyEvent = event as KeyboardEvent;
+      if (keyEvent.key === "Escape") {
+        keyEvent.preventDefault();
+        cancel();
+        return;
+      }
+      if (keyEvent.key === "Enter") {
+        if (editor instanceof HTMLTextAreaElement && !(keyEvent.metaKey || keyEvent.ctrlKey)) {
+          return;
+        }
+        keyEvent.preventDefault();
+        commit();
+      }
+    });
+    cell.innerHTML = "";
+    cell.appendChild(editor);
+    editor.focus();
+    if (editor instanceof HTMLInputElement) editor.select();
+  }
+
   private handleKeyDown(event: KeyboardEvent): void {
-    if (event.target instanceof HTMLInputElement) return;
+    if (
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLTextAreaElement ||
+      event.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();

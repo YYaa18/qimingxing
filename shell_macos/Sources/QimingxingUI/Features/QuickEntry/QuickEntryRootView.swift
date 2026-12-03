@@ -52,7 +52,11 @@ struct QuickEntryRootView: View {
     @State private var promoteTitle = ""
     @State private var promoteTargetSheet = ""
     @State private var promoteTargetColumns: [String] = []
+    @State private var promoteTargetSchema: [[String: Any]] = []
+    @State private var promoteTargetRevision = ""
+    @State private var promoteBusy = false
     @State private var promoteNote = ""
+    @State private var promoteNoteIsError = false
     @State private var cachedLatestTurn: LiveTurn?
     @State private var turnStartedAt: Date?
     @State private var lastToolLabel: String = ""
@@ -1600,8 +1604,12 @@ struct QuickEntryRootView: View {
         promoteMode = .liveDoc
         promoteTitle = defaultPromoteTitle
         promoteNote = ""
+        promoteNoteIsError = false
         promoteTargetSheet = workspaceStore.sheetSummaries.first?.path ?? ""
         promoteTargetColumns = []
+        promoteTargetSchema = []
+        promoteTargetRevision = ""
+        promoteBusy = false
         showPromoteDrawer = true
         showContextPicker = false
         showFilesDrawer = false
@@ -1628,10 +1636,14 @@ struct QuickEntryRootView: View {
 
     private func loadPromoteTargetColumns(path: String) async {
         promoteTargetColumns = []
+        promoteTargetSchema = []
+        promoteTargetRevision = ""
         guard !path.isEmpty,
               let payload = await brainClient.fetchSheetPayload(path: path),
               let schema = payload["schema"] as? [String: Any],
               let columns = schema["columns"] as? [[String: Any]] else { return }
+        promoteTargetSchema = columns
+        promoteTargetRevision = (payload["revision"] as? String) ?? ""
         promoteTargetColumns = columns.compactMap { column in
             (column["name"] as? String) ?? (column["column_id"] as? String)
         }
@@ -1644,13 +1656,106 @@ struct QuickEntryRootView: View {
             promoteResultToLiveDoc(turn)
             closePromoteDrawer()
         case .newSheet:
-            promoteNote = "已生成 \(promoteSourceColumns.count) 列预览；写回能力将在 Phase 1c 接入。"
-        case .appendSheet:
-            guard !promoteTargetSheet.isEmpty else {
-                promoteNote = "请先选择目标智能表。"
-                return
+            Task { @MainActor in
+                await createSheetFromPromote()
             }
-            promoteNote = "目标 \(promoteTargetSheet) 已就绪；写回与列映射将在 Phase 1c 接入。"
+        case .appendSheet:
+            Task { @MainActor in
+                await appendToPromoteSheet()
+            }
+        }
+    }
+
+    private func createSheetFromPromote() async {
+        guard !promoteBusy else { return }
+        let draft = QuickEntrySheetPromote.newSheetDraft(
+            title: promoteTitle,
+            sourceText: promoteSourceText,
+            table: promoteSourceTable,
+            existingPaths: Set(workspaceStore.sheetSummaries.map(\.path))
+        )
+        guard let draft else {
+            promoteNote = "没有可写入的表格内容。"
+            promoteNoteIsError = true
+            return
+        }
+        promoteBusy = true
+        promoteNoteIsError = false
+        promoteNote = "正在创建智能表…"
+        let result = await brainClient.writeSheet(
+            path: draft.path,
+            baseRevision: "",
+            table: draft.payload
+        )
+        promoteBusy = false
+        guard result.ok else {
+            promoteNote = result.message
+            promoteNoteIsError = true
+            return
+        }
+        await workspaceStore.loadSheetIndex()
+        finishPromotion("已创建智能表：\(result.path)")
+    }
+
+    private func appendToPromoteSheet() async {
+        guard !promoteBusy else { return }
+        guard !promoteTargetSheet.isEmpty else {
+            promoteNote = "请先选择目标智能表。"
+            promoteNoteIsError = true
+            return
+        }
+        if promoteTargetRevision.isEmpty {
+            await loadPromoteTargetColumns(path: promoteTargetSheet)
+        }
+        guard !promoteTargetRevision.isEmpty, !promoteTargetSchema.isEmpty else {
+            promoteNote = "读取目标表结构失败，请刷新后重试。"
+            promoteNoteIsError = true
+            return
+        }
+        guard let plan = QuickEntrySheetPromote.appendPlan(
+            sourceText: promoteSourceText,
+            table: promoteSourceTable,
+            targetColumns: promoteTargetSchema
+        ) else {
+            promoteNote = "没有可追加的表格内容。"
+            promoteNoteIsError = true
+            return
+        }
+        promoteBusy = true
+        promoteNoteIsError = false
+        promoteNote = "正在追加 \(plan.sourceRows) 行…"
+        let result = await brainClient.writeSheet(
+            path: promoteTargetSheet,
+            baseRevision: promoteTargetRevision,
+            ops: plan.ops
+        )
+        promoteBusy = false
+        guard result.ok else {
+            promoteNote = result.message
+            promoteNoteIsError = true
+            if !result.revision.isEmpty {
+                await loadPromoteTargetColumns(path: promoteTargetSheet)
+            }
+            return
+        }
+        promoteTargetRevision = result.revision
+        if (workspaceStore.sheetPayload?["sheet_path"] as? String) == promoteTargetSheet {
+            await workspaceStore.loadSheet(path: promoteTargetSheet)
+        }
+        await workspaceStore.loadSheetIndex()
+        let added = plan.addedColumns > 0 ? "，新增 \(plan.addedColumns) 列" : ""
+        finishPromotion("已追加 \(plan.sourceRows) 行\(added)。")
+    }
+
+    private func finishPromotion(_ message: String) {
+        promoteNote = message
+        promoteNoteIsError = false
+        promotedAnswer = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            closePromoteDrawer()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            promotedAnswer = false
         }
     }
 
@@ -1676,6 +1781,7 @@ struct QuickEntryRootView: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
+                .disabled(promoteBusy)
             }
             .padding(.horizontal, 14)
             .frame(height: 34)
@@ -1691,6 +1797,7 @@ struct QuickEntryRootView: View {
             .labelsHidden()
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .disabled(promoteBusy)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -1763,11 +1870,12 @@ struct QuickEntryRootView: View {
                 .padding(.bottom, 6)
             }
             .frame(maxHeight: 150)
+            .disabled(promoteBusy)
 
             if !promoteNote.isEmpty {
                 Text(promoteNote)
                     .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.warning)
+                    .foregroundStyle(promoteNoteIsError ? QMXTheme.warning : QMXTheme.success)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1786,11 +1894,12 @@ struct QuickEntryRootView: View {
                         .frame(height: 26)
                 }
                 .buttonStyle(.plain)
+                .disabled(promoteBusy)
 
                 Button {
                     confirmPromote()
                 } label: {
-                    Text(promoteMode == .liveDoc ? "沉淀为活文档" : "确认预览")
+                    Text(promoteButtonTitle)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(QMXTheme.primaryText)
                         .padding(.horizontal, 12)
@@ -1801,11 +1910,26 @@ struct QuickEntryRootView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .disabled(promoteBusy)
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
         }
         .background(QMXTheme.listSurface)
+    }
+
+    private var promoteButtonTitle: String {
+        if promoteBusy {
+            return promoteMode == .liveDoc ? "正在沉淀…" : "正在写入…"
+        }
+        switch promoteMode {
+        case .liveDoc:
+            return "沉淀为活文档"
+        case .newSheet:
+            return "创建智能表"
+        case .appendSheet:
+            return "追加到表格"
+        }
     }
 
     private var promoteTablePreview: some View {
@@ -1841,6 +1965,11 @@ struct QuickEntryRootView: View {
                     RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                         .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                 )
+                if table.totalRows > table.rows.count {
+                    Text("表格超过 100 行，本次仅写入前 \(table.rows.count) 行。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(QMXTheme.warning)
+                }
             } else {
                 Text("未检测到 Markdown 表格；将按单列「内容」生成。")
                     .font(.system(size: 12))
@@ -1868,11 +1997,17 @@ struct QuickEntryRootView: View {
                         .foregroundStyle(matched == nil ? QMXTheme.warning : QMXTheme.accent)
                         .lineLimit(1)
                     Spacer()
-                    Text(matched == nil ? "+ 新建列" : "覆盖更新")
+                    Text(matched == nil ? "+ 新建列" : "映射")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 .padding(.vertical, 3)
+            }
+            if let table = promoteSourceTable, table.totalRows > table.rows.count {
+                Text("表格超过 100 行，本次仅追加前 \(table.rows.count) 行。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(QMXTheme.warning)
+                    .padding(.top, 3)
             }
         }
     }

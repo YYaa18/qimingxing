@@ -109,6 +109,35 @@ export type IncomingBridgeMessage =
       ok: boolean;
       message: string;
       metadata: Record<string, unknown>;
+    }
+  | {
+      type: "sheet.ai_meta";
+      request_id: string;
+      facts_count: number;
+      memories_count: number;
+      wiki_count: number;
+      tools_enabled: boolean;
+    }
+  | {
+      type: "sheet.ai_status";
+      request_id: string;
+      status: string;
+      tool: string;
+      label: string;
+    }
+  | { type: "sheet.ai_chunk"; request_id: string; text: string }
+  | {
+      type: "sheet.ai_done";
+      request_id: string;
+      text: string;
+      diff_staged: boolean;
+    }
+  | { type: "sheet.ai_error"; request_id: string; message: string }
+  | {
+      type: "sheet.save_result";
+      ok: boolean;
+      message: string;
+      revision: string;
     };
 
 export type OutgoingBridgeMessage =
@@ -116,14 +145,25 @@ export type OutgoingBridgeMessage =
   | SheetContextMessage
   | {
       type: "sheet.ask_ai";
+      request_id: string;
+      sheet_path: string;
+      base_revision: string;
       prompt: string;
       selection: SheetSelection;
       sample_rows: SheetRow[];
+      active_view: string;
+      history: Array<{ role: "user" | "assistant"; content: string }>;
     }
   | { type: "sheet.refresh_proposals"; sheet_path: string }
   | { type: "sheet.apply_proposal"; proposal_id: string }
   | { type: "sheet.reject_proposal"; proposal_id: string }
   | { type: "sheet.refresh_scripts"; sheet_path: string }
+  | {
+      type: "sheet.save_ops";
+      sheet_path: string;
+      base_revision: string;
+      ops: Array<Record<string, unknown>>;
+    }
   | {
       type: "sheet.run_script";
       sheet_path: string;

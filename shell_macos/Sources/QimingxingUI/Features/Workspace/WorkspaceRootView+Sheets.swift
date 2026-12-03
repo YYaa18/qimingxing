@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension WorkspaceRootView {
     // MARK: Smart Table List
@@ -30,6 +31,28 @@ extension WorkspaceRootView {
                 .help("刷新智能表列表")
                 .accessibilityLabel("刷新智能表列表")
 
+                Menu {
+                    Button("导入 CSV / XLSX…") {
+                        isImportingSheet = true
+                    }
+                    Divider()
+                    Button("导出当前表为 CSV…") {
+                        Task { @MainActor in await exportSheet(format: "csv") }
+                    }
+                    .disabled(sheetListExportPath == nil)
+                    Button("导出当前表为 XLSX…") {
+                        Task { @MainActor in await exportSheet(format: "xlsx") }
+                    }
+                    .disabled(sheetListExportPath == nil)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 12, weight: .regular))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("导入或导出智能表")
+                .accessibilityLabel("导入或导出智能表")
+
                 Button {
                     isListCollapsed = true
                 } label: {
@@ -46,6 +69,35 @@ extension WorkspaceRootView {
             .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
+
+            if !sheetTransferMessage.isEmpty {
+                HStack(spacing: 6) {
+                    Image(
+                        systemName: sheetTransferIsError
+                            ? "exclamationmark.triangle"
+                            : "checkmark.circle"
+                    )
+                    .font(.system(size: 11))
+                    Text(sheetTransferMessage)
+                        .font(.system(size: 11.5))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Button {
+                        sheetTransferMessage = ""
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .foregroundStyle(sheetTransferIsError ? QMXTheme.warning : QMXTheme.success)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    (sheetTransferIsError ? QMXTheme.warning : QMXTheme.success)
+                        .opacity(0.08)
+                )
+            }
 
             if store.sheetLoading && store.sheetSummaries.isEmpty {
                 ProgressView()
@@ -74,6 +126,21 @@ extension WorkspaceRootView {
         }
         .frame(width: QMXTheme.listColumnWidth)
         .background(QMXTheme.listSurface)
+        .fileImporter(
+            isPresented: $isImportingSheet,
+            allowedContentTypes: sheetImportContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task { @MainActor in
+                    await importSheet(url)
+                }
+            case .failure(let error):
+                showSheetTransfer(error.localizedDescription, isError: true)
+            }
+        }
     }
 
     func sheetRow(_ sheet: SheetSummary) -> some View {
@@ -155,6 +222,61 @@ extension WorkspaceRootView {
                             expectedColumns: expectedColumns
                         )
                     },
+                    onAskAI: { requestId, path, revision, prompt, selection, activeView, history in
+                        let bridge = brainClient.liveSheetBridge
+                        await brainClient.streamSheetAssist(
+                            sheetPath: path,
+                            baseRevision: revision,
+                            prompt: prompt,
+                            selection: selection,
+                            activeView: activeView,
+                            history: history,
+                            onMeta: { facts, memories, wiki, tools in
+                                bridge.sendAIMeta(
+                                    requestId: requestId,
+                                    factsCount: facts,
+                                    memoriesCount: memories,
+                                    wikiCount: wiki,
+                                    toolsEnabled: tools
+                                )
+                            },
+                            onStatus: { status, tool, label in
+                                bridge.sendAIStatus(
+                                    requestId: requestId,
+                                    status: status,
+                                    tool: tool,
+                                    label: label
+                                )
+                            },
+                            onChunk: { chunk in
+                                bridge.sendAIChunk(requestId: requestId, text: chunk)
+                            },
+                            onDone: { text, diffStaged in
+                                bridge.sendAIDone(
+                                    requestId: requestId,
+                                    text: text,
+                                    diffStaged: diffStaged
+                                )
+                            },
+                            onError: { message in
+                                bridge.sendAIError(requestId: requestId, message: message)
+                            }
+                        )
+                    },
+                    onSaveOps: { path, revision, ops in
+                        let result = await brainClient.writeSheet(
+                            path: path,
+                            baseRevision: revision,
+                            ops: ops
+                        )
+                        if result.ok {
+                            await store.loadSheet(path: path)
+                            await store.loadSheetIndex()
+                        } else if !result.revision.isEmpty {
+                            await store.loadSheet(path: path)
+                        }
+                        return (result.ok, result.message, result.revision)
+                    },
                     onProposalApplied: {
                         guard let path = store.sheetPayload?["sheet_path"] as? String else {
                             return
@@ -211,6 +333,82 @@ extension WorkspaceRootView {
             .keyboardShortcut("\\", modifiers: .command)
             .help("展开目录列表 (⌘\\)")
             .accessibilityLabel("展开目录列表")
+        }
+    }
+
+    private var sheetListExportPath: String? {
+        if let selectedID,
+           store.sheetSummaries.contains(where: { $0.path == selectedID }) {
+            return selectedID
+        }
+        return store.sheetSummaries.first?.path
+    }
+
+    private var sheetImportContentTypes: [UTType] {
+        var types: [UTType] = [.commaSeparatedText, .plainText]
+        for ext in ["xlsx", "xlsm"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        return types
+    }
+
+    @MainActor
+    private func importSheet(_ url: URL) async {
+        showSheetTransfer("正在导入 \(url.lastPathComponent)…", isError: false)
+        let result = await brainClient.importSheet(fileURL: url)
+        guard result.ok else {
+            showSheetTransfer(result.message, isError: true)
+            return
+        }
+        await store.loadSheetIndex()
+        if !result.path.isEmpty {
+            selectedID = result.path
+            await store.loadSheet(path: result.path)
+        }
+        showSheetTransfer("已导入「\(result.title)」", isError: false)
+    }
+
+    @MainActor
+    private func exportSheet(format: String) async {
+        guard let path = sheetListExportPath else {
+            showSheetTransfer("先选择一张智能表再导出", isError: true)
+            return
+        }
+        let result = await brainClient.exportSheet(path: path, format: format)
+        guard result.ok else {
+            showSheetTransfer(result.message, isError: true)
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "导出智能表"
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = result.filename
+        if format == "xlsx", let type = UTType(filenameExtension: "xlsx") {
+            panel.allowedContentTypes = [type]
+        } else {
+            panel.allowedContentTypes = [.commaSeparatedText]
+        }
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            try result.data.write(to: destination, options: .atomic)
+            showSheetTransfer("已导出 \(destination.lastPathComponent)", isError: false)
+        } catch {
+            showSheetTransfer("写入导出文件失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    @MainActor
+    private func showSheetTransfer(_ message: String, isError: Bool) {
+        sheetTransferMessage = message
+        sheetTransferIsError = isError
+        guard !message.isEmpty else { return }
+        let expected = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if sheetTransferMessage == expected {
+                sheetTransferMessage = ""
+            }
         }
     }
 

@@ -100,6 +100,9 @@ let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
+let saveBusy = false;
+type FieldDraft = { mode: "add" | "edit"; columnId: string };
+let fieldDraft: FieldDraft | null = null;
 let scriptPayload: SheetScriptsPayload = { scripts: [], recipes: [] };
 let scriptBusyKey = "";
 const selectedScriptKeys = new Set<string>();
@@ -116,6 +119,12 @@ let batchSuccess = 0;
 let batchFailed = 0;
 let batchCurrentKey = "";
 let batchNotes: string[] = [];
+let aiBusy = false;
+let aiRequestId = "";
+let aiBubbleEl: HTMLElement | null = null;
+let aiStreamEl: HTMLElement | null = null;
+let aiStatusEl: HTMLElement | null = null;
+let aiHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
 let contextTimer: number | undefined;
 let searchTimer: number | undefined;
 let toastTimer: number | undefined;
@@ -127,6 +136,17 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
     scheduleContextChanged();
   },
   onOpenRow: (rowId) => openRowDetail(rowId),
+  onEditCell: (rowId, columnId, value) => {
+    saveOps(
+      [
+        {
+          op: "update_cells",
+          cells: [{ row_id: rowId, column_id: columnId, value }],
+        },
+      ],
+      "已更新单元格"
+    );
+  },
 });
 
 function postToHost(message: OutgoingBridgeMessage): void {
@@ -345,9 +365,22 @@ function maybeShowLargeTableNotice(): void {
 }
 
 function loadPayload(next: SheetPayload): void {
+  const sameSheet = Boolean(payload && payload.sheet_path === next.sheet_path);
+  const preservedMode = sameSheet ? activeRenderMode : null;
+  const preservedView = sameSheet ? activeView : "";
+  const preservedSearch = sameSheet ? searchEl.value : "";
   payload = next;
-  activeView = next.active_view || next.views?.[0]?.view_id || "all";
-  activeRenderMode = "table";
+  const nextViews = next.views?.length
+    ? next.views
+    : [{ view_id: "all", name: "全部", type: "table" }];
+  activeView =
+    (preservedView && nextViews.some((view) => view.view_id === preservedView)
+      ? preservedView
+      : "") ||
+    next.active_view ||
+    nextViews[0]?.view_id ||
+    "all";
+  activeRenderMode = preservedMode ?? "table";
   altSelectedRowId = "";
   lineageOpen = true;
   dirty = false;
@@ -368,6 +401,20 @@ function loadPayload(next: SheetPayload): void {
   batchFailed = 0;
   batchCurrentKey = "";
   batchNotes = [];
+  aiBusy = false;
+  aiRequestId = "";
+  aiBubbleEl = null;
+  aiStreamEl = null;
+  aiStatusEl = null;
+  aiHistory = [];
+  saveBusy = false;
+  fieldDraft = null;
+  if (activeDrawer === "fields" || activeDrawer === "row") closeDrawers();
+  const aiMessages = aiMessagesEl();
+  if (aiMessages) {
+    aiMessages.innerHTML =
+      '<div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>';
+  }
   scriptsButton.textContent = "脚本配方";
   updateProposalsButton();
   if (activeDrawer === "proposals" || activeDrawer === "scripts") closeDrawers();
@@ -377,12 +424,14 @@ function loadPayload(next: SheetPayload): void {
   metaEl.textContent = `${next.rows.length.toLocaleString("zh-CN")} 行 · ${
     next.schema.columns.length
   } 列`;
-  searchEl.value = "";
+  searchEl.value = preservedSearch;
   grid.setData(next);
+  grid.setReadOnly(readOnly);
+  if (preservedSearch) grid.setSearch(preservedSearch);
   const view = activeViewDefinition();
   grid.setFilters(view?.filters ?? []);
   renderViewTabs();
-  applyRenderMode(normalizeRenderMode(view?.type), true);
+  applyRenderMode(preservedMode ?? normalizeRenderMode(view?.type), true);
   maybeShowLargeTableNotice();
   hideLoading();
   if (bridgeWaitTimer) window.clearTimeout(bridgeWaitTimer);
@@ -461,7 +510,11 @@ function renderKanban(model: KanbanModel): string {
         </header>
         <div class="kanban-lane-cards">
           ${cards}
-          <button class="kanban-add" type="button" data-add-row="${escapeAttr(lane.key)}">
+          <button class="kanban-add" type="button" data-add-row="${escapeAttr(
+            lane.key
+          )}" data-add-row-column="${escapeAttr(
+            model.groupColumn.column_id
+          )}" data-add-row-value="${escapeAttr(lane.label)}">
             <span>+ 新建记录</span>
             <span>添加至「${escapeText(lane.label)}」泳道</span>
           </button>
@@ -819,7 +872,18 @@ function openRowDetail(rowId: string): void {
       <span class="sheet-drawer-subtitle">${escapeText(row.row_id)}</span>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>
-    <div class="drawer-body">${fields || '<div class="ai-empty">没有可展示的字段。</div>'}</div>
+    <div class="drawer-body">
+      ${fields || '<div class="ai-empty">没有可展示的字段。</div>'}
+      ${
+        readOnly
+          ? ""
+          : `<div class="row-detail-actions">
+               <button class="row-delete-button" type="button" data-delete-row="${escapeText(
+                 row.row_id
+               )}">删除这一行</button>
+             </div>`
+      }
+    </div>
   `;
   openDrawer("row");
 }
@@ -831,24 +895,110 @@ function formatDetailValue(value: unknown, column: SheetColumn): string {
   return formatCellValue(value, column) || "—";
 }
 
+const FIELD_TYPES = [
+  "text",
+  "long_text",
+  "select",
+  "multi_select",
+  "date",
+  "number",
+  "currency",
+  "checkbox",
+  "url",
+  "wikilink",
+  "ai",
+  "formula",
+  "relation",
+];
+
+function nextColumnId(): string {
+  const existing = new Set(
+    (payload?.schema.columns ?? []).map((column) => column.column_id)
+  );
+  let index = (payload?.schema.columns.length ?? 0) + 1;
+  while (existing.has(`c_${index}`)) index += 1;
+  return `c_${index}`;
+}
+
+function fieldTypeOptions(selected: string): string {
+  return FIELD_TYPES.map(
+    (type) =>
+      `<option value="${type}"${type === selected ? " selected" : ""}>${type}</option>`
+  ).join("");
+}
+
 function buildFieldsPanel(): void {
   if (!payload) return;
-  const items = payload.schema.columns
+  const columns = payload.schema.columns;
+  const draft = fieldDraft;
+  const editing = draft?.mode === "edit"
+    ? columns.find((column) => column.column_id === draft.columnId)
+    : undefined;
+  const draftName = editing?.name ?? "";
+  const draftType = editing?.type ?? "text";
+  const draftOptions = Array.isArray(editing?.options)
+    ? editing.options.join("、")
+    : "";
+  const draftFormula = editing?.formula ?? "";
+  const form = draft
+    ? `<div class="field-form">
+        <div class="field-form-title">${draft.mode === "add" ? "新增字段" : "编辑字段"}</div>
+        <div class="field-form-row">
+          <label for="field-name">名称</label>
+          <input id="field-name" value="${escapeAttr(draftName)}" placeholder="字段名称" />
+        </div>
+        <div class="field-form-row">
+          <label for="field-type">类型</label>
+          <select id="field-type">${fieldTypeOptions(draftType)}</select>
+        </div>
+        <div class="field-form-row">
+          <label for="field-options">选项</label>
+          <input id="field-options" value="${escapeAttr(
+            draftOptions
+          )}" placeholder="select / multi_select 用逗号分隔" />
+        </div>
+        <div class="field-form-row">
+          <label for="field-formula">公式</label>
+          <input id="field-formula" value="${escapeAttr(
+            draftFormula
+          )}" placeholder="formula 类型可填写表达式" />
+        </div>
+        <div class="field-form-actions">
+          <button class="field-cancel" type="button" data-field-cancel>取消</button>
+          <button class="field-save" type="button" data-field-save>保存字段</button>
+        </div>
+      </div>`
+    : "";
+  const items = columns
     .map(
       (column) => `<div class="field-item">
-        <span class="field-name">${escapeText(column.name)}</span>
-        <span class="field-type">${escapeText(String(column.type))}</span>
-        <span class="field-id">${escapeText(column.column_id)}</span>
+        <div class="field-item-main">
+          <span class="field-name">${escapeText(column.name)}</span>
+          <span class="field-type">${escapeText(String(column.type))}</span>
+          <span class="field-id">${escapeText(column.column_id)}</span>
+        </div>
+        <div class="field-item-actions">
+          <button type="button" data-field-edit="${escapeAttr(
+            column.column_id
+          )}">编辑</button>
+          <button type="button" data-field-delete="${escapeAttr(
+            column.column_id
+          )}">删除</button>
+        </div>
       </div>`
     )
     .join("");
   fieldPanelEl.innerHTML = `
     <div class="sheet-drawer-header">
       <span class="sheet-drawer-title">字段</span>
-      <span class="sheet-drawer-subtitle">${payload.schema.columns.length} 列</span>
+      <span class="sheet-drawer-subtitle">${columns.length} 列</span>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>
-    <div class="drawer-body">${items || '<div class="ai-empty">尚未声明字段。</div>'}</div>
+    <div class="drawer-body">
+      ${form}
+      <button class="field-add" type="button" data-field-add>+ 新增字段</button>
+      ${items || '<div class="ai-empty">尚未声明字段。</div>'}
+    </div>
   `;
 }
 
@@ -860,7 +1010,7 @@ function buildAiPanel(): void {
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>
     <div class="ai-messages" id="ai-messages">
-      <div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会以 Inline Diff 呈现，确认后才落盘。</div>
+      <div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>
     </div>
     <div class="ai-composer">
       <textarea id="ai-input" rows="1" placeholder="描述你想做的修改…"></textarea>
@@ -885,9 +1035,12 @@ function aiMessagesEl(): HTMLElement | null {
   return aiPanelEl.querySelector<HTMLElement>("#ai-messages");
 }
 
-function appendAiMessage(text: string, role: "user" | "system"): void {
+function appendAiMessage(
+  text: string,
+  role: "user" | "system" | "assistant"
+): HTMLElement | null {
   const messages = aiMessagesEl();
-  if (!messages) return;
+  if (!messages) return null;
   const empty = messages.querySelector(".ai-empty");
   if (empty) empty.remove();
   const item = document.createElement("div");
@@ -895,6 +1048,7 @@ function appendAiMessage(text: string, role: "user" | "system"): void {
   item.textContent = text;
   messages.appendChild(item);
   messages.scrollTop = messages.scrollHeight;
+  return item;
 }
 
 function updateAiContextLabel(): void {
@@ -909,6 +1063,48 @@ function updateAiContextLabel(): void {
   label.textContent = `${selection.row_ids[0]}${column ? ` · ${column}` : ""}`;
 }
 
+function setAiBusy(busy: boolean): void {
+  aiBusy = busy;
+  const button = aiPanelEl.querySelector<HTMLButtonElement>("#ai-send");
+  if (button) {
+    button.disabled = busy;
+    button.textContent = busy ? "生成中…" : "发送";
+  }
+}
+
+function startAssistantBubble(): void {
+  const bubble = appendAiMessage("", "assistant");
+  if (!bubble) return;
+  bubble.classList.add("is-streaming");
+  const status = document.createElement("div");
+  status.className = "ai-status";
+  status.textContent = "正在思考…";
+  const text = document.createElement("div");
+  text.className = "ai-text";
+  bubble.appendChild(status);
+  bubble.appendChild(text);
+  aiBubbleEl = bubble;
+  aiStatusEl = status;
+  aiStreamEl = text;
+}
+
+function finishAssistantBubble(message: string, ok: boolean): void {
+  if (!aiBubbleEl) startAssistantBubble();
+  if (!aiBubbleEl) return;
+  if (aiStatusEl) {
+    aiStatusEl.remove();
+    aiStatusEl = null;
+  }
+  if (aiStreamEl) {
+    aiStreamEl.textContent = message || aiStreamEl.textContent;
+    if (!aiStreamEl.textContent) aiStreamEl.textContent = ok ? "已完成。" : "生成失败。";
+  }
+  aiBubbleEl.classList.remove("is-streaming");
+  aiBubbleEl.classList.toggle("is-error", !ok);
+  aiBubbleEl = null;
+  aiStreamEl = null;
+}
+
 function sendAiPrompt(): void {
   const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
   const prompt = input?.value.trim() ?? "";
@@ -916,16 +1112,31 @@ function sendAiPrompt(): void {
     toast("先输入你想让 AI 做什么");
     return;
   }
+  if (aiBusy) {
+    toast("上一轮还在生成，请稍候");
+    return;
+  }
+  if (!payload) return;
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能使用表内 AI");
+    return;
+  }
+  const history = aiHistory.slice(-8);
+  aiRequestId = `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   appendAiMessage(prompt, "user");
-  appendAiMessage(
-    "已记录请求。写回能力接入后，这里会展示可逐项接受或拒绝的 Inline Diff。",
-    "system"
-  );
+  aiHistory.push({ role: "user", content: prompt });
+  startAssistantBubble();
+  setAiBusy(true);
   postToHost({
     type: "sheet.ask_ai",
+    request_id: aiRequestId,
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
     prompt,
     selection: currentSelection(),
     sample_rows: grid.getSampleRows(8),
+    active_view: activeView,
+    history,
   });
   if (input) {
     input.value = "";
@@ -951,6 +1162,38 @@ function requestProposals(): void {
     sheet_path: payload.sheet_path,
   });
 }
+
+function saveOps(
+  ops: Array<Record<string, unknown>>,
+  successMessage = "已保存"
+): boolean {
+  if (!payload) return false;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return false;
+  }
+  if (saveBusy) {
+    toast("正在保存，请稍候");
+    return false;
+  }
+  if (!hostAvailable) {
+    toast("需要桌面宿主连接才能编辑");
+    return false;
+  }
+  saveBusy = true;
+  toast("正在保存…");
+  postToHost({
+    type: "sheet.save_ops",
+    sheet_path: payload.sheet_path,
+    base_revision: payload.revision,
+    ops,
+  });
+  // Keep the message available to the save-result handler for one turn.
+  pendingSaveMessage = successMessage;
+  return true;
+}
+
+let pendingSaveMessage = "已保存";
 
 function renderProposals(): void {
   const header = `
@@ -1341,6 +1584,7 @@ function toggleFieldsDrawer(): void {
     closeDrawers();
     return;
   }
+  fieldDraft = null;
   buildFieldsPanel();
   openDrawer("fields");
 }
@@ -1417,7 +1661,21 @@ function bindToolbar(): void {
     }
     const add = target.closest<HTMLElement>("[data-add-row]");
     if (add) {
-      toast("新建记录会继承当前泳道字段；写回能力接入后可在此完成。");
+      const row: Record<string, unknown> = {};
+      const columnId = add.dataset.addRowColumn ?? "";
+      const value = add.dataset.addRowValue ?? "";
+      if (columnId && value && value !== "未填写") {
+        const column = payload?.schema.columns.find(
+          (item) => item.column_id === columnId
+        );
+        row[columnId] =
+          column?.type === "checkbox"
+            ? value === "已勾选"
+            : column?.type === "multi_select"
+              ? [value]
+              : value;
+      }
+      saveOps([{ op: "insert_rows", rows: [row] }], "已新增一行");
       return;
     }
     const rowTarget = target.closest<HTMLElement>("[data-row-id]");
@@ -1451,6 +1709,113 @@ function bindToolbar(): void {
   proposalsButton.addEventListener("click", toggleProposalsPanel);
   scriptsButton.addEventListener("click", toggleScriptsPanel);
   aiButton.addEventListener("click", toggleAiPanel);
+
+  rowDetailEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-delete-row]"
+    );
+    if (!target) return;
+    const rowId = target.dataset.deleteRow ?? "";
+    if (!rowId) return;
+    if (!window.confirm("删除这一行？服务端会先保留快照。")) return;
+    saveOps([{ op: "delete_rows", row_ids: [rowId] }], "已删除行");
+  });
+
+  fieldPanelEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const add = target.closest<HTMLElement>("[data-field-add]");
+    if (add) {
+      if (readOnly) {
+        toast("当前为只读视图");
+        return;
+      }
+      fieldDraft = { mode: "add", columnId: nextColumnId() };
+      buildFieldsPanel();
+      return;
+    }
+    const edit = target.closest<HTMLElement>("[data-field-edit]");
+    if (edit) {
+      const columnId = edit.dataset.fieldEdit ?? "";
+      if (!columnId) return;
+      if (readOnly) {
+        toast("当前为只读视图");
+        return;
+      }
+      fieldDraft = { mode: "edit", columnId };
+      buildFieldsPanel();
+      return;
+    }
+    const cancel = target.closest<HTMLElement>("[data-field-cancel]");
+    if (cancel) {
+      fieldDraft = null;
+      buildFieldsPanel();
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-field-delete]");
+    if (remove) {
+      const columnId = remove.dataset.fieldDelete ?? "";
+      const column = payload?.schema.columns.find(
+        (item) => item.column_id === columnId
+      );
+      if (!column) return;
+      if (!window.confirm(`删除字段「${column.name}」？服务端会先保留快照。`)) return;
+      fieldDraft = null;
+      saveOps([{ op: "delete_column", column_id: columnId }], "已删除字段");
+      return;
+    }
+    const save = target.closest<HTMLElement>("[data-field-save]");
+    if (!save) return;
+    if (!fieldDraft || !payload) return;
+    const name =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-name")?.value.trim() ??
+      "";
+    if (!name) {
+      toast("字段名称不能为空");
+      return;
+    }
+    const type =
+      fieldPanelEl.querySelector<HTMLSelectElement>("#field-type")?.value ||
+      "text";
+    const options = (
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-options")?.value ?? ""
+    )
+      .split(/[,，、]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const formula =
+      fieldPanelEl.querySelector<HTMLInputElement>("#field-formula")?.value.trim() ??
+      "";
+    if (fieldDraft.mode === "add") {
+      const column: Record<string, unknown> = {
+        column_id: fieldDraft.columnId,
+        name,
+        type,
+      };
+      if ((type === "select" || type === "multi_select") && options.length > 0) {
+        column.options = options;
+      }
+      if (type === "formula" && formula) column.formula = formula;
+      saveOps([{ op: "add_column", column }], "已新增字段");
+    } else {
+      const patch: Record<string, unknown> = {
+        name,
+        type,
+        options:
+          type === "select" || type === "multi_select" ? options : [],
+      };
+      patch.formula = type === "formula" ? formula : "";
+      saveOps(
+        [
+          {
+            op: "update_column",
+            column_id: fieldDraft.columnId,
+            patch,
+          },
+        ],
+        "已更新字段"
+      );
+    }
+  });
 
   scriptPanelEl.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
@@ -1517,11 +1882,11 @@ function bindToolbar(): void {
   });
 
   addRowButton.addEventListener("click", () => {
-    toast(
-      readOnly
-        ? "当前为只读视图。"
-        : "当前界面暂不支持直接编辑；AI 提案审阅将在后续版本接入。"
-    );
+    if (readOnly) {
+      toast("当前为只读视图");
+      return;
+    }
+    saveOps([{ op: "insert_rows", rows: [{}] }], "已新增一行");
   });
 
   document.addEventListener("click", (event) => {
@@ -1584,6 +1949,7 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       break;
     case "sheet.set_read_only":
       readOnly = message.read_only;
+      grid.setReadOnly(readOnly);
       updateStatus();
       break;
     case "sheet.proposals": {
@@ -1666,6 +2032,71 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       if (activeDrawer === "scripts") renderScripts();
       toast(scriptLastResult);
       if (message.ok) requestProposals();
+      break;
+    }
+    case "sheet.ai_meta": {
+      if (message.request_id !== aiRequestId) break;
+      if (aiStatusEl) {
+        const parts = [
+          message.facts_count > 0 ? `记忆 ${message.facts_count}` : "",
+          message.wiki_count > 0 ? `知识 ${message.wiki_count}` : "",
+          message.tools_enabled ? "工具已启用" : "",
+        ].filter(Boolean);
+        if (parts.length > 0) aiStatusEl.textContent = parts.join(" · ");
+      }
+      break;
+    }
+    case "sheet.ai_status": {
+      if (message.request_id !== aiRequestId) break;
+      if (aiStatusEl) {
+        aiStatusEl.textContent = message.label || message.status || "正在处理…";
+      }
+      break;
+    }
+    case "sheet.ai_chunk": {
+      if (message.request_id !== aiRequestId) break;
+      if (!aiStreamEl) startAssistantBubble();
+      if (aiStatusEl) aiStatusEl.textContent = "正在生成…";
+      if (aiStreamEl) {
+        aiStreamEl.textContent += message.text;
+        const messages = aiMessagesEl();
+        if (messages) messages.scrollTop = messages.scrollHeight;
+      }
+      break;
+    }
+    case "sheet.ai_done": {
+      if (message.request_id !== aiRequestId) break;
+      const text = String(message.text || "").trim();
+      finishAssistantBubble(text, true);
+      aiHistory.push({ role: "assistant", content: text || "已完成。" });
+      aiHistory = aiHistory.slice(-12);
+      aiRequestId = "";
+      setAiBusy(false);
+      if (message.diff_staged) {
+        toast("已生成智能表提案，可在 AI 提案中审阅");
+        requestProposals();
+      } else {
+        toast("AI 已完成");
+      }
+      break;
+    }
+    case "sheet.ai_error": {
+      if (message.request_id !== aiRequestId) break;
+      finishAssistantBubble(message.message || "生成失败。", false);
+      aiRequestId = "";
+      setAiBusy(false);
+      toast(message.message || "智能表 AI 生成失败");
+      break;
+    }
+    case "sheet.save_result": {
+      saveBusy = false;
+      if (message.ok) {
+        toast(pendingSaveMessage || "已保存");
+        if (activeDrawer === "fields" || activeDrawer === "row") closeDrawers();
+        fieldDraft = null;
+      } else {
+        toast(message.message || "保存失败");
+      }
       break;
     }
     case "sheet.proposal_result":

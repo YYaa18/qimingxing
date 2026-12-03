@@ -1304,6 +1304,63 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    func writeSheet(
+        path: String,
+        baseRevision: String,
+        table: [String: Any]? = nil,
+        ops: [[String: Any]]? = nil
+    ) async -> (ok: Bool, message: String, path: String, revision: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet") else {
+            return (false, "接口地址无效", path, "")
+        }
+        var payload: [String: Any] = [
+            "path": path,
+            "base_revision": baseRevision,
+        ]
+        if let table {
+            payload["table"] = table
+        } else if let ops {
+            payload["ops"] = ops
+        } else {
+            return (false, "没有可写入的表格内容", path, "")
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return (false, "表格内容无法序列化", path, "")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? path,
+                    (obj["revision"] as? String) ?? ""
+                )
+            }
+            if status == 409 {
+                let current = (obj["current_revision"] as? String) ?? ""
+                return (
+                    false,
+                    current.isEmpty
+                        ? "表格已被其他操作修改，请刷新后重试。"
+                        : "表格已被其他操作修改（当前 \(current)），请刷新后重试。",
+                    path,
+                    current
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "写入表格失败"
+            return (false, detail, path, "")
+        } catch {
+            return (false, error.localizedDescription, path, "")
+        }
+    }
+
     func fetchSheetPayload(path: String) async -> [String: Any]? {
         var components = URLComponents(string: "\(httpBase)/api/sheet")
         components?.queryItems = [URLQueryItem(name: "path", value: path)]
@@ -1313,6 +1370,115 @@ final class BrainClient: ObservableObject {
             return JSONHelper.dict(from: data)
         } catch {
             return nil
+        }
+    }
+
+    func importSheet(
+        fileURL: URL
+    ) async -> (ok: Bool, message: String, path: String, title: String) {
+        guard let url = URL(string: "\(httpBase)/api/sheet/import") else {
+            return (false, "接口地址无效", "", "")
+        }
+        let accessing = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { fileURL.stopAccessingSecurityScopedResource() }
+        }
+        guard let fileData = try? Data(contentsOf: fileURL) else {
+            return (false, "无法读取所选文件", "", "")
+        }
+        guard fileData.count <= 32 * 1024 * 1024 else {
+            return (false, "文件超过 32 MB 上限", "", "")
+        }
+        let filename = fileURL.lastPathComponent
+        let ext = fileURL.pathExtension.lowercased()
+        let mime: String
+        switch ext {
+        case "csv":
+            mime = "text/csv"
+        case "txt":
+            mime = "text/plain"
+        case "xlsx", "xlsm":
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        default:
+            return (false, "仅支持 CSV、TXT、XLSX、XLSM", "", "")
+        }
+        let safeFilename = filename
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+        let rawTitle = fileURL.deletingPathExtension().lastPathComponent
+        let safeTitle = rawTitle
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        func append(_ text: String) {
+            body.append(Data(text.utf8))
+        }
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n")
+        append("Content-Type: \(mime)\r\n\r\n")
+        body.append(fileData)
+        append("\r\n")
+        append("--\(boundary)\r\n")
+        append("Content-Disposition: form-data; name=\"title\"\r\n\r\n")
+        append("\(safeTitle)\r\n")
+        append("--\(boundary)--\r\n")
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(
+            "multipart/form-data; boundary=\(boundary)",
+            forHTTPHeaderField: "Content-Type"
+        )
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if status == 200 || status == 201 {
+                return (
+                    true,
+                    "",
+                    (obj["sheet_path"] as? String) ?? "",
+                    (obj["title"] as? String) ?? safeTitle
+                )
+            }
+            let detail = (obj["detail"] as? String) ?? "导入表格失败"
+            return (false, detail, "", "")
+        } catch {
+            return (false, error.localizedDescription, "", "")
+        }
+    }
+
+    func exportSheet(
+        path: String,
+        format: String
+    ) async -> (ok: Bool, message: String, data: Data, filename: String) {
+        var components = URLComponents(string: "\(httpBase)/api/sheet/export")
+        components?.queryItems = [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "format", value: format),
+        ]
+        guard let url = components?.url else {
+            return (false, "接口地址无效", Data(), "")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                let detail = (JSONHelper.dict(from: data)?["detail"] as? String)
+                    ?? "导出表格失败"
+                return (false, detail, Data(), "")
+            }
+            let stem = path
+                .replacingOccurrences(of: ".qtable.json", with: "")
+                .replacingOccurrences(of: ".json", with: "")
+            let name = URL(fileURLWithPath: stem).lastPathComponent
+            let suffix = format == "xlsx" ? ".xlsx" : ".csv"
+            return (true, "", data, "\(name)\(suffix)")
+        } catch {
+            return (false, error.localizedDescription, Data(), "")
         }
     }
 
@@ -1733,6 +1899,100 @@ final class BrainClient: ObservableObject {
                 case "error":
                     finished = true
                     let msg = (obj["message"] as? String) ?? "行内协作生成失败。"
+                    onError(msg)
+                    return
+                default:
+                    break
+                }
+            }
+            if !finished && !Task.isCancelled {
+                onDone(accumulated, false)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled {
+                onError(error.localizedDescription)
+            }
+        }
+    }
+
+    func streamSheetAssist(
+        sheetPath: String,
+        baseRevision: String,
+        prompt: String,
+        selection: [String: Any],
+        activeView: String,
+        history: [[String: String]],
+        onMeta: (@MainActor (Int, Int, Int, Bool) -> Void)? = nil,
+        onStatus: (@MainActor (String, String, String) -> Void)? = nil,
+        onChunk: @escaping @MainActor (String) -> Void,
+        onDone: @escaping @MainActor (String, Bool) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) async {
+        guard let url = URL(string: "\(httpBase)/api/sheet/assist") else {
+            onError("智能表协作服务地址无效。")
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let payload: [String: Any] = [
+            "path": sheetPath,
+            "base_revision": baseRevision,
+            "prompt": prompt,
+            "selection": selection,
+            "active_view": activeView,
+            "history": history,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status) else {
+                onError("智能表协作服务返回 HTTP \(status)")
+                return
+            }
+            var accumulated = ""
+            var finished = false
+            for try await rawLine in bytes.lines {
+                if Task.isCancelled { return }
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+                let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let data = jsonStr.data(using: .utf8),
+                      let obj = JSONHelper.dict(from: data),
+                      let type = obj["type"] as? String
+                else { continue }
+
+                switch type {
+                case "meta":
+                    let facts = (obj["facts_count"] as? Int) ?? 0
+                    let memories = (obj["memories_count"] as? Int) ?? 0
+                    let wiki = (obj["wiki_count"] as? Int) ?? 0
+                    let tools = (obj["tools_enabled"] as? Bool) ?? false
+                    onMeta?(facts, memories, wiki, tools)
+                case "status":
+                    let st = (obj["status"] as? String) ?? "running"
+                    let tool = (obj["tool"] as? String) ?? ""
+                    let label = (obj["label"] as? String) ?? ""
+                    onStatus?(st, tool, label)
+                case "delta":
+                    if let chunk = obj["text"] as? String, !chunk.isEmpty {
+                        accumulated += chunk
+                        onChunk(chunk)
+                    }
+                case "done":
+                    finished = true
+                    let finalText = (obj["text"] as? String) ?? accumulated
+                    let diffStaged = (obj["diff_staged"] as? Bool) ?? false
+                    onDone(finalText, diffStaged)
+                    return
+                case "error":
+                    finished = true
+                    let msg = (obj["message"] as? String) ?? "智能表协作生成失败。"
                     onError(msg)
                     return
                 default:

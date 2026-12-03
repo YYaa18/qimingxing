@@ -6,9 +6,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from brain.app.routes._deps import RouteDeps
+from brain.sheet.assist import build_sheet_assist_context, stream_sheet_assist_events
 from brain.sheet.indexer import SheetIndexer
 from brain.sheet.scripts import SheetScriptError, SheetScriptStore
 from brain.tools.base import ToolExecutionContext
@@ -82,6 +83,72 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "active_view": active_view,
                 "read_only": False,
             }
+        )
+
+    @router.post("/api/sheet/assist")
+    async def sheet_assist(request: Request) -> StreamingResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        prompt = str(body.get("prompt") or "").strip()
+        if not path or not prompt:
+            raise HTTPException(status_code=400, detail="path and prompt are required.")
+        try:
+            table = _store().read_table(path)
+        except SheetPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except SheetStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        selection = body.get("selection") if isinstance(body.get("selection"), dict) else {}
+        active_view = str(body.get("active_view") or "").strip()
+        client_revision = str(body.get("base_revision") or "").strip()
+        raw_history = body.get("history") if isinstance(body.get("history"), list) else []
+        history = [
+            {
+                "role": str(item.get("role") or "").strip().lower(),
+                "content": str(item.get("content") or "").strip()[:4000],
+            }
+            for item in raw_history[-8:]
+            if isinstance(item, dict)
+            and str(item.get("role") or "").strip().lower() in {"user", "assistant"}
+            and str(item.get("content") or "").strip()
+        ]
+        sheet_context, selected_text = build_sheet_assist_context(
+            table,
+            selection=selection,
+            active_view=active_view,
+            client_revision=client_revision,
+        )
+        redact = getattr(deps.config, "redact_secrets", None)
+        if callable(redact):
+            sheet_context = redact(sheet_context)
+            selected_text = redact(selected_text)
+        return StreamingResponse(
+            stream_sheet_assist_events(
+                hub=deps.hub,
+                wiki_store=getattr(deps, "wiki_store", None),
+                config=deps.config,
+                sheet_path=table.path,
+                sheet_title=table.title,
+                sheet_revision=table.revision,
+                sheet_context=sheet_context,
+                selected_text=selected_text,
+                instruction=prompt[:8000],
+                history=history,
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @router.put("/api/sheet")

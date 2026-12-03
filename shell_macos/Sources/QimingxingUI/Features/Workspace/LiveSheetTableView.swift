@@ -23,6 +23,22 @@ enum LiveSheetTableResources {
     }
 }
 
+typealias SheetSaveOpsHandler = @MainActor (
+    _ sheetPath: String,
+    _ baseRevision: String,
+    _ ops: [[String: Any]]
+) async -> (ok: Bool, message: String, revision: String)
+
+typealias SheetAskAIHandler = @MainActor (
+    _ requestId: String,
+    _ sheetPath: String,
+    _ baseRevision: String,
+    _ prompt: String,
+    _ selection: [String: Any],
+    _ activeView: String,
+    _ history: [[String: String]]
+) async -> Void
+
 /// Workspace main-stage wrapper that injects the current SwiftUI color scheme.
 struct WorkspaceSmartTablePane: View {
     let payload: [String: Any]
@@ -33,6 +49,8 @@ struct WorkspaceSmartTablePane: View {
     let onFetchScripts: @MainActor (String) async -> [String: Any]
     let onRunScript: @MainActor (String, String, String, String, [String: Any]) async -> [String: Any]
     let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
+    let onAskAI: SheetAskAIHandler
+    let onSaveOps: SheetSaveOpsHandler
     let onProposalApplied: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -51,6 +69,8 @@ struct WorkspaceSmartTablePane: View {
                 onFetchScripts: onFetchScripts,
                 onRunScript: onRunScript,
                 onPromoteScript: onPromoteScript,
+                onAskAI: onAskAI,
+                onSaveOps: onSaveOps,
                 onProposalApplied: onProposalApplied
             )
         }
@@ -102,6 +122,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onFetchScripts: @MainActor (String) async -> [String: Any]
     let onRunScript: @MainActor (String, String, String, String, [String: Any]) async -> [String: Any]
     let onPromoteScript: @MainActor (String, String, String, [String]) async -> (Bool, String)
+    let onAskAI: SheetAskAIHandler
+    let onSaveOps: SheetSaveOpsHandler
     let onProposalApplied: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -214,8 +236,61 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 requestScripts()
             case "sheet.context_changed":
                 parent.bridge.sendContextChanged(dict)
+            case "sheet.ask_ai":
+                let requestId = (dict["request_id"] as? String) ?? ""
+                let prompt = ((dict["prompt"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let revision = (parent.payload["revision"] as? String) ?? ""
+                let selection = (dict["selection"] as? [String: Any]) ?? [:]
+                let activeView = (dict["active_view"] as? String) ?? ""
+                let rawHistory = (dict["history"] as? [[String: Any]]) ?? []
+                let history: [[String: String]] = rawHistory.compactMap { entry in
+                    guard let role = entry["role"] as? String,
+                          let content = entry["content"] as? String,
+                          role == "user" || role == "assistant",
+                          !content.isEmpty
+                    else { return nil }
+                    return ["role": role, "content": content]
+                }
+                guard !requestId.isEmpty, !prompt.isEmpty, !path.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.parent.onAskAI(
+                        requestId,
+                        path,
+                        revision,
+                        prompt,
+                        selection,
+                        activeView,
+                        history
+                    )
+                }
             case "sheet.refresh_proposals":
                 requestProposals()
+            case "sheet.save_ops":
+                let path = (parent.payload["sheet_path"] as? String) ?? ""
+                let revision = (dict["base_revision"] as? String)
+                    ?? (parent.payload["revision"] as? String)
+                    ?? ""
+                let ops = (dict["ops"] as? [[String: Any]]) ?? []
+                guard !path.isEmpty, !ops.isEmpty else {
+                    parent.bridge.sendSaveResult(
+                        ok: false,
+                        message: "没有可保存的修改。",
+                        revision: revision
+                    )
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.parent.onSaveOps(path, revision, ops)
+                    self.parent.bridge.sendSaveResult(
+                        ok: result.ok,
+                        message: result.message,
+                        revision: result.revision
+                    )
+                }
             case "sheet.refresh_scripts":
                 requestScripts()
             case "sheet.run_script":

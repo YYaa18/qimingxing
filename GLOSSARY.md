@@ -44,6 +44,10 @@ _Avoid_: Separate board file, exported spreadsheet, view document
 The bounded upstream/downstream panel shown in the gallery view, derived from the selected row's wikilinks, relation/formula/AI columns, and the table's saved views; it is explanatory UI, not a persisted graph.
 _Avoid_: Dependency database, provenance ledger
 
+**Sheet Inline Assist**:
+The in-table `⌘J` assistant that streams a server-sourced table anchor through `/api/sheet/assist` and reuses the shared memory/tool loop; table modifications must be staged through `sheet_propose_diff` rather than written directly.
+_Avoid_: Table chatbot, auto-writer, direct mutation
+
 **Table Recipe**:
 A versioned, reusable Python sandbox script (`sheets/_recipes/<recipe_slug>/`) with an `expected_columns` signature, executed fail-closed in Seatbelt `python_sandbox` and converted into a reviewable diff proposal rather than writing the table directly.
 _Avoid_: Macro, one-off snippet, auto-script

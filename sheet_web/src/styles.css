@@ -424,6 +424,33 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
   white-space: nowrap;
 }
 
+.cell-editor {
+  width: 100%;
+  height: 28px;
+  min-width: 0;
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+textarea.cell-editor {
+  height: 56px;
+  padding: 4px 5px;
+  line-height: 1.4;
+  resize: none;
+  white-space: pre-wrap;
+}
+
+select.cell-editor {
+  padding: 0 2px;
+}
+
 .grid-cell.row-index {
   position: sticky;
   left: 0;
@@ -723,6 +750,147 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
   color: var(--fg-subtle);
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
   font-size: 12px;
+}
+
+.field-item-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.field-item-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.field-item-actions button {
+  padding: 2px 5px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.field-item-actions button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.field-add {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 7px 8px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.field-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.field-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-list);
+}
+
+.field-form-title {
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.field-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-form-row label {
+  flex: 0 0 44px;
+  color: var(--fg-subtle);
+  font-size: 11.5px;
+}
+
+.field-form-row input,
+.field-form-row select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  outline: none;
+}
+
+.field-form-row input:focus,
+.field-form-row select:focus {
+  border-color: var(--accent);
+}
+
+.field-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.field-form-actions button {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.field-cancel {
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.field-save {
+  border: none;
+  background: var(--action-primary-bg);
+  color: var(--action-primary-fg);
+}
+
+.row-detail-actions {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.row-delete-button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--diff-remove-text);
+  border-radius: 4px;
+  background: var(--diff-remove-bg);
+  color: var(--diff-remove-text);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 /* ------------------------------------------------------------ AI proposals */
@@ -1107,6 +1275,38 @@ html[data-theme="dark"] .grid-scroll::-webkit-scrollbar-thumb {
   border: 1px dashed var(--border-subtle);
   color: var(--fg-muted);
   font-size: 12.5px;
+}
+
+.ai-message.assistant {
+  align-self: stretch;
+  max-width: none;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-list);
+}
+
+.ai-message.is-error {
+  border-color: var(--diff-remove-text);
+  color: var(--diff-remove-text);
+}
+
+.ai-text {
+  white-space: pre-wrap;
+}
+
+.ai-status {
+  margin-bottom: 4px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ai-message.is-streaming .ai-text:empty {
+  display: none;
+}
+
+.ai-send:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .ai-composer {

@@ -53,18 +53,25 @@ Swift → JS (`window.QMXSheet.receive(message)`):
 - `sheet.proposal_result`: `{proposal_id, ok, message}`
 - `sheet.scripts`: `{scripts: [...], recipes: [...]}`
 - `sheet.script_result`: `{ok, message, metadata}` (`metadata` may include `summary_text`, `chart_count`, `charts`)
+- `sheet.ai_meta`: `{request_id, facts_count, memories_count, wiki_count, tools_enabled}`
+- `sheet.ai_status`: `{request_id, status, tool, label}`
+- `sheet.ai_chunk`: `{request_id, text}`
+- `sheet.ai_done`: `{request_id, text, diff_staged}`
+- `sheet.ai_error`: `{request_id, message}`
+- `sheet.save_result`: `{ok, message, revision}`
 
 JS → Swift (`window.webkit.messageHandlers.qmxSheet.postMessage(message)`):
 
 - `sheet.ready`: `{}`
 - `sheet.context_changed`: `{sheet_path, sheet_title, sheet_revision, active_view, dirty, sheet_schema, sheet_selection: {row_ids, column_ids, cell_range, selected_text}, sample_rows (≤ 8), bound_scripts}`
-- `sheet.ask_ai`: `{prompt, selection, sample_rows}`
+- `sheet.ask_ai`: `{request_id, sheet_path, base_revision, prompt, selection, sample_rows, active_view, history}`
 - `sheet.refresh_proposals`: `{sheet_path}`
 - `sheet.apply_proposal`: `{proposal_id}`
 - `sheet.reject_proposal`: `{proposal_id}`
 - `sheet.refresh_scripts`: `{sheet_path}`
 - `sheet.run_script`: `{sheet_path, base_revision, script_id?, recipe_slug?, timeout_sec?, parameters?}`
 - `sheet.promote_script`: `{sheet_path, script_id, recipe_slug, expected_columns}`
+- `sheet.save_ops`: `{sheet_path, base_revision, ops}`
 
 `sheet.context_changed` is debounced (260 ms) and is the payload the Swift
 `LiveSheetSurfaceBridge` will forward as Protocol `surface.context_changed`
@@ -98,8 +105,8 @@ search.
 
 ## Budgets & measured baseline
 
-- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~101 KB raw /
-  ~28 KB gzip**.
+- Code bundle: ≤ **250 KB raw** (`wc -c`); current build is **~114 KB raw /
+  ~31 KB gzip**.
 - Interactive editing: 10k rows × 30 columns, open < 1.5 s, scroll 60 fps,
   filter < 300 ms.
 - Read/query: 50k rows; above 50k, use filters/views/scripts/export.
@@ -127,8 +134,14 @@ measurements.
 
 ## Scope notes
 
-The grid supports local search/sort/selection, row detail, field list, the four
-Phase 3 presentation views, an AI proposal drawer with per-proposal
-Accept/Reject, and a Script Runner drawer for persisted table scripts/recipes.
-The Brain owns the write/sandbox path (`PUT /api/sheet`, proposal APIs,
-`sheet_run_script`); direct cell editing is still future work.
+The grid supports local search/sort/selection, in-place cell editing, add/delete
+rows, field add/edit/delete, row detail, the four Phase 3 presentation views, an
+in-sheet `⌘J` AI panel backed by the `/api/sheet/assist` SSE endpoint, an AI
+proposal drawer with per-proposal Accept/Reject, and a Script Runner drawer for
+persisted table scripts/recipes. Manual edits and field changes are sent as
+`sheet.save_ops` to the host, which calls `PUT /api/sheet` with the current
+`base_revision`; successful writes reload the authoritative payload. The Brain
+owns the write/sandbox path (`PUT /api/sheet`, proposal APIs, `sheet_run_script`),
+and the AI panel creates proposals through `sheet_propose_diff` rather than
+writing directly. Formula evaluation and AI-column batch fill remain future
+work.

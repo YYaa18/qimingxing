@@ -97,6 +97,9 @@ struct WorkspaceRootView: View {
     @State var pendingDeleteDoc: PendingDeleteDoc? = nil
     @State var showUserWorkspaceGroup = true
     @State var showAISedimentGroup = true
+    @State var isImportingSheet = false
+    @State var sheetTransferMessage = ""
+    @State var sheetTransferIsError = false
     static let todayHubID = "__today_hub__"
 
     @State var showQuickJump = false

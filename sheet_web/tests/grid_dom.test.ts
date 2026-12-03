@@ -35,13 +35,14 @@ function mount(clientHeight = 400) {
   const root = document.getElementById("root") as HTMLElement;
   const onSelectionChange = vi.fn();
   const onOpenRow = vi.fn();
-  const grid = new VirtualSheetGrid(root, { onSelectionChange, onOpenRow });
+  const onEditCell = vi.fn();
+  const grid = new VirtualSheetGrid(root, { onSelectionChange, onOpenRow, onEditCell });
   const scroll = root.querySelector(".grid-scroll") as HTMLElement;
   Object.defineProperty(scroll, "clientHeight", {
     value: clientHeight,
     configurable: true,
   });
-  return { root, scroll, grid, onSelectionChange, onOpenRow };
+  return { root, scroll, grid, onSelectionChange, onOpenRow, onEditCell };
 }
 
 describe("VirtualSheetGrid", () => {
@@ -105,5 +106,37 @@ describe("VirtualSheetGrid", () => {
       .querySelector<HTMLElement>('.grid-header-cell[data-column-id="amount"]')
       ?.click();
     expect(indicator()).toBe("↓");
+  });
+
+  it("opens an inline editor and emits a cell update", () => {
+    const { root, grid, onEditCell } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    const cell = root.querySelector<HTMLElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="name"]'
+    );
+    expect(cell).not.toBeNull();
+    cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const editor = root.querySelector<HTMLInputElement>(".cell-editor");
+    expect(editor).not.toBeNull();
+
+    editor!.value = "新项目名";
+    editor!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    );
+    expect(onEditCell).toHaveBeenCalledWith("r000001", "name", "新项目名");
+    expect(root.querySelector(".cell-editor")).toBeNull();
+  });
+
+  it("does not open an editor in read-only mode", () => {
+    const { root, grid, onEditCell } = mount();
+    grid.setData({ ...buildFixture(10, 8), read_only: true });
+
+    const cell = root.querySelector<HTMLElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="name"]'
+    );
+    cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(root.querySelector(".cell-editor")).toBeNull();
+    expect(onEditCell).not.toHaveBeenCalled();
   });
 });
