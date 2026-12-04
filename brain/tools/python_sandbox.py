@@ -79,7 +79,8 @@ _SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 def _sandbox_python() -> Path:
     """Use the real interpreter binary when macOS exposes a Python.app launcher."""
     executable = Path(sys.executable)
-    if "Python.app" in str(executable):
+    resolved = executable.resolve()
+    if "Python.app" in str(executable) or "Python.app" in str(resolved):
         return Path(getattr(sys, "_base_executable", sys.executable)).resolve()
     return executable
 
