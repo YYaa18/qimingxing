@@ -62,23 +62,42 @@ struct WorkspaceThread: Identifiable {
         turns.last?.status == "streaming"
     }
 
+    var isGeneratingReply: Bool {
+        guard let last = turns.last else { return false }
+        if last.status == "streaming" { return true }
+        if last.status == "waiting" && !Self.isStaleWaiting(last) { return true }
+        return false
+    }
+
     static func group(_ answers: [WorkspaceItem]) -> [WorkspaceThread] {
         let calendar = Calendar.current
         let ordered = answers.sorted { $0.createdAt < $1.createdAt }
-        var buckets: [Date: [WorkspaceItem]] = [:]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd"
+
+        var buckets: [String: [WorkspaceItem]] = [:]
         for item in ordered {
-            let day = calendar.startOfDay(for: item.createdAt)
-            buckets[day, default: []].append(item)
+            let key: String
+            if let explicit = item.threadId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explicit.isEmpty {
+                key = explicit
+            } else {
+                let day = calendar.startOfDay(for: item.createdAt)
+                key = "thread_\(formatter.string(from: day))"
+            }
+            buckets[key, default: []].append(item)
         }
-        return buckets.keys.sorted(by: >).map { day in
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyyMMdd"
+
+        return buckets.compactMap { key, turns -> WorkspaceThread? in
+            guard let firstTurn = turns.first else { return nil }
+            let day = calendar.startOfDay(for: firstTurn.createdAt)
             return WorkspaceThread(
-                id: "thread_\(formatter.string(from: day))",
+                id: key,
                 day: day,
-                turns: buckets[day, default: []]
+                turns: turns
             )
         }
+        .sorted { $0.updatedAt > $1.updatedAt }
     }
 }
 

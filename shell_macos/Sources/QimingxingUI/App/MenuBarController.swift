@@ -97,33 +97,7 @@ final class MenuBarController: NSObject {
     }
 
     private static func makeStarImage(size: CGFloat, hasBadge: Bool = false) -> NSImage {
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            let outer = min(rect.width, rect.height) / 2 - 1
-            let inner = outer * 0.26
-            let path = NSBezierPath()
-            for i in 0..<8 {
-                let angle = -Double.pi / 2 + Double(i) * Double.pi / 4
-                let radius = i.isMultiple(of: 2) ? outer : inner
-                let point = CGPoint(
-                    x: center.x + CGFloat(cos(angle)) * radius,
-                    y: center.y + CGFloat(sin(angle)) * radius
-                )
-                if i == 0 { path.move(to: point) } else { path.line(to: point) }
-            }
-            path.close()
-            NSColor.black.setFill()
-            path.fill()
-
-            if hasBadge {
-                let badgeRect = NSRect(x: rect.maxX - 4.5, y: rect.maxY - 4.5, width: 4, height: 4)
-                NSColor.black.setFill()
-                NSBezierPath(ovalIn: badgeRect).fill()
-            }
-            return true
-        }
-        image.isTemplate = true
-        return image
+        MorningStarShape.makeTemplateNSImage(size: max(size, 18), hasBadge: hasBadge)
     }
 
     private func configurePopover() {

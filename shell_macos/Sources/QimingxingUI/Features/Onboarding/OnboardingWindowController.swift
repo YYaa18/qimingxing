@@ -5,6 +5,40 @@ extension Notification.Name {
     static let qmxOpenOnboarding = Notification.Name("com.qimingxing.openOnboarding")
 }
 
+// MARK: - Editorial Monochrome Palette (Stitch: MorningStar Design System)
+
+private enum OnboardingPalette {
+    private static func dynamic(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return isDark ? dark : light
+        })
+    }
+
+    private static func hex(_ rgb: UInt32, alpha: CGFloat = 1.0) -> NSColor {
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(rgb & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+
+    static let surface = dynamic(light: hex(0xFDF8F8), dark: hex(0x141313))
+    static let surfaceLowest = dynamic(light: hex(0xFFFFFF), dark: hex(0x0E0E0E))
+    static let surfaceLow = dynamic(light: hex(0xF7F3F2), dark: hex(0x1C1B1C))
+    static let surfaceContainer = dynamic(light: hex(0xF1EDED), dark: hex(0x201F20))
+    static let onSurface = dynamic(light: hex(0x1C1B1C), dark: hex(0xE5E2E1))
+    static let onSurfaceVariant = dynamic(light: hex(0x47464B), dark: hex(0xC8C5CB))
+    static let outlineVariant = dynamic(light: hex(0xC8C5CB), dark: hex(0x47464B))
+    static let primary = dynamic(light: hex(0x000000), dark: hex(0xE5E2E1))
+    static let primaryHover = dynamic(light: hex(0x1B1B1E), dark: hex(0xC8C5CA))
+    static let onPrimary = dynamic(light: hex(0xFFFFFF), dark: hex(0x141313))
+    static let ink = dynamic(light: hex(0x111111), dark: hex(0xE5E2E1))
+}
+
+// Uses shared MorningStarShape from DesignSystem.swift
+
+// MARK: - Window Controller
+
 @MainActor
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let completedDefaultsKey = "qmx.onboarding.completed.v1"
@@ -28,6 +62,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         if let existing = window {
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
+            positionTrafficLights(in: existing)
             return
         }
         let view = OnboardingRootView(
@@ -42,18 +77,19 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         )
         let hosting = NSHostingController(rootView: view)
         let win = NSWindow(contentViewController: hosting)
-        win.title = "欢迎使用启明星"
-        win.styleMask = [.titled, .closable, .fullSizeContentView]
+        win.title = "启明星"
+        win.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
-        win.setContentSize(NSSize(width: 560, height: 470))
+        win.setContentSize(NSSize(width: 880, height: 590))
         win.center()
         win.isReleasedWhenClosed = false
         win.delegate = self
         self.window = win
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
+        positionTrafficLights(in: win)
     }
 
     func close() {
@@ -65,7 +101,32 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         Self.hasCompleted = true
         window = nil
     }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let win = window {
+            positionTrafficLights(in: win)
+        }
+    }
+
+    private func positionTrafficLights(in win: NSWindow) {
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        guard let closeBtn = win.standardWindowButton(.closeButton),
+              let titlebar = closeBtn.superview else { return }
+        let startX: CGFloat = 22
+        let spacing: CGFloat = 20
+        let topOffset: CGFloat = 22
+        let y = titlebar.bounds.height - topOffset - closeBtn.frame.height
+        for (idx, type) in buttons.enumerated() {
+            guard let btn = win.standardWindowButton(type) else { continue }
+            var frame = btn.frame
+            frame.origin.x = startX + CGFloat(idx) * spacing
+            frame.origin.y = y
+            btn.frame = frame
+        }
+    }
 }
+
+// MARK: - Provider Presets
 
 private struct OnboardingProviderPreset: Identifiable {
     let id: String
@@ -77,12 +138,18 @@ private struct OnboardingProviderPreset: Identifiable {
     let placeholder: String
 }
 
+// MARK: - Editorial Welcome Root View
+
 private struct OnboardingRootView: View {
     @ObservedObject var brainClient: BrainClient
     let onFinish: (Bool) -> Void
 
     @AppStorage(QMXAppearanceMode.defaultsKey) private var appearanceModeRaw: String = QMXAppearanceMode.system.rawValue
-    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showSetupStage = false
+    @State private var appeared = false
+    @State private var hoveredButtonID: String? = nil
+
     @State private var selectedProviderID = "stepfun"
     @State private var apiKey = ""
     @State private var isTesting = false
@@ -135,266 +202,459 @@ private struct OnboardingRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header
-            HStack(spacing: 8) {
-                MorningStarMark(size: 14, color: QMXTheme.textPrimary)
-                Text("启明星 · 60 秒快速上手")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
+            // Subtle macOS Top Bar
+            HStack(alignment: .center) {
+                Text("MORNINGSTAR · MACOS")
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    .padding(.leading, 68)
+
                 Spacer()
-                Text("\(step + 1) / 3")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-                Button("跳过") {
-                    onFinish(false)
+
+                Button {
+                    onFinish(true)
+                } label: {
+                    Text("打开最近空间")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(OnboardingPalette.onSurface)
+                        .padding(.horizontal, 18)
+                        .frame(height: 36)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(hoveredButtonID == "recent" ? OnboardingPalette.surfaceContainer : OnboardingPalette.surfaceLow)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                        )
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .padding(.leading, 8)
+                .onHover { inside in
+                    hoveredButtonID = inside ? "recent" : (hoveredButtonID == "recent" ? nil : hoveredButtonID)
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 26)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 36)
+            .padding(.top, 20)
 
-            Divider().opacity(0.55)
+            Spacer(minLength: 16)
 
-            // Body
+            // Main Stage (Hero Welcome <-> Inline Quick Setup)
             Group {
-                switch step {
-                case 0:
-                    appearanceStep
-                case 1:
-                    modelStep
-                default:
-                    readyStep
-                }
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-            Divider().opacity(0.55)
-
-            // Footer
-            HStack {
-                if step > 0 {
-                    Button("上一步") {
-                        step -= 1
-                    }
-                    .buttonStyle(.qmxSecondary)
-                }
-                Spacer()
-                if step < 2 {
-                    Button(step == 1 && !keySaved && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "稍后配置" : "下一步") {
-                        step += 1
-                    }
-                    .buttonStyle(.qmxProminent)
+                if showSetupStage {
+                    quickSetupStage
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .leading).combined(with: .opacity)
+                                )
+                        )
                 } else {
-                    Button("打开工作台并开始") {
-                        onFinish(true)
-                    }
-                    .buttonStyle(.qmxProminent)
+                    heroWelcomeStage
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .leading).combined(with: .opacity),
+                                    removal: .move(edge: .trailing).combined(with: .opacity)
+                                )
+                        )
                 }
             }
-            .padding(.horizontal, 24)
-            .frame(height: 54)
-            .background(QMXTheme.listSurface)
+            .padding(.horizontal, 44)
+            .animation(
+                reduceMotion ? .linear(duration: 0.12) : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.32),
+                value: showSetupStage
+            )
+
+            Spacer(minLength: 16)
+
+            // Quiet macOS Footer
+            HStack {
+                Text("本地优先 · 纯净专注工作区")
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .tracking(0.4)
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                Spacer()
+                Text("V1.0 FOR MACOS")
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .tracking(0.5)
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+            }
+            .padding(.horizontal, 36)
+            .padding(.bottom, 24)
         }
-        .frame(width: 560, height: 470)
-        .background(QMXTheme.surface)
+        .frame(width: 880, height: 590)
+        .background(OnboardingPalette.surface)
+        .ignoresSafeArea(.container, edges: .top)
+        .onAppear {
+            if reduceMotion {
+                appeared = true
+            } else {
+                withAnimation(.timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.36)) {
+                    appeared = true
+                }
+            }
+        }
     }
 
-    private var appearanceStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("选择你的工作台外观")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                Text("随时可在「设置 (⌘,)」切换。默认支持 Graphite 精密暗色与 Crisp Paper 清爽浅色。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(QMXTheme.textSecondary)
-            }
+    // MARK: Hero Welcome Stage (1-to-1 Stitch Editorial Layout)
 
-            HStack(spacing: 10) {
-                ForEach(QMXAppearanceMode.allCases) { mode in
-                    let selected = appearanceModeRaw == mode.rawValue
+    private var heroWelcomeStage: some View {
+        HStack(alignment: .center, spacing: 44) {
+            // Left: Editorial brand introduction & primary actions (7/12)
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("启明星")
+                        .font(.system(size: 44, weight: .semibold, design: .serif))
+                        .tracking(-0.5)
+                        .foregroundStyle(OnboardingPalette.onSurface)
+
+                    Text("在安静的推演中，看见思维之光")
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+
+                    Text("为深度思考者打造的桌面端智能伙伴。将零散的灵感收敛为清晰脉络，在无干扰的画布与对话中持续拓展思路。")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                        .lineSpacing(6)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+
+                // Pill CTA Buttons
+                HStack(spacing: 12) {
                     Button {
-                        appearanceModeRaw = mode.rawValue
-                        QMXAppearanceMode.apply(mode)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Circle()
-                                    .fill(selected ? QMXTheme.accent : QMXTheme.textTertiary.opacity(0.4))
-                                    .frame(width: 7, height: 7)
-                                Spacer()
-                            }
-                            Text(mode.label)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(QMXTheme.textPrimary)
-                            Text(mode == .dark ? "Herdr Graphite" : (mode == .light ? "Crisp Paper" : "随 macOS 自动切换"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(QMXTheme.textTertiary)
+                        if brainClient.profiles.isEmpty && !keySaved {
+                            showSetupStage = true
+                        } else {
+                            onFinish(true)
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("开启思考")
+                                .font(.system(size: 14, weight: .medium))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(OnboardingPalette.onPrimary)
+                        .padding(.horizontal, 28)
+                        .frame(height: 44)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(selected ? QMXTheme.surfaceRaised : QMXTheme.listSurface)
+                            Capsule(style: .continuous)
+                                .fill(hoveredButtonID == "start" ? OnboardingPalette.primaryHover : OnboardingPalette.primary)
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(selected ? QMXTheme.accent : QMXTheme.borderSubtle, lineWidth: selected ? 1.25 : 0.75)
-                        )
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 6)
-        }
-    }
+                    .onHover { inside in
+                        hoveredButtonID = inside ? "start" : (hoveredButtonID == "start" ? nil : hoveredButtonID)
+                    }
 
-    private var modelStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("接入 1 个主力模型")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                Text("密钥仅保存在本机，不会上传任何第三方。支持阶跃星辰 Step Plan 智能路由。")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(QMXTheme.textSecondary)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(presets) { preset in
-                    let selected = selectedProviderID == preset.id
                     Button {
-                        selectedProviderID = preset.id
-                        statusText = ""
-                        keySaved = false
+                        showSetupStage = true
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(preset.label)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(QMXTheme.textPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Text(preset.badge)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(selected ? QMXTheme.accentSoft : QMXTheme.surfaceRaised)
-                                    )
-                            }
-                            Text("对话：\(preset.chatModel)")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                                .lineLimit(1)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(selected ? QMXTheme.surfaceRaised : QMXTheme.listSurface)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(selected ? QMXTheme.accent : QMXTheme.borderSubtle, lineWidth: selected ? 1.25 : 0.75)
-                        )
-                        .contentShape(Rectangle())
+                        Text("快速配置")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                            .padding(.horizontal, 22)
+                            .frame(height: 44)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(hoveredButtonID == "setup" ? OnboardingPalette.surfaceContainer : OnboardingPalette.surfaceLow)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                            )
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .onHover { inside in
+                        hoveredButtonID = inside ? "setup" : (hoveredButtonID == "setup" ? nil : hoveredButtonID)
+                    }
+                }
+
+                // Quiet Keyboard Hints
+                HStack(spacing: 22) {
+                    Text("⌘ N 新建思考")
+                    Text("⌘ K 快速唤起")
+                    Text("⌥ Space 随时对话")
+                }
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .tracking(0.3)
+                .foregroundStyle(OnboardingPalette.onSurfaceVariant.opacity(0.88))
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 10)
+
+            // Right: Flagship calligraphic mark & two core thinking pillars (5/12)
+            VStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(OnboardingPalette.surfaceLowest)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                        )
+                    MorningStarMark(size: 124, color: OnboardingPalette.ink)
+                }
+                .frame(height: 232)
+
+                VStack(spacing: 10) {
+                    thinkingPillarCard(
+                        icon: "lightbulb",
+                        title: "灵感梳理",
+                        subtitle: "将碎片想法整理为可推演的结构"
+                    )
+                    thinkingPillarCard(
+                        icon: "safari",
+                        title: "思维引路",
+                        subtitle: "通过启发式追问打开新的思考维度"
+                    )
                 }
             }
-
-            HStack(spacing: 8) {
-                SecureField(selectedPreset.placeholder, text: $apiKey)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(QMXTheme.field)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                    )
-
-                Button(isTesting ? "验证中…" : "测连通并保存") {
-                    Task { await verifyAndSaveKey() }
-                }
-                .buttonStyle(.qmxProminent)
-                .disabled(isTesting || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            if !statusText.isEmpty {
-                Text(statusText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.success)
-                    .lineLimit(2)
-            }
+            .frame(width: 336)
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared ? 0 : 14)
         }
     }
 
-    private var readyStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("一切就绪，记住 3 个快捷键")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                Text("我们已在工作台为你准备好《欢迎使用启明星》活文档与《项目推进看板（示例）》智能表。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(QMXTheme.textSecondary)
-            }
-
-            VStack(spacing: 8) {
-                shortcutHintRow(keys: "⌥Space", title: "快速对话面板", desc: "任意应用上方秒开提问，支持 @ 引用文档与表格")
-                shortcutHintRow(keys: "⌥W", title: "主工作台", desc: "⌘1–⌘5 切换 5 大空间，⌘W 关闭当前标签页")
-                shortcutHintRow(keys: "⌘K", title: "全局命令面板", desc: "跨文档、智能表、对话搜索或一键新建")
-            }
-        }
-    }
-
-    private func shortcutHintRow(keys: String, title: String, desc: String) -> some View {
-        HStack(spacing: 12) {
-            Text(keys)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(QMXTheme.accent)
-                .frame(width: 66, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(QMXTheme.accentSoft)
-                )
-            VStack(alignment: .leading, spacing: 2) {
+    private func thinkingPillarCard(icon: String, title: String, subtitle: String) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(OnboardingPalette.onSurface)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                Text(desc)
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(OnboardingPalette.onSurface)
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    .lineLimit(2)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(QMXTheme.listSurface)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(OnboardingPalette.surfaceLow)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
         )
+    }
+
+    // MARK: Inline Quick Setup Stage (Monochrome Editorial Match)
+
+    private var quickSetupStage: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("外观与主力模型")
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .foregroundStyle(OnboardingPalette.onSurface)
+                    Text("密钥仅保存在本机，随时可在「设置 (⌘,)」中调整。")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                }
+                Spacer()
+                Button {
+                    showSetupStage = false
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("返回欢迎页")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(OnboardingPalette.surfaceLow)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(alignment: .top, spacing: 24) {
+                // Appearance column
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("工作台外观")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    VStack(spacing: 8) {
+                        ForEach(QMXAppearanceMode.allCases) { mode in
+                            let selected = appearanceModeRaw == mode.rawValue
+                            Button {
+                                appearanceModeRaw = mode.rawValue
+                                QMXAppearanceMode.apply(mode)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(selected ? OnboardingPalette.primary : OnboardingPalette.outlineVariant)
+                                        .frame(width: 8, height: 8)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(mode.label)
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(OnboardingPalette.onSurface)
+                                        Text(mode == .dark ? "深邃炭黑" : (mode == .light ? "温润宣纸白" : "跟随 macOS 自动切换"))
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(selected ? OnboardingPalette.surfaceLowest : OnboardingPalette.surfaceLow)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(selected ? OnboardingPalette.primary : OnboardingPalette.outlineVariant, lineWidth: selected ? 1.5 : 1)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(width: 230)
+
+                // Model provider column
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("接入主力模型")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(presets) { preset in
+                            let selected = selectedProviderID == preset.id
+                            Button {
+                                selectedProviderID = preset.id
+                                statusText = ""
+                                keySaved = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(preset.label)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(OnboardingPalette.onSurface)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(preset.badge)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(
+                                                Capsule(style: .continuous)
+                                                    .fill(OnboardingPalette.surfaceContainer)
+                                            )
+                                    }
+                                    Text(preset.chatModel)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                                        .lineLimit(1)
+                                }
+                                .padding(11)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(selected ? OnboardingPalette.surfaceLowest : OnboardingPalette.surfaceLow)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(selected ? OnboardingPalette.primary : OnboardingPalette.outlineVariant, lineWidth: selected ? 1.5 : 1)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        SecureField(selectedPreset.placeholder, text: $apiKey)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(OnboardingPalette.surfaceLowest)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                            )
+
+                        Button {
+                            Task { await verifyAndSaveKey() }
+                        } label: {
+                            Text(isTesting ? "验证中…" : "测连通并保存")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(OnboardingPalette.onPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(height: 38)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(OnboardingPalette.primary)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(isTesting || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
+                        .disabled(isTesting || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !statusText.isEmpty {
+                        Text(statusText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.success)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    onFinish(true)
+                } label: {
+                    HStack(spacing: 7) {
+                        Text("进入工作台")
+                            .font(.system(size: 14, weight: .medium))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(OnboardingPalette.onPrimary)
+                    .padding(.horizontal, 26)
+                    .frame(height: 42)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(OnboardingPalette.primary)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     @MainActor

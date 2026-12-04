@@ -332,6 +332,10 @@ struct ChatEntry: Identifiable, Equatable, Sendable {
     var meta: String
     var text: String
     var isStreaming: Bool = false
+    var reasoningText: String = ""
+    var isReasoningStreaming: Bool = false
+    var reasoningStartedAt: Date? = nil
+    var reasoningElapsedSec: Double = 0
     var sources: [SourceItem] = []
     var media: [MediaItem] = []
     var cards: [OutputCardItem] = []
@@ -472,6 +476,166 @@ struct TodayUsageSnapshot: Equatable, Sendable {
     var completionTokens: Int = 0
     var totalCostCny: Double = 0
     var cacheHitRate: Double = 0
+}
+
+struct StepPlanCreditBucket: Identifiable, Equatable, Sendable {
+    let type: String
+    let total: Int
+    let remaining: Int
+    let usedPercent: Double
+    let resetsAtMs: Int
+    let expiresAtMs: Int
+
+    var id: String { "\(type):\(expiresAtMs):\(resetsAtMs):\(total)" }
+}
+
+struct StepPlanUsageSnapshot: Equatable, Sendable {
+    var ok: Bool = false
+    var errorCode: String = ""
+    var message: String = ""
+    var observedAtMs: Int = 0
+    var planState: String = ""
+    var planName: String = ""
+    var planExpiresAtMs: Int = 0
+    var quotaAllowed: Bool = false
+    var buckets: [StepPlanCreditBucket] = []
+
+    var totalCredits: Int { Self.safeSum(buckets.map(\.total)) }
+    var remainingCredits: Int {
+        Self.safeSum(buckets.map { min(max(0, $0.total), max(0, $0.remaining)) })
+    }
+    var usedPercent: Double {
+        guard totalCredits > 0 else { return 0 }
+        return min(100, max(0, Double(totalCredits - remainingCredits) / Double(totalCredits) * 100))
+    }
+
+    private static func safeSum(_ values: [Int]) -> Int {
+        var total = 0
+        for value in values where value > 0 {
+            if value > Int.max - total { return Int.max }
+            total += value
+        }
+        return total
+    }
+
+    static func parse(_ raw: [String: Any]) -> StepPlanUsageSnapshot {
+        var snapshot = StepPlanUsageSnapshot()
+        snapshot.ok = (raw["ok"] as? Bool) ?? false
+        snapshot.errorCode = Self.string(raw["error_code"])
+        snapshot.message = Self.string(raw["message"])
+        snapshot.observedAtMs = Self.integer(raw["observed_at_ms"])
+        let plan = raw["plan"] as? [String: Any] ?? [:]
+        snapshot.planState = Self.string(plan["state"])
+        snapshot.planName = Self.string(plan["name"])
+        snapshot.planExpiresAtMs = Self.integer(plan["expires_at_ms"])
+        let quota = raw["quota"] as? [String: Any] ?? [:]
+        snapshot.quotaAllowed = (quota["allowed"] as? Bool) ?? false
+        let rawBuckets = quota["credit_buckets"] as? [[String: Any]] ?? []
+        snapshot.buckets = rawBuckets.map { bucket in
+            StepPlanCreditBucket(
+                type: Self.string(bucket["type"]),
+                total: max(0, Self.integer(bucket["total"])),
+                remaining: max(0, Self.integer(bucket["remaining"])),
+                usedPercent: min(100, max(0, Self.double(bucket["used_percent"]))),
+                resetsAtMs: Self.integer(bucket["resets_at_ms"]),
+                expiresAtMs: Self.integer(bucket["expires_at_ms"])
+            )
+        }
+        return snapshot
+    }
+
+    private static func string(_ value: Any?) -> String {
+        if let value = value as? String { return value }
+        if let value = value as? NSNumber { return value.stringValue }
+        return ""
+    }
+
+    private static func integer(_ value: Any?) -> Int {
+        if let value = value as? Int { return value }
+        if let value = value as? Double { return Int(exactly: value) ?? 0 }
+        if let value = value as? NSNumber { return Int(exactly: value.doubleValue) ?? 0 }
+        if let value = value as? String { return Int(value) ?? 0 }
+        return 0
+    }
+
+    private static func double(_ value: Any?) -> Double {
+        if let value = value as? Double { return value.isFinite ? value : 0 }
+        if let value = value as? Int { return Double(value) }
+        if let value = value as? NSNumber {
+            let parsed = value.doubleValue
+            return parsed.isFinite ? parsed : 0
+        }
+        if let value = value as? String {
+            let parsed = Double(value) ?? 0
+            return parsed.isFinite ? parsed : 0
+        }
+        return 0
+    }
+}
+
+struct DeepSeekBalanceInfo: Identifiable, Equatable, Sendable {
+    let currency: String
+    let totalBalance: Double
+    let grantedBalance: Double
+    let toppedUpBalance: Double
+
+    var id: String { currency }
+}
+
+struct DeepSeekBalanceSnapshot: Equatable, Sendable {
+    var ok: Bool = false
+    var errorCode: String = ""
+    var message: String = ""
+    var observedAtMs: Int = 0
+    var isAvailable: Bool = false
+    var balances: [DeepSeekBalanceInfo] = []
+
+    static func parse(_ raw: [String: Any]) -> DeepSeekBalanceSnapshot {
+        var snapshot = DeepSeekBalanceSnapshot()
+        snapshot.ok = (raw["ok"] as? Bool) ?? false
+        snapshot.errorCode = Self.string(raw["error_code"])
+        snapshot.message = Self.string(raw["message"])
+        snapshot.observedAtMs = Self.integer(raw["observed_at_ms"])
+        snapshot.isAvailable = (raw["is_available"] as? Bool) ?? false
+        let rawBalances = raw["balance_infos"] as? [[String: Any]] ?? []
+        snapshot.balances = rawBalances.map { balance in
+            DeepSeekBalanceInfo(
+                currency: Self.string(balance["currency"]).uppercased(),
+                totalBalance: max(0, Self.double(balance["total_balance"])),
+                grantedBalance: max(0, Self.double(balance["granted_balance"])),
+                toppedUpBalance: max(0, Self.double(balance["topped_up_balance"]))
+            )
+        }
+        return snapshot
+    }
+
+    private static func string(_ value: Any?) -> String {
+        if let value = value as? String { return value }
+        if let value = value as? NSNumber { return value.stringValue }
+        return ""
+    }
+
+    private static func integer(_ value: Any?) -> Int {
+        if let value = value as? Int { return value }
+        if let value = value as? Double { return Int(exactly: value) ?? 0 }
+        if let value = value as? NSNumber { return Int(exactly: value.doubleValue) ?? 0 }
+        if let value = value as? String { return Int(value) ?? 0 }
+        return 0
+    }
+
+    private static func double(_ value: Any?) -> Double {
+        if let value = value as? Double { return value.isFinite ? value : 0 }
+        if let value = value as? Int { return Double(value) }
+        if let value = value as? NSNumber {
+            let parsed = value.doubleValue
+            return parsed.isFinite ? parsed : 0
+        }
+        if let value = value as? String {
+            let parsed = Double(value) ?? 0
+            return parsed.isFinite ? parsed : 0
+        }
+        return 0
+    }
 }
 
 extension Notification.Name {

@@ -18,12 +18,16 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var sheetPayload: [String: Any]?
     @Published private(set) var sheetLoading = false
     @Published private(set) var sheetError = ""
+    @Published private(set) var draftThreads: [WorkspaceThread] = []
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
     private var cancellables = Set<AnyCancellable>()
     private var persistTask: Task<Void, Never>?
     private var messageSignatures: [String: MessageSignature] = [:]
+    private var turnThreadBindings: [String: String] = [:]
+    private var turnDisplayPrompts: [String: String] = [:]
+    private(set) var lastActiveBrainThreadID: String? = nil
     private let persistQueue = DispatchQueue(
         label: "com.qimingxing.workspace.persist",
         qos: .utility
@@ -143,24 +147,35 @@ final class WorkspaceStore: ObservableObject {
             guard !turn.prompt.isEmpty || !turn.answer.isEmpty || !turn.cards.isEmpty else { continue }
             let itemID = "turn_\(id)"
             let existing = items.first(where: { $0.id == itemID })
-            let titleSource = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let boundThreadId = turnThreadBindings[id] ?? existing?.threadId
+            let displayPrompt: String = {
+                if let explicit = turnDisplayPrompts[id], !explicit.isEmpty {
+                    return explicit
+                }
+                if let existingPrompt = existing?.prompt, !existingPrompt.isEmpty, turn.prompt.hasPrefix("[延续 ") {
+                    return existingPrompt
+                }
+                return turn.prompt
+            }()
+            let titleSource = displayPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = titleSource.isEmpty ? "对话" : String(titleSource.prefix(80))
             let hasContent = !turn.answer.isEmpty || !turn.cards.isEmpty
             let status = hasContent ? (turn.streaming ? "streaming" : "completed") : "waiting"
             if let existing,
-               existing.prompt == turn.prompt,
+               existing.prompt == displayPrompt,
                existing.body == turn.answer,
                existing.status == status,
                existing.sources == turn.sources,
                existing.media == turn.media,
-               (existing.cards ?? []) == turn.cards {
+               (existing.cards ?? []) == turn.cards,
+               existing.threadId == boundThreadId {
                 continue
             }
             upsert(WorkspaceItem(
                 id: itemID,
                 kind: .answer,
                 title: title,
-                prompt: turn.prompt,
+                prompt: displayPrompt,
                 body: turn.answer,
                 status: status,
                 progress: 0,
@@ -169,9 +184,52 @@ final class WorkspaceStore: ObservableObject {
                 updatedAt: Date(),
                 sources: turn.sources.isEmpty ? nil : turn.sources,
                 media: turn.media.isEmpty ? nil : turn.media,
-                cards: turn.cards.isEmpty ? nil : turn.cards
+                cards: turn.cards.isEmpty ? nil : turn.cards,
+                threadId: boundThreadId
             ))
         }
+    }
+
+    @discardableResult
+    func createDraftThread() -> WorkspaceThread {
+        let now = Date()
+        let draft = WorkspaceThread(
+            id: "chat_\(UUID().uuidString.prefix(12).lowercased())",
+            day: Calendar.current.startOfDay(for: now),
+            turns: []
+        )
+        draftThreads.insert(draft, at: 0)
+        return draft
+    }
+
+    func removeDraftThread(id: String) {
+        draftThreads.removeAll { $0.id == id }
+    }
+
+    func registerTurn(_ turnId: String, inThread threadId: String, displayPrompt: String) {
+        turnThreadBindings[turnId] = threadId
+        if !displayPrompt.isEmpty {
+            turnDisplayPrompts[turnId] = displayPrompt
+        }
+        lastActiveBrainThreadID = threadId
+        draftThreads.removeAll { $0.id == threadId }
+
+        let itemID = "turn_\(turnId)"
+        let now = Date()
+        let cleanedTitle = displayPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        upsert(WorkspaceItem(
+            id: itemID,
+            kind: .answer,
+            title: cleanedTitle.isEmpty ? "对话" : String(cleanedTitle.prefix(80)),
+            prompt: displayPrompt,
+            body: "",
+            status: "waiting",
+            progress: 0,
+            path: "",
+            createdAt: now,
+            updatedAt: now,
+            threadId: threadId
+        ))
     }
 
     // MARK: - Wiki
@@ -411,6 +469,20 @@ final class WorkspaceStore: ObservableObject {
                 pitfalls: page.pitfalls
             )
         }
+        if let idx = wikiPages.firstIndex(where: { $0.path == path }) {
+            let existing = wikiPages[idx]
+            wikiPages[idx] = WikiPageSummary(
+                path: existing.path,
+                title: existing.title,
+                kind: existing.kind,
+                origin: existing.origin,
+                summary: existing.summary,
+                tags: existing.tags,
+                updatedAt: existing.updatedAt,
+                isPrivate: value,
+                linkCount: existing.linkCount
+            )
+        }
     }
 
     func sendCardAction(_ card: OutputCardItem, action: CardActionItem, turnItemID: String) {
@@ -447,6 +519,15 @@ final class WorkspaceStore: ObservableObject {
             updatedAt: now
         )
         upsert(note)
+    }
+
+    func removeWorkspaceItems(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let before = items.count
+        items.removeAll { ids.contains($0.id) }
+        if items.count != before {
+            schedulePersist()
+        }
     }
 
     /// Card tables are deduped out of the media strip; the notice inside the

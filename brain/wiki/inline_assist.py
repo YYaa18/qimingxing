@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import json
 import logging
 import mimetypes
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Dict, List, Optional, Set
@@ -187,6 +189,8 @@ class InlineAssistContextBundle:
     memories_count: int
     wiki_count: int
     skills_count: int
+    pre_llm_ms: float = 0.0
+    fast_path: bool = False
 
 
 # --- document image support -------------------------------------------------
@@ -295,7 +299,8 @@ async def assemble_inline_assist_context(
     surface_revision: str = "",
     force_tools: bool = False,
 ) -> InlineAssistContextBundle:
-    """Assemble full QuickEntry-parity context (L1/L2/skills/recent session + live surface + auto wiki recall)."""
+    """Assemble inline surface context with true zero-retrieval fast path and parallel slow path."""
+    started = time.perf_counter()
     resolved_instruction = (instruction or "").strip() or _PRESET_INSTRUCTIONS.get(
         (preset or "").strip().lower(),
         "请结合当前表格内容给出下一步建议。"
@@ -312,136 +317,8 @@ async def assemble_inline_assist_context(
         if part
     ).strip()[:600]
 
-    # 1. Linked neighbors + auto full-wiki search
-    linked_lines: List[str] = []
-    seen_wiki_paths: Set[str] = set()
-    if surface_kind == "doc" and doc_path:
-        seen_wiki_paths.add(doc_path)
-
-    effective_title = doc_title
-    effective_markdown = markdown
-    if wiki_store is not None and getattr(getattr(config, "wiki", None), "enabled", False):
-        if surface_kind == "doc" and doc_path:
-            try:
-                page = await wiki_store.read_page(doc_path)
-                if not effective_title:
-                    effective_title = str(page.get("title") or "")
-                if not effective_markdown.strip():
-                    effective_markdown = str(page.get("markdown") or "")
-                neighbors = page.get("neighbors") or {}
-                for group_label, key in (("已关联主题", "topics"), ("已关联来源", "sources")):
-                    for entry in (neighbors.get(key) or [])[:6]:
-                        n_path = str(entry.get("path") or "").strip()
-                        label = str(entry.get("title") or n_path).strip()
-                        summary = str(entry.get("summary") or "").strip()
-                        if label:
-                            if n_path:
-                                seen_wiki_paths.add(n_path)
-                            line = f"- [{group_label}] [[{label}]]"
-                            if summary:
-                                line += f"：{summary[:140]}"
-                            linked_lines.append(line)
-            except Exception:
-                pass
-
-        if retrieval_query:
-            try:
-                hits = await wiki_store.search(retrieval_query, limit=5)
-                if not hits:
-                    tokens = re.findall(r"[A-Za-z0-9_\-]{3,}|[\u4e00-\u9fff]{2,6}", retrieval_query)
-                    tried: Set[str] = set()
-                    for tok in tokens:
-                        low = tok.lower()
-                        if low in tried:
-                            continue
-                        tried.add(low)
-                        hits.extend(await wiki_store.search(tok, limit=3))
-                        if len(tried) >= 4 or len(hits) >= 5:
-                            break
-                for hit in hits:
-                    h_path = str(hit.get("path") or "").strip()
-                    if not h_path or h_path in seen_wiki_paths:
-                        continue
-                    seen_wiki_paths.add(h_path)
-                    h_title = str(hit.get("title") or h_path).strip()
-                    h_summary = str(hit.get("summary") or "").strip()
-                    line = f"- [知识库召回 · {h_path}] [[{h_title}]]"
-                    if h_summary:
-                        line += f"：{h_summary[:140]}"
-                    linked_lines.append(line)
-                    if len(linked_lines) >= 10:
-                        break
-            except Exception:
-                pass
-
-    # 2. L1 Core Facts, L2 Recalled Memories, Skills, Recent Main Session
-    active_session_id = ""
-    rolling_summary = ""
-    core_facts: List[MemoryFact] = []
-    categories_map: Dict[str, Any] = {}
-    recalled_memories: List[Any] = []
-    recalled_skills: List[MemorySkill] = []
-    recent_messages: List[Dict[str, Any]] = []
-    retrieval_ms = 0.0
-
-    memory_backend = getattr(hub, "memory_backend", None)
-    memory_retriever = getattr(hub, "memory_retriever", None)
-    skill_manager = getattr(hub, "skill_manager", None)
-
-    if memory_backend is not None:
-        try:
-            session = await memory_backend.get_or_create_active_session()
-            active_session_id = session.session_id
-            rolling_summary = session.rolling_summary or ""
-            raw_msgs = await memory_backend.get_messages(
-                session.session_id,
-                after_msg_id=session.last_summarized_msg_id,
-                limit=20,
-            )
-            recent_messages = [
-                {"role": m.role, "content": m.content}
-                for m in raw_msgs[-8:]
-            ]
-            core_facts = await memory_backend.list_facts(status="active", limit=30)
-            categories_map = {
-                c.category_key: c for c in await memory_backend.list_categories()
-            }
-            if memory_retriever is not None and retrieval_query:
-                selected_l1_ids = {
-                    f.fact_id
-                    for f in core_facts
-                    if (
-                        categories_map[f.category].inject_to_l1
-                        if f.category in categories_map
-                        else f.category != "chitchat"
-                    )
-                }
-                recalled_memories, retrieval_ms = await memory_retriever.search(
-                    retrieval_query,
-                    top_k=5,
-                    exclude_fact_ids=selected_l1_ids,
-                )
-            if skill_manager is not None and retrieval_query:
-                recalled_skills = await skill_manager.recall_skills(retrieval_query)
-        except Exception as exc:
-            logger.debug("Inline assist memory recall skipped: %s", exc)
-    else:
-        mem_store = getattr(hub, "memory_store", None)
-        body_conn = _find_body_conn(hub)
-        if mem_store is not None and body_conn is not None:
-            try:
-                recent_messages = list(mem_store.get_messages(body_conn.client_id, limit=8))
-            except Exception:
-                recent_messages = []
-
-    # Append in-card follow-up turns right after recent main session continuity
-    for turn in history[-6:]:
-        role = str(turn.get("role") or "").strip().lower()
-        content = str(turn.get("content") or "").strip()
-        if role in ("user", "assistant") and content:
-            recent_messages.append({"role": role, "content": content[:4000]})
-
-    # 3. Tools Surface
+    # 1. Decide fast path vs tool-capable slow path FIRST so local writing
+    # presets never pay for Wiki/memory/embedding retrieval.
     full_registry = getattr(hub, "tool_registry", None)
     tool_executor = getattr(hub, "tool_executor", None)
     llm_router = getattr(hub, "llm_router", None)
@@ -479,39 +356,241 @@ async def assemble_inline_assist_context(
                 use_tools=True,
             )
 
-    # 4. Build Active Surface L3 Section
+    fast_path = not use_tools
+    linked_lines: List[str] = []
+    seen_wiki_paths: Set[str] = set()
+    if surface_kind == "doc" and doc_path:
+        seen_wiki_paths.add(doc_path)
+
+    effective_title = doc_title
+    effective_markdown = markdown
+    active_session_id = ""
+    rolling_summary = ""
+    core_facts: List[MemoryFact] = []
+    categories_map: Dict[str, Any] = {}
+    recalled_memories: List[Any] = []
+    recalled_skills: List[MemorySkill] = []
+    recent_messages: List[Dict[str, Any]] = []
+    retrieval_ms = 0.0
+
+    memory_backend = getattr(hub, "memory_backend", None)
+    memory_retriever = getattr(hub, "memory_retriever", None)
+    skill_manager = getattr(hub, "skill_manager", None)
+    wiki_enabled = bool(
+        wiki_store is not None and getattr(getattr(config, "wiki", None), "enabled", False)
+    )
+
+    if fast_path:
+        # Fast path: only read page from disk if markdown was omitted; skip
+        # full-wiki search, memory retrieval, embedding calls, and skill recall.
+        if wiki_enabled and surface_kind == "doc" and doc_path and not effective_markdown.strip():
+            try:
+                page = await wiki_store.read_page(doc_path)
+                if not effective_title:
+                    effective_title = str(page.get("title") or "")
+                effective_markdown = str(page.get("markdown") or "")
+            except Exception:
+                pass
+    else:
+        async def _load_wiki_context() -> tuple[str, str, List[str]]:
+            title_out = effective_title
+            md_out = effective_markdown
+            lines_out: List[str] = []
+            if not wiki_enabled:
+                return title_out, md_out, lines_out
+            if surface_kind == "doc" and doc_path:
+                try:
+                    page = await wiki_store.read_page(doc_path)
+                    if not title_out:
+                        title_out = str(page.get("title") or "")
+                    if not md_out.strip():
+                        md_out = str(page.get("markdown") or "")
+                    neighbors = page.get("neighbors") or {}
+                    for group_label, key in (("已关联主题", "topics"), ("已关联来源", "sources")):
+                        for entry in (neighbors.get(key) or [])[:6]:
+                            n_path = str(entry.get("path") or "").strip()
+                            label = str(entry.get("title") or n_path).strip()
+                            summary = str(entry.get("summary") or "").strip()
+                            if label:
+                                if n_path:
+                                    seen_wiki_paths.add(n_path)
+                                line = f"- [{group_label}] [[{label}]]"
+                                if summary:
+                                    line += f"：{summary[:140]}"
+                                lines_out.append(line)
+                except Exception:
+                    pass
+            if retrieval_query:
+                try:
+                    hits = await wiki_store.search(retrieval_query, limit=5)
+                    if not hits:
+                        tokens = re.findall(r"[A-Za-z0-9_\-]{3,}|[\u4e00-\u9fff]{2,6}", retrieval_query)
+                        unique_tokens: List[str] = []
+                        for tok in tokens:
+                            low = tok.lower()
+                            if low not in unique_tokens:
+                                unique_tokens.append(low)
+                            if len(unique_tokens) >= 4:
+                                break
+                        if unique_tokens:
+                            token_hits = await asyncio.gather(
+                                *(wiki_store.search(tok, limit=3) for tok in unique_tokens),
+                                return_exceptions=True,
+                            )
+                            for batch in token_hits:
+                                if isinstance(batch, list):
+                                    hits.extend(batch)
+                    for hit in hits:
+                        h_path = str(hit.get("path") or "").strip()
+                        if not h_path or h_path in seen_wiki_paths:
+                            continue
+                        seen_wiki_paths.add(h_path)
+                        h_title = str(hit.get("title") or h_path).strip()
+                        h_summary = str(hit.get("summary") or "").strip()
+                        line = f"- [知识库召回 · {h_path}] [[{h_title}]]"
+                        if h_summary:
+                            line += f"：{h_summary[:140]}"
+                        lines_out.append(line)
+                        if len(lines_out) >= 10:
+                            break
+                except Exception:
+                    pass
+            return title_out, md_out, lines_out
+
+        async def _load_memory_context() -> tuple[
+            str, str, List[MemoryFact], Dict[str, Any], List[Any], List[MemorySkill], List[Dict[str, Any]], float
+        ]:
+            if memory_backend is None:
+                mem_store = getattr(hub, "memory_store", None)
+                body_conn = _find_body_conn(hub)
+                msgs: List[Dict[str, Any]] = []
+                if mem_store is not None and body_conn is not None:
+                    try:
+                        msgs = list(mem_store.get_messages(body_conn.client_id, limit=8))
+                    except Exception:
+                        msgs = []
+                return "", "", [], {}, [], [], msgs, 0.0
+            try:
+                session = await memory_backend.get_or_create_active_session()
+                sess_id = session.session_id
+                summary_txt = session.rolling_summary or ""
+
+                async def _recall_skills() -> List[MemorySkill]:
+                    if skill_manager is None or not retrieval_query:
+                        return []
+                    return await skill_manager.recall_skills(retrieval_query)
+
+                raw_msgs, facts, raw_cats, skills = await asyncio.gather(
+                    memory_backend.get_messages(
+                        sess_id,
+                        after_msg_id=session.last_summarized_msg_id,
+                        limit=20,
+                    ),
+                    memory_backend.list_facts(status="active", limit=30),
+                    memory_backend.list_categories(),
+                    _recall_skills(),
+                )
+                msgs = [{"role": m.role, "content": m.content} for m in raw_msgs[-8:]]
+                cats = {c.category_key: c for c in raw_cats}
+                recalled: List[Any] = []
+                ret_ms = 0.0
+                if memory_retriever is not None and retrieval_query:
+                    selected_l1_ids = {
+                        f.fact_id
+                        for f in facts
+                        if (
+                            cats[f.category].inject_to_l1
+                            if f.category in cats
+                            else f.category != "chitchat"
+                        )
+                    }
+                    recalled, ret_ms = await memory_retriever.search(
+                        retrieval_query,
+                        top_k=5,
+                        exclude_fact_ids=selected_l1_ids,
+                    )
+                return sess_id, summary_txt, facts, cats, recalled, skills, msgs, ret_ms
+            except Exception as exc:
+                logger.debug("Inline assist memory recall skipped: %s", exc)
+                return "", "", [], {}, [], [], [], 0.0
+
+        (effective_title, effective_markdown, linked_lines), mem_result = await asyncio.gather(
+            _load_wiki_context(),
+            _load_memory_context(),
+        )
+        (
+            active_session_id,
+            rolling_summary,
+            core_facts,
+            categories_map,
+            recalled_memories,
+            recalled_skills,
+            recent_messages,
+            retrieval_ms,
+        ) = mem_result
+
+    # Append in-card follow-up turns right after recent main session continuity
+    history_slice = history[-4:] if fast_path else history[-6:]
+    for turn in history_slice:
+        role = str(turn.get("role") or "").strip().lower()
+        content = str(turn.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            recent_messages.append({"role": role, "content": content[:4000]})
+
+    # 2. Build Active Surface L3 Sections (keep anchor + selected_text in priority
+    # slot BEFORE full document text so truncation never cuts off selection/revision).
     doc_revision = surface_revision or compute_body_revision(effective_markdown)
-    doc_excerpt = (effective_markdown or "").strip()
-    if len(doc_excerpt) > 16000:
-        doc_excerpt = doc_excerpt[:16000] + "\n…（后续内容已截断）"
+    raw_doc = (effective_markdown or "").strip()
+    if fast_path and selected_text.strip() and len(raw_doc) > 2400:
+        idx = raw_doc.find(selected_text.strip()[:80])
+        if idx >= 0:
+            start_i = max(0, idx - 600)
+            end_i = min(len(raw_doc), idx + len(selected_text.strip()) + 600)
+            doc_excerpt = raw_doc[start_i:end_i]
+        else:
+            doc_excerpt = raw_doc[:1600]
+    elif len(raw_doc) > 16000:
+        doc_excerpt = raw_doc[:16000] + "\n…（后续内容已截断）"
+    else:
+        doc_excerpt = raw_doc
+
+    priority_l3_sections: List[str] = []
+    extra_l3_sections: List[str] = []
 
     if surface_kind == "sheet":
-        doc_l3_lines = [
+        anchor_lines = [
             "【当前正在编辑的 AI 智能表（行内协作锚点）】",
             f"- 路径：`{doc_path or '(未保存)'}`",
             f"- 标题：{effective_title or '未命名表格'}",
             f"- 当前 revision：`{doc_revision}`（调用 `sheet_propose_diff` 时必须使用此 `base_revision`）",
         ]
-        if linked_lines:
-            doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
-        if doc_excerpt:
-            doc_l3_lines.append("【表格上下文】\n" + doc_excerpt)
         if selected_text.strip():
-            doc_l3_lines.append("【当前选中】\n" + selected_text.strip()[:4000])
+            anchor_lines.append("【当前选中】\n" + selected_text.strip()[:4000])
+        priority_l3_sections.append("\n".join(anchor_lines))
+        body_lines: List[str] = []
+        if linked_lines:
+            body_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
+        if doc_excerpt:
+            body_lines.append("【表格上下文】\n" + doc_excerpt)
+        if body_lines:
+            extra_l3_sections.append("\n\n".join(body_lines))
     else:
-        doc_l3_lines = [
+        anchor_lines = [
             "【当前正在编辑的活文档（行内协作锚点）】",
             f"- 路径：`{doc_path or '(未保存)'}`",
             f"- 标题：{effective_title or '未命名文档'}",
             f"- 当前正文版本 revision：`{doc_revision}`（如调用 `doc_propose_diff`，请使用此 `base_revision`）",
         ]
-        if linked_lines:
-            doc_l3_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
-        if doc_excerpt:
-            doc_l3_lines.append("【当前文档全文】\n" + doc_excerpt)
         if selected_text.strip():
-            doc_l3_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
-    extra_l3_sections = ["\n\n".join(doc_l3_lines)]
+            anchor_lines.append("【当前选中文本】\n" + selected_text.strip()[:4000])
+        priority_l3_sections.append("\n".join(anchor_lines))
+        body_lines = []
+        if linked_lines:
+            body_lines.append("【相关知识库主题与来源】\n" + "\n".join(linked_lines))
+        if doc_excerpt:
+            body_lines.append("【当前文档全文】\n" + doc_excerpt)
+        if body_lines:
+            extra_l3_sections.append("\n\n".join(body_lines))
 
     doc_images = (
         _resolve_doc_images(effective_markdown, wiki_store)
@@ -561,17 +640,20 @@ async def assemble_inline_assist_context(
             categories=categories_map if memory_backend is not None else None,
             recalled_skills=recalled_skills,
             extra_l3_sections=extra_l3_sections,
+            priority_l3_sections=priority_l3_sections,
             retrieval_ms=retrieval_ms,
             system_base_prompt=system_prompt,
             resolved_budget=resolved_budget,
             tools_tokens=estimate_tools_tokens(tools_schema),
+            session_id=active_session_id,
         )
         messages = built.messages
         max_context_tokens = built.stats.total_tokens + resolved_budget.tool_loop_max
     else:
+        fallback_context = "\n\n".join(priority_l3_sections + extra_l3_sections)
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "system", "content": extra_l3_sections[0]},
+            {"role": "system", "content": fallback_context},
             *recent_messages[-6:],
             {"role": "user", "content": resolved_instruction},
         ]
@@ -581,6 +663,7 @@ async def assemble_inline_assist_context(
             messages, _doc_image_parts(doc_images)
         )
 
+    pre_llm_ms = round((time.perf_counter() - started) * 1000.0, 2)
     return InlineAssistContextBundle(
         messages=messages,
         tools_schema=tools_schema,
@@ -592,6 +675,8 @@ async def assemble_inline_assist_context(
         memories_count=len(recalled_memories),
         wiki_count=len(linked_lines),
         skills_count=len(recalled_skills),
+        pre_llm_ms=pre_llm_ms,
+        fast_path=fast_path,
     )
 
 
@@ -644,6 +729,58 @@ async def stream_inline_assist_events(
         force_tools=force_tools,
     )
 
+    turn_id = f"inline_{uuid.uuid4().hex[:12]}"
+    body_conn = _find_body_conn(hub)
+
+    async def _record_inline_usage(usages: List[Any]) -> None:
+        if not usages:
+            return
+        mem_backend = getattr(hub, "memory_backend", None)
+        if mem_backend is None:
+            return
+        record_fn = getattr(hub, "_record_usage_and_alert", None)
+        if callable(record_fn) and body_conn is not None:
+            try:
+                await record_fn(
+                    conn=body_conn,
+                    turn_id=turn_id,
+                    session_id=bundle.active_session_id,
+                    turn_usages=usages,
+                )
+                return
+            except Exception:
+                logger.debug("Inline assist usage recording via hub skipped", exc_info=True)
+        try:
+            from brain.memory.models import UsageLedgerRecord
+
+            for u in usages:
+                if (
+                    getattr(u, "total_tokens", 0) <= 0
+                    and getattr(u, "prompt_tokens", 0) <= 0
+                    and getattr(u, "completion_tokens", 0) <= 0
+                    and getattr(u, "estimated_cost_cny", 0.0) <= 0
+                ):
+                    continue
+                cached = int(getattr(u, "cached_input_tokens", 0) or getattr(u, "prompt_cache_hit_tokens", 0) or 0)
+                cached = max(0, min(int(getattr(u, "prompt_tokens", 0) or 0), cached))
+                await mem_backend.add_usage_record(
+                    UsageLedgerRecord(
+                        session_id=bundle.active_session_id,
+                        turn_id=turn_id,
+                        profile=str(getattr(u, "profile", "") or ""),
+                        provider=str(getattr(u, "provider", "") or ""),
+                        slot=str(getattr(u, "slot", "") or "inline_assist"),
+                        model=str(getattr(u, "model", "") or ""),
+                        prompt_tokens=int(getattr(u, "prompt_tokens", 0) or 0),
+                        prompt_cache_hit_tokens=int(getattr(u, "prompt_cache_hit_tokens", 0) or 0),
+                        cached_input_tokens=cached,
+                        completion_tokens=int(getattr(u, "completion_tokens", 0) or 0),
+                        estimated_cost_cny=float(getattr(u, "estimated_cost_cny", 0.0) or 0.0),
+                    )
+                )
+        except Exception:
+            logger.debug("Inline assist direct usage recording skipped", exc_info=True)
+
     yield _sse(
         {
             "type": "meta",
@@ -652,6 +789,8 @@ async def stream_inline_assist_events(
             "wiki_count": bundle.wiki_count,
             "skills_count": bundle.skills_count,
             "tools_enabled": bundle.use_tools,
+            "fast_path": bundle.fast_path,
+            "pre_llm_ms": bundle.pre_llm_ms,
         }
     )
 
@@ -671,11 +810,20 @@ async def stream_inline_assist_events(
                 pass
         accumulated: List[str] = []
         try:
-            async for chunk in llm_router.stream_chat(bundle.messages, profile_name=stream_profile_name):
+            fast_stream_kwargs: Dict[str, Any] = {"profile_name": stream_profile_name}
+            try:
+                if "thinking_effort" in inspect.signature(llm_router.stream_chat).parameters:
+                    fast_stream_kwargs["thinking_effort"] = "off"
+            except (TypeError, ValueError):
+                pass
+            async for chunk in llm_router.stream_chat(bundle.messages, **fast_stream_kwargs):
                 if not chunk:
                     continue
                 accumulated.append(chunk)
                 yield _sse({"type": "delta", "text": chunk})
+            last_usage = getattr(llm_router, "last_usage", None)
+            if last_usage is not None:
+                await _record_inline_usage([last_usage])
             final_text = _EMOTION_TAG_RE.sub("", "".join(accumulated)).strip()
             yield _sse({"type": "done", "text": final_text, "diff_staged": False})
         except asyncio.CancelledError:
@@ -688,8 +836,6 @@ async def stream_inline_assist_events(
     # Tool-capable loop bridged cleanly to SSE via asyncio.Queue
     queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
     cancel_event = asyncio.Event()
-    turn_id = f"inline_{uuid.uuid4().hex[:12]}"
-    body_conn = _find_body_conn(hub)
     preferred_client_id = getattr(body_conn, "client_id", None) if body_conn is not None else None
     diff_staged = False
 
@@ -816,6 +962,8 @@ async def stream_inline_assist_events(
                 tools_schema=bundle.tools_schema,
                 on_server_tool_event=_on_server_tool_event,
             )
+            if getattr(loop_res, "usages", None):
+                await _record_inline_usage(list(loop_res.usages))
             final_text = _EMOTION_TAG_RE.sub("", (loop_res.final_text or "")).strip()
             await queue.put(
                 {

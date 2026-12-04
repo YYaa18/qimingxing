@@ -16,6 +16,44 @@ def is_deepseek_profile(profile: ProfileConfig) -> bool:
     )
 
 
+def is_stepfun_profile(profile: ProfileConfig) -> bool:
+    return (
+        (profile.provider_id or "").strip().lower() == "stepfun"
+        or "api.stepfun.com" in (profile.base_url or "").lower()
+    )
+
+
+def normalize_stepfun_effort(model: str, effort: str) -> str:
+    normalized = (effort or "").strip().lower()
+    if normalized in ("", "none", "auto"):
+        return ""
+    if normalized not in ("low", "medium", "high", "xhigh", "max"):
+        return ""
+    model_id = (model or "").strip().lower()
+    if model_id == "step-5":
+        return normalized
+    if model_id == "step-3.5-flash-2603":
+        return "high" if normalized in ("medium", "xhigh", "max") else normalized
+    return "high" if normalized in ("xhigh", "max") else normalized
+
+
+def stepfun_body_extras(
+    config: AppConfig,
+    profile: ProfileConfig,
+    *,
+    thinking_effort: Optional[str] = None,
+) -> Dict[str, Any]:
+    override = (thinking_effort or "").strip().lower()
+    if override == "off":
+        effort = normalize_stepfun_effort(profile.model, "low")
+    elif override in ("low", "medium", "high"):
+        effort = normalize_stepfun_effort(profile.model, override)
+    else:
+        slot_effort = (getattr(profile, "reasoning_effort", "") or "").strip().lower()
+        effort = normalize_stepfun_effort(profile.model, slot_effort or config.stepfun.reasoning_effort)
+    return {"reasoning_effort": effort} if effort else {}
+
+
 def _with_latest_reminder(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not messages:
         return messages
@@ -40,12 +78,29 @@ def deepseek_body_extras(
     profile: ProfileConfig,
     *,
     json_mode: bool = False,
+    thinking_effort: Optional[str] = None,
 ) -> Dict[str, Any]:
     ds = config.deepseek
     extras: Dict[str, Any] = {}
     if json_mode:
         extras["thinking"] = {"type": "disabled"}
         extras["response_format"] = {"type": "json_object"}
+        if ds.user_id:
+            extras["user_id"] = ds.user_id
+        return extras
+    override = (thinking_effort or "").strip().lower()
+    if override == "off":
+        extras["thinking"] = {"type": "disabled"}
+        if ds.safety_check:
+            extras["safety_check"] = {"level": "high"}
+        if ds.user_id:
+            extras["user_id"] = ds.user_id
+        return extras
+    if override in ("low", "medium", "high"):
+        extras["thinking"] = {"type": "enabled"}
+        extras["reasoning_effort"] = override
+        if ds.safety_check:
+            extras["safety_check"] = {"level": "high"}
         if ds.user_id:
             extras["user_id"] = ds.user_id
         return extras
@@ -70,7 +125,12 @@ def deepseek_body_extras(
     return extras
 
 
-def deepseek_thinking_active(config: AppConfig) -> bool:
+def deepseek_thinking_active(config: AppConfig, thinking_effort: Optional[str] = None) -> bool:
+    override = (thinking_effort or "").strip().lower()
+    if override == "off":
+        return False
+    if override in ("low", "medium", "high"):
+        return True
     return (config.deepseek.thinking or "auto").strip().lower() != "disabled"
 
 
@@ -117,6 +177,7 @@ class ProviderAdapter:
         config: AppConfig,
         *,
         json_mode: bool = False,
+        thinking_effort: Optional[str] = None,
     ) -> ProviderRequest:
         raise NotImplementedError
 
@@ -144,6 +205,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         config: AppConfig,
         *,
         json_mode: bool = False,
+        thinking_effort: Optional[str] = None,
     ) -> ProviderRequest:
         key = self._api_key(profile)
         if not key:
@@ -169,17 +231,24 @@ class OpenAICompatibleAdapter(ProviderAdapter):
 
 
 class DeepSeekAdapter(OpenAICompatibleAdapter):
-    def build_request(self, messages, tools, profile, config, *, json_mode=False):
+    def build_request(self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None):
         request = super().build_request(
-            messages, tools, profile, config, json_mode=json_mode
+            messages, tools, profile, config, json_mode=json_mode, thinking_effort=thinking_effort
         )
         request_messages = (
             messages if json_mode else _with_latest_reminder(messages)
         )
         body = dict(request.body)
         body["messages"] = request_messages
-        body.update(deepseek_body_extras(config, profile, json_mode=json_mode))
-        if not deepseek_thinking_active(config):
+        body.update(
+            deepseek_body_extras(
+                config,
+                profile,
+                json_mode=json_mode,
+                thinking_effort=thinking_effort,
+            )
+        )
+        if not deepseek_thinking_active(config, thinking_effort=thinking_effort):
             body["temperature"] = profile.temperature
         else:
             body.pop("temperature", None)
@@ -191,14 +260,26 @@ class DeepSeekAdapter(OpenAICompatibleAdapter):
         return max(float(profile.timeout_seconds or 0), 120.0)
 
 
+class StepFunAdapter(OpenAICompatibleAdapter):
+    def build_request(self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None):
+        request = super().build_request(
+            messages, tools, profile, config, json_mode=json_mode, thinking_effort=thinking_effort
+        )
+        body = dict(request.body)
+        body.update(stepfun_body_extras(config, profile, thinking_effort=thinking_effort))
+        return ProviderRequest(
+            url=request.url, headers=request.headers, body=body, style="openai"
+        )
+
+
 class GeminiNativeAdapter(ProviderAdapter):
     style = "gemini"
 
-    def build_request(self, messages, tools, profile, config, *, json_mode=False):
+    def build_request(self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None):
         if not profile.api_key:
             raise ValueError(f"模型配置 {profile.name} ({profile.model}) 未设置 API Key。")
         body = build_gemini_request(
-            messages, tools, profile, config, json_mode=json_mode
+            messages, tools, profile, config, json_mode=json_mode, thinking_effort=thinking_effort
         )
         return ProviderRequest(
             url=(
@@ -229,7 +310,7 @@ class GeminiNativeAdapter(ProviderAdapter):
 class AnthropicAdapter(ProviderAdapter):
     style = "anthropic"
 
-    def build_request(self, messages, tools, profile, config, *, json_mode=False):
+    def build_request(self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None):
         if not profile.api_key:
             raise ValueError(f"模型配置 {profile.name} ({profile.model}) 未设置 API Key。")
         base_url = profile.base_url or "https://api.anthropic.com"
@@ -288,4 +369,6 @@ def resolve_provider_adapter(profile: ProfileConfig) -> ProviderAdapter:
         return AnthropicAdapter()
     if is_deepseek_profile(profile):
         return DeepSeekAdapter()
+    if is_stepfun_profile(profile):
+        return StepFunAdapter()
     return OpenAICompatibleAdapter()

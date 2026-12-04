@@ -47,6 +47,37 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         windowLease = nil
     }
 
+    func windowDidResize(_ notification: Notification) {
+        positionTrafficLights()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        positionTrafficLights()
+    }
+
+    /// Gently insets the 3 macOS traffic light buttons so they sit cleanly inside
+    /// the top-left corner of the floating rounded sidebar card (Gemini macOS style).
+    private func positionTrafficLights() {
+        guard let win = window,
+              let closeBtn = win.standardWindowButton(.closeButton),
+              let miniBtn = win.standardWindowButton(.miniaturizeButton),
+              let zoomBtn = win.standardWindowButton(.zoomButton),
+              let titlebarView = closeBtn.superview
+        else { return }
+        let buttons = [closeBtn, miniBtn, zoomBtn]
+        let startX: CGFloat = 20
+        let spacing: CGFloat = 20
+        let topOffset: CGFloat = 21
+        let titlebarHeight = titlebarView.bounds.height
+        for (idx, btn) in buttons.enumerated() {
+            let btnHeight = btn.frame.height
+            let y = titlebarView.isFlipped
+                ? topOffset
+                : max(2, titlebarHeight - topOffset - btnHeight)
+            btn.setFrameOrigin(NSPoint(x: startX + CGFloat(idx) * spacing, y: y))
+        }
+    }
+
     func focusIfVisible() {
         guard let window, window.isVisible, !window.isKeyWindow else { return }
         window.makeKeyAndOrderFront(nil)
@@ -140,13 +171,23 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.isMovableByWindowBackground = true
+        // Unified empty toolbar expands the native titlebar hit-area to 52pt so traffic lights
+        // can sit comfortably lower inside the floating sidebar card (Gemini macOS style).
+        let spacerToolbar = NSToolbar(identifier: "com.qimingxing.workspace.spacerToolbar")
+        spacerToolbar.showsBaselineSeparator = false
+        win.toolbar = spacerToolbar
+        win.toolbarStyle = .unified
+        win.isOpaque = true
+        // Keep window dragging strictly on the titlebar so canvas marquee box-selection,
+        // tab reordering, and text selection inside the workspace never drag the window.
+        win.isMovableByWindowBackground = false
         win.setContentSize(Self.preferredWindowSize(for: NSScreen.main?.visibleFrame))
         win.minSize = NSSize(width: 820, height: 540)
         win.center()
         win.isReleasedWhenClosed = false
         win.delegate = self
         self.window = win
+        positionTrafficLights()
     }
 
     /// Adaptive flagship window sizing from `design-tokens.json` v2.1.0:

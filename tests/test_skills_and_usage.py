@@ -234,15 +234,23 @@ def test_work_history_and_usage_soft_alert_non_blocking(tmp_path: Path) -> None:
             )
             seen_types = []
             soft_alerts = []
-            while True:
+            turn_end_seen = False
+            for _ in range(40):
                 ev = json.loads(ws.receive_text())
                 seen_types.append(ev["type"])
                 if ev["type"] == "system.error":
                     soft_alerts.append(ev["payload"])
                 if ev["type"] == "output.turn_end":
                     assert ev["payload"]["finish_reason"] == "completed"
+                    turn_end_seen = True
+                if turn_end_seen and any(
+                    a["code"] == "USAGE_SOFT_ALERT" and a["recoverable"] is True
+                    for a in soft_alerts
+                ):
                     break
 
+            assert turn_end_seen
+            assert seen_types.count("output.turn_end") == 1
             assert any(a["code"] == "USAGE_SOFT_ALERT" and a["recoverable"] is True for a in soft_alerts)
 
         dbg = client.get("/api/memory/debug").json()

@@ -5,6 +5,32 @@ import ServiceManagement
 import Speech
 import SwiftUI
 
+enum StepFunReasoningEffort: String, CaseIterable, Identifiable {
+    case automatic = ""
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .automatic: return "默认"
+        case .low: return "低"
+        case .medium: return "中"
+        case .high: return "高"
+        case .xhigh: return "最高"
+        case .max: return "Max"
+        }
+    }
+
+    static func normalized(_ raw: String) -> StepFunReasoningEffort {
+        StepFunReasoningEffort(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .automatic
+    }
+}
+
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general = "通用与外观"
     case routing = "模型与路由"

@@ -40,6 +40,8 @@ struct SettingsRootView: View {
     @State private var calendarsGranted = PermissionGuideHelper.isGranted(.calendars)
     @State private var remindersGranted = PermissionGuideHelper.isGranted(.reminders)
     @State private var diagnosticsCopied = false
+    @State private var backupExporting = false
+    @State private var backupStatusMessage = ""
 
     var body: some View {
         // Stitch Screen 18 (Settings.html): Standalone macOS Preferences Window
@@ -60,6 +62,8 @@ struct SettingsRootView: View {
             lastSyncedFingerprint = persistedSettingsFingerprint
             Task {
                 await store.loadTodayUsage(brainClient: brainClient)
+                await store.loadDeepSeekBalance(brainClient: brainClient)
+                await store.loadStepPlanUsage(brainClient: brainClient)
                 lastSyncedFingerprint = persistedSettingsFingerprint
             }
         }
@@ -144,6 +148,7 @@ struct SettingsRootView: View {
             "\(store.earconsEnabled)|\(store.roamEnabled)|\(store.ambientEnabled)|\(store.privacyMode)|\(store.audioEnabled)",
             "\(store.deepseekThinking)|\(store.deepseekEffort)|\(store.deepseekNativeWeb)|\(store.deepseekSafety)",
             "\(store.geminiThinkingLevel)|\(store.geminiGoogleSearch)|\(store.geminiURLContext)",
+            store.stepfunReasoningEffort,
             "\(store.imageSearchEnabled)|\(store.imageSearchProvider)|\(store.imageSearchKey)",
             "\(store.chatSlot.provider)/\(store.chatSlot.model)|\(store.visionSlot.provider)/\(store.visionSlot.model)|\(store.fastSlot.provider)/\(store.fastSlot.model)",
             "\(store.workerFollowsChat)|\(store.workerSlot.provider)/\(store.workerSlot.model)|\(store.plannerFollowsWorker)|\(store.plannerSlot.provider)/\(store.plannerSlot.model)|\(store.criticFollowsWorker)|\(store.criticSlot.provider)/\(store.criticSlot.model)",
@@ -187,7 +192,7 @@ struct SettingsRootView: View {
         VStack(spacing: 10) {
             // Top macOS Titlebar Row (traffic-light clearance on left, centered title)
             HStack(spacing: 6) {
-                MorningStarMark(size: 13, color: QMXTheme.textPrimary)
+                MorningStarMark(size: 16, color: QMXTheme.textPrimary)
                 Text("启明星设置")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -337,7 +342,7 @@ struct SettingsRootView: View {
                 Text(
                     store.statusMessage.isEmpty
                         ? (store.selectedSection == .routing
-                            ? "密钥仅本机私密存储 · 所有修改实时写入本地磁盘"
+                            ? "API Key 由 macOS 钥匙串托管 · 不以明文存入数据库"
                             : "所有配置实时写入本地磁盘")
                         : store.statusMessage
                 )
@@ -839,6 +844,19 @@ struct SettingsRootView: View {
                         .disabled(store.wikiRootDir.isEmpty)
                     }
                 }
+                Divider().opacity(0.55)
+                editorialRow(
+                    title: "一键导出本地知识库备份",
+                    subtitle: backupStatusMessage.isEmpty
+                        ? "打包全部文档、智能表与附件为 .zip（自动排除回收站与 API 密钥）"
+                        : backupStatusMessage
+                ) {
+                    Button(backupExporting ? "正在打包…" : "导出备份 (.zip)…") {
+                        Task { @MainActor in await exportWorkspaceBackup() }
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(backupExporting || !store.wikiEnabled)
+                }
             }
 
             editorialSection("后台任务与代码沙箱") {
@@ -1036,11 +1054,39 @@ struct SettingsRootView: View {
         NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
     }
 
+    @MainActor
+    private func exportWorkspaceBackup() async {
+        backupExporting = true
+        backupStatusMessage = "正在打包本地文档与智能表…"
+        let result = await brainClient.downloadWorkspaceBackup()
+        backupExporting = false
+        guard result.ok else {
+            backupStatusMessage = "导出失败：\(result.message)"
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "导出启明星知识库备份"
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = result.filename
+        if panel.runModal() == .OK, let dest = panel.url {
+            do {
+                try result.data.write(to: dest, options: .atomic)
+                backupStatusMessage = "已保存至 \(dest.lastPathComponent)"
+            } catch {
+                backupStatusMessage = "保存失败：\(error.localizedDescription)"
+            }
+        } else {
+            backupStatusMessage = ""
+        }
+    }
+
     private var routingPane: some View {
         let deepseekReady = store.providers.first(where: { $0.name == "deepseek" })?.hasKey == true
             || store.chatSlot.provider == "deepseek"
         let geminiReady = store.providers.first(where: { $0.name == "gemini" })?.hasKey == true
             || store.chatSlot.provider == "gemini"
+        let stepfunReady = store.providers.first(where: { $0.name == "stepfun" })?.hasKey == true
+            || store.chatSlot.provider == "stepfun"
         return Group {
             if store.providers.allSatisfy({ !$0.hasKey }) || store.chatSlot.model.isEmpty {
                 editorialSection("开始使用") {
@@ -1279,9 +1325,12 @@ struct SettingsRootView: View {
             if geminiReady {
                 geminiCapabilitiesSection
             }
-            if !deepseekReady || !geminiReady {
+            if stepfunReady {
+                stepfunCapabilitiesSection
+            }
+            if !deepseekReady || !geminiReady || !stepfunReady {
                 editorialSection("未配置厂商高级选项") {
-                    DisclosureGroup("展开配置 DeepSeek / Gemini 专属能力") {
+                    DisclosureGroup("展开配置 DeepSeek / Gemini / StepFun 专属能力") {
                         VStack(alignment: .leading, spacing: 0) {
                             if !deepseekReady {
                                 deepseekControls
@@ -1291,6 +1340,12 @@ struct SettingsRootView: View {
                                     Divider().opacity(0.55)
                                 }
                                 geminiControls
+                            }
+                            if !stepfunReady {
+                                if !deepseekReady || !geminiReady {
+                                    Divider().opacity(0.55)
+                                }
+                                stepfunControls
                             }
                         }
                         .padding(.top, 8)
@@ -1355,6 +1410,76 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
         }
+        Divider().opacity(0.55)
+        deepSeekBalanceCard
+    }
+
+    private var deepSeekBalanceCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "creditcard")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.accent)
+                Text("DeepSeek 余额")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+                if store.deepSeekBalanceLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button {
+                        Task { await store.loadDeepSeekBalance(brainClient: brainClient) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .help("刷新 DeepSeek 余额")
+                }
+            }
+
+            if store.deepSeekBalance.ok {
+                if store.deepSeekBalance.balances.isEmpty {
+                    Text("暂未返回余额数据")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                } else {
+                    ForEach(store.deepSeekBalance.balances) { balance in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(balance.currency)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                Text(String(format: "%.2f", balance.totalBalance))
+                                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(store.deepSeekBalance.isAvailable ? QMXTheme.textPrimary : QMXTheme.danger)
+                            }
+                            Text(
+                                "赠送 \(String(format: "%.2f", balance.grantedBalance)) · "
+                                    + "充值 \(String(format: "%.2f", balance.toppedUpBalance))"
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                    }
+                    if !store.deepSeekBalance.isAvailable {
+                        Text("账户当前不可用或余额不足")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(QMXTheme.danger)
+                    }
+                }
+            } else if !store.deepSeekBalance.message.isEmpty {
+                Text(store.deepSeekBalance.message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("正在读取 DeepSeek 余额…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+        }
+        .padding(.vertical, 12)
     }
 
     private var geminiCapabilitiesSection: some View {
@@ -1398,6 +1523,121 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
         }
+    }
+
+    private var stepfunCapabilitiesSection: some View {
+        editorialSection("阶跃星辰 Step Plan 能力") {
+            stepfunControls
+        }
+    }
+
+    @ViewBuilder
+    private var stepfunControls: some View {
+        editorialRow(
+            title: "思考强度",
+            subtitle: "Step 5 支持五档；Preview / 3.7 / Router 自动收窄到低中高"
+        ) {
+            Picker("", selection: $store.stepfunReasoningEffort) {
+                ForEach(StepFunReasoningEffort.allCases) { effort in
+                    Text(effort.title).tag(effort.rawValue)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 140)
+        }
+        Divider().opacity(0.55)
+        stepPlanUsageCard
+    }
+
+    private var stepPlanUsageCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.accent)
+                Text("Step Plan 用量")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+                if store.stepPlanUsageLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button {
+                        Task { await store.loadStepPlanUsage(brainClient: brainClient) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .help("刷新 Step Plan 用量")
+                }
+            }
+
+            if store.stepPlanUsage.ok {
+                if store.stepPlanUsage.totalCredits > 0 {
+                    ProgressView(
+                        value: min(1, max(0, store.stepPlanUsage.usedPercent / 100)),
+                        label: { EmptyView() }
+                    )
+                    .progressViewStyle(.linear)
+                    .tint(stepPlanUsageTint)
+                    Text(
+                        "剩余 \(Self.creditNumber(store.stepPlanUsage.remainingCredits)) / "
+                            + "\(Self.creditNumber(store.stepPlanUsage.totalCredits)) Credit · "
+                            + String(format: "已用 %.1f%%", store.stepPlanUsage.usedPercent)
+                    )
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                } else {
+                    Text("暂未返回 Credit 额度数据")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                if !store.stepPlanUsage.planName.isEmpty {
+                    Text(store.stepPlanUsage.planName)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                if store.stepPlanUsage.planExpiresAtMs > 0 {
+                    Text("套餐到期：\(Self.stepPlanDate(store.stepPlanUsage.planExpiresAtMs))")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            } else if !store.stepPlanUsage.message.isEmpty {
+                Text(store.stepPlanUsage.message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("正在读取 Step Plan 额度…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    private var stepPlanUsageTint: Color {
+        if store.stepPlanUsage.usedPercent >= 90 { return QMXTheme.danger }
+        if store.stepPlanUsage.usedPercent >= 75 { return QMXTheme.warning }
+        return QMXTheme.accent
+    }
+
+    private static func creditNumber(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
+    }
+
+    private static func stepPlanDate(_ milliseconds: Int) -> String {
+        guard milliseconds > 0, milliseconds < 8_640_000_000_000_000 else { return "—" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: Date(timeIntervalSince1970: Double(milliseconds) / 1000))
     }
 
     private func providerCard(_ prov: Binding<ProviderViewModel>) -> some View {
@@ -1967,6 +2207,9 @@ struct SettingsRootView: View {
                 "thinking_level": store.geminiThinkingLevel,
                 "google_search": store.geminiGoogleSearch,
                 "url_context": store.geminiURLContext
+            ],
+            "stepfun": [
+                "reasoning_effort": store.stepfunReasoningEffort
             ],
             "image_search": [
                 "enabled": store.imageSearchEnabled,

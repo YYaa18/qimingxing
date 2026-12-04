@@ -579,6 +579,86 @@ class WikiStore:
             "trashed_path": trashed.relative_to(self.root).as_posix(),
         }
 
+    def list_trash(self) -> List[Dict[str, Any]]:
+        """List soft-deleted Markdown pages currently in ``wiki/.trash``."""
+        self.ensure()
+        trash_dir = (self.root / ".trash").resolve()
+        if not trash_dir.is_dir():
+            return []
+        items: List[Dict[str, Any]] = []
+        for path in trash_dir.glob("*.md"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+                deleted_at = path.stat().st_mtime
+            except OSError:
+                continue
+            meta, body = split_frontmatter(text)
+            stem = re.sub(r"\.\d{10,16}$", "", path.stem) or path.stem
+            items.append(
+                {
+                    "kind": "doc",
+                    "trash_name": path.name,
+                    "title": _title(meta, body, stem),
+                    "summary": _summary(meta, body),
+                    "deleted_at": deleted_at,
+                }
+            )
+        items.sort(key=lambda item: item["deleted_at"], reverse=True)
+        return items
+
+    async def restore_from_trash(self, trash_name: str) -> Dict[str, Any]:
+        """Restore a soft-deleted Markdown page from ``wiki/.trash`` into ``docs/``."""
+        self.ensure()
+        clean_name = Path(str(trash_name or "").strip()).name
+        if not clean_name or clean_name != str(trash_name or "").strip() or not clean_name.endswith(".md"):
+            raise ValueError("非法回收站文件名")
+        trash_dir = (self.root / ".trash").resolve()
+        source = (trash_dir / clean_name).resolve()
+        if trash_dir not in source.parents or source.is_symlink() or not source.is_file():
+            raise FileNotFoundError(f"回收站中不存在文档: {clean_name}")
+        stem = re.sub(r"\.\d{10,16}$", "", source.stem) or source.stem
+        candidate = f"docs/{stem}.md"
+        if self._path(candidate).exists():
+            suffix = hashlib.sha1(f"{stem}-{time.time_ns()}".encode("utf-8")).hexdigest()[:6]
+            candidate = f"docs/{stem}-restored-{suffix}.md"
+        dest = self._path(candidate)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, dest)
+        rel = self._relative(dest)
+        text = dest.read_text(encoding="utf-8-sig")
+        meta, body = split_frontmatter(text)
+        if self.backend is not None:
+            if hasattr(self.backend, "upsert_wiki_page"):
+                await self.backend.upsert_wiki_page(rel, _title(meta, body, dest.stem), body)
+            if hasattr(self.backend, "replace_wiki_links"):
+                await self.backend.replace_wiki_links(rel, self._links(body))
+        self._rebuild_index()
+        return {"restored": True, "kind": "doc", "path": rel, "title": _title(meta, body, dest.stem)}
+
+    def purge_trash(self, trash_name: Optional[str] = None) -> Dict[str, Any]:
+        """Permanently delete one trashed doc or empty ``wiki/.trash``."""
+        self.ensure()
+        trash_dir = (self.root / ".trash").resolve()
+        if not trash_dir.is_dir():
+            return {"purged": 0}
+        if trash_name:
+            clean_name = Path(str(trash_name).strip()).name
+            if not clean_name or clean_name != str(trash_name).strip() or not clean_name.endswith(".md"):
+                raise ValueError("非法回收站文件名")
+            target = (trash_dir / clean_name).resolve()
+            if trash_dir not in target.parents or target.is_symlink() or not target.is_file():
+                raise FileNotFoundError(f"回收站中不存在文档: {clean_name}")
+            target.unlink(missing_ok=True)
+            return {"purged": 1}
+        count = 0
+        for path in list(trash_dir.glob("*.md")):
+            if path.is_file() and not path.is_symlink():
+                path.unlink(missing_ok=True)
+                count += 1
+        return {"purged": count}
+
     def save_asset(self, filename: str, data: bytes) -> Dict[str, Any]:
         """Persist an uploaded image/audio/video file safely under wiki/assets/."""
         self.ensure()

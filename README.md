@@ -1,10 +1,30 @@
-# 启明星（Qimingxing）— v2.0.0
+# 启明星（Qimingxing）— v2.1.0
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
 ---
 
-## 核心特性（v2.0.0）
+## 核心特性（v2.1.0）
+
+- **契约式思考控制与独立思考流**
+  - QuickEntry 支持「思考（auto） / 极速（off） / 深度（deep）」三档切换，并通过 Protocol v1.0 可选字段向后兼容透传。
+  - 新增 `output.reasoning_delta` 独立事件与可折叠思考微条；思考内容不进入正文、TTS 或 SQLite 消息正文。
+  - DeepSeek、StepFun、Gemini 请求体按厂商能力映射；DeepSeek 关闭思考时自动禁用不兼容的客户端工具。
+
+- **虚拟文件夹与网盘式工作区**
+  - 文档、智能表、对话与产物支持独立标签页、两栏网盘、面包屑、搜索排序、网格/列表、拖拽归类和右键操作。
+  - 支持标签拖拽排序、框选与键盘多选、批量移动/锁定/删除，以及文件夹安全解散和锁定保护。
+
+- **数据安全与防丢基建**
+  - Provider API Key 自动迁移至 macOS Keychain，SQLite 仅保存占位引用。
+  - 文档与智能表支持可视化回收站、安全恢复和彻底清除；知识库 ZIP 备份排除回收站、快照、数据库与密钥。
+
+- **厂商设置与额度可观测性**
+  - StepFun 思考强度、Step Plan Credit 消耗进度、DeepSeek 账户余额查询；附属接口失败均优雅降级，不阻塞主流程。
+
+- **响应速度与 Prefix Cache 优化**
+  - 四套确定性 Router 工具桶、L1 会话快照、L3 优先槽位、并行预处理、行内零检索快路径。
+  - 文本尾帧立即发送，图片来源与标注并发处理，`output.turn_end` 先于数据库落库以尽快解锁 UI。
 
 - **AI Smart Table 智能表格工作台（`live_sheet` · v2.0.0 新核心）**
   - **离线虚拟滚动引擎（`sheet_web/`）**：零外部 CDN 依赖打包为单文件离线 WebView（`156 KB`），支持 13 种列类型（`text` / `long_text` / `select` / `multi_select` / `number` / `currency` / `formula` / `checkbox` / `date` / `url` / `wikilink` / `relation` / `lookup` / `rollup` / `ai` / `attachment`），内置撤销/重做、单元格区间复制粘贴、搜索排序、乐观锁并发保护（`409`）与 CSV/XLSX 导入导出。
@@ -40,7 +60,7 @@
 - `senses/` & `mock_senses/`：跨平台桌面感官客户端（`WindowProvider` + `PrivacyGuard` + `ScreenCapture`）及离线模拟器。
 - `shell_macos/`：原生 Swift 6 / SwiftUI 桌面壳（QuickEntry、Workspace 模块化 7 子视图、LiveDoc/LiveSheet `WKWebView` 双宿主桥接、Settings、MenuBar、12 项 Host Capabilities 提供者）。
 - `.stitch/`：32 份 DESIGN_V2 UI 参考稿与单源 Token 映射规范（`design-tokens.json`）。
-- `tests/`：全量自动化测试集（**571 Python pytest** + **174 Swift XCTest** + **46 Vitest**）。
+- `tests/`：全量自动化测试集（**601 Python pytest** + **192 Swift XCTest** + **48 Vitest**）。
 
 ---
 
@@ -124,5 +144,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
+- **v2.1.0**：契约式思考强度与独立思考流、虚拟文件夹网盘、Keychain/回收站/ZIP 备份、StepFun 与 DeepSeek 额度查询，以及 Router/上下文/尾端响应性能优化。详见 [docs/release-notes-v2.1.0.md](docs/release-notes-v2.1.0.md)。
+- **v2.0.1**：双主题精修、首次使用引导、Step Router V1、快捷键速查、诊断脱敏与智能表绘制修复。详见 [docs/release-notes-v2.0.1.md](docs/release-notes-v2.0.1.md)。
 - **v2.0.0**：AI Smart Table 智能表格完整三期落地（`live_sheet` 双 Surface 协同、5 视图与拖拽、13 类字段/公式/跨表关联/AI 列、Seatbelt 沙箱脚本与配方、QuickEntry 跨表沉淀）及 `WorkspaceRootView` 模块化拆分。详见 [docs/release-notes-v2.0.0.md](docs/release-notes-v2.0.0.md)。
 - **v1.9.0**：Live Document 活文档协同工作台、18 屏 Stitch v2.1 视觉统一、Protocol v1.0 12/12 全量 macOS Host Capabilities 桥接。详见 [docs/release-notes-v1.9.0.md](docs/release-notes-v1.9.0.md)。

@@ -74,11 +74,13 @@ class ToolExecutor:
         ctx: ToolExecutionContext,
         profile_name: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         max_steps: Optional[int] = None,
         max_context_tokens: Optional[int] = None,
         tools_schema: Optional[List[Dict[str, Any]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
+        thinking_effort: Optional[str] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
         schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
@@ -131,6 +133,10 @@ class ToolExecutor:
                 completion_kwargs["on_search_status"] = _on_search_status
             if on_server_tool_event is not None and self._supports_server_events():
                 completion_kwargs["on_server_tool_event"] = on_server_tool_event
+            if on_reasoning_delta is not None and self._supports_reasoning_delta():
+                completion_kwargs["on_reasoning_delta"] = on_reasoning_delta
+            if thinking_effort is not None and self._supports_thinking_effort():
+                completion_kwargs["thinking_effort"] = thinking_effort
             # Text deltas are per-round; a previous round's leaked DSML must
             # never become this round's final answer.
             spoken_parts.clear()
@@ -823,6 +829,20 @@ class ToolExecutor:
         except (TypeError, ValueError):
             return False
         return "on_search_status" in params
+
+    def _supports_reasoning_delta(self) -> bool:
+        try:
+            params = inspect.signature(self.llm_router.complete_with_tools).parameters
+        except (TypeError, ValueError):
+            return False
+        return "on_reasoning_delta" in params
+
+    def _supports_thinking_effort(self) -> bool:
+        try:
+            params = inspect.signature(self.llm_router.complete_with_tools).parameters
+        except (TypeError, ValueError):
+            return False
+        return "thinking_effort" in params
 
     @staticmethod
     def _message_tokens(messages: List[Dict[str, Any]]) -> int:

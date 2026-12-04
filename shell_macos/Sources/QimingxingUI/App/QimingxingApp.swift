@@ -208,6 +208,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        let welcomeItem = NSMenuItem(
+            title: "欢迎屏幕…",
+            action: #selector(openOnboardingFromMenu),
+            keyEquivalent: ""
+        )
+        welcomeItem.target = self
+        appMenu.addItem(welcomeItem)
         appMenu.addItem(.separator())
         let settingsItem = NSMenuItem(
             title: "设置…",
@@ -510,6 +517,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsFromMenu() {
         settingsController.show()
+    }
+
+    @objc private func openOnboardingFromMenu() {
+        onboardingController.show()
     }
 
     private func showWorkspaceWindow() {

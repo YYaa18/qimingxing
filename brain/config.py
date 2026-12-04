@@ -44,6 +44,7 @@ from brain.config_models import (
     ShortcutsConfig,
     DeepSeekConfig,
     GeminiConfig,
+    StepFunConfig,
     AppConfig,
     is_local_provider,
 )

@@ -693,6 +693,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 context_refs=list(payload.context_refs or []),
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
+                thinking_mode=payload.thinking_mode,
             )
             return
 
@@ -711,6 +712,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             self._approved_tools_by_client.pop(self._approval_scope_key(conn), None)
             if self.memory_backend is not None:
                 prev_session = await self.memory_backend.get_or_create_active_session()
+                self.context_builder.invalidate_l1_snapshot(prev_session.session_id)
                 await self.memory_backend.create_new_session(archive_previous=True)
                 if self.memory_extractor is not None:
                     self.memory_extractor.schedule_session_archive(
@@ -747,6 +749,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 context_refs=list(payload.context_refs or []),
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
+                thinking_mode=payload.thinking_mode,
             )
             return
 

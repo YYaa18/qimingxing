@@ -93,6 +93,9 @@
     "output.text_delta": {
       "$ref": "#/$defs/OutputTextDeltaPayload"
     },
+    "output.reasoning_delta": {
+      "$ref": "#/$defs/OutputReasoningDeltaPayload"
+    },
     "output.tool_status": {
       "$ref": "#/$defs/OutputToolStatusPayload"
     },
@@ -846,6 +849,23 @@
           ],
           "default": null,
           "title": "Source Text"
+        },
+        "thinking_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "auto",
+                "deep"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thinking Mode"
         }
       },
       "required": [
@@ -915,6 +935,23 @@
           ],
           "default": null,
           "title": "Source Text"
+        },
+        "thinking_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "auto",
+                "deep"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thinking Mode"
         }
       },
       "required": [
@@ -1172,6 +1209,29 @@
         "created_at"
       ],
       "title": "OutputProactiveNoticePayload",
+      "type": "object"
+    },
+    "OutputReasoningDeltaPayload": {
+      "properties": {
+        "seq": {
+          "title": "Seq",
+          "type": "integer"
+        },
+        "delta": {
+          "title": "Delta",
+          "type": "string"
+        },
+        "is_final": {
+          "default": false,
+          "title": "Is Final",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "seq",
+        "delta"
+      ],
+      "title": "OutputReasoningDeltaPayload",
       "type": "object"
     },
     "OutputTextDeltaPayload": {

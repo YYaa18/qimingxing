@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json as _json
 import logging
 import os
@@ -16,6 +17,7 @@ from protocol.models import (
     Envelope,
     MediaItem,
     OutputCardPayload,
+    OutputReasoningDeltaPayload,
     OutputTextDeltaPayload,
     OutputToolStatusPayload,
     OutputTurnEndPayload,
@@ -38,9 +40,11 @@ from brain.llm_router import LLMError, LLMRouter, LLMUsage
 from brain.memory.models import MemoryFact, MemorySkill, WorkHistoryRecord, new_work_id
 from brain.media_cache import MediaCache
 from brain.prompts import build_turn_system_prompt
+from brain.providers import is_deepseek_profile
 from brain.rich_content import (
     clean_answer_and_sources,
     collect_media,
+    enrich_sources_deterministically,
     extract_inline_image_media,
     extract_source_snippets,
     extract_table_media,
@@ -51,7 +55,7 @@ from brain.stream_parser import CardEvent, EmotionEvent, StreamParser, TextEvent
 from brain.tools import ToolExecutionContext
 from brain.tools.base import ToolTraceStep
 from brain.workspace_context import WorkspaceContextAssembler
-from brain.worker import build_router_registry
+from brain.worker import build_router_registry, select_router_bucket
 
 from brain.hub.tool_schema import build_turn_tools_schema
 
@@ -61,6 +65,36 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger("qimingxing.hub.turns")
 
 _MAX_TTS_CHARS_PER_TURN = 600
+
+
+def resolve_turn_thinking_effort(
+    turn_mode: str,
+    thinking_mode: Optional[str],
+    config: Any,
+) -> str:
+    """Pure contract-based thinking effort selection (zero regex guessing)."""
+    mode = (turn_mode or "default").strip().lower()
+    if mode in ("rewrite", "summarize", "insert"):
+        return "off"
+    req = (thinking_mode or "").strip().lower()
+    if req == "off":
+        return "off"
+    if req == "deep":
+        return "high"
+    if req == "auto":
+        return "low"
+    ds_cfg = getattr(config, "deepseek", None)
+    if ds_cfg is not None and str(getattr(ds_cfg, "thinking", "") or "").strip().lower() == "enabled":
+        return "high"
+    return "off"
+
+
+def provider_allows_client_tools(profile: Any, thinking_effort: str) -> bool:
+    """DeepSeek rejects client tools when thinking is explicitly disabled."""
+    return not (
+        (thinking_effort or "").strip().lower() == "off"
+        and is_deepseek_profile(profile)
+    )
 
 
 class TurnStreamMixin:
@@ -176,6 +210,7 @@ class TurnStreamMixin:
         context_refs: Optional[List[WorkspaceContextRef]] = None,
         turn_mode: str = "default",
         source_text: str = "",
+        thinking_mode: Optional[str] = None,
     ) -> None:
         await self._cancel_active_turn(conn, notify=True)
         conn.active_turn_id = turn_id
@@ -189,6 +224,7 @@ class TurnStreamMixin:
                 context_refs=context_refs,
                 turn_mode=turn_mode,
                 source_text=source_text,
+                thinking_mode=thinking_mode,
             )
         )
 
@@ -306,18 +342,105 @@ class TurnStreamMixin:
         context_refs: Optional[List[WorkspaceContextRef]] = None,
         turn_mode: str = "default",
         source_text: str = "",
+        thinking_mode: Optional[str] = None,
     ) -> None:
         started = time.perf_counter()
-        effective_system_prompt = build_turn_system_prompt(turn_mode, source_text)
+        thinking_effort = resolve_turn_thinking_effort(turn_mode, thinking_mode, self.config)
+        # Keep static capability catalog in L0 so it hits Prefix Cache and never
+        # competes with attachments or active surfaces inside the L3 budget.
+        effective_system_prompt = (
+            f"{build_turn_system_prompt(turn_mode, source_text)}\n\n"
+            f"{build_capability_catalog()}"
+        )
         parser = StreamParser()
         seq = 0
+        reasoning_seq = 0
+        reasoning_started = False
+        reasoning_finished = False
+        reasoning_send_buffer: List[str] = []
+        reasoning_flush_task: Optional[asyncio.Task[None]] = None
+        reasoning_flush_event = asyncio.Event()
+        last_reasoning_flush_at = 0.0
+
+        async def _flush_reasoning_delta_buffer() -> None:
+            nonlocal reasoning_seq, last_reasoning_flush_at
+            if not reasoning_send_buffer:
+                return
+            delta = "".join(reasoning_send_buffer)
+            reasoning_send_buffer.clear()
+            reasoning_seq += 1
+            last_reasoning_flush_at = time.monotonic()
+            await self._send_with_mirrors(
+                conn,
+                make_envelope(
+                    "brain",
+                    "output.reasoning_delta",
+                    OutputReasoningDeltaPayload(seq=reasoning_seq, delta=delta, is_final=False),
+                    turn_id=turn_id,
+                ),
+            )
+
+        async def _flush_reasoning_delta_soon() -> None:
+            nonlocal reasoning_flush_task
+            try:
+                while reasoning_send_buffer:
+                    try:
+                        await asyncio.wait_for(reasoning_flush_event.wait(), timeout=0.08)
+                    except asyncio.TimeoutError:
+                        pass
+                    reasoning_flush_event.clear()
+                    await _flush_reasoning_delta_buffer()
+            finally:
+                reasoning_flush_task = None
+                reasoning_flush_event.clear()
+
+        async def _queue_reasoning_delta(delta: str) -> None:
+            nonlocal reasoning_flush_task, reasoning_started
+            if not delta:
+                return
+            reasoning_started = True
+            reasoning_send_buffer.append(delta)
+            if reasoning_flush_task is None:
+                if len(reasoning_send_buffer) == 1 and (
+                    time.monotonic() - last_reasoning_flush_at >= 0.08
+                ):
+                    await _flush_reasoning_delta_buffer()
+                else:
+                    reasoning_flush_task = asyncio.create_task(_flush_reasoning_delta_soon())
+
+        async def _finish_reasoning_stream() -> None:
+            nonlocal reasoning_flush_task, reasoning_finished, reasoning_seq
+            if not reasoning_started or reasoning_finished:
+                return
+            reasoning_finished = True
+            task = reasoning_flush_task
+            if task is not None and not task.done():
+                reasoning_flush_event.set()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            reasoning_flush_task = None
+            await _flush_reasoning_delta_buffer()
+            reasoning_seq += 1
+            await self._send_with_mirrors(
+                conn,
+                make_envelope(
+                    "brain",
+                    "output.reasoning_delta",
+                    OutputReasoningDeltaPayload(seq=reasoning_seq, delta="", is_final=True),
+                    turn_id=turn_id,
+                ),
+            )
         collected_spoken: List[str] = []
         collected_cards: List[str] = []
         collected_card_payloads: List[Dict[str, Any]] = []
         attachment_names: List[str] = []
         artifact_id_to_burn = ""
         artifacts_to_burn: List[str] = list(attachments or [])
+        priority_l3_sections: List[str] = []
         extra_l3_sections: List[str] = []
+        active_surfaces: List[str] = []
         context_refs_l3: str = ""
         cancel_event = asyncio.Event()
         self._turn_cancel_events[turn_id] = cancel_event
@@ -602,42 +725,35 @@ class TurnStreamMixin:
                         redact_fn=self.config.redact_secrets,
                     )
                     if surface_l3:
-                        extra_l3_sections.append(surface_l3)
+                        active_surfaces.append(surface_type)
+                        priority_l3_sections.append(surface_l3)
 
-            if context_refs:
-                context_refs_l3 = await WorkspaceContextAssembler(
+            intent_hint = build_intent_hint(user_text, attachments=attachment_names)
+            if intent_hint:
+                extra_l3_sections.insert(0, intent_hint)
+
+            # Run independent pre-LLM I/O concurrently to minimize TTFT.
+            async def _build_context_refs() -> str:
+                if not context_refs:
+                    return ""
+                return await WorkspaceContextAssembler(
                     self.config,
                     self.memory_backend,
                 ).build(context_refs)
 
-            # Router-only capability routing context. Insert first so file OCR
-            # or long attachment previews cannot truncate it away.
-            extra_l3_sections.insert(0, build_capability_catalog())
-            intent_hint = build_intent_hint(user_text, attachments=attachment_names)
-            if intent_hint:
-                extra_l3_sections.insert(1, intent_hint)
-
-            # L3 dynamic tail: a deliberately tiny active-task table. It must
-            # never enter the stable L0/L1 prefix; details stay behind
-            # task_inspect(task_id, ref_id).
-            if self.task_runner is not None:
+            async def _fetch_live_tasks() -> List[Any]:
+                if self.task_runner is None:
+                    return []
                 try:
-                    live_tasks = await self.task_runner.list_tasks(limit=8)
-                    live = [
-                        t for t in live_tasks
-                        if t.status in ("queued", "planning", "running", "waiting_approval", "waiting_input", "verifying", "stalled")
-                    ]
-                    if live:
-                        lines = ["【当前后台任务（仅摘要）】"]
-                        for t in live[:5]:
-                            step = (t.current_step or "").replace("\n", " ")[:60]
-                            lines.append(
-                                f"- {t.task_id} | {t.status} | {t.title[:40]} | {step}"
-                            )
-                        lines.append("需要细节时调用 task_inspect；追加要求调用 task_followup。")
-                        extra_l3_sections.append("\n".join(lines)[:700])
+                    return await self.task_runner.list_tasks(limit=8)
                 except Exception:
                     logger.debug("Failed building active task L3 table", exc_info=True)
+                    return []
+
+            async def _fetch_skills() -> List[MemorySkill]:
+                if self.memory_backend is None or self.skill_manager is None:
+                    return []
+                return await self.skill_manager.recall_skills(user_text)
 
             active_session_id = ""
             rolling_summary = ""
@@ -645,21 +761,28 @@ class TurnStreamMixin:
             recalled_memories = []
             recalled_skills: List[MemorySkill] = []
             retrieval_ms = 0.0
+            categories_map: Dict[str, Any] = {}
 
             if self.memory_backend is not None:
-                session = await self.memory_backend.get_or_create_active_session()
+                session, context_refs_l3, live_tasks = await asyncio.gather(
+                    self.memory_backend.get_or_create_active_session(),
+                    _build_context_refs(),
+                    _fetch_live_tasks(),
+                )
                 active_session_id = session.session_id
                 rolling_summary = session.rolling_summary
-                raw_msgs = await self.memory_backend.get_messages(
-                    session.session_id,
-                    after_msg_id=session.last_summarized_msg_id,
-                    limit=100,
+                raw_msgs, core_facts, raw_categories, recalled_skills = await asyncio.gather(
+                    self.memory_backend.get_messages(
+                        session.session_id,
+                        after_msg_id=session.last_summarized_msg_id,
+                        limit=100,
+                    ),
+                    self.memory_backend.list_facts(status="active", limit=30),
+                    self.memory_backend.list_categories(),
+                    _fetch_skills(),
                 )
                 recent_messages = [{"role": m.role, "content": m.content} for m in raw_msgs]
-                core_facts = await self.memory_backend.list_facts(status="active", limit=30)
-                categories_map = {
-                    c.category_key: c for c in await self.memory_backend.list_categories()
-                }
+                categories_map = {c.category_key: c for c in raw_categories}
                 if self.memory_retriever is not None:
                     selected_l1_ids = {
                         f.fact_id
@@ -671,23 +794,58 @@ class TurnStreamMixin:
                         top_k=5,
                         exclude_fact_ids=selected_l1_ids,
                     )
-                    for item in recalled_memories:
-                        if item.item_type == "fact":
-                            await self.memory_backend.touch_fact(item.item_id)
-                if self.skill_manager is not None:
-                    recalled_skills = await self.skill_manager.recall_skills(user_text)
+                    fact_ids_to_touch = [
+                        item.item_id
+                        for item in recalled_memories
+                        if item.item_type == "fact"
+                    ]
+                    if fact_ids_to_touch:
+                        async def _touch_recalled_facts(ids: List[str]) -> None:
+                            for fid in ids:
+                                try:
+                                    await self.memory_backend.touch_fact(fid)
+                                except Exception:
+                                    logger.debug("Async touch_fact skipped for %s", fid, exc_info=True)
+
+                        asyncio.create_task(_touch_recalled_facts(fact_ids_to_touch))
             else:
-                categories_map = {}
+                context_refs_l3, live_tasks = await asyncio.gather(
+                    _build_context_refs(),
+                    _fetch_live_tasks(),
+                )
                 recent_messages = self.memory_store.get_messages(conn.client_id, limit=16)
 
+            if live_tasks:
+                live = [
+                    t for t in live_tasks
+                    if t.status in ("queued", "planning", "running", "waiting_approval", "waiting_input", "verifying", "stalled")
+                ]
+                if live:
+                    lines = ["【当前后台任务（仅摘要）】"]
+                    for t in live[:5]:
+                        step = (t.current_step or "").replace("\n", " ")[:60]
+                        lines.append(
+                            f"- {t.task_id} | {t.status} | {t.title[:40]} | {step}"
+                        )
+                    lines.append("需要细节时调用 task_inspect；追加要求调用 task_followup。")
+                    extra_l3_sections.append("\n".join(lines)[:700])
+
+            tool_bucket = select_router_bucket(
+                user_text,
+                active_surfaces=active_surfaces,
+                attachments=attachment_names,
+                context_refs=context_refs or (),
+            )
             self.router_tool_registry = build_router_registry(
                 self.tool_registry,
                 include_mcp=self.router_include_mcp,
                 extra_tool_names=self.router_extra_tool_names,
+                bucket=tool_bucket,
             )
             use_tools = bool(
                 self.config.tools.enabled
                 and len(self.router_tool_registry) > 0
+                and provider_allows_client_tools(profile, thinking_effort)
                 and (
                     profile.provider != "mock"
                     or type(self.llm_router).complete_with_tools is not LLMRouter.complete_with_tools
@@ -718,12 +876,17 @@ class TurnStreamMixin:
                 categories=categories_map if self.memory_backend is not None else None,
                 recalled_skills=recalled_skills,
                 extra_l3_sections=extra_l3_sections,
+                priority_l3_sections=priority_l3_sections,
                 context_refs_l3=context_refs_l3 or None,
                 retrieval_ms=retrieval_ms,
                 system_base_prompt=effective_system_prompt,
                 resolved_budget=resolved_budget,
                 tools_tokens=estimate_tools_tokens(tools_schema),
+                session_id=active_session_id,
             )
+            built.stats.pre_llm_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            built.stats.tool_bucket = tool_bucket
+            built.stats.thinking_effort = thinking_effort
             self.last_build_stats = built.stats
             messages = built.messages
 
@@ -772,6 +935,7 @@ class TurnStreamMixin:
 
             if use_tools:
                 async def _on_text_delta(chunk: str) -> None:
+                    await _finish_reasoning_stream()
                     events = parser.feed(chunk)
                     await self._emit_parser_events(
                         conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
@@ -942,11 +1106,13 @@ class TurnStreamMixin:
                     ctx=tool_ctx,
                     profile_name=profile.name,
                     on_text_delta=_on_text_delta,
+                    on_reasoning_delta=_queue_reasoning_delta,
                     max_context_tokens=(
                         built.stats.total_tokens + resolved_budget.tool_loop_max
                     ),
                     tools_schema=tools_schema,
                     on_server_tool_event=_on_server_tool_event,
+                    thinking_effort=thinking_effort,
                 )
                 trace_steps = loop_res.trace_steps
                 turn_usages = loop_res.usages
@@ -958,7 +1124,17 @@ class TurnStreamMixin:
                         has_images=built.stats.has_image_input,
                     )
             else:
-                async for chunk in self.llm_router.stream_chat(messages, profile_name=profile.name):
+                stream_kwargs: Dict[str, Any] = {"profile_name": profile.name}
+                try:
+                    stream_params = inspect.signature(self.llm_router.stream_chat).parameters
+                except (TypeError, ValueError):
+                    stream_params = {}
+                if "thinking_effort" in stream_params:
+                    stream_kwargs["thinking_effort"] = thinking_effort
+                if "on_reasoning_delta" in stream_params:
+                    stream_kwargs["on_reasoning_delta"] = _queue_reasoning_delta
+                async for chunk in self.llm_router.stream_chat(messages, **stream_kwargs):
+                    await _finish_reasoning_stream()
                     events = parser.feed(chunk)
                     await self._emit_parser_events(
                         conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
@@ -979,6 +1155,7 @@ class TurnStreamMixin:
             if vision_usage is not None:
                 turn_usages = [vision_usage, *turn_usages]
 
+            await _finish_reasoning_stream()
             tail_events = parser.finish()
             await self._emit_parser_events(
                 conn, turn_id, tail_events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
@@ -986,6 +1163,25 @@ class TurnStreamMixin:
                 collected_card_payloads=collected_card_payloads,
                 on_text_delta=_queue_text_delta,
                 flush_pending_text=_drain_text_delta_buffer,
+            )
+            tail_started = time.perf_counter()
+
+            # Flush the final text frame immediately once LLM finishes so the
+            # last ~40ms of text is never held up by image fetches or DB writes.
+            try:
+                await _drain_text_delta_buffer()
+            except Exception:
+                logger.debug(
+                    "Failed flushing pending text deltas", exc_info=True
+                )
+            await self._send_with_mirrors(
+                conn,
+                make_envelope(
+                    "brain",
+                    "output.text_delta",
+                    OutputTextDeltaPayload(seq=seq + 1, delta="", is_final=True),
+                    turn_id=turn_id,
+                ),
             )
 
             if chunker is not None and tts_queue is not None:
@@ -1019,7 +1215,6 @@ class TurnStreamMixin:
                         except Exception:
                             pass
 
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
             raw_assistant_reply = "".join(collected_spoken).strip()
             card_markdown = "\n\n".join(
                 str(item.get("content_markdown") or "").strip()
@@ -1041,37 +1236,67 @@ class TurnStreamMixin:
             assistant_reply, source_payloads = clean_answer_and_sources(
                 raw_assistant_reply, raw_sources
             )
-            if "![" in assistant_reply and "https://" in assistant_reply:
+            snippets_by_url = extract_source_snippets(raw_sources)
+            # Deterministic-first source enrichment: resolve generic titles from
+            # markdown links and search snippets locally (<1ms) before considering
+            # an extra fast_utility LLM call.
+            if source_payloads:
+                source_payloads = enrich_sources_deterministically(
+                    source_payloads,
+                    context_text=table_source,
+                    snippets_by_url=snippets_by_url,
+                    use_snippets=True,
+                )
+
+            needs_inline_images = "![" in assistant_reply and "https://" in assistant_reply
+            needs_llm_labels = bool(source_payloads and needs_source_labeling(source_payloads))
+
+            async def _fetch_inline_images() -> tuple[str, List[Dict[str, Any]]]:
+                if not needs_inline_images:
+                    return assistant_reply, []
                 inline_cache = MediaCache(
                     self.config.tools.image_search.cache_dir,
                     max_bytes=self.config.tools.image_search.max_bytes,
-                    timeout_seconds=4.0,
+                    timeout_seconds=2.5,
                 )
                 try:
-                    assistant_reply, inline_img_items = await extract_inline_image_media(
+                    return await extract_inline_image_media(
                         assistant_reply,
                         cache=inline_cache,
                         max_images=4,
-                        total_timeout=5.0,
+                        total_timeout=2.5,
                     )
-                    if inline_img_items:
-                        tool_media_items.extend(inline_img_items)
                 finally:
                     await inline_cache.aclose()
-            if source_payloads and needs_source_labeling(source_payloads):
+
+            async def _label_sources_if_needed() -> List[Dict[str, str]]:
+                if not needs_llm_labels:
+                    return source_payloads
                 fast_profile = self.config.resolve_slot_profile("fast_utility")
                 use_tagger = not (
                     profile.provider == "mock"
                     and fast_profile.provider == "mock"
                     and type(self.llm_router).stream_chat is LLMRouter.stream_chat
                 )
-                source_payloads = await label_sources_with_llm(
+                return await label_sources_with_llm(
                     source_payloads,
                     context_text=table_source,
-                    snippets_by_url=extract_source_snippets(raw_sources),
+                    snippets_by_url=snippets_by_url,
                     llm_router=self.llm_router if use_tagger else None,
                     profile_name=fast_profile.name or profile.name,
+                    timeout_sec=2.5,
                 )
+
+            # Run inline image downloads and LLM source labeling concurrently
+            # under a tight 2.5s budget instead of blocking serially up to 11s.
+            if needs_inline_images or needs_llm_labels:
+                (assistant_reply, inline_img_items), source_payloads = await asyncio.gather(
+                    _fetch_inline_images(),
+                    _label_sources_if_needed(),
+                )
+                if inline_img_items:
+                    tool_media_items.extend(inline_img_items)
+
             media_payloads = collect_media(media_paths)
             if tool_media_items:
                 by_path = {
@@ -1094,127 +1319,11 @@ class TurnStreamMixin:
             turn_sources = [SourceItem(**item) for item in source_payloads]
             turn_media = [MediaItem(**item) for item in media_payloads]
             scene_summary = self.context_store.get_window_summary()
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            built.stats.turn_end_tail_ms = round((time.perf_counter() - tail_started) * 1000.0, 2)
 
-            if self.memory_backend is not None:
-                await self._record_usage_and_alert(
-                    conn=conn,
-                    turn_id=turn_id,
-                    session_id=active_session_id,
-                    turn_usages=turn_usages,
-                )
-                actionable_steps = [
-                    s for s in trace_steps if s.tool_name != "work_history_inspect"
-                ]
-                if actionable_steps:
-                    import json as _json
-
-                    trace_payload = [
-                        {
-                            "step": s.step,
-                            "tool": s.tool_name,
-                            "args": s.arguments,
-                            "risk": s.risk_level,
-                            "status": s.status,
-                            "summary": s.summary,
-                            "elapsed_ms": s.elapsed_ms,
-                        }
-                        for s in actionable_steps
-                    ]
-                    work_status = (
-                        "error"
-                        if any(s.status in ("error", "blocked") for s in actionable_steps)
-                        and not any(s.status == "ok" for s in actionable_steps)
-                        else "completed"
-                    )
-                    await self.memory_backend.add_work_history(
-                        WorkHistoryRecord(
-                            work_id=new_work_id(),
-                            session_id=active_session_id,
-                            turn_id=turn_id,
-                            goal=user_text[:200],
-                            result_summary=assistant_reply[:300] or "已完成工具执行",
-                            trace_json=_json.dumps(trace_payload, ensure_ascii=False),
-                            step_count=len(actionable_steps),
-                            status=work_status,
-                        )
-                    )
-                    if self.skill_manager is not None:
-                        self.skill_manager.schedule_learn_from_trace(
-                            user_text=user_text,
-                            trace_steps=actionable_steps,
-                            final_summary=assistant_reply[:300],
-                        )
-                        if recalled_skills:
-                            had_tool_error = any(s.status == "error" for s in actionable_steps)
-                            if not had_tool_error and any(s.status == "ok" for s in actionable_steps):
-                                await self.skill_manager.record_feedback(
-                                    recalled_skills[0].skill_id, success=True
-                                )
-                            elif had_tool_error and not any(
-                                s.status == "ok" for s in actionable_steps
-                            ):
-                                await self.skill_manager.record_feedback(
-                                    recalled_skills[0].skill_id, success=False
-                                )
-
-            if self.memory_backend is not None and active_session_id:
-                user_rec = await self.memory_backend.append_message(
-                    session_id=active_session_id,
-                    turn_id=turn_id,
-                    role="user",
-                    content=user_text,
-                    desktop_context_summary=scene_summary,
-                )
-                assistant_rec = None
-                # A card-only answer has no spoken text; store the card body as
-                # the assistant content so the turn is not lost from memory.
-                stored_assistant_content = assistant_reply or card_markdown
-                if stored_assistant_content or collected_card_payloads:
-                    assistant_rec = await self.memory_backend.append_message(
-                        session_id=active_session_id,
-                        turn_id=turn_id,
-                        role="assistant",
-                        content=stored_assistant_content,
-                        desktop_context_summary=scene_summary,
-                        sources=source_payloads,
-                        media=media_payloads,
-                        cards=collected_card_payloads,
-                    )
-                if self.memory_extractor is not None:
-                    self.memory_extractor.schedule_post_turn(
-                        session_id=active_session_id,
-                        user_msg=user_rec,
-                        assistant_msg=assistant_rec,
-                        context_store=self.context_store,
-                        recent_budget=built.stats.recent_budget,
-                    )
-            else:
-                self.memory_store.append_turn(
-                    conn.client_id, "user", user_text, scene_summary=scene_summary
-                )
-                if assistant_reply or card_markdown:
-                    self.memory_store.append_turn(
-                        conn.client_id,
-                        "assistant",
-                        assistant_reply or card_markdown,
-                        scene_summary=scene_summary,
-                    )
-
-            try:
-                await _drain_text_delta_buffer()
-            except Exception:
-                logger.debug(
-                    "Failed flushing pending text deltas", exc_info=True
-                )
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "output.text_delta",
-                    OutputTextDeltaPayload(seq=seq + 1, delta="", is_final=True),
-                    turn_id=turn_id,
-                ),
-            )
+            # Release the UI immediately with output.turn_end BEFORE SQLite
+            # persistence (usage ledger, work history, chat messages).
             self._turn_end_sent.add(turn_id)
             await self._send_with_mirrors(
                 conn,
@@ -1239,6 +1348,114 @@ class TurnStreamMixin:
                     turn_id=turn_id,
                 ),
             )
+
+            async def _persist_turn_records() -> None:
+                if self.memory_backend is not None:
+                    await self._record_usage_and_alert(
+                        conn=conn,
+                        turn_id=turn_id,
+                        session_id=active_session_id,
+                        turn_usages=turn_usages,
+                    )
+                    actionable_steps = [
+                        s for s in trace_steps if s.tool_name != "work_history_inspect"
+                    ]
+                    if actionable_steps:
+                        import json as _json
+
+                        trace_payload = [
+                            {
+                                "step": s.step,
+                                "tool": s.tool_name,
+                                "args": s.arguments,
+                                "risk": s.risk_level,
+                                "status": s.status,
+                                "summary": s.summary,
+                                "elapsed_ms": s.elapsed_ms,
+                            }
+                            for s in actionable_steps
+                        ]
+                        work_status = (
+                            "error"
+                            if any(s.status in ("error", "blocked") for s in actionable_steps)
+                            and not any(s.status == "ok" for s in actionable_steps)
+                            else "completed"
+                        )
+                        await self.memory_backend.add_work_history(
+                            WorkHistoryRecord(
+                                work_id=new_work_id(),
+                                session_id=active_session_id,
+                                turn_id=turn_id,
+                                goal=user_text[:200],
+                                result_summary=assistant_reply[:300] or "已完成工具执行",
+                                trace_json=_json.dumps(trace_payload, ensure_ascii=False),
+                                step_count=len(actionable_steps),
+                                status=work_status,
+                            )
+                        )
+                        if self.skill_manager is not None:
+                            self.skill_manager.schedule_learn_from_trace(
+                                user_text=user_text,
+                                trace_steps=actionable_steps,
+                                final_summary=assistant_reply[:300],
+                            )
+                            if recalled_skills:
+                                had_tool_error = any(s.status == "error" for s in actionable_steps)
+                                if not had_tool_error and any(s.status == "ok" for s in actionable_steps):
+                                    await self.skill_manager.record_feedback(
+                                        recalled_skills[0].skill_id, success=True
+                                    )
+                                elif had_tool_error and not any(
+                                    s.status == "ok" for s in actionable_steps
+                                ):
+                                    await self.skill_manager.record_feedback(
+                                        recalled_skills[0].skill_id, success=False
+                                    )
+
+                if self.memory_backend is not None and active_session_id:
+                    user_rec = await self.memory_backend.append_message(
+                        session_id=active_session_id,
+                        turn_id=turn_id,
+                        role="user",
+                        content=user_text,
+                        desktop_context_summary=scene_summary,
+                    )
+                    assistant_rec = None
+                    # A card-only answer has no spoken text; store the card body as
+                    # the assistant content so the turn is not lost from memory.
+                    stored_assistant_content = assistant_reply or card_markdown
+                    if stored_assistant_content or collected_card_payloads:
+                        assistant_rec = await self.memory_backend.append_message(
+                            session_id=active_session_id,
+                            turn_id=turn_id,
+                            role="assistant",
+                            content=stored_assistant_content,
+                            desktop_context_summary=scene_summary,
+                            sources=source_payloads,
+                            media=media_payloads,
+                            cards=collected_card_payloads,
+                        )
+                    if self.memory_extractor is not None:
+                        self.memory_extractor.schedule_post_turn(
+                            session_id=active_session_id,
+                            user_msg=user_rec,
+                            assistant_msg=assistant_rec,
+                            context_store=self.context_store,
+                            recent_budget=built.stats.recent_budget,
+                        )
+                else:
+                    self.memory_store.append_turn(
+                        conn.client_id, "user", user_text, scene_summary=scene_summary
+                    )
+                    if assistant_reply or card_markdown:
+                        self.memory_store.append_turn(
+                            conn.client_id,
+                            "assistant",
+                            assistant_reply or card_markdown,
+                            scene_summary=scene_summary,
+                        )
+
+            await asyncio.shield(_persist_turn_records())
             # TTS synthesis may run for seconds after the text is complete.
             # turn_end must not wait for it or the shell keeps showing a
             # generating state (and blocks the next question) until audio ends.
@@ -1338,6 +1555,20 @@ class TurnStreamMixin:
                     task.exception()
                 except BaseException:
                     pass
+            rtask = reasoning_flush_task
+            if rtask is not None and not rtask.done():
+                rtask.cancel()
+                try:
+                    await rtask
+                except BaseException:
+                    pass
+            elif rtask is not None:
+                try:
+                    rtask.exception()
+                except BaseException:
+                    pass
+            reasoning_flush_task = None
+            reasoning_send_buffer.clear()
             text_flush_task = None
             text_send_buffer.clear()
             self._turn_cancel_events.pop(turn_id, None)

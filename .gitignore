@@ -17,7 +17,9 @@ shell_macos/.build/
 data/artifacts/
 data/external_skills/
 data/worker_profiles/
-
+.oil-ui/
+.oil-skills/
+.zcode/
 /.build/
 design_redesign/
 

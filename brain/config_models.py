@@ -578,6 +578,15 @@ class GeminiConfig:
 
 
 @dataclass
+class StepFunConfig:
+    """StepFun Chat Completions reasoning controls."""
+
+    # "" = omit and use the model default
+    # low | medium | high | xhigh | max (availability depends on model)
+    reasoning_effort: str = ""
+
+
+@dataclass
 class AppConfig:
     server: ServerConfig = field(default_factory=ServerConfig)
     default_profile: str = "mock_local"
@@ -605,6 +614,7 @@ class AppConfig:
     shortcuts: ShortcutsConfig = field(default_factory=ShortcutsConfig)
     deepseek: DeepSeekConfig = field(default_factory=DeepSeekConfig)
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
+    stepfun: StepFunConfig = field(default_factory=StepFunConfig)
     _secrets: List[str] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:

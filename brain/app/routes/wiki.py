@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import base64
+import io
+import json
 import logging
 import mimetypes
+import time
+import zipfile
 from typing import Dict, List
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from brain.app.routes._deps import RouteDeps
+from brain.sheet.store import QTABLE_SUFFIX, SheetNotFoundError, SheetPathError, SheetStore
 from brain.wiki.inline_assist import stream_inline_assist_events
 from brain.wiki.store import RevisionConflictError
 
@@ -296,5 +301,127 @@ def build_wiki_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         guessed, _ = mimetypes.guess_type(str(target))
         return FileResponse(target, media_type=guessed or "application/octet-stream")
+
+    # ------------------------------------------------- Workspace Trash & Backup
+    def _sheet_store() -> SheetStore:
+        wiki_store = _store()
+        return SheetStore(wiki_store.root / "sheets")
+
+    @router.get("/api/workspace/trash")
+    async def workspace_trash_list(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Trash is loopback-only.")
+        wiki_items = _store().list_trash()
+        sheet_items = _sheet_store().list_trash()
+        combined = sorted(
+            wiki_items + sheet_items,
+            key=lambda item: float(item.get("deleted_at") or 0.0),
+            reverse=True,
+        )
+        return JSONResponse({"items": combined, "count": len(combined)})
+
+    @router.post("/api/workspace/trash/restore")
+    async def workspace_trash_restore(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Trash is loopback-only.")
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        kind = str(body.get("kind") or "").strip().lower()
+        trash_name = str(body.get("trash_name") or "").strip()
+        if kind not in ("doc", "sheet") or not trash_name:
+            raise HTTPException(status_code=400, detail="kind (doc|sheet) and trash_name are required.")
+        try:
+            if kind == "doc":
+                result = await _store().restore_from_trash(trash_name)
+            else:
+                result = _sheet_store().restore_from_trash(trash_name)
+        except (FileNotFoundError, SheetNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, SheetPathError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(result)
+
+    @router.delete("/api/workspace/trash")
+    async def workspace_trash_purge(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Trash is loopback-only.")
+        kind = str(request.query_params.get("kind") or "").strip().lower()
+        trash_name = str(request.query_params.get("trash_name") or "").strip()
+        try:
+            if kind == "doc":
+                result = _store().purge_trash(trash_name or None)
+            elif kind == "sheet":
+                result = _sheet_store().purge_trash(trash_name or None)
+            elif not kind and not trash_name:
+                d = _store().purge_trash(None)
+                s = _sheet_store().purge_trash(None)
+                result = {"purged": int(d.get("purged", 0)) + int(s.get("purged", 0))}
+            else:
+                raise HTTPException(status_code=400, detail="Unsupported kind.")
+        except (FileNotFoundError, SheetNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, SheetPathError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(result)
+
+    @router.get("/api/workspace/backup")
+    async def workspace_backup_export(request: Request) -> Response:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Backup is loopback-only.")
+        wiki_store = _store()
+        wiki_store.ensure()
+        sheet_store = _sheet_store()
+        sheet_store.ensure()
+
+        buf = io.BytesIO()
+        doc_count = 0
+        sheet_count = 0
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for sub in ("docs", "topics", "Journal", "sources", "assets"):
+                base = wiki_store.root / sub
+                if not base.is_dir():
+                    continue
+                for file_path in sorted(base.rglob("*")):
+                    if file_path.is_symlink() or not file_path.is_file():
+                        continue
+                    if file_path.name.startswith("."):
+                        continue
+                    rel = file_path.relative_to(wiki_store.root).as_posix()
+                    zf.write(file_path, arcname=f"wiki/{rel}")
+                    if file_path.suffix.lower() == ".md":
+                        doc_count += 1
+
+            for file_path in sorted(sheet_store.root.glob(f"*{QTABLE_SUFFIX}")):
+                if file_path.is_symlink() or not file_path.is_file():
+                    continue
+                zf.write(file_path, arcname=f"sheets/{file_path.name}")
+                sheet_count += 1
+
+            manifest = {
+                "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "docs_count": doc_count,
+                "sheets_count": sheet_count,
+                "includes_secrets": False,
+            }
+            zf.writestr(
+                "backup_manifest.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2),
+            )
+
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+        filename = f"qimingxing-backup-{stamp}.zip"
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     return router

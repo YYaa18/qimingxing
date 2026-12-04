@@ -64,9 +64,14 @@ final class SettingsViewStore: ObservableObject {
     @Published var deepseekEffort: String = ""
     @Published var deepseekNativeWeb: Bool = true
     @Published var deepseekSafety: Bool = false
+    @Published var deepSeekBalance = DeepSeekBalanceSnapshot()
+    @Published var deepSeekBalanceLoading = false
     @Published var geminiThinkingLevel: String = "auto"
     @Published var geminiGoogleSearch: Bool = false
     @Published var geminiURLContext: Bool = false
+    @Published var stepfunReasoningEffort: String = ""
+    @Published var stepPlanUsage = StepPlanUsageSnapshot()
+    @Published var stepPlanUsageLoading = false
     @Published var imageSearchEnabled: Bool = true
     @Published var imageSearchProvider: String = "auto"
     @Published var imageSearchKey: String = ""
@@ -136,6 +141,11 @@ final class SettingsViewStore: ObservableObject {
                 geminiGoogleSearch = (gem["google_search"] as? Bool) ?? false
                 geminiURLContext = (gem["url_context"] as? Bool) ?? false
             }
+            if let step = settings["stepfun"] as? [String: Any] {
+                stepfunReasoningEffort = StepFunReasoningEffort.normalized(
+                    (step["reasoning_effort"] as? String) ?? ""
+                ).rawValue
+            }
             if let img = settings["image_search"] as? [String: Any] {
                 imageSearchEnabled = (img["enabled"] as? Bool) ?? true
                 imageSearchProvider = (img["provider"] as? String) ?? "auto"
@@ -175,7 +185,7 @@ final class SettingsViewStore: ObservableObject {
                 settingsHotkey = (sc["settings_hotkey"] as? String) ?? settingsHotkey
             }
             if let provMap = settings["providers"] as? [String: [String: Any]] {
-                let builtinOrder = ["deepseek": 0, "gemini": 1, "openai": 2]
+                let builtinOrder = ["deepseek": 0, "stepfun": 1, "gemini": 2, "openai": 3]
                 let existingDrafts = Dictionary(
                     uniqueKeysWithValues: providers.compactMap { prov -> (String, String)? in
                         guard !prov.draftApiKey.isEmpty else { return nil }
@@ -311,6 +321,34 @@ final class SettingsViewStore: ObservableObject {
         defer { usageLoading = false }
         if let snapshot = await brainClient.fetchTodayUsage() {
             todayUsage = snapshot
+        }
+    }
+
+    func loadStepPlanUsage(brainClient: BrainClient) async {
+        stepPlanUsageLoading = true
+        defer { stepPlanUsageLoading = false }
+        if let snapshot = await brainClient.fetchStepPlanUsage() {
+            stepPlanUsage = snapshot
+        } else {
+            stepPlanUsage = StepPlanUsageSnapshot(
+                ok: false,
+                errorCode: "NETWORK_ERROR",
+                message: "无法连接用量服务，请稍后重试"
+            )
+        }
+    }
+
+    func loadDeepSeekBalance(brainClient: BrainClient) async {
+        deepSeekBalanceLoading = true
+        defer { deepSeekBalanceLoading = false }
+        if let snapshot = await brainClient.fetchDeepSeekBalance() {
+            deepSeekBalance = snapshot
+        } else {
+            deepSeekBalance = DeepSeekBalanceSnapshot(
+                ok: false,
+                errorCode: "NETWORK_ERROR",
+                message: "无法连接余额服务，请稍后重试"
+            )
         }
     }
 

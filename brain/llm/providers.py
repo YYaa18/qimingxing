@@ -35,11 +35,18 @@ class ProviderStreamMixin:
         profile: ProfileConfig,
         *,
         json_mode: bool = False,
+        thinking_effort: Optional[str] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> AsyncIterator[str]:
         adapter = resolve_provider_adapter(profile)
         try:
             request = adapter.build_request(
-                messages, [], profile, self._config, json_mode=json_mode
+                messages,
+                [],
+                profile,
+                self._config,
+                json_mode=json_mode,
+                thinking_effort=thinking_effort,
             )
         except ValueError as exc:
             raise LLMError("MISSING_API_KEY", str(exc)) from exc
@@ -97,6 +104,9 @@ class ProviderStreamMixin:
                         if not isinstance(part, dict):
                             continue
                         if part.get("thought"):
+                            thought_text = part.get("text")
+                            if thought_text and on_reasoning_delta is not None:
+                                await on_reasoning_delta(str(thought_text))
                             continue
                         text = part.get("text")
                         if text:
@@ -116,12 +126,14 @@ class ProviderStreamMixin:
         profile: ProfileConfig,
         *,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
+        thinking_effort: Optional[str] = None,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
         try:
             request = adapter.build_request(
-                messages, tools, profile, self._config
+                messages, tools, profile, self._config, thinking_effort=thinking_effort
             )
         except ValueError as exc:
             raise LLMError("MISSING_API_KEY", str(exc)) from exc
@@ -206,7 +218,12 @@ class ProviderStreamMixin:
                         self._merge_gemini_sources(sources, gemini_grounding_sources(grounding))
                     parts = ((candidate.get("content") or {}).get("parts") or [])
                     for part in parts:
-                        if not isinstance(part, dict) or part.get("thought"):
+                        if not isinstance(part, dict):
+                            continue
+                        if part.get("thought"):
+                            thought_text = part.get("text")
+                            if thought_text and on_reasoning_delta is not None:
+                                await on_reasoning_delta(str(thought_text))
                             continue
                         text = part.get("text")
                         if text:

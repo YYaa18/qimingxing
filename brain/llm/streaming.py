@@ -34,11 +34,18 @@ class OpenAIStreamMixin:
         profile: ProfileConfig,
         *,
         json_mode: bool = False,
+        thinking_effort: Optional[str] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> AsyncIterator[str]:
         adapter = resolve_provider_adapter(profile)
         try:
             request = adapter.build_request(
-                messages, [], profile, self._config, json_mode=json_mode
+                messages,
+                [],
+                profile,
+                self._config,
+                json_mode=json_mode,
+                thinking_effort=thinking_effort,
             )
         except ValueError as exc:
             code = "MISSING_API_KEY" if "API Key" in str(exc) else "INVALID_CONFIG"
@@ -90,13 +97,17 @@ class OpenAIStreamMixin:
                     delta = choice.get("delta") or {}
                     if delta.get("refusal"):
                         refusal = str(delta["refusal"])
-                    if delta.get("reasoning_content") and not logged_reasoning:
-                        logged_reasoning = True
-                        logger.debug(
-                            "Ignoring reasoning_content stream from profile=%s model=%s",
-                            profile.name,
-                            profile.model,
-                        )
+                    reasoning_tok = delta.get("reasoning_content")
+                    if reasoning_tok:
+                        if on_reasoning_delta is not None:
+                            await on_reasoning_delta(str(reasoning_tok))
+                        elif not logged_reasoning:
+                            logged_reasoning = True
+                            logger.debug(
+                                "Ignoring reasoning_content stream from profile=%s model=%s",
+                                profile.name,
+                                profile.model,
+                            )
                     content = delta.get("content")
                     if content:
                         emitted_content = True
@@ -122,8 +133,10 @@ class OpenAIStreamMixin:
         *,
         profile_name: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
+        thinking_effort: Optional[str] = None,
     ) -> LLMCompletionResult:
         """Execute a single chat completion round with native OpenAI tool calling support."""
         profile = self.get_profile(profile_name)
@@ -151,7 +164,9 @@ class OpenAIStreamMixin:
                     tools,
                     profile,
                     on_text_delta=on_text_delta,
+                    on_reasoning_delta=on_reasoning_delta,
                     on_search_status=on_search_status,
+                    thinking_effort=thinking_effort,
                 )
                 self.last_usage = res.usage
                 return res
@@ -161,7 +176,9 @@ class OpenAIStreamMixin:
                     tools,
                     profile,
                     on_text_delta=on_text_delta,
+                    on_reasoning_delta=on_reasoning_delta,
                     on_server_tool_event=on_server_tool_event,
+                    thinking_effort=thinking_effort,
                 )
                 self.last_usage = res.usage
                 return res
@@ -206,12 +223,14 @@ class OpenAIStreamMixin:
         profile: ProfileConfig,
         *,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
+        thinking_effort: Optional[str] = None,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
         try:
             request = adapter.build_request(
-                messages, tools, profile, self._config
+                messages, tools, profile, self._config, thinking_effort=thinking_effort
             )
         except ValueError as exc:
             code = "MISSING_API_KEY" if "API Key" in str(exc) else "INVALID_CONFIG"
@@ -279,7 +298,10 @@ class OpenAIStreamMixin:
                     message = choice.get("message") or {}
                     reasoning_tok = delta.get("reasoning_content") or message.get("reasoning_content")
                     if reasoning_tok:
-                        reasoning_parts.append(str(reasoning_tok))
+                        rtok = str(reasoning_tok)
+                        reasoning_parts.append(rtok)
+                        if on_reasoning_delta is not None:
+                            await on_reasoning_delta(rtok)
                     merged_annotations = delta.get("annotations") or message.get("annotations")
                     if isinstance(merged_annotations, list):
                         annotations = list(merged_annotations)
