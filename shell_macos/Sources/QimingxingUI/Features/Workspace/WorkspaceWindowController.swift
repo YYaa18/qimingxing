@@ -6,6 +6,7 @@ import SwiftUI
 
 @MainActor
 final class WorkspaceWindowController: NSObject, NSWindowDelegate {
+    static let windowIdentifier = NSUserInterfaceItemIdentifier("com.qimingxing.workspaceWindow")
     private var window: NSWindow?
     private var windowLease: WindowLease?
 
@@ -134,6 +135,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let root = WorkspaceRootView(store: store, brainClient: brainClient)
         let hosting = NSHostingController(rootView: root)
         let win = NSWindow(contentViewController: hosting)
+        win.identifier = Self.windowIdentifier
         win.title = "启明星工作区"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         win.titlebarAppearsTransparent = true

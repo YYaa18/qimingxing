@@ -6,6 +6,6 @@ import XCTest
 final class ModuleSmokeTests: XCTestCase {
     func testDesignTokensAreReachableFromTests() {
         XCTAssertEqual(QMXTheme.cardRadius, 10)
-        XCTAssertEqual(QMXTheme.controlRadius, 7)
+        XCTAssertEqual(QMXTheme.controlRadius, 6)
     }
 }

@@ -125,6 +125,13 @@ _BUILTIN_MODELS: Dict[str, List[tuple[str, str]]] = {
         ("gpt-4o", "GPT-4o"),
         ("gpt-4o-mini", "GPT-4o mini"),
     ],
+    "stepfun": [
+        ("step-router-v1", "Step Router V1 (智能路由)"),
+        ("step-5-preview", "Step 5 Preview"),
+        ("step-5", "Step 5"),
+        ("step-3.7-flash", "Step 3.7 Flash (多模态)"),
+        ("step-3.5-flash-2603", "Step 3.5 Flash 2603"),
+    ],
 }
 
 
@@ -167,12 +174,14 @@ class ModelConfigStore:
                     ("1",),
                 )
                 conn.commit()
-            # Built-ins are a fixed product surface: normalize their labels
-            # and flags even when the rows were migrated from an older YAML.
+            # Ensure newly added built-ins (such as stepfun) also exist in
+            # upgraded DBs, then normalize labels and flags.
+            self._seed_builtin_providers(conn)
             for pid, label in (
                 ("deepseek", "DeepSeek"),
                 ("gemini", "Google Gemini"),
                 ("openai", "OpenAI"),
+                ("stepfun", "阶跃星辰 Step Plan"),
             ):
                 conn.execute(
                     "UPDATE providers SET label=?, is_builtin=1 WHERE provider_id=?",
@@ -253,11 +262,12 @@ class ModelConfigStore:
                 pass
 
     # ------------------------------------------------------------------ seeds
-    def _seed(self, conn: sqlite3.Connection) -> None:
+    def _seed_builtin_providers(self, conn: sqlite3.Connection) -> None:
         providers = [
             ("deepseek", "DeepSeek", "openai_compatible", "https://api.deepseek.com/v1", 1),
             ("gemini", "Google Gemini", "openai_compatible", "https://generativelanguage.googleapis.com/v1beta/openai/", 1),
             ("openai", "OpenAI", "openai_compatible", "https://api.openai.com/v1", 1),
+            ("stepfun", "阶跃星辰 Step Plan", "openai_compatible", "https://api.stepfun.com/step_plan/v1", 1),
         ]
         now = _now()
         for pid, label, protocol, base, auth in providers:
@@ -268,6 +278,9 @@ class ModelConfigStore:
                    VALUES (?, ?, ?, ?, '', ?, 1, 1, ?, ?)""",
                 (pid, label, protocol, base, auth, now, now),
             )
+
+    def _seed(self, conn: sqlite3.Connection) -> None:
+        self._seed_builtin_providers(conn)
         self._sync_builtin_models(conn)
 
     def _sync_builtin_models(self, conn: sqlite3.Connection) -> None:

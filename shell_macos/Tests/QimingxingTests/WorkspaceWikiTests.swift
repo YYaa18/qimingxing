@@ -4,6 +4,14 @@ import XCTest
 final class WorkspaceWikiTests: XCTestCase {
     func testKnowledgeFiltersAndKinds() {
         XCTAssertEqual(
+            WorkspaceFilter.primarySidebarSpaces,
+            [.today, .docs, .sheets, .conversations, .artifacts]
+        )
+        XCTAssertEqual(WorkspaceFilter.journal.primarySpace, .docs)
+        XCTAssertEqual(WorkspaceFilter.topics.primarySpace, .docs)
+        XCTAssertEqual(WorkspaceFilter.tasks.primarySpace, .conversations)
+        XCTAssertEqual(WorkspaceFilter.sources.primarySpace, .artifacts)
+        XCTAssertEqual(
             WorkspaceFilter.userWorkspaceFilters,
             [.docs, .sheets, .artifacts]
         )
@@ -122,6 +130,14 @@ final class WorkspaceWikiTests: XCTestCase {
         XCTAssertEqual(SettingsSection.knowledge.title, "知识与后台")
         XCTAssertEqual(SettingsSection.knowledge.iconName, "books.vertical")
         XCTAssertTrue(SettingsSection.allCases.contains(.knowledge))
+        XCTAssertEqual(
+            SettingsSection.primaryPreferenceTabs,
+            [.general, .routing, .shortcuts, .voicePrivacy, .knowledge]
+        )
+        XCTAssertEqual(SettingsSection.skills.primaryPreferenceTab, .knowledge)
+        XCTAssertEqual(SettingsSection.workerProfiles.primaryPreferenceTab, .knowledge)
+        XCTAssertEqual(SettingsSection.browser.primaryPreferenceTab, .knowledge)
+        XCTAssertEqual(SettingsSection.mcp.primaryPreferenceTab, .knowledge)
     }
 
     func testWikiTagSelectionDropsWhenResultsLoseTheTag() {
@@ -185,5 +201,40 @@ final class WorkspaceWikiTests: XCTestCase {
         )
         XCTAssertEqual(item.wikiTopicPath, "")
         XCTAssertEqual(item.wikiTopicTitle, "")
+    }
+
+    func testDiagnosticsExporterRedactsSecrets() {
+        let raw = "Bearer abcdefgh12345678 sk-secret99887766 AIzaSyD-1234567890abcdef123456 api_key=topsecret"
+        let redacted = DiagnosticsExporter.redactSecrets(raw)
+        XCTAssertFalse(redacted.contains("abcdefgh12345678"))
+        XCTAssertFalse(redacted.contains("sk-secret99887766"))
+        XCTAssertFalse(redacted.contains("AIzaSyD"))
+        XCTAssertFalse(redacted.contains("topsecret"))
+
+        let structured = DiagnosticsExporter.redactSecrets(
+            #"{"api_key": "json-secret", "access_token": "token-secret"}"#
+                + "\napi-key: 'yaml-secret'"
+                + "\nhttps://example.test/?api_key=query-secret&limit=10"
+        )
+        XCTAssertFalse(structured.contains("json-secret"))
+        XCTAssertFalse(structured.contains("token-secret"))
+        XCTAssertFalse(structured.contains("yaml-secret"))
+        XCTAssertFalse(structured.contains("query-secret"))
+        XCTAssertTrue(structured.contains("limit=10"))
+        XCTAssertEqual(structured.components(separatedBy: "***REDACTED***").count - 1, 4)
+
+        let report = DiagnosticsExporter.buildReport(
+            appVersion: "2.0.0",
+            connectionStatus: "connected",
+            sensesConnected: true,
+            activeProfileLabel: "阶跃星辰 Step Plan · step-router-v1",
+            privacyMode: "meta_only",
+            appearanceMode: "深色",
+            permissions: [("辅助功能", true)],
+            logsDirectory: URL(fileURLWithPath: "/nonexistent-qmx-logs")
+        )
+        XCTAssertTrue(report.contains("v2.0.0"))
+        XCTAssertTrue(report.contains("阶跃星辰 Step Plan · step-router-v1"))
+        XCTAssertTrue(report.contains("辅助功能: 已授权"))
     }
 }

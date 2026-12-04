@@ -57,6 +57,9 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: ""), "未设置")
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+i"), "⌥I")
         XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+w"), "⌥W")
+        XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+t"), "⌥T")
+        XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "command+,"), "⌘,")
+        XCTAssertEqual(ShortcutFormatter.displaySymbols(for: "option+shift+w"), "⌥⇧W")
     }
 
     @MainActor
@@ -81,7 +84,7 @@ final class UXOverhaulTests: XCTestCase {
             desktopActions: desktop,
             audioPlayer: audio
         )
-        XCTAssertEqual(client.insertAtCursorHotkey, "option+i")
+        XCTAssertEqual(client.insertAtCursorHotkey, "")
         XCTAssertEqual(client.workspaceHotkey, "option+w")
 
         let popover = MenuBarPopoverView(
@@ -99,7 +102,7 @@ final class UXOverhaulTests: XCTestCase {
         let host = NSHostingView(rootView: popover)
         host.layoutSubtreeIfNeeded()
         let fitting = host.fittingSize
-        XCTAssertEqual(fitting.width, 280, accuracy: 1.0)
+        XCTAssertEqual(fitting.width, 264, accuracy: 1.0)
         XCTAssertGreaterThan(fitting.height, 250)
         XCTAssertLessThanOrEqual(fitting.height, 455, "MenuBarPopoverView fitting height inflated: \(fitting.height)")
     }

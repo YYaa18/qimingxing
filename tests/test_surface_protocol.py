@@ -328,7 +328,10 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
 
     ok_del = client.delete("/api/wiki/page", params={"path": u_payload["path"]})
     assert ok_del.status_code == 200
-    assert ok_del.json() == {"deleted": True, "path": u_payload["path"]}
+    delete_body = ok_del.json()
+    assert delete_body["deleted"] is True
+    assert delete_body["path"] == u_payload["path"]
+    assert delete_body["trashed_path"].startswith(".trash/")
 
     # Deleting again returns 404, and index no longer lists deleted doc
     missing_del = client.delete("/api/wiki/page", params={"path": u_payload["path"]})

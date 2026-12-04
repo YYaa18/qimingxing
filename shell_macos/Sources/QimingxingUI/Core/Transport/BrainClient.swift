@@ -51,11 +51,11 @@ final class BrainClient: ObservableObject {
     @Published var pendingApprovals: [PendingApprovalItem] = []
     @Published var artifactCapsules: [ArtifactCapsuleItem] = []
     @Published var chatInputHotkey: String = "option+space"
-    @Published var settingsHotkey: String = "option+k"
-    @Published var cancelHotkey: String = "option+esc"
-    @Published var insertAtCursorHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.insertAtCursorDefaultsKey) ?? "option+i"
-    @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? "option+d"
-    @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? "option+shift+space"
+    @Published var settingsHotkey: String = ""
+    @Published var cancelHotkey: String = ""
+    @Published var insertAtCursorHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.insertAtCursorDefaultsKey) ?? ""
+    @Published var dropPocketHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.dropPocketDefaultsKey) ?? ""
+    @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? ""
     @Published var workspaceHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.workspaceDefaultsKey) ?? "option+w"
     private var terminalTaskStatuses: [String: String] = [:]
 
@@ -426,8 +426,8 @@ final class BrainClient: ObservableObject {
             }
             if let sc = payload["shortcuts"] as? [String: Any] {
                 let chatHk = (sc["chat_input_hotkey"] as? String) ?? "option+space"
-                let settingsHk = (sc["settings_hotkey"] as? String) ?? "option+k"
-                let cancelHk = (sc["cancel_hotkey"] as? String) ?? "option+esc"
+                let settingsHk = (sc["settings_hotkey"] as? String) ?? ""
+                let cancelHk = (sc["cancel_hotkey"] as? String) ?? ""
                 chatInputHotkey = chatHk
                 settingsHotkey = settingsHk
                 cancelHotkey = cancelHk
@@ -437,8 +437,8 @@ final class BrainClient: ObservableObject {
 
         case "system.shortcuts_sync":
             let chatHk = (payload["chat_input_hotkey"] as? String) ?? "option+space"
-            let settingsHk = (payload["settings_hotkey"] as? String) ?? "option+k"
-            let cancelHk = (payload["cancel_hotkey"] as? String) ?? "option+esc"
+            let settingsHk = (payload["settings_hotkey"] as? String) ?? ""
+            let cancelHk = (payload["cancel_hotkey"] as? String) ?? ""
             chatInputHotkey = chatHk
             settingsHotkey = settingsHk
             cancelHotkey = cancelHk

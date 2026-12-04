@@ -33,17 +33,38 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// P1: 5 user-facing top-level preference tabs aligned with DualModeSettingsSpec.
+    static let primaryPreferenceTabs: [SettingsSection] = [
+        .general, .routing, .shortcuts, .voicePrivacy, .knowledge
+    ]
+
+    /// Maps secondary/extension sections under the 5th top-level tab ("知识与扩展").
+    var primaryPreferenceTab: SettingsSection {
+        switch self {
+        case .general: return .general
+        case .routing: return .routing
+        case .shortcuts: return .shortcuts
+        case .voicePrivacy: return .voicePrivacy
+        case .knowledge, .skills, .workerProfiles, .browser, .mcp:
+            return .knowledge
+        }
+    }
+
+    var isKnowledgeExtensionSubtab: Bool {
+        primaryPreferenceTab == .knowledge
+    }
+
     var subtitle: String {
         switch self {
         case .general: return "启动、外观与系统权限"
-        case .routing: return "服务商池、能力槽位与 System One"
-        case .voicePrivacy: return "隐私模式与语音闭环"
-        case .knowledge: return "本地 Wiki、后台认知与沙箱隔离"
+        case .routing: return "服务商池与模型路由"
+        case .voicePrivacy: return "隐私模式与语音播报"
+        case .knowledge: return "知识库、技能、浏览器与 MCP 扩展"
         case .skills: return "避坑经验、外部技能与定时任务"
-        case .workerProfiles: return "运行配置、工具边界与验收条款"
+        case .workerProfiles: return "后台任务模板与工具边界"
         case .shortcuts: return "全局与壳内快捷键"
-        case .browser: return "隔离浏览器与 live 接管"
-        case .mcp: return "第三方 MCP Server"
+        case .browser: return "隔离浏览器与实时接管"
+        case .mcp: return "第三方 MCP 服务扩展"
         }
     }
 }
@@ -115,6 +136,11 @@ func modelSortRank(_ model: String) -> Int {
         }
         return max(0, rank)
     }
+    if lower == "step-router-v1" { return 0 }
+    if lower == "step-5-preview" { return 1 }
+    if lower == "step-5" { return 2 }
+    if lower == "step-3.7-flash" { return 3 }
+    if lower.hasPrefix("step-3.5-flash") { return 4 }
     if lower.contains("deepseek-flash") { return 0 }
     if lower.contains("deepseek-v4-pro") { return 1 }
     if lower.hasPrefix("deepseek-") { return 5 }
@@ -135,11 +161,11 @@ func preferredDefaultModel(_ models: [String], kind: RouteSlotKind) -> String {
     let preference: [String]
     switch kind {
     case .chat, .fast:
-        // Gemini 4 Hydrogen is the vendor's default general-purpose model;
-        // DeepSeek flash is preferred for cost/latency.
-        preference = ["hydrogen", "carbon", "neon", "flash", "pro", "gpt-4o"]
+        // Prefer Step Router V1 on StepFun Step Plan, Gemini 4 Hydrogen, or DeepSeek Flash.
+        preference = ["step-router-v1", "hydrogen", "carbon", "neon", "flash", "pro", "gpt-4o"]
     case .vision:
-        preference = ["carbon", "neon", "hydrogen", "flash", "pro", "ocr"]
+        // Note: step-router-v1 does not support vision; prefer step-3.7-flash for StepFun vision.
+        preference = ["step-3.7-flash", "carbon", "neon", "hydrogen", "flash", "pro", "ocr"]
     case .asr:
         preference = ["asr", "whisper", "transcribe", "sensevoice"]
     case .tts:

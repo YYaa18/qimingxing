@@ -22,6 +22,16 @@ extension WorkspaceRootView {
                 }
                 quietSearchField("搜索表格")
                 Button {
+                    Task { @MainActor in await createSheetDirectly() }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.qmxIcon)
+                .help("新建空白智能表")
+                .accessibilityLabel("新建空白智能表")
+
+                Button {
                     Task { await refreshSheets() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -32,8 +42,8 @@ extension WorkspaceRootView {
                 .accessibilityLabel("刷新智能表列表")
 
                 Menu {
-                    Button("新建空白表…") {
-                        Task { @MainActor in await createSheetWithPrompt() }
+                    Button("新建空白表") {
+                        Task { @MainActor in await createSheetDirectly() }
                     }
                     Button("导入 CSV / XLSX…") {
                         isImportingSheet = true
@@ -430,19 +440,9 @@ extension WorkspaceRootView {
     }
 
     @MainActor
-    private func createSheetWithPrompt() async {
-        let alert = NSAlert()
-        alert.messageText = "新建空白智能表"
-        alert.informativeText = "会创建一张包含「名称」文本列的空表。"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "表格名称"
-        field.stringValue = "未命名表格"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let rawTitle = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = rawTitle.isEmpty ? "未命名表格" : rawTitle
+    func createSheetDirectly(title rawTitle: String = "未命名表格") async {
+        let cleanTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = cleanTitle.isEmpty ? "未命名表格" : cleanTitle
         let result = await brainClient.createSheet(title: title)
         guard result.ok else {
             showSheetTransfer(result.message, isError: true)

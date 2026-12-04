@@ -135,6 +135,7 @@ struct ShortcutRecorderField: View {
     @State private var monitor: Any?
 
     var body: some View {
+        let isEmpty = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(spacing: 6) {
             Button {
                 if isRecording {
@@ -153,27 +154,43 @@ struct ShortcutRecorderField: View {
                             .foregroundStyle(QMXTheme.accent)
                     } else {
                         Text(ShortcutFormatter.displaySymbols(for: value))
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textPrimary)
+                            .font(.system(size: 12, weight: isEmpty ? .regular : .medium, design: .monospaced))
+                            .foregroundStyle(isEmpty ? QMXTheme.textTertiary : QMXTheme.textPrimary)
                     }
                 }
                 .padding(.horizontal, 10)
                 .frame(minWidth: 112)
                 .frame(height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isRecording ? QMXTheme.accentSoft : QMXTheme.surfaceMuted)
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(isRecording ? QMXTheme.accentSoft : QMXTheme.surfaceRaised)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                         .strokeBorder(isRecording ? QMXTheme.accent.opacity(0.75) : QMXTheme.hairline, lineWidth: isRecording ? 1 : 0.5)
                 )
             }
             .buttonStyle(.plain)
-            .help(isRecording ? "按下组合键完成录制，按 Esc 取消" : "点击以录制新的快捷键")
+            .help(isRecording ? "按下组合键完成录制，按 Esc 取消，按 ⌫ 清空" : "点击以录制新的快捷键")
+
+            if !isEmpty {
+                Button {
+                    stopRecording()
+                    value = ""
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("清空快捷键（取消全局绑定）")
+            }
 
             if value != defaultValue {
                 Button {
+                    stopRecording()
                     value = defaultValue
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
@@ -183,7 +200,7 @@ struct ShortcutRecorderField: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("恢复默认 (\(ShortcutFormatter.displaySymbols(for: defaultValue)))")
+                .help(defaultValue.isEmpty ? "恢复默认（未设置）" : "恢复默认 (\(ShortcutFormatter.displaySymbols(for: defaultValue)))")
             }
         }
         .onDisappear {
@@ -196,8 +213,13 @@ struct ShortcutRecorderField: View {
         isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             if event.type == .keyDown {
-                if event.keyCode == UInt16(kVK_Escape),
-                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                let noModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+                if event.keyCode == UInt16(kVK_Escape), noModifiers {
+                    stopRecording()
+                    return nil
+                }
+                if (event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)), noModifiers {
+                    value = ""
                     stopRecording()
                     return nil
                 }

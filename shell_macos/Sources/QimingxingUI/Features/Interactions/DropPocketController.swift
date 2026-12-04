@@ -1110,7 +1110,7 @@ struct EdgeShelfRootView: View {
     private var isDark: Bool { colorScheme == .dark }
 
     private var cyanGlowColor: Color {
-        isDark ? Color(red: 0.36, green: 0.88, blue: 1.0) : QMXTheme.accent
+        QMXTheme.accent
     }
 
     var body: some View {
@@ -1124,15 +1124,10 @@ struct EdgeShelfRootView: View {
                 )
             }
             LinearGradient(
-                colors: isDark
-                    ? [
-                        Color(red: 0.095, green: 0.110, blue: 0.138).opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.80),
-                        Color(red: 0.058, green: 0.068, blue: 0.088).opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.84),
-                    ]
-                    : [
-                        Color.white.opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.82),
-                        Color(white: 0.95).opacity(QMXTheme.isHeadlessDump ? 0.98 : 0.88),
-                    ],
+                colors: [
+                    QMXTheme.surfaceRaised.opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.86),
+                    QMXTheme.surface.opacity(QMXTheme.isHeadlessDump ? 0.98 : 0.90),
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )

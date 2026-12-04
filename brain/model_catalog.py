@@ -37,6 +37,12 @@ _CATALOG: tuple[tuple[str, ModelCapabilities], ...] = (
     ("gpt-4o", ModelCapabilities(128_000, 16_384, supports_vision=True, supports_cache=True, source="catalog")),
     ("o3", ModelCapabilities(200_000, 100_000, supports_reasoning=True, source="catalog")),
     ("o4-mini", ModelCapabilities(200_000, 100_000, supports_reasoning=True, source="catalog")),
+    # StepFun Step Plan family (https://api.stepfun.com/step_plan/v1)
+    ("step-router-v1", ModelCapabilities(256_000, 64_000, supports_tools=True, supports_vision=False, supports_cache=True, supports_reasoning=True, source="catalog")),
+    ("step-5-preview", ModelCapabilities(1_000_000, 64_000, supports_tools=True, supports_vision=False, supports_cache=True, supports_reasoning=True, source="catalog")),
+    ("step-5", ModelCapabilities(1_000_000, 64_000, supports_tools=True, supports_vision=False, supports_cache=True, supports_reasoning=True, source="catalog")),
+    ("step-3.7-flash", ModelCapabilities(256_000, 64_000, supports_tools=True, supports_vision=True, supports_cache=True, supports_reasoning=True, source="catalog")),
+    ("step-3.5-flash", ModelCapabilities(256_000, 32_768, supports_tools=True, supports_vision=False, supports_cache=True, supports_reasoning=True, source="catalog")),
     # Anthropic fallback
     ("claude", ModelCapabilities(200_000, 64_000, supports_vision=True, supports_cache=True, source="catalog")),
 )

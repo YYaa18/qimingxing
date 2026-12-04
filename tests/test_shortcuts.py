@@ -32,11 +32,11 @@ def test_shortcuts_config_load_sanitize_and_save_sync(tmp_path: Path) -> None:
     cfg_path.write_text("default_profile: mock_local\n", encoding="utf-8")
 
     cfg = load_config(cfg_path)
-    assert cfg.shortcuts.ptt_hotkey == "right_option"
+    assert cfg.shortcuts.ptt_hotkey == ""
     assert cfg.shortcuts.chat_input_hotkey == "option+space"
-    assert cfg.shortcuts.cancel_hotkey == "option+esc"
-    assert cfg.shortcuts.toggle_dock_hotkey == "option+h"
-    assert cfg.shortcuts.settings_hotkey == "option+k"
+    assert cfg.shortcuts.cancel_hotkey == ""
+    assert cfg.shortcuts.toggle_dock_hotkey == ""
+    assert cfg.shortcuts.settings_hotkey == ""
 
     sanitized = get_sanitized_settings(cfg)
     assert sanitized["shortcuts"]["chat_input_hotkey"] == "option+space"
@@ -59,6 +59,26 @@ def test_shortcuts_config_load_sanitize_and_save_sync(tmp_path: Path) -> None:
     assert updated.shortcuts.cancel_hotkey == "f4"
     assert updated.shortcuts.toggle_dock_hotkey == "option+d"
     assert updated.shortcuts.settings_hotkey == "option+s"
+
+    # Clearing shortcuts to empty string persists cleanly without reverting to legacy defaults
+    cleared = save_settings_to_yaml(
+        {
+            "shortcuts": {
+                "ptt_hotkey": "",
+                "chat_input_hotkey": "",
+                "cancel_hotkey": "",
+                "toggle_dock_hotkey": "",
+                "settings_hotkey": "",
+            }
+        },
+        config_path=cfg_path,
+    )
+    assert cleared.shortcuts.ptt_hotkey == ""
+    assert cleared.audio.ptt.hotkey == ""
+    assert cleared.shortcuts.chat_input_hotkey == ""
+    assert cleared.shortcuts.cancel_hotkey == ""
+    assert cleared.shortcuts.toggle_dock_hotkey == ""
+    assert cleared.shortcuts.settings_hotkey == ""
 
 
 def test_macos_listener_multi_action_and_live_reload() -> None:
@@ -165,7 +185,7 @@ def test_hub_shortcuts_sync_and_trigger_routing(tmp_path: Path) -> None:
                 )
             )
             welcome_s = _recv_until(senses_ws, "system.welcome")
-            assert welcome_s["payload"]["shortcuts"]["ptt_hotkey"] == "right_option"
+            assert welcome_s["payload"]["shortcuts"]["ptt_hotkey"] == ""
             _recv_until(senses_ws, "system.privacy_state")
             _recv_until(body_ws, "system.privacy_state")
 
