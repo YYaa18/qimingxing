@@ -82,7 +82,20 @@ def _sandbox_python() -> Path:
     executable = Path(sys.executable)
     resolved = executable.resolve()
     if "Python.app" in str(executable) or "Python.app" in str(resolved):
-        bindir = Path(sysconfig.get_config_var("BINDIR") or "")
+        framework_version = next(
+            (
+                ancestor
+                for ancestor in resolved.parents
+                if ancestor.parent.name == "Versions"
+                and ancestor.parent.parent.name == "Python.framework"
+            ),
+            None,
+        )
+        bindir = (
+            framework_version / "bin"
+            if framework_version is not None
+            else Path(sysconfig.get_config_var("BINDIR") or "")
+        )
         versioned = bindir / f"python{sys.version_info.major}.{sys.version_info.minor}"
         if versioned.exists():
             return versioned
