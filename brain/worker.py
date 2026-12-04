@@ -4,9 +4,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set
 
-from brain.tools.registry import ToolRegistry
+if TYPE_CHECKING:
+    from brain.tools.registry import ToolRegistry
 
 # Fixed Router surface. Keep this list sorted/deterministic; it is part of the
 # KV prefix contract. Heavy execution tools are physically absent here.
@@ -245,6 +246,8 @@ def build_router_registry(
     Prefix-Cache-friendly tool buckets (`quick`, `live_doc`, `live_sheet`, `full`);
     omitting `bucket` preserves the full `ROUTER_TOOL_NAMES` allow-list.
     """
+    from brain.tools.registry import ToolRegistry
+
     base_names = ROUTER_TOOL_BUCKETS.get(str(bucket or "full"), ROUTER_TOOL_NAMES)
     allowed = set(base_names)
     if extra_tool_names:
@@ -306,6 +309,8 @@ def build_worker_registry(
     full: ToolRegistry,
     allowed_packs: Iterable[str],
 ) -> ToolRegistry:
+    from brain.tools.registry import ToolRegistry
+
     # Clarification is a control-plane action, not a capability pack: a Worker
     # that cannot ask must either guess or burn steps. Keep it available to
     # every packed task.
