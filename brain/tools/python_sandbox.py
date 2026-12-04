@@ -10,6 +10,7 @@ import resource
 import shutil
 import signal
 import sys
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -81,7 +82,16 @@ def _sandbox_python() -> Path:
     executable = Path(sys.executable)
     resolved = executable.resolve()
     if "Python.app" in str(executable) or "Python.app" in str(resolved):
-        return Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+        bindir = Path(sysconfig.get_config_var("BINDIR") or "")
+        versioned = bindir / f"python{sys.version_info.major}.{sys.version_info.minor}"
+        if versioned.exists():
+            return versioned
+        unversioned = bindir / f"python{sys.version_info.major}"
+        if unversioned.exists():
+            return unversioned
+        base = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+        if "Python.app" not in str(base):
+            return base
     return executable
 
 
