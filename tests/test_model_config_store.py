@@ -141,7 +141,13 @@ def test_fresh_models_db_seeds_providers_without_routing(tmp_path: Path) -> None
 
     assert store.db_path.exists()
     assert (store.db_path.stat().st_mode & 0o777) == 0o600
-    assert {"deepseek", "gemini", "openai"}.issubset(cfg.providers.keys())
+    assert {"deepseek", "gemini", "openai", "stepfun"}.issubset(cfg.providers.keys())
+    assert cfg.providers["stepfun"].base_url == "https://api.stepfun.com/step_plan/v1"
+    step_models = {m["model_id"]: m for m in store.provider_models("stepfun")}
+    assert "step-router-v1" in step_models
+    assert step_models["step-router-v1"]["supports_vision"] == 0
+    assert step_models["step-router-v1"]["supports_reasoning"] == 1
+    assert step_models["step-3.7-flash"]["supports_vision"] == 1
     assert cfg.model_routing.chat.model == ""
     assert cfg.profiles == {}
     assert store.provider_models("deepseek")

@@ -421,7 +421,6 @@ struct WalkieTalkieCapsuleView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 31, style: .continuous)
-        let isDark = colorScheme == .dark
         ZStack {
             if !QMXTheme.isHeadlessDump {
                 VisualEffectBlur(
@@ -431,8 +430,8 @@ struct WalkieTalkieCapsuleView: View {
                     cornerRadius: 0
                 )
             }
-            (isDark ? Color(red: 0.067, green: 0.078, blue: 0.102) : Color.white)
-                .opacity(QMXTheme.isHeadlessDump ? 0.94 : 0.84)
+            QMXTheme.surface
+                .opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.88)
 
             HStack(spacing: 12) {
                 waveformIndicator
@@ -486,7 +485,7 @@ struct WalkieTalkieCapsuleView: View {
 
     private var waveformIndicator: some View {
         let level = reduceMotion ? 0.45 : max(0.18, controller.audioLevel)
-        let barColor = colorScheme == .dark ? Color(red: 0.36, green: 0.88, blue: 1.0) : QMXTheme.accent
+        let barColor = QMXTheme.accent
         return HStack(spacing: 3) {
             ForEach(0..<barScales.count, id: \.self) { idx in
                 let height = max(5, 22 * barScales[idx] * level)

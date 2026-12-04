@@ -281,7 +281,7 @@ private final class LassoSelectionView: NSView {
 
             let border = NSBezierPath(rect: rect.insetBy(dx: 0.75, dy: 0.75))
             border.lineWidth = 1.5
-            NSColor(calibratedRed: 0.36, green: 0.88, blue: 1.0, alpha: 0.95).setStroke()
+            NSColor.controlAccentColor.withAlphaComponent(0.95).setStroke()
             border.stroke()
 
             let sizeText = "\(Int(rect.width)) × \(Int(rect.height))"
@@ -295,7 +295,7 @@ private final class LassoSelectionView: NSView {
             let pillX = min(max(rect.minX, 8), bounds.maxX - pillSize.width - 8)
             let pillY = rect.minY >= pillSize.height + 10 ? rect.minY - pillSize.height - 6 : rect.maxY + 6
             let pillRect = NSRect(origin: NSPoint(x: pillX, y: pillY), size: pillSize)
-            NSColor(calibratedRed: 0.067, green: 0.078, blue: 0.102, alpha: 0.88).setFill()
+            NSColor(srgbRed: 0.08, green: 0.08, blue: 0.09, alpha: 0.90).setFill()
             NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6).fill()
             attrStr.draw(at: NSPoint(x: pillRect.minX + 6, y: pillRect.minY + 3))
         }
@@ -772,7 +772,6 @@ struct LassoPopoverView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let isDark = colorScheme == .dark
         VStack(alignment: .leading, spacing: 10) {
             headerRow
 
@@ -797,8 +796,8 @@ struct LassoPopoverView: View {
                 if !QMXTheme.isHeadlessDump {
                     VisualEffectBlur(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 0)
                 }
-                (isDark ? Color(red: 0.067, green: 0.078, blue: 0.102) : QMXTheme.surface)
-                    .opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.86)
+                QMXTheme.surface
+                    .opacity(QMXTheme.isHeadlessDump ? 0.96 : 0.88)
             }
         )
         .clipShape(shape)

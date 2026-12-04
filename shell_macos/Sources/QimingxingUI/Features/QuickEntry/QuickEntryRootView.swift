@@ -47,6 +47,9 @@ struct QuickEntryRootView: View {
     @State private var contextPickerQuery = ""
     @State private var contextCandidates: [QuickEntryContextCandidate] = []
     @State private var contextPickerLoading = false
+    @State private var contextPickerSelectedIndex = 0
+    @State private var contextPickerKeyMonitor: Any?
+    @FocusState private var isContextPickerFocused: Bool
     @State private var showPromoteDrawer = false
     @State private var promoteMode: QuickEntryPromoteMode = .liveDoc
     @State private var promoteTitle = ""
@@ -498,6 +501,7 @@ struct QuickEntryRootView: View {
             || inputState.capturedSelection != nil
             || showsInsertChip
             || totalAttachedFileCount > 0
+            || inputState.includeScreen
     }
 
     private var contextStripHeight: CGFloat {
@@ -634,6 +638,29 @@ struct QuickEntryRootView: View {
                 .help("展开/收起多文件管理抽屉")
             }
 
+            if inputState.includeScreen {
+                Button {
+                    inputState.includeScreen = false
+                    onDesiredHeightChange(chatHeight, true)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "display")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text("看屏已开 ×")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(QMXTheme.accent)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
+                            .fill(QMXTheme.accentSoft)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("点击关闭看屏")
+            }
+
             if let mode = inputState.activeTurnMode {
                 Text("·")
                     .foregroundStyle(QMXTheme.borderSubtle)
@@ -711,8 +738,8 @@ struct QuickEntryRootView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
-                Text("\(filteredContextCandidates.count) 项 · 上限 8")
-                    .font(.system(size: 12, design: .monospaced))
+                Text("↑↓ 选择 · ↵ 勾选 · \(filteredContextCandidates.count) 项")
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Button {
                     closeContextPicker()
@@ -737,6 +764,10 @@ struct QuickEntryRootView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textPrimary)
+                    .focused($isContextPickerFocused)
+                    .onSubmit {
+                        toggleHighlightedContextCandidate()
+                    }
             }
             .padding(.horizontal, 9)
             .frame(height: 30)
@@ -746,6 +777,9 @@ struct QuickEntryRootView: View {
             )
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
+            .onChange(of: contextPickerQuery) { _ in
+                contextPickerSelectedIndex = 0
+            }
 
             if contextPickerLoading {
                 ProgressView()
@@ -761,8 +795,8 @@ struct QuickEntryRootView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(filteredContextCandidates) { candidate in
-                            contextCandidateRow(candidate)
+                        ForEach(Array(filteredContextCandidates.enumerated()), id: \.element.id) { index, candidate in
+                            contextCandidateRow(candidate, isHighlighted: index == contextPickerSelectedIndex)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -783,6 +817,9 @@ struct QuickEntryRootView: View {
             }
         }
         .background(QMXTheme.listSurface)
+        .onDisappear {
+            removeContextPickerKeyMonitor()
+        }
     }
 
     private var filteredContextCandidates: [QuickEntryContextCandidate] {
@@ -795,7 +832,7 @@ struct QuickEntryRootView: View {
         }
     }
 
-    private func contextCandidateRow(_ candidate: QuickEntryContextCandidate) -> some View {
+    private func contextCandidateRow(_ candidate: QuickEntryContextCandidate, isHighlighted: Bool) -> some View {
         let selected = inputState.contextRefs.contains { $0.id == candidate.id }
         return Button {
             toggleContextCandidate(candidate)
@@ -803,7 +840,7 @@ struct QuickEntryRootView: View {
             HStack(spacing: 9) {
                 Image(systemName: contextKindIcon(candidate.kind))
                     .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
+                    .foregroundStyle(selected || isHighlighted ? QMXTheme.accent : QMXTheme.textSecondary)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(candidate.title)
@@ -820,13 +857,17 @@ struct QuickEntryRootView: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(QMXTheme.accent)
+                } else if isHighlighted {
+                    Text("↵")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.accentSoft : .clear)
+                    .fill(selected ? QMXTheme.accentSoft : (isHighlighted ? QMXTheme.surfaceRaised : .clear))
             )
             .contentShape(Rectangle())
         }
@@ -849,16 +890,63 @@ struct QuickEntryRootView: View {
         guard !QMXTheme.isHeadlessDump else { return }
         showContextPicker = true
         contextPickerQuery = ""
+        contextPickerSelectedIndex = 0
         showFilesDrawer = false
         showModelDrawer = false
+        isContextPickerFocused = true
+        installContextPickerKeyMonitor()
         onDesiredHeightChange(chatHeight, true)
         Task { await loadContextCandidates() }
     }
 
     private func closeContextPicker() {
+        removeContextPickerKeyMonitor()
         showContextPicker = false
+        isContextPickerFocused = false
         onDesiredHeightChange(chatHeight, true)
         inputState.focusRequestToken = UUID()
+    }
+
+    private func toggleHighlightedContextCandidate() {
+        let items = filteredContextCandidates
+        guard !items.isEmpty else { return }
+        let clamped = min(max(0, contextPickerSelectedIndex), items.count - 1)
+        toggleContextCandidate(items[clamped])
+    }
+
+    private func installContextPickerKeyMonitor() {
+        removeContextPickerKeyMonitor()
+        contextPickerKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard showContextPicker else { return event }
+            let noMods = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            guard noMods else { return event }
+            switch event.keyCode {
+            case 125: // Down arrow
+                let count = filteredContextCandidates.count
+                if count > 0 {
+                    contextPickerSelectedIndex = (contextPickerSelectedIndex + 1) % count
+                }
+                return nil
+            case 126: // Up arrow
+                let count = filteredContextCandidates.count
+                if count > 0 {
+                    contextPickerSelectedIndex = (contextPickerSelectedIndex - 1 + count) % count
+                }
+                return nil
+            case 53: // Escape
+                closeContextPicker()
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    private func removeContextPickerKeyMonitor() {
+        if let monitor = contextPickerKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            contextPickerKeyMonitor = nil
+        }
     }
 
     private func loadContextCandidates() async {
@@ -2147,7 +2235,7 @@ struct QuickEntryRootView: View {
 
             Spacer(minLength: 8)
 
-            // Right: Model switcher (opens Screen 17 full-width 2-col drawer) + compact tools
+            // Right: Streamlined 4 controls (Model switcher + Attachments/Tools menu + New chat + Send/Stop)
             if brainClient.profiles.isEmpty {
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenSettings, object: "routing")
@@ -2157,7 +2245,7 @@ struct QuickEntryRootView: View {
                         .foregroundStyle(QMXTheme.accent)
                 }
                 .buttonStyle(.plain)
-                .help("先连接 DeepSeek 或 Gemini，并选择对话模型")
+                .help("先连接模型服务商并选择对话模型")
             } else {
                 Button {
                     let opening = !showModelDrawer
@@ -2179,64 +2267,66 @@ struct QuickEntryRootView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("展开/收起全宽双列模型切换抽屉")
+                .help("切换推理模型")
             }
 
-            Button {
-                NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
-            } label: {
-                Image(systemName: "mic")
-                    .font(.system(size: 13, weight: .regular))
-            }
-            .buttonStyle(.qmxIcon)
-            .help("语音输入（或长按 ⌥Space 说话）")
-            .accessibilityLabel("语音输入")
-
-            Button {
-                brainClient.setTTSEnabled(!brainClient.ttsEnabled)
-            } label: {
-                Image(systemName: brainClient.ttsEnabled ? "speaker.wave.2.fill" : "speaker.slash")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(brainClient.ttsEnabled ? QMXTheme.accent : QMXTheme.textSecondary)
-            }
-            .buttonStyle(.qmxIcon)
-            .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(brainClient.ttsEnabled ? QMXTheme.accentSoft : .clear)
-            )
-            .help(brainClient.ttsEnabled ? "已开启朗读回答（点击关闭）" : "朗读回答")
-            .accessibilityLabel(brainClient.ttsEnabled ? "关闭朗读回答" : "朗读回答")
-
-            Button {
-                pickAttachmentFile()
+            Menu {
+                Button {
+                    pickAttachmentFile()
+                } label: {
+                    Label("添加本地文件…", systemImage: "paperclip")
+                }
+                Divider()
+                Button {
+                    inputState.includeScreen.toggle()
+                } label: {
+                    Label(
+                        inputState.includeScreen ? "关闭看屏上下文" : "附带当前屏幕",
+                        systemImage: inputState.includeScreen ? "display.and.arrow.down" : "display"
+                    )
+                }
+                Button {
+                    NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
+                } label: {
+                    Label("屏幕圈选问答", systemImage: "viewfinder")
+                }
+                Divider()
+                Button {
+                    NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
+                } label: {
+                    Label("语音输入（或长按 ⌥Space）", systemImage: "mic")
+                }
+                Button {
+                    brainClient.setTTSEnabled(!brainClient.ttsEnabled)
+                } label: {
+                    Label(
+                        brainClient.ttsEnabled ? "关闭朗读回答" : "开启朗读回答",
+                        systemImage: brainClient.ttsEnabled ? "speaker.wave.2.fill" : "speaker.slash"
+                    )
+                }
             } label: {
                 Image(systemName: "paperclip")
                     .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(inputState.includeScreen ? QMXTheme.accent : QMXTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(inputState.includeScreen ? QMXTheme.accentSoft : .clear)
+                    )
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.qmxIcon)
-            .help("添加文件")
-
-            Button {
-                inputState.includeScreen.toggle()
-            } label: {
-                Image(systemName: inputState.includeScreen ? "display.and.arrow.down" : "display")
-                    .font(.system(size: 13, weight: .regular))
-            }
-            .buttonStyle(.qmxIcon)
-            .foregroundStyle(inputState.includeScreen ? QMXTheme.accent : QMXTheme.textSecondary)
-            .help("看屏（右键可选择圈选问答 ⌥⇧Space）")
-            .contextMenu {
-                Button("屏幕圈选问答 (⌥⇧Space)") {
-                    NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
-                }
-            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .help("添加文件或切换看屏 / 语音工具")
 
             Button(action: startNewConversation) {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .regular))
             }
             .buttonStyle(.qmxIcon)
-            .help("新对话")
+            .keyboardShortcut("n", modifiers: .command)
+            .help("新对话 (⌘N)")
 
             if brainClient.isGenerating {
                 Button {

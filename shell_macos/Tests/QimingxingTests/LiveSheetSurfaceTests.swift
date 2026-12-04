@@ -1,4 +1,7 @@
+import AppKit
+import SwiftUI
 import XCTest
+import WebKit
 @testable import QimingxingUI
 
 @MainActor
@@ -75,6 +78,43 @@ final class LiveSheetSurfaceTests: XCTestCase {
         XCTAssertEqual(payloads[1]["active"] as? Bool, false)
         XCTAssertEqual(payloads[1]["surface_type"] as? String, "live_sheet")
         XCTAssertEqual(bridge.activeSheetPath, "")
+    }
+
+    func testSmartTableWebViewIsNotWrappedInNativeScrollView() throws {
+        let pane = WorkspaceSmartTablePane(
+            payload: ["sheet_path": "test.qtable.json", "revision": "r1"],
+            bridge: LiveSheetSurfaceBridge(),
+            onFetchProposals: { _ in [] },
+            onApplyProposal: { _ in (true, "") },
+            onRejectProposal: { _ in (true, "") },
+            onFetchScripts: { _ in [:] },
+            onRunScript: { _, _, _, _, _ in [:] },
+            onPromoteScript: { _, _, _, _ in (true, "") },
+            onAskAI: { _, _, _, _, _, _, _ in },
+            onSaveOps: { _, _, _ in (true, "", "r2") },
+            onAIFill: { _, _, _, _, _ in (true, "", "p1", 0) },
+            onApproveScript: { _, _, _ in (true, "") },
+            onSaveScript: { _, _, _, _, _, _ in (true, "") },
+            onDeleteScript: { _, _, _ in (true, "") },
+            onUploadAttachment: { _, _ in (true, "", nil) },
+            onDownloadAttachment: { _ in (true, "", Data()) },
+            onProposalApplied: {}
+        )
+        let host = NSHostingView(rootView: pane)
+        host.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        host.layoutSubtreeIfNeeded()
+
+        let webView = try XCTUnwrap(Self.findWKWebView(in: host))
+        XCTAssertNil(webView.enclosingScrollView, "Native outer scrolling causes the blue focus ring and overlapping content")
+        XCTAssertEqual(webView.focusRingType.rawValue, 0)
+    }
+
+    private static func findWKWebView(in view: NSView) -> WKWebView? {
+        if let webView = view as? WKWebView { return webView }
+        for subview in view.subviews {
+            if let found = findWKWebView(in: subview) { return found }
+        }
+        return nil
     }
 
     func testSheetSummaryParserKeepsListMetadata() {

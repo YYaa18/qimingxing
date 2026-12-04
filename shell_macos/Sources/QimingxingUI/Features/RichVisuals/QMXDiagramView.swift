@@ -186,8 +186,8 @@ private struct FlowchartCanvasView: View {
         ScrollView([.horizontal, .vertical], showsIndicators: true) {
             Canvas { context, _ in
                 let lineColor = isDark ? Color.white.opacity(0.36) : Color.black.opacity(0.32)
-                let labelBg = isDark ? Color(red: 0.14, green: 0.16, blue: 0.21) : Color.white
-                let nodeFill = isDark ? Color(red: 0.12, green: 0.14, blue: 0.19) : Color(white: 0.98)
+                let labelBg = QMXTheme.surfaceRaised
+                let nodeFill = QMXTheme.surface
                 let nodeStroke = isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.16)
                 let textColor = isDark ? Color.white.opacity(0.92) : Color(white: 0.12)
                 let edgeTextColor = isDark ? Color.white.opacity(0.75) : Color(white: 0.30)
@@ -342,7 +342,7 @@ private struct SequenceCanvasView: View {
 
         return ScrollView([.horizontal, .vertical], showsIndicators: true) {
             Canvas { context, _ in
-                let boxFill = isDark ? Color(red: 0.12, green: 0.14, blue: 0.19) : Color(white: 0.98)
+                let boxFill = QMXTheme.surface
                 let boxStroke = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.16)
                 let lineColor = isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.18)
                 let arrowColor = isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.50)

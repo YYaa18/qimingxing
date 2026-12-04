@@ -556,21 +556,28 @@ class WikiStore:
         return await self.read_page(candidate)
 
     async def delete_page(self, path: str) -> Dict[str, Any]:
-        """Delete a local Markdown page inside safe page roots and clean indexes."""
+        """Move a local Markdown page inside safe page roots into .trash and clean indexes."""
         self.ensure()
         target = self._path(path, must_exist=True)
         rel = self._relative(target)
         first_segment = rel.split("/", 1)[0]
         if first_segment not in _SAFE_PAGE_ROOTS or target.suffix.lower() != ".md":
             raise ValueError(f"不允许删除受保护路径: {rel}")
-        target.unlink()
+        trash_dir = (self.root / ".trash").resolve()
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        trashed = trash_dir / f"{target.stem}.{int(time.time() * 1000)}.md"
+        os.replace(target, trashed)
         if self.backend is not None:
             if hasattr(self.backend, "delete_wiki_page"):
                 await self.backend.delete_wiki_page(rel)
             elif hasattr(self.backend, "replace_wiki_links"):
                 await self.backend.replace_wiki_links(rel, [])
         self._rebuild_index()
-        return {"deleted": True, "path": rel}
+        return {
+            "deleted": True,
+            "path": rel,
+            "trashed_path": trashed.relative_to(self.root).as_posix(),
+        }
 
     def save_asset(self, filename: str, data: bytes) -> Dict[str, Any]:
         """Persist an uploaded image/audio/video file safely under wiki/assets/."""

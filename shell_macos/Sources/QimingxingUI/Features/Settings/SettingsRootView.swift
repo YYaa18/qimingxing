@@ -39,6 +39,7 @@ struct SettingsRootView: View {
     @State private var speechGranted = PermissionGuideHelper.isGranted(.speechRecognition)
     @State private var calendarsGranted = PermissionGuideHelper.isGranted(.calendars)
     @State private var remindersGranted = PermissionGuideHelper.isGranted(.reminders)
+    @State private var diagnosticsCopied = false
 
     var body: some View {
         // Stitch Screen 18 (Settings.html): Standalone macOS Preferences Window
@@ -164,21 +165,21 @@ struct SettingsRootView: View {
         }
     }
 
-    private static let orderedPreferenceTabs: [SettingsSection] = [
-        .general, .routing, .knowledge, .skills, .workerProfiles, .voicePrivacy, .shortcuts, .browser, .mcp
+    private static let extensionSubtabs: [(label: String, section: SettingsSection)] = [
+        ("知识与后台", .knowledge),
+        ("技能与定时", .skills),
+        ("任务模板", .workerProfiles),
+        ("浏览器", .browser),
+        ("MCP 扩展", .mcp),
     ]
 
     private func shortTabTitle(for section: SettingsSection) -> String {
         switch section {
         case .general: return "通用"
-        case .routing: return "模型路由"
-        case .knowledge: return "知识与后台"
-        case .skills: return "技能"
-        case .workerProfiles: return "Worker"
-        case .voicePrivacy: return "语音隐私"
+        case .routing: return "模型与服务"
         case .shortcuts: return "快捷键"
-        case .browser: return "浏览器"
-        case .mcp: return "MCP"
+        case .voicePrivacy: return "语音与隐私"
+        case .knowledge, .skills, .workerProfiles, .browser, .mcp: return "知识与扩展"
         }
     }
 
@@ -195,39 +196,71 @@ struct SettingsRootView: View {
             .padding(.horizontal, 20)
             .padding(.top, 12)
 
-            // Centered macOS Preference Tabs (Stitch Screen 18)
+            // Centered 5-Tab macOS Preference Bar (Herdr Graphite / Crisp Paper)
             HStack(spacing: 4) {
-                ForEach(Self.orderedPreferenceTabs) { section in
+                ForEach(SettingsSection.primaryPreferenceTabs) { section in
                     preferenceTabButton(section)
                 }
             }
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.bottom, 10)
+            .padding(.bottom, store.selectedSection.isKnowledgeExtensionSubtab ? 6 : 10)
+
+            if store.selectedSection.isKnowledgeExtensionSubtab {
+                HStack(spacing: 4) {
+                    ForEach(Self.extensionSubtabs, id: \.section) { item in
+                        let active = store.selectedSection == item.section
+                        Button {
+                            store.selectedSection = item.section
+                        } label: {
+                            Text(item.label)
+                                .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                .foregroundStyle(active ? QMXTheme.accent : QMXTheme.textSecondary)
+                                .padding(.horizontal, 10)
+                                .frame(height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(active ? QMXTheme.accentSoft : .clear)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
         }
         .background(QMXTheme.window)
     }
 
     private func preferenceTabButton(_ section: SettingsSection) -> some View {
-        let selected = store.selectedSection == section
+        let selected = store.selectedSection.primaryPreferenceTab == section
         return Button {
+            if section == .knowledge && store.selectedSection.isKnowledgeExtensionSubtab {
+                return
+            }
             store.selectedSection = section
         } label: {
-            Text(shortTabTitle(for: section))
-                .font(.system(size: 12, weight: selected ? .medium : .regular))
-                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .fill(selected ? QMXTheme.surface : .clear)
-                        .shadow(color: selected ? Color.black.opacity(0.04) : .clear, radius: 1.5, y: 0.5)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
-                )
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: section.iconName)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
+                Text(shortTabTitle(for: section))
+                    .font(.system(size: 12, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(selected ? QMXTheme.surface : .clear)
+                    .shadow(color: selected ? Color.black.opacity(0.04) : .clear, radius: 1.5, y: 0.5)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(section.subtitle)
@@ -409,7 +442,7 @@ struct SettingsRootView: View {
             editorialSection("运行与外观") {
                 editorialRow(
                     title: "外观主题",
-                    subtitle: "「浅色」呈现晨雾暖纸，「深色」呈现低蓝光炭墨"
+                    subtitle: "「浅色」呈现 Crisp Paper，「深色」呈现 Herdr Graphite"
                 ) {
                     flatSegmentedPicker(
                         selection: $appearanceModeRaw,
@@ -683,11 +716,51 @@ struct SettingsRootView: View {
                 .padding(.vertical, 10)
                 Divider().opacity(0.55)
 
-                editorialRow(title: "运行日志") {
-                    Button("在访达中打开") {
-                        desktopActions.openLogsDirectory()
+                editorialRow(title: "新手引导", subtitle: "重新查看 60 秒快速上手与模型配置引导") {
+                    Button("打开引导…") {
+                        NotificationCenter.default.post(name: .qmxOpenOnboarding, object: nil)
                     }
                     .buttonStyle(.qmxSecondary)
+                }
+                Divider().opacity(0.55)
+
+                editorialRow(
+                    title: "运行日志与问题诊断",
+                    subtitle: "一键复制已脱敏的系统版本、权限与最近日志，方便提交 GitHub Issue"
+                ) {
+                    HStack(spacing: 8) {
+                        Button(diagnosticsCopied ? "已复制诊断 ✓" : "复制诊断信息") {
+                            let activeLabel = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile })?.label
+                                ?? brainClient.activeProfile
+                            let modeLabel = (QMXAppearanceMode(rawValue: appearanceModeRaw) ?? .system).label
+                            DiagnosticsExporter.copyToPasteboard(
+                                appVersion: supervisor.appVersion,
+                                connectionStatus: "\(brainClient.phase)",
+                                sensesConnected: brainClient.sensesConnected,
+                                activeProfileLabel: activeLabel,
+                                privacyMode: brainClient.privacyMode,
+                                appearanceMode: modeLabel,
+                                permissions: [
+                                    ("辅助功能", accessibilityGranted),
+                                    ("屏幕录制", screenRecordingGranted),
+                                    ("麦克风", microphoneGranted),
+                                    ("语音识别", speechGranted),
+                                    ("日历", calendarsGranted),
+                                    ("提醒事项", remindersGranted),
+                                ]
+                            )
+                            diagnosticsCopied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                diagnosticsCopied = false
+                            }
+                        }
+                        .buttonStyle(.qmxSecondary)
+
+                        Button("打开日志目录") {
+                            desktopActions.openLogsDirectory()
+                        }
+                        .buttonStyle(.qmxSecondary)
+                    }
                 }
             }
         }
@@ -729,9 +802,9 @@ struct SettingsRootView: View {
 
     private var knowledgeEditorialPane: some View {
         Group {
-            editorialSection("本地知识库（LLM Wiki）") {
+            editorialSection("本地知识库") {
                 editorialRow(
-                    title: "启用本地知识库（LLM Wiki）",
+                    title: "启用本地知识库",
                     subtitle: "以本地 Markdown 为唯一事实来源，SQLite 索引可随时重建；私密页不参与自动召回"
                 ) {
                     Toggle("", isOn: $store.wikiEnabled)
@@ -766,40 +839,9 @@ struct SettingsRootView: View {
                         .disabled(store.wikiRootDir.isEmpty)
                     }
                 }
-                Divider().opacity(0.55)
-                DisclosureGroup("沉淀与召回门槛") {
-                    VStack(spacing: 8) {
-                        settingThresholdRow(
-                            "读取导航最低 Noul",
-                            value: $store.wikiReadMinNoul,
-                            range: 0.30...1.0,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                        settingThresholdRow(
-                            "自动沉淀最低 Noul",
-                            value: $store.wikiWriteMinNoul,
-                            range: 0.30...1.0,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                        settingThresholdRow(
-                            "写入日记最低 Noul",
-                            value: $store.wikiJournalMinNoul,
-                            range: 0.30...1.0,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                    }
-                    .padding(.top, 8)
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(QMXTheme.textSecondary)
-                .padding(.vertical, 12)
-                .disabled(!store.wikiEnabled)
             }
 
-            editorialSection("后台任务认知引擎") {
+            editorialSection("后台任务与代码沙箱") {
                 editorialRow(
                     title: "重启后自动恢复中断的后台任务",
                     subtitle: "只读/排队任务从检查点续跑；写操作中断后仍转为等待审批，绝不静默重放"
@@ -810,61 +852,93 @@ struct SettingsRootView: View {
                 }
                 Divider().opacity(0.55)
                 editorialRow(
-                    title: "任务执行前自动规划（Planner）",
-                    subtitle: "先产出可核对的步骤计划，执行中允许按证据显式重规划"
-                ) {
-                    Toggle("", isOn: $store.planEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                Divider().opacity(0.55)
-                editorialRow(
-                    title: "交付前独立语义验收（Critic）",
-                    subtitle: "用确定性检查与独立验收核对交付，不通过时自动触发有限返工"
-                ) {
-                    Toggle("", isOn: $store.criticEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                Divider().opacity(0.55)
-                editorialRow(
-                    title: "只读工具并行执行",
-                    subtitle: "同一批只读工具并行提速，写工具仍串行保持有序回写"
-                ) {
-                    Toggle("", isOn: $store.parallelReadonlyTools)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-                Divider().opacity(0.55)
-                editorialRow(
-                    title: "启用停滞看门狗（Watchdog）",
-                    subtitle: "长时间无进展时做一次低成本停滞判断，再决定继续、重规划或中止"
-                ) {
-                    Toggle("", isOn: $store.watchdogEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                }
-            }
-
-            editorialSection("Python 代码沙箱（python_sandbox）") {
-                editorialRow(
                     title: "启用本地 Python 数据分析沙箱",
-                    subtitle: "隔离执行数据分析与文档处理脚本"
+                    subtitle: "隔离执行数据分析与文档处理脚本，默认开启 macOS 内核级防越界隔离"
                 ) {
                     Toggle("", isOn: $store.sandboxEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
                 Divider().opacity(0.55)
-                editorialRow(
-                    title: "强制 macOS Seatbelt 内核隔离（fail-closed）",
-                    subtitle: "开启后拒绝联网与越界读取；若系统隔离不可用则直接拦截，绝不降级裸跑"
-                ) {
-                    Toggle("", isOn: $store.sandboxUseSeatbelt)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .disabled(!store.sandboxEnabled)
+                DisclosureGroup("高级引擎与底层参数") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        editorialRow(
+                            title: "任务执行前自动规划",
+                            subtitle: "先产出可核对的步骤计划，执行中允许按证据显式重规划"
+                        ) {
+                            Toggle("", isOn: $store.planEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "交付前自动复核",
+                            subtitle: "执行确定性检查与独立验收，不通过时自动触发有限返工"
+                        ) {
+                            Toggle("", isOn: $store.criticEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "只读工具并行提速",
+                            subtitle: "同一批只读工具并行执行，写操作仍串行保持有序回写"
+                        ) {
+                            Toggle("", isOn: $store.parallelReadonlyTools)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "启用长任务停滞检测",
+                            subtitle: "长时间无进展时自动判断继续、重规划或中止"
+                        ) {
+                            Toggle("", isOn: $store.watchdogEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "强制 macOS Seatbelt 内核隔离",
+                            subtitle: "开启后拒绝联网与越界读取；若隔离不可用则直接拦截"
+                        ) {
+                            Toggle("", isOn: $store.sandboxUseSeatbelt)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .disabled(!store.sandboxEnabled)
+                        }
+                        Divider().opacity(0.55)
+                        VStack(spacing: 8) {
+                            settingThresholdRow(
+                                "导航召回门槛",
+                                value: $store.wikiReadMinNoul,
+                                range: 0.30...1.0,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                            settingThresholdRow(
+                                "自动沉淀门槛",
+                                value: $store.wikiWriteMinNoul,
+                                range: 0.30...1.0,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                            settingThresholdRow(
+                                "写入日记门槛",
+                                value: $store.wikiJournalMinNoul,
+                                range: 0.30...1.0,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                        }
+                        .padding(.top, 10)
+                        .disabled(!store.wikiEnabled)
+                    }
+                    .padding(.top, 6)
                 }
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(QMXTheme.textSecondary)
+                .padding(.vertical, 12)
             }
 
             editorialSection("今日用量概览") {
@@ -1010,134 +1084,134 @@ struct SettingsRootView: View {
                     .padding(.vertical, 8)
             }
 
-            editorialSection("后台执行与认知") {
-                editorialRow(
-                    title: "后台 Worker 跟随对话模型",
-                    subtitle: "关闭后可为后台长任务单独指定高性价比执行模型"
-                ) {
-                    Toggle("", isOn: $store.workerFollowsChat)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .onChange(of: store.workerFollowsChat) { follows in
-                            if !follows && store.workerSlot.provider.isEmpty {
-                                store.workerSlot = store.chatSlot
-                            }
+            editorialSection("高级模型路由与底层决策") {
+                DisclosureGroup("展开自定义后台执行、规划验收与快筛阈值") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        editorialRow(
+                            title: "后台执行跟随对话模型",
+                            subtitle: "关闭后可为后台长任务单独指定高性价比模型"
+                        ) {
+                            Toggle("", isOn: $store.workerFollowsChat)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: store.workerFollowsChat) { follows in
+                                    if !follows && store.workerSlot.provider.isEmpty {
+                                        store.workerSlot = store.chatSlot
+                                    }
+                                }
                         }
-                }
-                if !store.workerFollowsChat {
-                    Divider().opacity(0.55)
-                    slotRow("后台执行（Worker）", slot: $store.workerSlot, kind: .fast, showVoice: false)
-                        .padding(.vertical, 8)
-                }
-                Divider().opacity(0.55)
-                editorialRow(
-                    title: "规划 / 返工模型跟随 Worker",
-                    subtitle: "规划与 Watchdog 返工阶段可单独使用更强推理模型"
-                ) {
-                    Toggle("", isOn: $store.plannerFollowsWorker)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .onChange(of: store.plannerFollowsWorker) { follows in
-                            if !follows && store.plannerSlot.provider.isEmpty {
-                                store.plannerSlot = store.workerFollowsChat
-                                    ? store.chatSlot
-                                    : store.workerSlot
-                            }
+                        if !store.workerFollowsChat {
+                            Divider().opacity(0.55)
+                            slotRow("后台执行", slot: $store.workerSlot, kind: .fast, showVoice: false)
+                                .padding(.vertical, 8)
                         }
-                }
-                if !store.plannerFollowsWorker {
-                    Divider().opacity(0.55)
-                    slotRow("规划 / 返工（Planner）", slot: $store.plannerSlot, kind: .fast, showVoice: false)
-                        .padding(.vertical, 8)
-                }
-                Divider().opacity(0.55)
-                editorialRow(
-                    title: "交付验收 Critic 跟随 Worker",
-                    subtitle: "独立语义验收可单独指定评审模型"
-                ) {
-                    Toggle("", isOn: $store.criticFollowsWorker)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .onChange(of: store.criticFollowsWorker) { follows in
-                            if !follows && store.criticSlot.provider.isEmpty {
-                                store.criticSlot = store.workerFollowsChat
-                                    ? store.chatSlot
-                                    : store.workerSlot
-                            }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "规划与重规划模型跟随后台执行",
+                            subtitle: "关闭后可在复杂任务规划阶段单独指定推理模型"
+                        ) {
+                            Toggle("", isOn: $store.plannerFollowsWorker)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: store.plannerFollowsWorker) { follows in
+                                    if !follows && store.plannerSlot.provider.isEmpty {
+                                        store.plannerSlot = store.workerFollowsChat
+                                            ? store.chatSlot
+                                            : store.workerSlot
+                                    }
+                                }
                         }
-                }
-                if !store.criticFollowsWorker {
-                    Divider().opacity(0.55)
-                    slotRow("交付验收（Critic）", slot: $store.criticSlot, kind: .fast, showVoice: false)
-                        .padding(.vertical, 8)
-                }
-            }
-
-            editorialSection("决策快筛（System One）") {
-                editorialRow(
-                    title: "启用独立 System One 决策模型",
-                    subtitle: store.decisionCustomModel
-                        ? "用于 Watchdog 停滞判断、召回精筛与 Critic 快筛"
-                        : "未单独指定时，自动回退至「后台快任务」模型执行快筛"
-                ) {
-                    Toggle("", isOn: $store.decisionCustomModel)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .onChange(of: store.decisionCustomModel) { enabled in
-                            if enabled && store.decisionSlot.provider.isEmpty {
-                                store.decisionSlot = store.fastSlot
-                            }
+                        if !store.plannerFollowsWorker {
+                            Divider().opacity(0.55)
+                            slotRow("规划模型", slot: $store.plannerSlot, kind: .fast, showVoice: false)
+                                .padding(.vertical, 8)
                         }
-                }
-
-                if store.decisionCustomModel {
-                    Divider().opacity(0.55)
-                    slotRow("决策模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
-                        .padding(.vertical, 8)
-                }
-
-                Divider().opacity(0.55)
-                DisclosureGroup("高级决策阈值") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        settingThresholdRow(
-                            "单次决策超时",
-                            value: $store.decisionTimeout,
-                            range: 1...30,
-                            step: 1,
-                            format: "%.0fs"
-                        )
-                        settingThresholdRow(
-                            "Watchdog 最低置信度",
-                            value: $store.watchdogMinConfidence,
-                            range: 0.30...0.95,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                        settingThresholdRow(
-                            "召回精筛最低 Noul",
-                            value: $store.recallMinNoul,
-                            range: 0.30...0.95,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                        settingThresholdRow(
-                            "Critic 快筛最低 Noul",
-                            value: $store.criticFastpassNoul,
-                            range: 0.50...1.0,
-                            step: 0.05,
-                            format: "%.2f"
-                        )
-                        settingThresholdRow(
-                            "Critic 快筛最低评分",
-                            value: $store.criticFastpassScore,
-                            range: 0...5,
-                            step: 0.25,
-                            format: "%.2f"
-                        )
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "交付复核模型跟随后台执行",
+                            subtitle: "关闭后可为自动复核阶段单独指定评审模型"
+                        ) {
+                            Toggle("", isOn: $store.criticFollowsWorker)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: store.criticFollowsWorker) { follows in
+                                    if !follows && store.criticSlot.provider.isEmpty {
+                                        store.criticSlot = store.workerFollowsChat
+                                            ? store.chatSlot
+                                            : store.workerSlot
+                                    }
+                                }
+                        }
+                        if !store.criticFollowsWorker {
+                            Divider().opacity(0.55)
+                            slotRow("复核模型", slot: $store.criticSlot, kind: .fast, showVoice: false)
+                                .padding(.vertical, 8)
+                        }
+                        Divider().opacity(0.55)
+                        editorialRow(
+                            title: "启用独立决策快筛模型",
+                            subtitle: store.decisionCustomModel
+                                ? "用于停滞检测、召回过滤与快速复核"
+                                : "未单独指定时，自动回退至「后台快任务」模型"
+                        ) {
+                            Toggle("", isOn: $store.decisionCustomModel)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .onChange(of: store.decisionCustomModel) { enabled in
+                                    if enabled && store.decisionSlot.provider.isEmpty {
+                                        store.decisionSlot = store.fastSlot
+                                    }
+                                }
+                        }
+                        if store.decisionCustomModel {
+                            Divider().opacity(0.55)
+                            slotRow("决策模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
+                                .padding(.vertical, 8)
+                        }
+                        Divider().opacity(0.55)
+                        VStack(alignment: .leading, spacing: 8) {
+                            settingThresholdRow(
+                                "单次决策超时",
+                                value: $store.decisionTimeout,
+                                range: 1...30,
+                                step: 1,
+                                format: "%.0fs"
+                            )
+                            settingThresholdRow(
+                                "停滞检测最低置信度",
+                                value: $store.watchdogMinConfidence,
+                                range: 0.30...0.95,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                            settingThresholdRow(
+                                "召回过滤门槛",
+                                value: $store.recallMinNoul,
+                                range: 0.30...0.95,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                            settingThresholdRow(
+                                "快速复核门槛",
+                                value: $store.criticFastpassNoul,
+                                range: 0.50...1.0,
+                                step: 0.05,
+                                format: "%.2f"
+                            )
+                            settingThresholdRow(
+                                "快速复核最低评分",
+                                value: $store.criticFastpassScore,
+                                range: 0...5,
+                                step: 0.25,
+                                format: "%.2f"
+                            )
+                        }
+                        .padding(.top, 10)
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 6)
                 }
-                .font(.system(size: 12))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(QMXTheme.textSecondary)
                 .padding(.vertical, 12)
             }
 
@@ -1751,26 +1825,26 @@ struct SettingsRootView: View {
 
     private var shortcutsEditorialPane: some View {
         editorialSection("全局与壳内快捷键") {
-            Text("点击右侧按钮即可录制新快捷键，按 Esc 取消录制；修改后点击底部「保存更改」生效。")
+            Text("点击右侧按钮录制快捷键，按 Esc 取消、⌫ 清空；修改后自动生效。")
                 .font(.system(size: 12))
                 .foregroundStyle(QMXTheme.textSecondary)
                 .padding(.vertical, 10)
             Divider().opacity(0.55)
-            shortcutRow("呼出对话", value: $store.chatInputHotkey, defaultValue: "option+space")
-            Divider().opacity(0.55)
-            shortcutRow("按住说话（PTT）", value: $store.pttHotkey, defaultValue: "right_option", allowSingleModifier: true)
-            Divider().opacity(0.55)
-            shortcutRow("光标处插入", value: $store.insertAtCursorHotkey, defaultValue: "option+i")
-            Divider().opacity(0.55)
-            shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "option+d")
-            Divider().opacity(0.55)
-            shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "option+shift+space")
+            shortcutRow("呼出对话 / 长按说话", value: $store.chatInputHotkey, defaultValue: "option+space")
             Divider().opacity(0.55)
             shortcutRow("打开工作区", value: $store.workspaceHotkey, defaultValue: "option+w")
             Divider().opacity(0.55)
-            shortcutRow("打开设置", value: $store.settingsHotkey, defaultValue: "option+k")
+            shortcutRow("光标处插入", value: $store.insertAtCursorHotkey, defaultValue: "")
             Divider().opacity(0.55)
-            shortcutRow("紧急停止", value: $store.cancelHotkey, defaultValue: "option+esc")
+            shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "")
+            Divider().opacity(0.55)
+            shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "")
+            Divider().opacity(0.55)
+            shortcutRow("打开设置（应用内默认 ⌘,）", value: $store.settingsHotkey, defaultValue: "")
+            Divider().opacity(0.55)
+            shortcutRow("紧急停止（面板内默认 Esc）", value: $store.cancelHotkey, defaultValue: "")
+            Divider().opacity(0.55)
+            shortcutRow("独立按住说话键（可选）", value: $store.pttHotkey, defaultValue: "", allowSingleModifier: true)
         }
     }
 

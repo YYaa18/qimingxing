@@ -108,17 +108,20 @@ extension WorkspaceRootView {
 
             Divider().opacity(0.6)
 
-            if filter == .docs {
-                VStack(spacing: 0) {
-                    HStack(spacing: 16) {
-                        originFilterTab("全部", value: "")
-                        originFilterTab("人工创建", value: "user")
-                        originFilterTab("AI 产出", value: "ai")
-                        Spacer(minLength: 0)
+            if filter == .docs || filter == .journal || filter == .topics {
+                docsSpaceSwitchTabs
+                if filter == .docs {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 16) {
+                            originFilterTab("全部", value: "")
+                            originFilterTab("人工创建", value: "user")
+                            originFilterTab("AI 产出", value: "ai")
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 7)
+                        Divider().opacity(0.6)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-                    Divider().opacity(0.6)
                 }
             } else if filter == .sources {
                 librarySwitchTabs
@@ -307,6 +310,33 @@ extension WorkspaceRootView {
         }
     }
 
+    var docsSpaceSwitchTabs: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                libraryTabButton("文档", count: countFor(.docs), target: .docs)
+                libraryTabButton("日记", count: countFor(.journal), target: .journal)
+                libraryTabButton("主题", count: countFor(.topics), target: .topics)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            Divider().opacity(0.6)
+        }
+    }
+
+    var conversationSpaceSwitchTabs: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 18) {
+                libraryTabButton("对话", count: countFor(.conversations), target: .conversations)
+                libraryTabButton("任务", count: countFor(.tasks), target: .tasks)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            Divider().opacity(0.6)
+        }
+    }
+
     var librarySwitchTabs: some View {
         VStack(spacing: 0) {
             HStack(spacing: 18) {
@@ -371,7 +401,9 @@ extension WorkspaceRootView {
 
             Divider().opacity(0.6)
 
-            if filter == .artifacts {
+            if filter == .conversations || filter == .tasks {
+                conversationSpaceSwitchTabs
+            } else if filter == .artifacts {
                 librarySwitchTabs
             }
 

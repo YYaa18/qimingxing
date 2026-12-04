@@ -557,7 +557,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             timeout_sec=float(tts_raw.get("timeout_sec", 20.0)),
         ),
         ptt=AudioPTTConfig(
-            hotkey=str(ptt_raw.get("hotkey", "right_option") or "right_option"),
+            hotkey=str(ptt_raw.get("hotkey", "") if ptt_raw.get("hotkey") is not None else "").strip().lower(),
             sample_rate=int(ptt_raw.get("sample_rate", 16000)),
             max_record_sec=int(ptt_raw.get("max_record_sec", 60)),
         ),
@@ -618,15 +618,23 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     shortcuts_raw = raw.get("shortcuts") or {}
     if not isinstance(shortcuts_raw, dict):
         shortcuts_raw = {}
-    ptt_shortcut = str(shortcuts_raw.get("ptt_hotkey") or audio.ptt.hotkey or "right_option").strip().lower()
-    if ptt_shortcut:
-        audio.ptt.hotkey = ptt_shortcut
+    if "ptt_hotkey" in shortcuts_raw and shortcuts_raw["ptt_hotkey"] is not None:
+        ptt_shortcut = str(shortcuts_raw["ptt_hotkey"]).strip().lower()
+    else:
+        ptt_shortcut = str(audio.ptt.hotkey or "").strip().lower()
+    audio.ptt.hotkey = ptt_shortcut
+
+    def _sc_val(key: str, default: str) -> str:
+        if key in shortcuts_raw and shortcuts_raw[key] is not None:
+            return str(shortcuts_raw[key]).strip().lower()
+        return default
+
     shortcuts = ShortcutsConfig(
-        ptt_hotkey=ptt_shortcut or "right_option",
-        chat_input_hotkey=str(shortcuts_raw.get("chat_input_hotkey", "option+space") or "option+space").strip().lower(),
-        cancel_hotkey=str(shortcuts_raw.get("cancel_hotkey", "option+esc") or "option+esc").strip().lower(),
-        toggle_dock_hotkey=str(shortcuts_raw.get("toggle_dock_hotkey", "option+h") or "option+h").strip().lower(),
-        settings_hotkey=str(shortcuts_raw.get("settings_hotkey", "option+k") or "option+k").strip().lower(),
+        ptt_hotkey=ptt_shortcut,
+        chat_input_hotkey=_sc_val("chat_input_hotkey", "option+space"),
+        cancel_hotkey=_sc_val("cancel_hotkey", ""),
+        toggle_dock_hotkey=_sc_val("toggle_dock_hotkey", ""),
+        settings_hotkey=_sc_val("settings_hotkey", ""),
     )
 
     ds_raw = raw.get("deepseek") or {}
@@ -1664,18 +1672,17 @@ def save_settings_to_yaml(
             ):
                 if k in shortcuts_up and shortcuts_up[k] is not None:
                     sc_sec[k] = str(shortcuts_up[k]).strip().lower()
-            if "ptt_hotkey" in sc_sec and sc_sec["ptt_hotkey"]:
+            if "ptt_hotkey" in sc_sec:
                 audio_sec = raw.setdefault("audio", {})
                 if isinstance(audio_sec, dict):
                     ptt_sec = audio_sec.setdefault("ptt", {})
                     if isinstance(ptt_sec, dict):
                         ptt_sec["hotkey"] = sc_sec["ptt_hotkey"]
     elif isinstance(audio_up, dict) and isinstance(audio_up.get("ptt"), dict):
-        ptt_hk = audio_up["ptt"].get("hotkey")
-        if ptt_hk is not None and str(ptt_hk).strip():
+        if "hotkey" in audio_up["ptt"] and audio_up["ptt"]["hotkey"] is not None:
             sc_sec = raw.setdefault("shortcuts", {})
             if isinstance(sc_sec, dict):
-                sc_sec["ptt_hotkey"] = str(ptt_hk).strip().lower()
+                sc_sec["ptt_hotkey"] = str(audio_up["ptt"]["hotkey"]).strip().lower()
 
     # 6b. DeepSeek-specific chat features
     ds_up = updates.get("deepseek")

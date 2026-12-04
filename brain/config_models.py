@@ -43,6 +43,20 @@ DEFAULT_PROVIDER_SPECS: List[Dict[str, Any]] = [
         ],
     },
     {
+        "name": "stepfun",
+        "label": "阶跃星辰 Step Plan",
+        "protocol": "openai_compatible",
+        "base_url": "https://api.stepfun.com/step_plan/v1",
+        "auth_required": True,
+        "models": [
+            "step-router-v1",
+            "step-5-preview",
+            "step-5",
+            "step-3.7-flash",
+            "step-3.5-flash-2603",
+        ],
+    },
+    {
         "name": "siliconflow",
         "label": "硅基流动",
         "protocol": "openai_compatible",
@@ -463,7 +477,7 @@ class AudioTTSConfig:
 
 @dataclass
 class AudioPTTConfig:
-    hotkey: str = "right_option"
+    hotkey: str = ""
     sample_rate: int = 16000
     max_record_sec: int = 60
 
@@ -528,11 +542,11 @@ class BrowserAutomationConfig:
 
 @dataclass
 class ShortcutsConfig:
-    ptt_hotkey: str = "right_option"
+    ptt_hotkey: str = ""
     chat_input_hotkey: str = "option+space"
-    cancel_hotkey: str = "option+esc"
-    toggle_dock_hotkey: str = "option+h"
-    settings_hotkey: str = "option+k"
+    cancel_hotkey: str = ""
+    toggle_dock_hotkey: str = ""
+    settings_hotkey: str = ""
 
 
 @dataclass
@@ -825,6 +839,8 @@ def _infer_provider_id_from_url(base_url: str, protocol: str = "") -> str:
         return "mock"
     if "deepseek" in low:
         return "deepseek"
+    if "stepfun" in low:
+        return "stepfun"
     if "siliconflow" in low:
         return "siliconflow"
     if "11434" in low or "127.0.0.1" in low or "localhost" in low:

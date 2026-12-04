@@ -16,11 +16,20 @@ extension WorkspaceRootView {
             // Quiet 44pt Single Top Toolbar
             HStack(spacing: 10) {
                 focusModeToggleButton
-                Text("今天 · \(todayFullDateLabel)")
+                Text(todayFullDateLabel)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                     .monospacedDigit()
                 Spacer()
+                Button {
+                    filter = .sheets
+                    Task { @MainActor in await createSheetDirectly() }
+                } label: {
+                    Text("新建表格")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .buttonStyle(.qmxSecondary)
+
                 Button {
                     filter = .docs
                     Task { await createNewWikiDocument() }
@@ -105,6 +114,15 @@ extension WorkspaceRootView {
                                 .frame(width: 2)
                         }
                     }
+
+                    // Herdr Graphite Precision Telemetry Strip
+                    todayTelemetryStrip(
+                        eventCount: todayEvents.count,
+                        runningCount: runningAgentCount,
+                        totalTaskCount: allTasks.count,
+                        docCount: store.wikiCounts["doc", default: recentDocs.count],
+                        sheetCount: store.sheetSummaries.count
+                    )
 
                     // Section 1: EventKit Schedule
                     VStack(alignment: .leading, spacing: 0) {
@@ -329,6 +347,73 @@ extension WorkspaceRootView {
                             }
                         }
                     }
+
+                    // Section 4: Recent Smart Tables
+                    VStack(alignment: .leading, spacing: 0) {
+                        let totalSheetCount = store.sheetSummaries.count
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("最近智能表")
+                                .font(.system(size: 18.5, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                            Spacer()
+                            if totalSheetCount > 0 {
+                                Button("全部 \(totalSheetCount) 张 →") {
+                                    filter = .sheets
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                        Divider().opacity(0.7)
+
+                        if store.sheetSummaries.isEmpty {
+                            HStack(spacing: 12) {
+                                Text("还没有智能表，可一键新建空白表，或导入 CSV / XLSX。")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button("新建空白表格 →") {
+                                    filter = .sheets
+                                    Task { @MainActor in await createSheetDirectly() }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(QMXTheme.accent)
+                                .fixedSize()
+                            }
+                            .padding(.vertical, 12)
+                            Divider().opacity(0.55)
+                        } else {
+                            ForEach(Array(store.sheetSummaries.prefix(4))) { sheet in
+                                HStack(alignment: .center, spacing: 10) {
+                                    Image(systemName: "tablecells")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(QMXTheme.textSecondary)
+                                    Text(sheet.title)
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(QMXTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text("\(sheet.rowCount) 行 · \(sheet.columnCount) 列")
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(QMXTheme.textTertiary)
+                                        .monospacedDigit()
+                                    Button("打开 →") {
+                                        navigate(to: .sheets, selecting: sheet.path)
+                                        Task { await store.loadSheet(path: sheet.path) }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(QMXTheme.accent)
+                                }
+                                .padding(.vertical, 11)
+                                Divider().opacity(0.55)
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, 36)
                 .padding(.top, 28)
@@ -492,6 +577,98 @@ extension WorkspaceRootView {
             todayEvents = []
         }
         recentDocs = await brainClient.fetchWikiIndex(kind: "doc")
+        await store.loadSheetIndex()
+    }
+
+    func todayTelemetryStrip(
+        eventCount: Int,
+        runningCount: Int,
+        totalTaskCount: Int,
+        docCount: Int,
+        sheetCount: Int
+    ) -> some View {
+        HStack(spacing: 10) {
+            todayMetricTile(
+                label: "今日日程",
+                value: "\(eventCount)",
+                detail: calendarAuthorized ? "已同步" : "去授权",
+                dotColor: calendarAuthorized ? QMXTheme.accent : QMXTheme.textTertiary
+            ) {
+                if !calendarAuthorized {
+                    NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
+                }
+            }
+            todayMetricTile(
+                label: "后台任务",
+                value: runningCount > 0 ? "\(runningCount)" : "\(totalTaskCount)",
+                detail: runningCount > 0 ? "运行中" : "累计记录",
+                dotColor: runningCount > 0 ? QMXTheme.success : QMXTheme.textTertiary
+            ) {
+                filter = .tasks
+            }
+            todayMetricTile(
+                label: "活文档",
+                value: "\(docCount)",
+                detail: "⌘2 切换",
+                dotColor: QMXTheme.accent
+            ) {
+                filter = .docs
+            }
+            todayMetricTile(
+                label: "智能表",
+                value: "\(sheetCount)",
+                detail: "⌘3 切换",
+                dotColor: QMXTheme.accent
+            ) {
+                filter = .sheets
+            }
+        }
+    }
+
+    func todayMetricTile(
+        label: String,
+        value: String,
+        detail: String,
+        dotColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
+                    Text(label)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(value)
+                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .monospacedDigit()
+                    Text(detail)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(QMXTheme.listSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     var shortTodayMonthDay: String {

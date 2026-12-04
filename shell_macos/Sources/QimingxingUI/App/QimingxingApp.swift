@@ -16,6 +16,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var approvalController: ApprovalSheetController!
     private var workspaceStore: WorkspaceStore!
     private var workspaceController: WorkspaceWindowController!
+    private var onboardingController: OnboardingWindowController!
+    private var didCheckFirstRunOnboarding = false
     private var windowCoordinator: WindowCoordinator!
     private var focusArbitrator: FocusArbitrator!
     private let hotkeyManager = HotkeyManager()
@@ -135,6 +137,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             brainClient: brainClient,
             windowCoordinator: windowCoordinator
         )
+        onboardingController = OnboardingWindowController(
+            brainClient: brainClient,
+            onOpenWorkspace: { [weak self] in self?.showWorkspaceWindow() }
+        )
         wireWindowCoordinator()
 
         MediaViewerLauncher.openHandler = { [weak self] prefersLargeWindow in
@@ -202,6 +208,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
+        appMenu.addItem(.separator())
+        let settingsItem = NSMenuItem(
+            title: "设置…",
+            action: #selector(openSettingsFromMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "隐藏启明星",
@@ -364,11 +378,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .quickEntry:
                 self.quickEntryController.show()
             case .workspace:
-                if self.quickEntryController.isVisible, !self.brainClient.messages.isEmpty {
-                    self.quickEntryController.showWorkspaceWing()
-                } else {
-                    self.workspaceController.show()
-                }
+                self.showWorkspaceWindow()
             case .settings(let tab):
                 self.settingsController.show(tab: tab)
             case .systemURL(let urlString):
@@ -411,16 +421,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: .qmxOpenOnboarding)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.onboardingController.show()
+                }
+            }
+            .store(in: &cancellables)
+
+        brainClient.$phase
+            .sink { [weak self] phase in
+                guard let self, phase == .connected, !self.didCheckFirstRunOnboarding else { return }
+                self.didCheckFirstRunOnboarding = true
+                if !OnboardingWindowController.hasCompleted && self.brainClient.profiles.isEmpty {
+                    self.onboardingController.show()
+                }
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .qmxOpenWorkspace)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if self.quickEntryController.isVisible,
-                       !self.brainClient.messages.isEmpty {
-                        self.quickEntryController.showWorkspaceWing()
-                    } else {
-                        self.workspaceController.show()
-                    }
+                    self?.showWorkspaceWindow()
                 }
             }
             .store(in: &cancellables)
@@ -484,6 +506,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    @objc private func openSettingsFromMenu() {
+        settingsController.show()
     }
 
     private func showWorkspaceWindow() {

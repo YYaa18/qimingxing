@@ -10,6 +10,7 @@ import resource
 import shutil
 import signal
 import sys
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -74,6 +75,37 @@ _SENSITIVE_RE = re.compile(
 _OUTPUT_EXTENSIONS = (".xlsx", ".xlsm", ".csv", ".pdf", ".json", ".md", ".txt")
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".svg")
 _SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
+
+
+def _sandbox_python() -> Path:
+    """Use the real interpreter binary when macOS exposes a Python.app launcher."""
+    executable = Path(sys.executable)
+    resolved = executable.resolve()
+    if "Python.app" in str(executable) or "Python.app" in str(resolved):
+        framework_version = next(
+            (
+                ancestor
+                for ancestor in resolved.parents
+                if ancestor.parent.name == "Versions"
+                and ancestor.parent.parent.name == "Python.framework"
+            ),
+            None,
+        )
+        bindir = (
+            framework_version / "bin"
+            if framework_version is not None
+            else Path(sysconfig.get_config_var("BINDIR") or "")
+        )
+        versioned = bindir / f"python{sys.version_info.major}.{sys.version_info.minor}"
+        if versioned.exists():
+            return versioned
+        unversioned = bindir / f"python{sys.version_info.major}"
+        if unversioned.exists():
+            return unversioned
+        base = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+        if "Python.app" not in str(base):
+            return base
+    return executable
 
 
 def _has_control_chars(text: str) -> bool:
@@ -193,10 +225,11 @@ def _seatbelt_profile(
     def esc(path: Path) -> str:
         return str(path).replace("\\", "\\\\").replace('"', '\\"')
 
+    python = _sandbox_python()
     reads = [
         sys.prefix,
         sys.base_prefix,
-        str(Path(sys.executable).resolve()),
+        str(_sandbox_python().resolve()),
         "/usr/lib",
         "/System/Library",
         "/Library/Frameworks",
@@ -214,7 +247,7 @@ def _seatbelt_profile(
     )
     return f"""(version 1)
 (deny default)
-(allow process-exec (literal "{esc(Path(sys.executable).resolve())}"))
+(allow process-exec (literal "{esc(_sandbox_python().resolve())}"))
 (allow sysctl-read)
 (allow mach-lookup)
 (allow file-read-metadata)
@@ -432,7 +465,7 @@ class PythonSandboxTool(Tool):
             "QMX_OUT_DIR": str(output_dir),
             "QMX_INPUT_PATHS": json.dumps([str(p) for p in input_paths]),
         }
-        command = [sys.executable, "-I", str(script)]
+        command = [str(_sandbox_python()), "-I", str(script)]
         if (
             self.config.use_seatbelt
             and sys.platform == "darwin"

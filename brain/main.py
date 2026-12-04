@@ -238,6 +238,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await backend.initialize()
+        if not _config_injected and wiki_store is not None:
+            try:
+                from brain.sheet.store import SheetStore
+                from brain.starter_content import seed_starter_workspace_if_empty
+
+                sheet_store = SheetStore(Path(cfg.wiki.root_dir).expanduser() / "sheets")
+                await seed_starter_workspace_if_empty(wiki_store, sheet_store)
+            except Exception as exc:
+                logger.warning("Starter workspace seeding skipped: %s", exc)
         await task_runner.initialize()
         await task_runner.start_watchdog()
 

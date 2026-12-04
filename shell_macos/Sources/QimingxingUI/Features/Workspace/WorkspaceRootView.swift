@@ -41,6 +41,22 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    /// P0-2: 5 orthogonal primary spaces displayed in the Herdr Graphite sidebar.
+    static let primarySidebarSpaces: [WorkspaceFilter] = [
+        .today, .docs, .sheets, .conversations, .artifacts
+    ]
+
+    /// Maps sub-tab filters back to their parent primary sidebar space.
+    var primarySpace: WorkspaceFilter {
+        switch self {
+        case .today: return .today
+        case .docs, .journal, .topics: return .docs
+        case .sheets: return .sheets
+        case .conversations, .tasks: return .conversations
+        case .artifacts, .sources: return .artifacts
+        }
+    }
+
     static let userWorkspaceFilters: [WorkspaceFilter] = [
         .docs, .sheets, .artifacts
     ]
@@ -107,13 +123,28 @@ struct WorkspaceRootView: View {
     static let todayHubID = "__today_hub__"
 
     @State var showQuickJump = false
+    @State var showShortcutCheatSheet = false
     @State var quickJumpQuery = ""
     @State var quickJumpWikiPages: [WikiPageSummary] = []
+    @State var quickJumpSheetSummaries: [SheetSummary] = []
+    @State var quickJumpSelectedIndex = 0
+    @State var quickJumpKeyMonitor: Any? = nil
+    @State var workspaceKeyMonitor: Any? = nil
+    @State var openTabs: [WorkspaceTab] = []
+    @State var hoveredTabID: String? = nil
     @State var todayEvents: [TodayCalendarEvent] = []
     @State var calendarAuthorized = false
     @State var recentDocs: [WikiPageSummary] = []
     @FocusState var isSearchFocused: Bool
     @FocusState var isQuickJumpFocused: Bool
+
+    struct WorkspaceTab: Identifiable, Equatable {
+        let id: String
+        let filter: WorkspaceFilter
+        let selectionID: String
+        var title: String
+        let icon: String
+    }
 
     struct TodayCalendarEvent: Identifiable {
         let id: String
@@ -146,17 +177,43 @@ struct WorkspaceRootView: View {
                     .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                 sidebarResizeHandle
             }
-            if !isListCollapsed && filter == .sheets {
-                sheetListColumn
-                    .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
-                Divider().opacity(0.6)
-            } else if !isListCollapsed && !filter.isPlaceholder {
-                timelineColumn
-                    .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
-                Divider().opacity(0.6)
-            }
-            detail
+            HStack(spacing: 0) {
+                if !isListCollapsed && filter == .sheets {
+                    sheetListColumn
+                        .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
+                    Divider().opacity(0.6)
+                } else if !isListCollapsed && !filter.isPlaceholder {
+                    timelineColumn
+                        .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
+                    Divider().opacity(0.6)
+                }
+                VStack(spacing: 0) {
+                    if !openTabs.isEmpty {
+                        workspaceTabBar
+                        Rectangle()
+                            .fill(QMXTheme.hairline)
+                            .frame(height: 1)
+                    }
+                    detail
+                }
                 .background(QMXTheme.surface)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(QMXTheme.canvasBorder, lineWidth: 1)
+            )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(QMXTheme.canvasTopHighlight)
+                    .frame(height: 1)
+                    .padding(.horizontal, 10)
+                    .allowsHitTesting(false)
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 6)
+            .padding(.bottom, 6)
+            .padding(.leading, isSidebarCollapsed ? 6 : 2)
         }
         .animation(
             QMXMotion.animation(isSidebarCollapsed ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion),
@@ -172,13 +229,21 @@ struct WorkspaceRootView: View {
             if showQuickJump {
                 quickJumpOverlay
                     .transition(QMXMotion.popoverTransition(anchor: .top, reduceMotion: reduceMotion))
+            } else if showShortcutCheatSheet {
+                shortcutCheatSheetOverlay
+                    .transition(QMXMotion.popoverTransition(anchor: .center, reduceMotion: reduceMotion))
             }
         }
         .animation(
             QMXMotion.animation(showQuickJump ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion),
             value: showQuickJump
         )
+        .animation(
+            QMXMotion.animation(showShortcutCheatSheet ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion),
+            value: showShortcutCheatSheet
+        )
         .onAppear {
+            installWorkspaceKeyMonitor()
             if let request = brainClient.liveSheetBridge.pendingOpenRequest {
                 handleSheetOpenRequest(request)
             }
@@ -290,12 +355,33 @@ struct WorkspaceRootView: View {
         .onReceive(brainClient.liveSheetBridge.$pendingOpenRequest.compactMap { $0 }) { req in
             handleSheetOpenRequest(req)
         }
+        .onChange(of: selectedID) { _ in
+            syncActiveTab()
+        }
+        .onChange(of: store.wikiPage?.path) { _ in
+            syncActiveTab()
+        }
+        .onChange(of: store.sheetPayload?["sheet_path"] as? String) { _ in
+            syncActiveTab()
+        }
+        .onChange(of: showQuickJump) { opened in
+            if opened {
+                installQuickJumpKeyMonitor()
+            } else {
+                removeQuickJumpKeyMonitor()
+            }
+        }
+        .onChange(of: quickJumpQuery) { _ in
+            quickJumpSelectedIndex = 0
+        }
         .onDisappear {
+            removeWorkspaceKeyMonitor()
+            removeQuickJumpKeyMonitor()
             brainClient.liveDocBridge.sendClearContext()
             brainClient.liveSheetBridge.sendClearContext()
         }
         .alert(
-            "删除文档？",
+            "移入回收站？",
             isPresented: Binding(
                 get: { pendingDeleteDoc != nil },
                 set: { if !$0 { pendingDeleteDoc = nil } }
@@ -305,13 +391,14 @@ struct WorkspaceRootView: View {
             Button("取消", role: .cancel) {
                 pendingDeleteDoc = nil
             }
-            Button("删除", role: .destructive) {
+            Button("移入回收站", role: .destructive) {
                 let path = target.path
                 let kind = filter.isDocumentBacked ? filter.wikiKind : "doc"
                 pendingDeleteDoc = nil
                 Task {
                     let deleted = await store.deleteWikiPage(path: path, kind: kind)
                     if deleted {
+                        openTabs.removeAll { $0.selectionID == path }
                         if let nextPath = store.wikiPage?.path {
                             selectedID = nextPath
                         } else {
@@ -322,8 +409,253 @@ struct WorkspaceRootView: View {
                 }
             }
         } message: { target in
-            Text("将永久删除本地文件「\(target.title)」(\(target.path))，此操作不可撤销。")
+            Text("文档「\(target.title)」(\(target.path)) 将移入本地回收站 (.trash)，可随时从文件夹恢复。")
         }
+    }
+
+    // MARK: Workspace Multi-Tab Bar
+
+    func syncActiveTab() {
+        let tab: WorkspaceTab? = {
+            if filter == .sheets,
+               let path = selectedID,
+               !path.isEmpty {
+                let title = (store.sheetPayload?["title"] as? String)
+                    ?? store.sheetSummaries.first(where: { $0.path == path })?.title
+                    ?? path
+                return WorkspaceTab(
+                    id: "sheet:\(path)",
+                    filter: .sheets,
+                    selectionID: path,
+                    title: title,
+                    icon: "tablecells"
+                )
+            }
+            if filter.isDocumentBacked,
+               let page = store.wikiPage {
+                return WorkspaceTab(
+                    id: "wiki:\(page.path)",
+                    filter: filter,
+                    selectionID: page.path,
+                    title: page.title.isEmpty ? page.path : page.title,
+                    icon: filter.icon
+                )
+            }
+            if let selectedID, selectedID != Self.todayHubID,
+               let entry = filteredEntries.first(where: { $0.id == selectedID }) {
+                return WorkspaceTab(
+                    id: "entry:\(entry.id)",
+                    filter: filter,
+                    selectionID: entry.id,
+                    title: entryTitle(entry),
+                    icon: entryIcon(entry)
+                )
+            }
+            return nil
+        }()
+
+        guard let tab else { return }
+        if let idx = openTabs.firstIndex(where: { $0.id == tab.id }) {
+            openTabs[idx] = tab
+        } else {
+            openTabs.append(tab)
+            if openTabs.count > 8 {
+                openTabs.removeFirst(openTabs.count - 8)
+            }
+        }
+    }
+
+    var activeTabID: String? {
+        if filter == .sheets, let path = selectedID {
+            return "sheet:\(path)"
+        }
+        if filter.isDocumentBacked, let path = store.wikiPage?.path {
+            return "wiki:\(path)"
+        }
+        if let selectedID, selectedID != Self.todayHubID {
+            return "entry:\(selectedID)"
+        }
+        return nil
+    }
+
+    func activateTab(_ tab: WorkspaceTab) {
+        navigate(to: tab.filter, selecting: tab.selectionID)
+        if tab.filter == .sheets {
+            Task { await store.loadSheet(path: tab.selectionID) }
+        } else if tab.filter.isDocumentBacked {
+            Task { await store.openWikiPage(tab.selectionID) }
+        }
+    }
+
+    func closeTab(_ tab: WorkspaceTab) {
+        let wasActive = activeTabID == tab.id
+        openTabs.removeAll { $0.id == tab.id }
+        if wasActive, let fallback = openTabs.last {
+            activateTab(fallback)
+        }
+    }
+
+    func closeOtherTabs(keeping tab: WorkspaceTab) {
+        openTabs = [tab]
+        if activeTabID != tab.id {
+            activateTab(tab)
+        }
+    }
+
+    func closeTabsToRight(of tab: WorkspaceTab) {
+        guard let idx = openTabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let removedIDs = Set(openTabs.suffix(from: idx + 1).map(\.id))
+        guard !removedIDs.isEmpty else { return }
+        openTabs.removeAll { removedIDs.contains($0.id) }
+        if let activeID = activeTabID, removedIDs.contains(activeID) {
+            activateTab(tab)
+        }
+    }
+
+    func closeAllTabs() {
+        openTabs.removeAll()
+        hoveredTabID = nil
+    }
+
+    var currentActiveTab: WorkspaceTab? {
+        if let activeID = activeTabID,
+           let matched = openTabs.first(where: { $0.id == activeID }) {
+            return matched
+        }
+        return openTabs.last
+    }
+
+    var workspaceTabBar: some View {
+        let activeTab = currentActiveTab
+        let activeIndex = activeTab.flatMap { t in openTabs.firstIndex(where: { $0.id == t.id }) }
+        let hasRightTabs = activeIndex.map { $0 < openTabs.count - 1 } ?? false
+
+        return HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(openTabs.enumerated()), id: \.element.id) { idx, tab in
+                        let isActive = activeTabID == tab.id
+                        let isHovered = hoveredTabID == tab.id
+                        HStack(spacing: 6) {
+                            Button {
+                                activateTab(tab)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: tab.icon)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(isActive ? QMXTheme.accent : QMXTheme.textTertiary)
+                                    Text(tab.title)
+                                        .font(.system(size: 12, weight: isActive ? .medium : .regular))
+                                        .foregroundStyle(isActive ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: 140, alignment: .leading)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                closeTab(tab)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                    .frame(width: 14, height: 14)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(isActive || isHovered ? 0.85 : 0)
+                            .help("关闭标签页")
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isActive ? QMXTheme.surfaceRaised : (isHovered ? QMXTheme.surfaceRaised.opacity(0.45) : .clear))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(isActive ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
+                        )
+                        .onHover { inside in
+                            hoveredTabID = inside ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
+                        }
+                        .contextMenu {
+                            Button("关闭标签页") {
+                                closeTab(tab)
+                            }
+                            Button("关闭其他标签页") {
+                                closeOtherTabs(keeping: tab)
+                            }
+                            .disabled(openTabs.count <= 1)
+                            Button("关闭右侧标签页") {
+                                closeTabsToRight(of: tab)
+                            }
+                            .disabled(idx >= openTabs.count - 1)
+                            Divider()
+                            Button("关闭全部标签页") {
+                                closeAllTabs()
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+
+            Spacer(minLength: 4)
+
+            Menu {
+                Button("新建文档 (⌘N)") {
+                    filter = .docs
+                    Task { await createNewWikiDocument() }
+                }
+                Button("新建空白表格") {
+                    filter = .sheets
+                    Task { @MainActor in await createSheetDirectly() }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("新建文档或表格")
+
+            Menu {
+                if let activeTab {
+                    Button("关闭当前标签页 (⌘W)") {
+                        closeTab(activeTab)
+                    }
+                    Button("关闭其他标签页") {
+                        closeOtherTabs(keeping: activeTab)
+                    }
+                    .disabled(openTabs.count <= 1)
+                    Button("关闭右侧标签页") {
+                        closeTabsToRight(of: activeTab)
+                    }
+                    .disabled(!hasRightTabs)
+                    Divider()
+                }
+                Button("关闭全部标签页 (⌘⇧W)") {
+                    closeAllTabs()
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("管理与批量关闭标签页")
+            .padding(.trailing, 8)
+        }
+        .frame(height: 36)
+        .background(QMXTheme.listSurface)
     }
 
     func navigate(to targetFilter: WorkspaceFilter, selecting id: String) {

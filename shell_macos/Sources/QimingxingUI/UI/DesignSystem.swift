@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-// Quiet Native v2.1.0 ("Warm Morning Paper + Dawn Indigo", 90 / 8 / 2).
+// Quiet Native v3.0.0 ("Herdr Graphite Dark + Crisp Paper Light", 90 / 8 / 2).
 // Single source of truth: design-tokens.json.
-// Chrome stays calm neutral; primary action uses high-contrast monochrome
-// inversion; Dawn Indigo (#2F4F7F / #7BA0D0) is reserved for active state and content.
+// Neutral precision instrument chrome; high-contrast monochrome CTA;
+// surgical semantic dots reserved for live status and focus states.
 enum QMXTheme {
-    // MARK: Neutral surfaces (light / dark)
+    // MARK: Neutral surfaces (light: Crisp Paper / dark: Herdr Graphite)
 
     private static func dynamic(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -22,68 +22,76 @@ enum QMXTheme {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
-    /// Window chrome & left navigation rail (#F5F3EE / #111110)
-    static let window = dynamic(light: hex(0xF5F3EE), dark: hex(0x111110))
-    /// Middle list column (#FAF9F6 / #161614)
-    static let listSurface = dynamic(light: hex(0xFAF9F6), dark: hex(0x161614))
-    /// Main reading/editing canvas (#FFFDF9 / #1C1C19)
-    static let surface = dynamic(light: hex(0xFFFDF9), dark: hex(0x1C1C19))
-    /// Subtle elevated containers, anchor cards & pills (#EFECE6 / #242420)
-    static let surfaceRaised = dynamic(light: hex(0xEFECE6), dark: hex(0x242420))
-    /// Hover / active / muted fill (#E5E2DC / #2E2E29)
-    static let surfaceMuted = dynamic(light: hex(0xE5E2DC), dark: hex(0x2E2E29))
-    /// Input fields (#FFFDF9 / #1C1C19)
-    static let field = dynamic(light: hex(0xFFFDF9), dark: hex(0x1C1C19))
+    /// Window chrome & left instrument rail (#F4F5F6 / #111113)
+    static let window = dynamic(light: hex(0xF4F5F6), dark: hex(0x111113))
+    /// Secondary strips & list column (#F8F9FA / #141417)
+    static let listSurface = dynamic(light: hex(0xF8F9FA), dark: hex(0x141417))
+    /// Inset main reading/editing canvas (#FFFFFF / #17171A)
+    static let surface = dynamic(light: hex(0xFFFFFF), dark: hex(0x17171A))
+    /// Subtle elevated containers, active pills & popovers (#ECEEF0 / #1F1F24)
+    static let surfaceRaised = dynamic(light: hex(0xECEEF0), dark: hex(0x1F1F24))
+    /// Hover / active / muted fill (#E4E6EA / #28282E)
+    static let surfaceMuted = dynamic(light: hex(0xE4E6EA), dark: hex(0x28282E))
+    /// Input fields (#FFFFFF / #17171A)
+    static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x17171A))
 
     static let hairline = dynamic(
-        light: hex(0x1C1B18, alpha: 0.08),
-        dark: hex(0xF4F2EC, alpha: 0.08)
+        light: hex(0x18181B, alpha: 0.07),
+        dark: hex(0xFFFFFF, alpha: 0.065)
     )
     static let borderSubtle = dynamic(
-        light: hex(0xE5E2DC),
-        dark: hex(0xF4F2EC, alpha: 0.11)
+        light: hex(0xE4E6EA),
+        dark: hex(0xFFFFFF, alpha: 0.09)
     )
-    static let textPrimary = dynamic(light: hex(0x1C1B18), dark: hex(0xF4F2EC))
-    static let textSecondary = dynamic(light: hex(0x5F5B53), dark: hex(0xABA69B))
-    static let textTertiary = dynamic(light: hex(0x6B665D), dark: hex(0x938E84))
+    static let canvasBorder = dynamic(
+        light: hex(0x18181B, alpha: 0.07),
+        dark: hex(0xFFFFFF, alpha: 0.075)
+    )
+    static let canvasTopHighlight = dynamic(
+        light: hex(0xFFFFFF, alpha: 0.0),
+        dark: hex(0xFFFFFF, alpha: 0.045)
+    )
+    static let textPrimary = dynamic(light: hex(0x18181B), dark: hex(0xEDEDEF))
+    static let textSecondary = dynamic(light: hex(0x63636A), dark: hex(0x8E8E93))
+    static let textTertiary = dynamic(light: hex(0x8E8E93), dark: hex(0x5E5E66))
 
     // MARK: Primary action inversion
 
-    static let primaryFill = dynamic(light: hex(0x1C1B18), dark: hex(0xF4F2EC))
-    static let primaryText = dynamic(light: hex(0xFFFDF9), dark: hex(0x111110))
+    static let primaryFill = dynamic(light: hex(0x18181B), dark: hex(0xEDEDEF))
+    static let primaryText = dynamic(light: hex(0xFFFFFF), dark: hex(0x111113))
 
-    // MARK: Dawn Indigo accent + semantic state
+    // MARK: Focus accent + surgical semantic state
 
-    static let accent = dynamic(light: hex(0x2F4F7F), dark: hex(0x7BA0D0))
+    static let accent = dynamic(light: hex(0x2F4F7F), dark: hex(0x60A5FA))
     static let accentSoft = dynamic(
         light: hex(0xEAEFF5),
-        dark: hex(0x7BA0D0, alpha: 0.14)
+        dark: hex(0x60A5FA, alpha: 0.14)
     )
-    static let success = dynamic(light: hex(0x246340), dark: hex(0x58A679))
+    static let success = dynamic(light: hex(0x246340), dark: hex(0x30D158))
     static let successSoft = dynamic(
         light: hex(0xEAF2ED),
-        dark: hex(0x58A679, alpha: 0.14)
+        dark: hex(0x30D158, alpha: 0.14)
     )
-    static let warning = dynamic(light: hex(0xB87333), dark: hex(0xD49556))
+    static let warning = dynamic(light: hex(0xB87333), dark: hex(0xF5A524))
     static let warningSoft = dynamic(
         light: hex(0xB87333, alpha: 0.11),
-        dark: hex(0xD49556, alpha: 0.16)
+        dark: hex(0xF5A524, alpha: 0.12)
     )
     static let unsavedDot = warning
-    static let danger = dynamic(light: hex(0x9E3326), dark: hex(0xE07A6B))
+    static let danger = dynamic(light: hex(0xDC2626), dark: hex(0xFF453A))
     static let dangerSoft = dynamic(
-        light: hex(0xF8ECE9),
-        dark: hex(0xE07A6B, alpha: 0.14)
+        light: hex(0xFEE2E2),
+        dark: hex(0xFF453A, alpha: 0.14)
     )
 
-    // MARK: Radii & Layout constants (design-tokens.json v2.1.0 + 18-screen Stitch)
+    // MARK: Radii & Layout constants (design-tokens.json v3.0.0)
 
     static let commandRadius: CGFloat = 12
     static let settingsRadius: CGFloat = 12
     static let approvalRadius: CGFloat = 12
     static let popoverRadius: CGFloat = 10
     static let cardRadius: CGFloat = 10
-    static let controlRadius: CGFloat = 7
+    static let controlRadius: CGFloat = 6
     static let keycapRadius: CGFloat = 4
 
     static let sidebarWidth: CGFloat = 176

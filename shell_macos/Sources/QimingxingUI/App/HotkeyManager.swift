@@ -149,22 +149,6 @@ final class HotkeyManager {
             onHoldEnd: onQuickEntryHoldEnd,
             onHoldCancel: onQuickEntryHoldCancel
         )
-        register(id: 2, keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey), onPress: onSettings)
-        register(id: 3, keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey), onPress: onEmergencyStop)
-        if let onDropPocket {
-            register(id: 4, keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey), onPress: onDropPocket)
-        }
-        if let onSpatialLasso {
-            register(
-                id: 5,
-                keyCode: UInt32(kVK_Space),
-                modifiers: UInt32(optionKey | shiftKey),
-                onPress: onSpatialLasso
-            )
-        }
-        if let onInsertAtCursor {
-            register(id: 6, keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey), onPress: onInsertAtCursor)
-        }
         if let onWorkspace {
             register(id: 7, keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey), onPress: onWorkspace)
         }
@@ -174,9 +158,9 @@ final class HotkeyManager {
         chatInput: String,
         settings: String,
         cancel: String,
-        dropPocket: String = "option+d",
-        spatialLasso: String = "option+shift+space",
-        insertAtCursor: String = "option+i",
+        dropPocket: String = "",
+        spatialLasso: String = "",
+        insertAtCursor: String = "",
         workspace: String = "option+w",
         onQuickEntry: @escaping @MainActor () -> Void,
         onQuickEntryHoldStart: (@MainActor () -> Void)? = nil,
@@ -193,53 +177,33 @@ final class HotkeyManager {
         Self.sharedInstance = self
         installHandlerIfNeeded()
 
-        let (chatKC, chatMods) = Self.parseHotkey(chatInput) ?? (UInt32(kVK_Space), UInt32(optionKey))
-        registerQuickEntry(
-            keyCode: chatKC,
-            modifiers: chatMods,
-            onQuickEntry: onQuickEntry,
-            onHoldStart: onQuickEntryHoldStart,
-            onHoldEnd: onQuickEntryHoldEnd,
-            onHoldCancel: onQuickEntryHoldCancel
-        )
-
+        if let (chatKC, chatMods) = Self.parseHotkey(chatInput) {
+            registerQuickEntry(
+                keyCode: chatKC,
+                modifiers: chatMods,
+                onQuickEntry: onQuickEntry,
+                onHoldStart: onQuickEntryHoldStart,
+                onHoldEnd: onQuickEntryHoldEnd,
+                onHoldCancel: onQuickEntryHoldCancel
+            )
+        }
         if let (kc, mods) = Self.parseHotkey(settings) {
             register(id: 2, keyCode: kc, modifiers: mods, onPress: onSettings)
-        } else {
-            register(id: 2, keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey), onPress: onSettings)
         }
         if let (kc, mods) = Self.parseHotkey(cancel) {
             register(id: 3, keyCode: kc, modifiers: mods, onPress: onEmergencyStop)
-        } else {
-            register(id: 3, keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey), onPress: onEmergencyStop)
         }
-        if let onDropPocket {
-            if let (kc, mods) = Self.parseHotkey(dropPocket) {
-                register(id: 4, keyCode: kc, modifiers: mods, onPress: onDropPocket)
-            } else {
-                register(id: 4, keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey), onPress: onDropPocket)
-            }
+        if let onDropPocket, let (kc, mods) = Self.parseHotkey(dropPocket) {
+            register(id: 4, keyCode: kc, modifiers: mods, onPress: onDropPocket)
         }
-        if let onSpatialLasso {
-            if let (kc, mods) = Self.parseHotkey(spatialLasso) {
-                register(id: 5, keyCode: kc, modifiers: mods, onPress: onSpatialLasso)
-            } else {
-                register(id: 5, keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey), onPress: onSpatialLasso)
-            }
+        if let onSpatialLasso, let (kc, mods) = Self.parseHotkey(spatialLasso) {
+            register(id: 5, keyCode: kc, modifiers: mods, onPress: onSpatialLasso)
         }
-        if let onInsertAtCursor {
-            if let (kc, mods) = Self.parseHotkey(insertAtCursor) {
-                register(id: 6, keyCode: kc, modifiers: mods, onPress: onInsertAtCursor)
-            } else {
-                register(id: 6, keyCode: UInt32(kVK_ANSI_I), modifiers: UInt32(optionKey), onPress: onInsertAtCursor)
-            }
+        if let onInsertAtCursor, let (kc, mods) = Self.parseHotkey(insertAtCursor) {
+            register(id: 6, keyCode: kc, modifiers: mods, onPress: onInsertAtCursor)
         }
-        if let onWorkspace {
-            if let (kc, mods) = Self.parseHotkey(workspace) {
-                register(id: 7, keyCode: kc, modifiers: mods, onPress: onWorkspace)
-            } else {
-                register(id: 7, keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey), onPress: onWorkspace)
-            }
+        if let onWorkspace, let (kc, mods) = Self.parseHotkey(workspace) {
+            register(id: 7, keyCode: kc, modifiers: mods, onPress: onWorkspace)
         }
     }
 
