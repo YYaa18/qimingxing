@@ -96,7 +96,7 @@ extension WorkspaceRootView {
                         brainClient.liveDocBridge.openInlineAI()
                     } label: {
                         if compact {
-                            MorningStarMark(size: 13, color: QMXTheme.surface)
+                            MorningStarMark(size: 16, color: QMXTheme.surface)
                                 .frame(width: 28, height: 28)
                         } else {
                             Text("协作")

@@ -16,6 +16,13 @@ from brain.config import (
     SlotRouteConfig,
     apply_provider_key_fallbacks,
 )
+from brain.keychain import (
+    KeychainBackend,
+    delete_provider_key,
+    is_keychain_sentinel,
+    resolve_provider_key,
+    store_provider_key,
+)
 from brain.model_catalog import ModelCapabilities, resolve_model_capabilities
 
 
@@ -138,9 +145,15 @@ _BUILTIN_MODELS: Dict[str, List[tuple[str, str]]] = {
 class ModelConfigStore:
     """SQLite source of truth for providers, per-model capabilities and routing."""
 
-    def __init__(self, db_path: Path | str, config_path: Optional[Path | str] = None) -> None:
+    def __init__(
+        self,
+        db_path: Path | str,
+        config_path: Optional[Path | str] = None,
+        keychain_backend: Optional[KeychainBackend] = None,
+    ) -> None:
         self.db_path = Path(db_path)
         self.config_path = Path(config_path) if config_path else None
+        self._keychain = keychain_backend
 
     # ------------------------------------------------------------------ db
     def _connect(self) -> sqlite3.Connection:
@@ -201,6 +214,7 @@ class ModelConfigStore:
                 "DELETE FROM providers WHERE provider_id IN (?, ?, ?, ?)",
                 ("siliconflow", "local_ollama", "anthropic", "openai_compatible"),
             )
+            self._migrate_plaintext_keys_to_keychain(conn)
             conn.commit()
         for suffix in ("", "-wal", "-shm"):
             _chmod(Path(str(self.db_path) + suffix))
@@ -260,6 +274,23 @@ class ModelConfigStore:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    def _migrate_plaintext_keys_to_keychain(self, conn: sqlite3.Connection) -> None:
+        """Transparently move legacy plaintext keys in SQLite into macOS Keychain."""
+        rows = conn.execute(
+            "SELECT provider_id, api_key FROM providers WHERE api_key != ''"
+        ).fetchall()
+        for row in rows:
+            pid = str(row["provider_id"])
+            raw_key = str(row["api_key"] or "").strip()
+            if not raw_key or is_keychain_sentinel(raw_key):
+                continue
+            stored = store_provider_key(pid, raw_key, backend=self._keychain)
+            if stored != raw_key:
+                conn.execute(
+                    "UPDATE providers SET api_key=? WHERE provider_id=?",
+                    (stored, pid),
+                )
 
     # ------------------------------------------------------------------ seeds
     def _seed_builtin_providers(self, conn: sqlite3.Connection) -> None:
@@ -531,12 +562,15 @@ class ModelConfigStore:
             }
         for row in provider_rows:
             pid = str(row["provider_id"])
+            resolved_key = resolve_provider_key(
+                pid, str(row["api_key"] or ""), backend=self._keychain
+            )
             providers[pid] = ProviderConfig(
                 name=pid,
                 label=str(row["label"] or pid),
                 protocol=str(row["protocol"] or "openai_compatible"),
                 base_url=str(row["base_url"] or ""),
-                api_key=str(row["api_key"] or ""),
+                api_key=resolved_key,
                 auth_required=bool(row["auth_required"]),
                 models=models_by_provider.get(pid, []),
             )
@@ -683,6 +717,7 @@ class ModelConfigStore:
                                 f"该服务商正被 {', '.join(used)} 槽位使用，请先切换路由后再删除"
                             )
                         conn.execute("DELETE FROM providers WHERE provider_id=?", (pid,))
+                        delete_provider_key(pid, backend=self._keychain)
                     continue
                 existing = conn.execute(
                     "SELECT * FROM providers WHERE provider_id=?", (pid,)
@@ -695,6 +730,7 @@ class ModelConfigStore:
                 if "****" in key or "REDACTED" in key:
                     key = ""
                 if key:
+                    persisted_key = store_provider_key(pid, key, backend=self._keychain)
                     conn.execute(
                         """INSERT INTO providers(provider_id,label,protocol,base_url,api_key,auth_required,enabled,is_builtin,created_at,updated_at)
                            VALUES(?,?,?,?,?,?,1,0,?,?)
@@ -702,7 +738,7 @@ class ModelConfigStore:
                              label=excluded.label, protocol=excluded.protocol,
                              base_url=excluded.base_url, api_key=excluded.api_key,
                              auth_required=excluded.auth_required, updated_at=excluded.updated_at""",
-                        (pid, label, protocol, base_url, key, 1 if auth else 0, now, now),
+                        (pid, label, protocol, base_url, persisted_key, 1 if auth else 0, now, now),
                     )
                 else:
                     conn.execute(
@@ -886,7 +922,13 @@ class ModelConfigStore:
                 "SELECT * FROM providers WHERE provider_id=? AND enabled=1",
                 (provider_id,),
             ).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        item = dict(row)
+        item["api_key"] = resolve_provider_key(
+            provider_id, str(item.get("api_key") or ""), backend=self._keychain
+        )
+        return item
 
     def provider_models(self, provider_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:

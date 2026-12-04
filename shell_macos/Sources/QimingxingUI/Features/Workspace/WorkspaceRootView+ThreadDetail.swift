@@ -4,32 +4,30 @@ import UniformTypeIdentifiers
 
 extension WorkspaceRootView {
     func scrollThreadToBottom(_ proxy: ScrollViewProxy) {
-        // LazyVStack may not have realized the last turn on first appearance.
-        // Scroll a sentinel after the next layout pass instead of only to the
-        // last lazy row (which can silently no-op).
         DispatchQueue.main.async {
             proxy.scrollTo("workspace-thread-bottom", anchor: .bottom)
         }
     }
 
-
     func threadDetail(_ thread: WorkspaceThread) -> some View {
-        let shouldFoldEarlier = thread.turns.count >= 4
-        let splitIndex = shouldFoldEarlier ? max(0, thread.turns.count - 3) : 0
-        let earlierTurns = shouldFoldEarlier ? Array(thread.turns[0..<splitIndex]) : []
-        let recentTurns = shouldFoldEarlier ? Array(thread.turns[splitIndex...]) : thread.turns
-        let isEarlierIndexOpen = showEarlierIndexThreadID == thread.id
-        let allEarlierExpanded = showAllEarlierTurnsThreadID == thread.id
+        let isThreadActive = thread.isStreaming
+            || (brainClient.isGenerating && thread.turns.last?.status == "waiting" && !WorkspaceThread.isStaleWaiting(thread.turns.last!))
 
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
+                // Minimal Chat Top Bar
                 HStack(alignment: .center, spacing: 10) {
                     focusModeToggleButton
 
-                    Text("\(dayLabel(thread.day)) · 共 \(thread.turnCount) 轮")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if isThreadActive {
+                            QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
+                        }
+                        Text(thread.turns.isEmpty ? "新对话" : "\(dayLabel(thread.day)) · 共 \(thread.turnCount) 轮")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
+                    }
 
                     Spacer(minLength: 8)
 
@@ -38,9 +36,7 @@ extension WorkspaceRootView {
                             ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
                                 let label = turnSummaryTitle(turn, index: idx + 1)
                                 Button("\(idx + 1). \(timeLabel(turn.createdAt))  \(label)") {
-                                    showEarlierIndexThreadID = thread.id
-                                    _ = expandedTurnIDs.insert(turn.id)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                                         withAnimation(.easeOut(duration: 0.2)) {
                                             proxy.scrollTo(turn.id, anchor: .top)
                                         }
@@ -64,142 +60,77 @@ extension WorkspaceRootView {
                         .fixedSize()
                     }
 
-                    Button {
-                        let fullTranscript = thread.turns
-                            .map { t in
-                                let q = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let a = QMXCardMarkers.strip(t.body).trimmingCharacters(in: .whitespacesAndNewlines)
-                                return (q.isEmpty ? "" : "### \(q)\n\n") + a
+                    if !thread.turns.isEmpty {
+                        Button {
+                            let fullTranscript = thread.turns
+                                .map { t in
+                                    let q = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    let a = QMXCardMarkers.strip(t.body).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    return (q.isEmpty ? "" : "### \(q)\n\n") + a
+                                }
+                                .joined(separator: "\n\n---\n\n")
+                            copyToPasteboard(fullTranscript)
+                            copiedThreadID = thread.id
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                if copiedThreadID == thread.id { copiedThreadID = nil }
                             }
-                            .joined(separator: "\n\n---\n\n")
-                        copyToPasteboard(fullTranscript)
-                        copiedThreadID = thread.id
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                            if copiedThreadID == thread.id { copiedThreadID = nil }
+                        } label: {
+                            Image(systemName: copiedThreadID == thread.id ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 12, weight: .medium))
                         }
-                    } label: {
-                        Image(systemName: copiedThreadID == thread.id ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12, weight: .medium))
+                        .buttonStyle(.qmxIcon)
+                        .help("复制整段对话")
                     }
-                    .buttonStyle(.qmxIcon)
-                    .help("复制整段对话")
 
                     Button {
-                        NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                        startNewWorkspaceConversation()
                     } label: {
                         Label("新对话", systemImage: "plus")
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .buttonStyle(.qmxSecondary)
+                    .help("在工作区开启一段新的独立对话")
                 }
                 .padding(.horizontal, 20)
                 .frame(height: QMXTheme.topbarHeight)
 
-                Divider().opacity(0.6)
+                Divider().opacity(0.45)
 
+                // Traditional Chat Stream (Right-aligned user bubbles + Left-aligned AI prose)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Stitch Screen 02: State C ultra-quiet single-line fold -> State A borderless hairline index
-                        if !earlierTurns.isEmpty {
-                            VStack(alignment: .leading, spacing: 0) {
-                                if !isEarlierIndexOpen && !allEarlierExpanded {
-                                    let firstTime = timeLabel(earlierTurns.first!.createdAt)
-                                    let lastTime = timeLabel(earlierTurns.last!.createdAt)
-                                    Button {
-                                        withAnimation(.easeOut(duration: 0.2)) {
-                                            showEarlierIndexThreadID = thread.id
-                                        }
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Rectangle()
-                                                .fill(QMXTheme.hairline)
-                                                .frame(height: 0.5)
-                                            Text("已折叠更早 \(earlierTurns.count) 轮对话（\(firstTime) – \(lastTime)）· 展开查看")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(QMXTheme.textTertiary)
-                                                .fixedSize()
-                                            Rectangle()
-                                                .fill(QMXTheme.hairline)
-                                                .frame(height: 0.5)
-                                        }
-                                        .padding(.vertical, 6)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    HStack {
-                                        Text("更早的 \(earlierTurns.count) 轮对话")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(QMXTheme.textTertiary)
-                                        Spacer()
-                                        Button(allEarlierExpanded ? "仅看索引" : "全部展开") {
-                                            withAnimation(.easeOut(duration: 0.2)) {
-                                                showAllEarlierTurnsThreadID = allEarlierExpanded ? nil : thread.id
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(QMXTheme.textSecondary)
-
-                                        Button("收起 ↑") {
-                                            withAnimation(.easeOut(duration: 0.2)) {
-                                                showEarlierIndexThreadID = nil
-                                                showAllEarlierTurnsThreadID = nil
-                                                for t in earlierTurns {
-                                                    _ = expandedTurnIDs.remove(t.id)
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(QMXTheme.accent)
-                                        .padding(.leading, 10)
-                                    }
-                                    .padding(.bottom, 8)
-                                    Divider().opacity(0.6)
-
-                                    ForEach(Array(earlierTurns.enumerated()), id: \.element.id) { idx, turn in
-                                        let isExpanded = allEarlierExpanded || expandedTurnIDs.contains(turn.id)
-                                        if isExpanded {
-                                            turnView(turn, allowCollapse: !allEarlierExpanded, showTopDivider: idx > 0)
-                                                .id(turn.id)
-                                                .padding(.vertical, 14)
-                                        } else {
-                                            collapsedTurnRow(turn, index: idx + 1)
-                                                .id(turn.id)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.bottom, 28)
-                        }
-
-                        LazyVStack(alignment: .leading, spacing: QMXTheme.turnSpacing) {
-                            ForEach(Array(recentTurns.enumerated()), id: \.element.id) { idx, turn in
-                                turnView(
-                                    turn,
-                                    allowCollapse: false,
-                                    showTopDivider: idx > 0 || !earlierTurns.isEmpty
-                                )
-                                .id(turn.id)
+                    if thread.turns.isEmpty {
+                        newThreadEmptyWelcome(thread)
+                            .padding(.horizontal, 36)
+                            .padding(.top, 72)
+                            .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .center)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 26) {
+                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                                let isLast = idx == thread.turns.count - 1
+                                turnView(turn, isLatestTurn: isLast)
+                                    .id(turn.id)
                             }
 
                             Color.clear
                                 .frame(height: 1)
                                 .id("workspace-thread-bottom")
                         }
+                        .padding(.horizontal, 36)
+                        .padding(.top, 24)
+                        .padding(.bottom, 20)
+                        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
-                    .padding(.horizontal, 36)
-                    .padding(.top, 28)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .scrollIndicators(.hidden)
                 .onAppear {
                     scrollThreadToBottom(proxy)
                 }
                 .onChange(of: thread.id) { _ in
+                    scrollThreadToBottom(proxy)
+                }
+                .onChange(of: thread.turns.count) { _ in
                     scrollThreadToBottom(proxy)
                 }
                 .onChange(of: thread.turns.last?.body) { _ in
@@ -212,21 +143,66 @@ extension WorkspaceRootView {
                     scrollThreadToBottom(proxy)
                 }
 
-                // Stitch Screen 13: Continue Chat Option B (Follow-up Chips + Refined Two-Tier Composer)
+                // Floating Rounded Traditional Chat Composer
                 threadContinueDock(thread)
             }
+            .background(QMXTheme.surface)
+        }
+    }
+
+    private func newThreadEmptyWelcome(_ thread: WorkspaceThread) -> some View {
+        let starters = [
+            "帮我梳理今天的工作重点",
+            "总结我最近的文档与待办",
+            "对比两个方案的优缺点",
+        ]
+        return VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(QMXTheme.spaceConversations.opacity(0.12))
+                    .frame(width: 54, height: 54)
+                MorningStarMark(size: 28, color: QMXTheme.spaceConversations)
+            }
+
+            VStack(spacing: 5) {
+                Text("开始一段新对话")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Text("在这里持续多轮探讨、引用本地文档，随时可将回答沉淀为活文档。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(QMXTheme.textSecondary)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(starters, id: \.self) { prompt in
+                    Button {
+                        submitThreadFollowUp(prompt, from: thread)
+                    } label: {
+                        Text(prompt)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(
+                                Capsule().fill(QMXTheme.surfaceRaised)
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(brainClient.isGenerating)
+                }
+            }
+            .padding(.top, 6)
         }
     }
 
     func threadContinueDock(_ thread: WorkspaceThread) -> some View {
         let isTodayThread = Calendar.current.isDateInToday(thread.day)
-        let suggestions = [
-            "展开核心细节",
-            "整理为对比表",
-            "提炼行动清单",
-        ]
-        let canSend = (!threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !threadAttachments.isEmpty)
-            && !brainClient.isGenerating
+        let isGenerating = brainClient.isGenerating
+        let hasInput = !threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !threadAttachments.isEmpty
+        let canSend = hasInput && !isGenerating
         let activeModelName: String = {
             if let match = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile }) {
                 return match.label.isEmpty ? match.name : match.label
@@ -234,211 +210,236 @@ extension WorkspaceRootView {
             return brainClient.activeProfile.isEmpty ? "默认模型" : brainClient.activeProfile
         }()
 
-        return VStack(spacing: 0) {
-            Divider().opacity(0.55)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
+        return VStack(spacing: 8) {
+            // Subtle floating status pill above composer while generating (matches modern chat UX)
+            if isGenerating {
+                HStack(spacing: 7) {
+                    QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
+                    Text(brainClient.toolStatusText.isEmpty ? "启明星正在思考与生成…" : brainClient.toolStatusText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 26)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(QMXTheme.surfaceRaised)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                )
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            // Floating Rounded Composer Card (Screenshot 2 style)
+            VStack(spacing: 0) {
+                if !threadAttachments.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(suggestions, id: \.self) { chip in
-                                Button {
-                                    submitThreadFollowUp(chip, from: thread)
-                                } label: {
-                                    Text("↳ \(chip)")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(QMXTheme.textSecondary)
-                                        .fixedSize()
-                                        .padding(.horizontal, 10)
-                                        .frame(height: 24)
-                                        .background(
-                                            Capsule().fill(QMXTheme.listSurface)
-                                        )
-                                        .overlay(
-                                            Capsule().strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                                        )
+                            ForEach(threadAttachments) { att in
+                                HStack(spacing: 5) {
+                                    Image(systemName: "paperclip")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(QMXTheme.accent)
+                                    Text(att.filename)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(QMXTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Button {
+                                        threadAttachments.removeAll { $0.id == att.id }
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(QMXTheme.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(brainClient.isGenerating)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(QMXTheme.accentSoft)
+                                )
                             }
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
                     }
+                }
+
+                TextField(
+                    thread.turns.isEmpty
+                        ? "输入消息，或输入 / 引用本地文档与主题…"
+                        : (isTodayThread ? "继续对话，或输入 / 引用文档…" : "基于这段历史对话继续延伸…"),
+                    text: $threadFollowUpText,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 14.5))
+                .foregroundStyle(QMXTheme.textPrimary)
+                .lineLimit(1...6)
+                .padding(.horizontal, 16)
+                .padding(.top, 13)
+                .padding(.bottom, 10)
+                .onChange(of: threadFollowUpText) { newVal in
+                    if newVal == "/" || newVal.hasSuffix(" /") {
+                        Task { await openThreadRefPopover() }
+                    }
+                }
+                .onSubmit {
+                    submitThreadFollowUp(threadFollowUpText, from: thread)
+                }
+
+                // Bottom Toolbar inside Composer
+                HStack(spacing: 8) {
+                    Button {
+                        pickThreadAttachment()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(threadAttachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Circle()
+                                    .fill(threadAttachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("附带本地文件")
 
                     Button {
                         Task { await openThreadRefPopover() }
                     } label: {
-                        Text("/ 引用")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(showThreadRefPopover ? QMXTheme.accent : QMXTheme.textTertiary)
-                            .fixedSize()
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("引用")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(showThreadRefPopover ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(showThreadRefPopover ? QMXTheme.accentSoft : QMXTheme.surfaceRaised.opacity(0.65))
+                        )
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .popover(isPresented: $showThreadRefPopover, arrowEdge: .top) {
                         threadRefPopoverContent
                     }
                     .help("引用本地文档或主题页（输入 / 也可呼出）")
-                }
 
-                VStack(spacing: 0) {
-                    if !threadAttachments.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(threadAttachments) { att in
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "paperclip")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(QMXTheme.accent)
-                                        Text(att.filename)
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(QMXTheme.textPrimary)
-                                            .lineLimit(1)
-                                        Button {
-                                            threadAttachments.removeAll { $0.id == att.id }
-                                        } label: {
-                                            Text("×")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(QMXTheme.textTertiary)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 24)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(QMXTheme.accentSoft)
-                                    )
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.top, 8)
-                        }
-                    }
-
-                    TextField(
-                        isTodayThread ? "继续追问，或输入 / 引用主题与文档…" : "基于这段历史对话继续追问（回复将进入今天的对话）…",
-                        text: $threadFollowUpText
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .onChange(of: threadFollowUpText) { newVal in
-                        if newVal == "/" || newVal.hasSuffix(" /") {
-                            Task { await openThreadRefPopover() }
-                        }
-                    }
-                    .onSubmit {
-                        submitThreadFollowUp(threadFollowUpText, from: thread)
-                    }
-
-                    Divider().opacity(0.55)
-
-                    HStack(spacing: 8) {
-                        Text(isTodayThread ? "延续当前对话上下文" : "承接 \(dayLabel(thread.day)) 对话并切至今日")
-                            .font(.system(size: 12))
+                    if !isTodayThread && !thread.turns.isEmpty {
+                        Text("延续 \(dayLabel(thread.day)) 上下文")
+                            .font(.system(size: 11.5))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
+                    }
 
-                        Spacer()
+                    Spacer(minLength: 8)
 
-                        if brainClient.isGenerating {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-
-                        if !brainClient.profiles.isEmpty {
-                            Menu {
-                                ForEach(brainClient.profiles) { profile in
-                                    Button {
-                                        brainClient.setActiveProfile(profile.name)
-                                    } label: {
-                                        let label = profile.label.isEmpty ? profile.name : profile.label
-                                        if profile.name == brainClient.activeProfile {
-                                            Label(label, systemImage: "checkmark")
-                                        } else {
-                                            Text(label)
-                                        }
+                    if !brainClient.profiles.isEmpty {
+                        Menu {
+                            ForEach(brainClient.profiles) { profile in
+                                Button {
+                                    brainClient.setActiveProfile(profile.name)
+                                } label: {
+                                    let label = profile.label.isEmpty ? profile.name : profile.label
+                                    if profile.name == brainClient.activeProfile {
+                                        Label(label, systemImage: "checkmark")
+                                    } else {
+                                        Text(label)
                                     }
                                 }
-                            } label: {
-                                Text("\(activeModelName) ▾")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.textSecondary)
                             }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .fixedSize()
-                        } else {
-                            Text(activeModelName)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
-
-                        Button {
-                            NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
                         } label: {
-                            Image(systemName: "mic")
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
+                            HStack(spacing: 4) {
+                                Text(activeModelName)
+                                    .font(.system(size: 12, weight: .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 26)
+                            .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                    } else {
+                        Text(activeModelName)
+                            .font(.system(size: 12))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+
+                    Button {
+                        NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
+                    } label: {
+                        Image(systemName: "mic")
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("语音输入")
+
+                    if isGenerating {
+                        Button {
+                            brainClient.cancelActiveTurn(reason: "user_cancelled")
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(QMXTheme.primaryText)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle().fill(QMXTheme.primaryFill)
+                                )
                         }
                         .buttonStyle(.plain)
-                        .help("语音输入")
-
-                        Button {
-                            pickThreadAttachment()
-                        } label: {
-                            Image(systemName: "paperclip")
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(threadAttachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("附带本地文件继续追问")
-
+                        .help("停止生成")
+                    } else {
                         Button {
                             submitThreadFollowUp(threadFollowUpText, from: thread)
                         } label: {
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
-                                .frame(width: 24, height: 24)
+                                .frame(width: 28, height: 28)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    Circle()
                                         .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(canSend ? Color.clear : QMXTheme.borderSubtle, lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(.plain)
                         .disabled(!canSend)
-                        .help("发送追问 (↵)")
+                        .help("发送 (↵)")
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(QMXTheme.listSurface.opacity(0.85))
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(QMXTheme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             }
-            .padding(.horizontal, 36)
-            .padding(.top, 10)
-            .padding(.bottom, 16)
-            .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(QMXTheme.cardSurface)
+                    .shadow(color: QMXTheme.cardShadow.opacity(1.25), radius: 10, y: 3)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(QMXTheme.cardBorderHover.opacity(0.75), lineWidth: 0.9)
+            )
         }
-        .background(QMXTheme.surface)
+        .padding(.horizontal, 36)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     var threadRefPopoverContent: some View {
@@ -538,29 +539,35 @@ extension WorkspaceRootView {
     func submitThreadFollowUp(_ raw: String, from thread: WorkspaceThread) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (!trimmed.isEmpty || !threadAttachments.isEmpty), !brainClient.isGenerating else { return }
-        let isToday = Calendar.current.isDateInToday(thread.day)
+
+        let displayPrompt = trimmed.isEmpty
+            ? threadAttachments.map { "[附件:\($0.filename)]" }.joined(separator: " ")
+            : trimmed
+        let needsHistoryContext = !thread.turns.isEmpty
+            && (!Calendar.current.isDateInToday(thread.day) || store.lastActiveBrainThreadID != thread.id)
+
         let outgoing: String
-        if !isToday, let lastTurn = thread.turns.last {
-            let ctxPrompt = lastTurn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            let ctxBody = String(QMXCardMarkers.strip(lastTurn.body).trimmingCharacters(in: .whitespacesAndNewlines).prefix(260))
-            outgoing = "[延续 \(dayLabel(thread.day)) 对话「\(ctxPrompt.prefix(40))」上下文]\n前情摘要：\(ctxBody)\n\n追问：\(trimmed.isEmpty ? "请分析我附带的文件" : trimmed)"
+        if needsHistoryContext {
+            let recentContext = thread.turns.suffix(3).map { turn -> String in
+                let q = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                let a = String(QMXCardMarkers.strip(turn.body).trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+                return "用户：\(q)\n助手：\(a)"
+            }.joined(separator: "\n---\n")
+            let question = trimmed.isEmpty ? "请分析我附带的文件" : trimmed
+            outgoing = "[延续 \(dayLabel(thread.day)) 历史对话上下文]\n\(recentContext)\n\n当前追问：\(question)"
         } else {
             outgoing = trimmed
         }
+
         let staged = threadAttachments
         threadFollowUpText = ""
         threadAttachments = []
         showThreadRefPopover = false
-        brainClient.sendText(outgoing, attachments: staged)
 
-        if !isToday {
-            // Ensure the user immediately sees the live streaming reply in Today's thread.
-            let todayStart = Calendar.current.startOfDay(for: Date())
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if let todayThread = allThreads.first(where: { Calendar.current.isDate($0.day, inSameDayAs: todayStart) }) {
-                    selectedID = WorkspaceEntry.thread(todayThread).id
-                }
-            }
+        if let turnId = brainClient.sendText(outgoing, attachments: staged) {
+            store.registerTurn(turnId, inThread: thread.id, displayPrompt: displayPrompt)
+            selectedID = thread.id
+            syncActiveTab()
         }
     }
 
@@ -570,7 +577,7 @@ extension WorkspaceRootView {
             if cleaned.count <= 36 { return cleaned }
             return String(cleaned.prefix(36)) + "…"
         }
-        return "\(dayLabel(thread.day))的对话"
+        return thread.turns.isEmpty ? "新对话" : "\(dayLabel(thread.day))的对话"
     }
 
     func turnSummaryTitle(_ turn: WorkspaceItem, index: Int) -> String {
@@ -581,156 +588,64 @@ extension WorkspaceRootView {
         return "第 \(index) 轮对话"
     }
 
-    func collapsedTurnRow(_ turn: WorkspaceItem, index: Int) -> some View {
-        let preview = QMXCardMarkers.strip(turn.body)
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let cardCount = turn.cards?.count ?? 0
-        let mediaCount = turn.media?.count ?? 0
-
-        return Button {
-            withAnimation(.easeOut(duration: 0.2)) {
-                _ = expandedTurnIDs.insert(turn.id)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Text(timeLabel(turn.createdAt))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-
-                Text(turnSummaryTitle(turn, index: index))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1)
-
-                if !preview.isEmpty {
-                    Text("· \(preview)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 8)
-
-                if cardCount > 0 || mediaCount > 0 {
-                    let countLabel = cardCount > 0 ? "\(cardCount) 卡片" : "\(mediaCount) 媒体"
-                    Text(countLabel)
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textTertiary)
-            }
-            .padding(.horizontal, 4)
-            .frame(height: 40)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(QMXTheme.hairline)
-                    .frame(height: 0.5)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     func turnView(
         _ turn: WorkspaceItem,
-        allowCollapse: Bool = false,
-        showTopDivider: Bool = false
+        isLatestTurn: Bool = false
     ) -> some View {
         let isCopied = copiedTurnID == turn.id
         let isPromoting = promotingTurnID == turn.id
         let hasAnswer = !turn.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isStreamingThisTurn = turn.status == "streaming"
+            || (isLatestTurn && brainClient.isGenerating && turn.status == "waiting" && !WorkspaceThread.isStaleWaiting(turn))
 
-        return VStack(alignment: .leading, spacing: 14) {
-            if showTopDivider {
-                Divider().opacity(0.55)
-                    .padding(.bottom, 6)
-            }
-
-            // Stitch Screen 02: Clean editorial question anchor (no box-in-box, no colored left bar)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text("你 · \(timeLabel(turn.createdAt))")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .monospacedDigit()
-                    Spacer()
-                    if allowCollapse {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                _ = expandedTurnIDs.remove(turn.id)
-                            }
-                        } label: {
-                            Text("收起 ↑")
-                                .font(.system(size: 12))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                if !turn.prompt.isEmpty {
+        return VStack(alignment: .leading, spacing: 16) {
+            // 1. User Message: Right-aligned rounded bubble (Screenshot 2 style)
+            if !turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack {
+                    Spacer(minLength: 72)
                     Text(turn.prompt)
-                        .font(.system(size: 16.5, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .regular))
                         .foregroundStyle(QMXTheme.textPrimary)
+                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                } else {
-                    Text("对话提问")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(QMXTheme.surfaceRaised)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(QMXTheme.borderSubtle.opacity(0.65), lineWidth: 0.75)
+                        )
                 }
             }
 
-            // AI Answer Block with Promote-to-Live-Doc action
-            if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
-                Text(turn.status == "waiting" ? (WorkspaceThread.isStaleWaiting(turn) ? "未完成" : "等待回复…") : statusLabel(turn.status))
-                    .font(.system(size: 14))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 4)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    if hasAnswer {
-                        // Stitch Screen 02: Quiet borderless actions tucked top-right (no "+ 启明星" badge, no gray box)
-                        HStack(spacing: 12) {
-                            Spacer()
-                            Button {
-                                Task { await promoteTurnToLiveDoc(turn) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "doc.badge.plus")
-                                        .font(.system(size: 11.5, weight: .regular))
-                                    Text(isPromoting ? "正在沉淀…" : "沉淀为活文档")
-                                        .font(.system(size: 12, weight: .medium))
-                                }
-                                .foregroundStyle(QMXTheme.accent)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isPromoting)
-                            .help("把这轮回答一键转为可编辑的本地活文档")
-
-                            Button {
-                                copyToPasteboard(QMXCardMarkers.strip(turn.body))
-                                copiedTurnID = turn.id
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                                    if copiedTurnID == turn.id { copiedTurnID = nil }
-                                }
-                            } label: {
-                                Text(isCopied ? "已复制" : "复制")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(isCopied ? QMXTheme.success : QMXTheme.textSecondary)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("复制本轮回答")
-                        }
+            // 2. Assistant Message: Left-aligned clean full-width prose
+            VStack(alignment: .leading, spacing: 12) {
+                if isStreamingThisTurn {
+                    HStack(spacing: 7) {
+                        QMXRingSpinner(size: 11.5, lineWidth: 1.75, color: QMXTheme.accent)
+                        Text(
+                            brainClient.toolStatusText.isEmpty
+                                ? (turn.body.isEmpty ? "正在思考…" : "正在生成回复…")
+                                : brainClient.toolStatusText
+                        )
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
                     }
+                    .padding(.bottom, 2)
+                }
 
+                if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
+                    if !isStreamingThisTurn {
+                        Text(turn.status == "waiting" ? (WorkspaceThread.isStaleWaiting(turn) ? "未完成" : "等待回复…") : statusLabel(turn.status))
+                            .font(.system(size: 14))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                } else {
                     if !turn.body.isEmpty {
                         MarkdownMessageView(
                             text: turn.body,
@@ -773,9 +688,61 @@ extension WorkspaceRootView {
                             media: turnStripMedia
                         )
                     }
+
+                    // Quiet bottom action bar beneath assistant reply (Screenshot 2 style)
+                    if hasAnswer && !isStreamingThisTurn {
+                        HStack(spacing: 12) {
+                            Button {
+                                copyToPasteboard(QMXCardMarkers.strip(turn.body))
+                                copiedTurnID = turn.id
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                    if copiedTurnID == turn.id { copiedTurnID = nil }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11.5, weight: .regular))
+                                    if isCopied {
+                                        Text("已复制")
+                                            .font(.system(size: 11.5))
+                                    }
+                                }
+                                .foregroundStyle(isCopied ? QMXTheme.success : QMXTheme.textTertiary)
+                                .frame(height: 22)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("复制本轮回答")
+
+                            Button {
+                                Task { await promoteTurnToLiveDoc(turn) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "doc.badge.plus")
+                                        .font(.system(size: 11.5, weight: .regular))
+                                    Text(isPromoting ? "正在沉淀…" : "沉淀为活文档")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                }
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .frame(height: 22)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isPromoting)
+                            .help("把这轮回答一键转为可编辑的本地活文档")
+
+                            Text(timeLabel(turn.updatedAt))
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(QMXTheme.textTertiary.opacity(0.85))
+                                .monospacedDigit()
+
+                            Spacer()
+                        }
+                        .padding(.top, 2)
+                    }
                 }
-                .padding(.horizontal, 4)
             }
+            .padding(.horizontal, 2)
         }
     }
 
@@ -881,5 +848,4 @@ extension WorkspaceRootView {
             navigate(to: .docs, selecting: created.path)
         }
     }
-
 }

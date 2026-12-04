@@ -51,6 +51,7 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var blockReason: String? = nil
     var watchdogReason: String? = nil
     var origin: String? = nil
+    var threadId: String? = nil
 
     var effectiveOrigin: String {
         if let origin, origin == "user" || origin == "ai" {

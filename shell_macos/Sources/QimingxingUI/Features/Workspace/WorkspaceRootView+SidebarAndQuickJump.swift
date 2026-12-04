@@ -43,13 +43,21 @@ extension WorkspaceRootView {
         .frame(width: 1)
     }
 
+    private func isAgentTaskRunning(_ status: String) -> Bool {
+        status == "running" || status == "queued" || status == "planning" || status == "verifying" || status == "waiting"
+    }
+
+    private func isAgentTaskNeedsAttention(_ status: String) -> Bool {
+        status == "waiting_input" || status == "waiting_approval"
+    }
+
     var recentAgentTasks: [WorkspaceItem] {
         Array(
             store.items
                 .filter { $0.kind == .task }
                 .sorted { lhs, rhs in
-                    let lhsActive = lhs.status == "running" || lhs.status == "queued" || lhs.status == "waiting"
-                    let rhsActive = rhs.status == "running" || rhs.status == "queued" || rhs.status == "waiting"
+                    let lhsActive = isAgentTaskRunning(lhs.status) || isAgentTaskNeedsAttention(lhs.status)
+                    let rhsActive = isAgentTaskRunning(rhs.status) || isAgentTaskNeedsAttention(rhs.status)
                     if lhsActive != rhsActive { return lhsActive }
                     return lhs.updatedAt > rhs.updatedAt
                 }
@@ -59,7 +67,7 @@ extension WorkspaceRootView {
 
     var runningAgentCount: Int {
         store.items.filter {
-            $0.kind == .task && ($0.status == "running" || $0.status == "queued" || $0.status == "waiting")
+            $0.kind == .task && isAgentTaskRunning($0.status)
         }.count
     }
 
@@ -67,7 +75,7 @@ extension WorkspaceRootView {
         VStack(alignment: .leading, spacing: 0) {
             // Top Brand Header (aligned with traffic light clearance)
             HStack(spacing: 7) {
-                MorningStarMark(size: 14, color: QMXTheme.textPrimary)
+                MorningStarMark(size: 20, color: QMXTheme.textPrimary)
                 Text("启明星")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -109,44 +117,55 @@ extension WorkspaceRootView {
                 .help("收起左侧导航栏 (⌘⌥S)")
             }
             .padding(.horizontal, 12)
-            .padding(.top, 34)
-            .padding(.bottom, 12)
+            .padding(.top, 46)
+            .padding(.bottom, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    Text("SPACES")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .tracking(0.9)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 6)
+
                     // 5 Orthogonal Primary Spaces (⌘1 – ⌘5)
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         ForEach(Array(WorkspaceFilter.primarySidebarSpaces.enumerated()), id: \.element.id) { index, item in
                             filterRow(item, shortcutIndex: index + 1)
                         }
                     }
 
+                    Divider()
+                        .opacity(0.45)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 14)
+
                     // Herdr-style AGENTS 2-line telemetry section
                     HStack(spacing: 6) {
                         Text("AGENTS")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .tracking(0.8)
+                            .tracking(0.9)
                             .foregroundStyle(QMXTheme.textTertiary)
                         Spacer(minLength: 4)
                         if runningAgentCount > 0 {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(QMXTheme.success)
-                                    .frame(width: 5, height: 5)
+                            HStack(spacing: 5) {
+                                QMXRingSpinner(size: 10.5, lineWidth: 1.6, color: QMXTheme.accent)
                                 Text("\(runningAgentCount) 运行中")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.success)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(QMXTheme.accent)
                                     .monospacedDigit()
                             }
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, 18)
-                    .padding(.bottom, 6)
+                    .padding(.top, 14)
+                    .padding(.bottom, 8)
 
                     if recentAgentTasks.isEmpty {
                         Text("暂无后台任务")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(QMXTheme.textTertiary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
@@ -168,17 +187,18 @@ extension WorkspaceRootView {
 
             // Bottom Settings & Shortcuts Utility Bar
             HStack(spacing: 4) {
+                let settingsHovered = hoveredSidebarItemID == "util:settings"
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenSettings, object: nil)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "gearshape")
                             .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(QMXTheme.textSecondary)
+                            .foregroundStyle(settingsHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                             .frame(width: 17)
                         Text("设置")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(QMXTheme.textSecondary)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(settingsHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                         Spacer()
                         Text("⌘,")
                             .font(.system(size: 11, design: .monospaced))
@@ -186,76 +206,164 @@ extension WorkspaceRootView {
                     }
                     .padding(.horizontal, 10)
                     .frame(height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(settingsHovered ? QMXTheme.sidebarHoverRow : .clear)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    hoveredSidebarItemID = inside ? "util:settings" : (hoveredSidebarItemID == "util:settings" ? nil : hoveredSidebarItemID)
+                }
 
+                let trashHovered = hoveredSidebarItemID == "util:trash"
+                Button {
+                    showTrashSheet = true
+                    Task { await loadTrashItems() }
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(showTrashSheet ? QMXTheme.accent : (trashHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(showTrashSheet ? QMXTheme.accentSoft : (trashHovered ? QMXTheme.sidebarHoverRow : .clear))
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    hoveredSidebarItemID = inside ? "util:trash" : (hoveredSidebarItemID == "util:trash" ? nil : hoveredSidebarItemID)
+                }
+                .help("回收站：恢复或清理已删除的文档与表格")
+
+                let shortcutsHovered = hoveredSidebarItemID == "util:shortcuts"
                 Button {
                     showShortcutCheatSheet.toggle()
                 } label: {
                     Image(systemName: "keyboard")
                         .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(showShortcutCheatSheet ? QMXTheme.accent : QMXTheme.textTertiary)
+                        .foregroundStyle(showShortcutCheatSheet ? QMXTheme.accent : (shortcutsHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary))
                         .frame(width: 28, height: 28)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(showShortcutCheatSheet ? QMXTheme.accentSoft : .clear)
+                                .fill(showShortcutCheatSheet ? QMXTheme.accentSoft : (shortcutsHovered ? QMXTheme.sidebarHoverRow : .clear))
                         )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    hoveredSidebarItemID = inside ? "util:shortcuts" : (hoveredSidebarItemID == "util:shortcuts" ? nil : hoveredSidebarItemID)
+                }
                 .help("快捷键速查 (⌘/)")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
         .frame(width: effectiveSidebarWidth)
-        .background(QMXTheme.window)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(QMXTheme.floatingSidebarFill)
+                .shadow(color: QMXTheme.floatingSidebarShadow, radius: 14, x: 0, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(QMXTheme.floatingSidebarBorder, lineWidth: 0.75)
+        )
+    }
+
+    private var seenAgentTaskIDSet: Set<String> {
+        Set(seenAgentTaskIDsRaw.split(separator: "|").map(String.init))
+    }
+
+    private func markAgentTaskSeen(_ taskID: String) {
+        guard !taskID.isEmpty else { return }
+        var current = seenAgentTaskIDSet
+        guard current.insert(taskID).inserted else { return }
+        let limited = Array(current.suffix(200))
+        seenAgentTaskIDsRaw = limited.joined(separator: "|")
     }
 
     func agentTelemetryRow(_ task: WorkspaceItem) -> some View {
         let isSelected = filter == .tasks && selectedID == task.id
-        let isRunning = task.status == "running" || task.status == "queued" || task.status == "waiting"
-        let telemetry: String = {
-            if task.status == "completed" {
-                return "已完成 · \(timeLabel(task.updatedAt))"
+        let hoverKey = "agent:\(task.id)"
+        let isHovered = hoveredSidebarItemID == hoverKey
+        let isRunning = isAgentTaskRunning(task.status)
+        let needsAttention = isAgentTaskNeedsAttention(task.status)
+        let isFailed = task.status == "failed"
+        let isUnreadCompleted = task.status == "completed" && !seenAgentTaskIDSet.contains(task.id)
+        let rightMeta: String = {
+            if isRunning {
+                return task.progress > 0 ? "\(task.progress)%" : "运行中"
             }
-            if task.status == "failed" {
-                return "失败 · \(timeLabel(task.updatedAt))"
+            if isFailed {
+                return "失败"
             }
-            return "\(statusLabel(task.status)) · \(task.progress)%"
+            return timeLabel(task.updatedAt)
         }()
 
         return Button {
+            markAgentTaskSeen(task.id)
             navigate(to: .tasks, selecting: task.id)
         } label: {
-            HStack(alignment: .top, spacing: 8) {
-                Circle()
-                    .fill(taskStatusColor(task.status))
-                    .frame(width: 6, height: 6)
-                    .padding(.top, 5)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title)
-                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(isSelected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                        .lineLimit(1)
-                    Text(telemetry)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(isRunning ? QMXTheme.success : QMXTheme.textTertiary)
+            HStack(alignment: .center, spacing: 8) {
+                if isRunning {
+                    QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
+                } else if needsAttention {
+                    Circle()
+                        .fill(QMXTheme.warning)
+                        .frame(width: 6.5, height: 6.5)
+                } else if isFailed || isUnreadCompleted {
+                    Circle()
+                        .fill(taskStatusColor(task.status))
+                        .frame(width: 6.5, height: 6.5)
+                }
+                Text(task.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected || isHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(0)
+                Spacer(minLength: 6)
+                if needsAttention {
+                    Text("待确认")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.warning)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(QMXTheme.warningSoft)
+                        )
+                        .fixedSize()
+                        .layoutPriority(1)
+                } else {
+                    Text(rightMeta)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(isRunning ? QMXTheme.accent : (isFailed ? QMXTheme.danger : QMXTheme.textTertiary))
                         .monospacedDigit()
                         .lineLimit(1)
+                        .fixedSize()
+                        .layoutPriority(1)
                 }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(isSelected ? QMXTheme.surfaceRaised : .clear)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? QMXTheme.sidebarActiveRow
+                            : (isHovered ? QMXTheme.sidebarHoverRow : .clear)
+                    )
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+        }
         .padding(.horizontal, 10)
     }
 
@@ -474,7 +582,7 @@ extension WorkspaceRootView {
             }
 
             if flags == [.command, .shift], chars == "w" {
-                if !openTabs.isEmpty {
+                if !currentSpaceTabs.isEmpty {
                     closeAllTabs()
                     return nil
                 }
@@ -489,27 +597,29 @@ extension WorkspaceRootView {
                 return nil
             case "1", "2", "3", "4", "5":
                 if let idx = Int(chars), idx >= 1, idx <= WorkspaceFilter.primarySidebarSpaces.count {
-                    filter = WorkspaceFilter.primarySidebarSpaces[idx - 1]
+                    let target = WorkspaceFilter.primarySidebarSpaces[idx - 1]
+                    if target.usesDriveBrowser {
+                        showDriveBrowser = true
+                    }
+                    filter = target
                     return nil
                 }
                 return event
             case "n":
                 if filter == .sheets {
-                    Task { @MainActor in await createSheetDirectly() }
+                    Task { @MainActor in await createSheetInCurrentFolder() }
                 } else if filter == .journal {
+                    showDriveBrowser = false
                     Task { await createOrOpenTodayJournal() }
                 } else {
                     filter = .docs
-                    Task { await createNewWikiDocument() }
+                    Task { @MainActor in await createDocInCurrentFolder() }
                 }
                 return nil
             case "w":
-                if !openTabs.isEmpty {
-                    if let activeID = activeTabID,
-                       let active = openTabs.first(where: { $0.id == activeID }) {
+                if !currentSpaceTabs.isEmpty {
+                    if let active = currentActiveTab {
                         closeTab(active)
-                    } else if let last = openTabs.last {
-                        closeTab(last)
                     }
                     return nil
                 }
@@ -534,11 +644,12 @@ extension WorkspaceRootView {
             switch action {
             case .newDoc:
                 filter = .docs
-                Task { await createNewWikiDocument() }
+                Task { @MainActor in await createDocInCurrentFolder() }
             case .newSheet:
                 filter = .sheets
-                Task { @MainActor in await createSheetDirectly() }
+                Task { @MainActor in await createSheetInCurrentFolder() }
             case .todayJournal:
+                showDriveBrowser = false
                 filter = .journal
                 Task { await createOrOpenTodayJournal() }
             case .toggleFocusMode:
@@ -752,33 +863,50 @@ extension WorkspaceRootView {
 
     func filterRow(_ item: WorkspaceFilter, shortcutIndex: Int? = nil) -> some View {
         let selected = filter.primarySpace == item
+        let hoverKey = "space:\(item.rawValue)"
+        let isHovered = hoveredSidebarItemID == hoverKey
         let count = spaceAggregateCount(item)
+        let iconColor = item.accentColor
         return Button {
+            if item.usesDriveBrowser {
+                showDriveBrowser = true
+            }
             filter = item
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: item.icon)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textSecondary)
-                    .frame(width: 17)
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(iconColor.opacity(selected ? 0.18 : (isHovered ? 0.15 : 0.10)))
+                        .frame(width: 24, height: 24)
+                    Image(systemName: item.icon)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(iconColor)
+                }
                 Text(item.rawValue)
-                    .font(.system(size: 13, weight: selected ? .medium : .regular))
-                    .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected || isHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                 Spacer()
                 Text("\(count)")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(selected ? QMXTheme.accent : QMXTheme.textTertiary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(selected ? iconColor : (isHovered ? QMXTheme.textSecondary : QMXTheme.textTertiary))
                     .monospacedDigit()
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(height: 36)
             .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.surfaceRaised : .clear)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        selected
+                            ? QMXTheme.sidebarActiveRow
+                            : (isHovered ? QMXTheme.sidebarHoverRow : .clear)
+                    )
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+        }
         .help(shortcutIndex.map { "\(item.rawValue) (⌘\($0))" } ?? item.rawValue)
         .padding(.horizontal, 10)
     }
@@ -905,5 +1033,177 @@ extension WorkspaceRootView {
                 }
             }
         }
+    }
+
+    // MARK: Workspace Trash Sheet (Docs + Sheets Visual Recovery)
+
+    @MainActor
+    func loadTrashItems() async {
+        trashLoading = true
+        trashItems = await brainClient.fetchTrashItems()
+        trashLoading = false
+    }
+
+    var workspaceTrashSheet: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "trash")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                Text("回收站")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                if !trashItems.isEmpty {
+                    Text("\(trashItems.count)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(QMXTheme.surfaceRaised))
+                }
+                Spacer()
+                if !trashItems.isEmpty {
+                    Button("清空回收站", role: .destructive) {
+                        Task { @MainActor in
+                            let res = await brainClient.purgeTrash()
+                            trashMessage = res.message
+                            await loadTrashItems()
+                        }
+                    }
+                    .buttonStyle(.qmxDestructive)
+                }
+                Button("关闭") {
+                    showTrashSheet = false
+                }
+                .buttonStyle(.qmxSecondary)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+            .background(QMXTheme.listSurface)
+
+            Divider().opacity(0.6)
+
+            if !trashMessage.isEmpty {
+                HStack {
+                    Text(trashMessage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                    Spacer()
+                    Button {
+                        trashMessage = ""
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 7)
+                .background(QMXTheme.accentSoft)
+            }
+
+            if trashLoading {
+                VStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取回收站…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if trashItems.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text("回收站是空的")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("删除的文档和智能表会先安全暂存在这里，支持随时恢复。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+            } else {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(trashItems) { item in
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill((item.kind == "sheet" ? QMXTheme.spaceSheets : QMXTheme.spaceDocs).opacity(0.12))
+                                        .frame(width: 30, height: 30)
+                                    Image(systemName: item.kind == "sheet" ? "tablecells" : "doc.text")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(item.kind == "sheet" ? QMXTheme.spaceSheets : QMXTheme.spaceDocs)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(QMXTheme.textPrimary)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(item.kind == "sheet" ? "表格" : "文档")
+                                        if !item.summary.isEmpty {
+                                            Text("·")
+                                            Text(item.summary)
+                                                .lineLimit(1)
+                                        }
+                                        Text("·")
+                                        Text(dateLabel(item.deletedAt))
+                                            .monospacedDigit()
+                                    }
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                }
+                                Spacer(minLength: 8)
+                                Button("恢复") {
+                                    Task { @MainActor in
+                                        let res = await brainClient.restoreTrashItem(kind: item.kind, trashName: item.trashName)
+                                        trashMessage = res.message
+                                        await loadTrashItems()
+                                        await store.loadWikiCounts()
+                                        if item.kind == "sheet" {
+                                            await store.loadSheetIndex()
+                                        } else {
+                                            await store.loadWiki(kind: "doc")
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.qmxSecondary)
+
+                                Button {
+                                    Task { @MainActor in
+                                        let res = await brainClient.purgeTrash(kind: item.kind, trashName: item.trashName)
+                                        trashMessage = res.message
+                                        await loadTrashItems()
+                                    }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(QMXTheme.danger)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                                .help("彻底删除")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(QMXTheme.listSurface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
+                            )
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .frame(width: 560, height: 420)
+        .background(QMXTheme.surface)
     }
 }

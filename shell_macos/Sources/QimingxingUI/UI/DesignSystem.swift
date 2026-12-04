@@ -22,8 +22,8 @@ enum QMXTheme {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
-    /// Window chrome & left instrument rail (#F4F5F6 / #111113)
-    static let window = dynamic(light: hex(0xF4F5F6), dark: hex(0x111113))
+    /// Clean window base canvas matching driveCanvasBed so floating sidebar has zero color seam
+    static let window = dynamic(light: hex(0xF2F3F6), dark: hex(0x121216))
     /// Secondary strips & list column (#F8F9FA / #141417)
     static let listSurface = dynamic(light: hex(0xF8F9FA), dark: hex(0x141417))
     /// Inset main reading/editing canvas (#FFFFFF / #17171A)
@@ -34,6 +34,119 @@ enum QMXTheme {
     static let surfaceMuted = dynamic(light: hex(0xE4E6EA), dark: hex(0x28282E))
     /// Input fields (#FFFFFF / #17171A)
     static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x17171A))
+    /// Tinted canvas bed behind elevated cards (Herdr depth layer)
+    static let driveCanvasBed = dynamic(light: hex(0xF2F3F6), dark: hex(0x121216))
+    /// Elevated card surface sitting above driveCanvasBed
+    static let cardSurface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1C1C22))
+    /// Hovered card / list-row surface (visible tint in both Light and Dark mode)
+    static let cardSurfaceHover = dynamic(light: hex(0xF3F5F8), dark: hex(0x23232B))
+    static let cardBorder = dynamic(
+        light: hex(0x111113, alpha: 0.08),
+        dark: hex(0xFFFFFF, alpha: 0.08)
+    )
+    static let cardBorderHover = dynamic(
+        light: hex(0x111113, alpha: 0.17),
+        dark: hex(0xFFFFFF, alpha: 0.16)
+    )
+    static let cardShadow = dynamic(
+        light: hex(0x111113, alpha: 0.06),
+        dark: hex(0x000000, alpha: 0.36)
+    )
+    /// Top tab rail & seamless attached-tab tokens
+    static let tabRail = dynamic(light: hex(0xEDF0F4), dark: hex(0x141418))
+    static let tabRailTint = dynamic(
+        light: hex(0x111113, alpha: 0.048),
+        dark: hex(0x000000, alpha: 0.26)
+    )
+    static let tabHoverFill = dynamic(
+        light: hex(0x111113, alpha: 0.075),
+        dark: hex(0xFFFFFF, alpha: 0.085)
+    )
+    static let tabAttachedBorder = dynamic(
+        light: hex(0x111113, alpha: 0.13),
+        dark: hex(0xFFFFFF, alpha: 0.13)
+    )
+    static let activeTabFill = dynamic(light: hex(0xFFFFFF), dark: hex(0x272731))
+    static let activeTabBorder = dynamic(
+        light: hex(0x111113, alpha: 0.14),
+        dark: hex(0xFFFFFF, alpha: 0.15)
+    )
+    /// Floating Gemini-style sidebar card surface & elevation
+    static let floatingSidebarFill = dynamic(
+        light: hex(0xFFFFFF, alpha: 0.96),
+        dark: hex(0x1B1B21, alpha: 0.96)
+    )
+    static let floatingSidebarBorder = dynamic(
+        light: hex(0x111113, alpha: 0.08),
+        dark: hex(0xFFFFFF, alpha: 0.10)
+    )
+    static let floatingSidebarShadow = dynamic(
+        light: hex(0x111113, alpha: 0.09),
+        dark: hex(0x000000, alpha: 0.48)
+    )
+    static let sidebarActiveRow = dynamic(light: hex(0xE9ECF1), dark: hex(0x2B2B34))
+    static let sidebarHoverRow = dynamic(
+        light: hex(0x111113, alpha: 0.055),
+        dark: hex(0xFFFFFF, alpha: 0.065)
+    )
+
+    /// Frosted translucent glass toolbar surfaces (Option 3 + B)
+    static let driveGlassTrack = dynamic(
+        light: hex(0xFFFFFF, alpha: 0.72),
+        dark: hex(0xFFFFFF, alpha: 0.065)
+    )
+    static let driveGlassBorder = dynamic(
+        light: hex(0x111113, alpha: 0.09),
+        dark: hex(0xFFFFFF, alpha: 0.11)
+    )
+    static let driveGlassControlActive = dynamic(
+        light: hex(0xFFFFFF, alpha: 0.96),
+        dark: hex(0xFFFFFF, alpha: 0.14)
+    )
+    static let driveGlassDivider = dynamic(
+        light: hex(0x111113, alpha: 0.10),
+        dark: hex(0xFFFFFF, alpha: 0.11)
+    )
+    /// Translucent smoked-glass list container & row tokens (Option 4)
+    static let driveListGlassSurface = dynamic(
+        light: hex(0xFFFFFF, alpha: 0.72),
+        dark: hex(0x0B0C10, alpha: 0.46)
+    )
+    static let driveListGlassBorder = dynamic(
+        light: hex(0x111113, alpha: 0.09),
+        dark: hex(0xFFFFFF, alpha: 0.085)
+    )
+    static let driveListRowHover = dynamic(
+        light: hex(0x111113, alpha: 0.045),
+        dark: hex(0xFFFFFF, alpha: 0.055)
+    )
+    static let driveListDivider = dynamic(
+        light: hex(0x111113, alpha: 0.065),
+        dark: hex(0xFFFFFF, alpha: 0.06)
+    )
+
+    /// QuickEntry floating panel neutral graphite tokens (Herdr Graphite / Crisp Paper)
+    static let quickEntryStripSurface = dynamic(light: hex(0xF6F7F9), dark: hex(0x121215))
+    static let quickEntryKeycapFill = dynamic(
+        light: hex(0x111113, alpha: 0.05),
+        dark: hex(0xFFFFFF, alpha: 0.05)
+    )
+    static let quickEntryPillFill = dynamic(
+        light: hex(0x111113, alpha: 0.065),
+        dark: hex(0xFFFFFF, alpha: 0.07)
+    )
+    static let quickEntryPillFillActive = dynamic(
+        light: hex(0x111113, alpha: 0.10),
+        dark: hex(0xFFFFFF, alpha: 0.11)
+    )
+    static let quickEntryRowSelected = dynamic(
+        light: hex(0x111113, alpha: 0.075),
+        dark: hex(0xFFFFFF, alpha: 0.085)
+    )
+    static let quickEntryRowHover = dynamic(
+        light: hex(0x111113, alpha: 0.045),
+        dark: hex(0xFFFFFF, alpha: 0.05)
+    )
 
     static let hairline = dynamic(
         light: hex(0x18181B, alpha: 0.07),
@@ -51,9 +164,9 @@ enum QMXTheme {
         light: hex(0xFFFFFF, alpha: 0.0),
         dark: hex(0xFFFFFF, alpha: 0.045)
     )
-    static let textPrimary = dynamic(light: hex(0x18181B), dark: hex(0xEDEDEF))
-    static let textSecondary = dynamic(light: hex(0x63636A), dark: hex(0x8E8E93))
-    static let textTertiary = dynamic(light: hex(0x8E8E93), dark: hex(0x5E5E66))
+    static let textPrimary = dynamic(light: hex(0x111113), dark: hex(0xF5F5F7))
+    static let textSecondary = dynamic(light: hex(0x3F3F46), dark: hex(0xB4B4BC))
+    static let textTertiary = dynamic(light: hex(0x686873), dark: hex(0x82828C))
 
     // MARK: Primary action inversion
 
@@ -84,6 +197,14 @@ enum QMXTheme {
         dark: hex(0xFF453A, alpha: 0.14)
     )
 
+    // MARK: Space Semantic Icon Colors (Crisp Paper Light / Herdr Graphite Dark)
+
+    static let spaceToday = dynamic(light: hex(0xD97706), dark: hex(0xF5A524))
+    static let spaceDocs = dynamic(light: hex(0x2563EB), dark: hex(0x60A5FA))
+    static let spaceSheets = dynamic(light: hex(0x16A34A), dark: hex(0x34D399))
+    static let spaceConversations = dynamic(light: hex(0x7C3AED), dark: hex(0xA78BFA))
+    static let spaceArtifacts = dynamic(light: hex(0xEA580C), dark: hex(0xFB923C))
+
     // MARK: Radii & Layout constants (design-tokens.json v3.0.0)
 
     static let commandRadius: CGFloat = 12
@@ -94,9 +215,9 @@ enum QMXTheme {
     static let controlRadius: CGFloat = 6
     static let keycapRadius: CGFloat = 4
 
-    static let sidebarWidth: CGFloat = 176
-    static let sidebarMinWidth: CGFloat = 160
-    static let sidebarMaxWidth: CGFloat = 240
+    static let sidebarWidth: CGFloat = 252
+    static let sidebarMinWidth: CGFloat = 220
+    static let sidebarMaxWidth: CGFloat = 320
     static let listColumnWidth: CGFloat = 256
     static let topbarHeight: CGFloat = 44
     static let footerStripHeight: CGFloat = 36
@@ -246,28 +367,85 @@ struct VisualEffectBlur: NSViewRepresentable {
 
 // MARK: - Brand mark
 
-/// A flat four-point morning star. No tile, no glow, no gradient.
+/// Bespoke calligraphic MorningStar brand mark (unified native vector).
 struct MorningStarShape: Shape {
+    var insetFraction: CGFloat = 0.04
+
     func path(in rect: CGRect) -> Path {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let outer = min(rect.width, rect.height) / 2
-        let inner = outer * 0.26
-        var path = Path()
-        for i in 0..<8 {
-            let angle = -Double.pi / 2 + Double(i) * Double.pi / 4
-            let radius = i.isMultiple(of: 2) ? outer : inner
-            let point = CGPoint(
-                x: center.x + CGFloat(cos(angle)) * radius,
-                y: center.y + CGFloat(sin(angle)) * radius
-            )
-            if i == 0 {
-                path.move(to: point)
-            } else {
-                path.addLine(to: point)
-            }
+        // Optical bounding box of the calligraphic paths:
+        // x ∈ [110, 358] (center 234, width 248)
+        // y ∈ [96, 406]  (center 251, height 310)
+        let usable = min(rect.width, rect.height) * max(0.1, 1.0 - insetFraction * 2.0)
+        let scale = usable / 316.0
+        let cx = rect.midX
+        let cy = rect.midY
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: cx + (x - 234.0) * scale, y: cy + (y - 251.0) * scale)
         }
-        path.closeSubpath()
-        return path
+
+        var p = Path()
+
+        // Path 1: Calligraphic unclosed morning star
+        p.move(to: pt(114, 176))
+        p.addCurve(to: pt(168, 104), control1: pt(140, 168), control2: pt(158, 144))
+        p.addCurve(to: pt(178, 104), control1: pt(170, 96), control2: pt(176, 96))
+        p.addCurve(to: pt(234, 166), control1: pt(186, 142), control2: pt(200, 162))
+        p.addCurve(to: pt(234, 177), control1: pt(242, 167), control2: pt(242, 174))
+        p.addCurve(to: pt(186, 244), control1: pt(198, 190), control2: pt(186, 208))
+        p.addCurve(to: pt(174, 244), control1: pt(186, 252), control2: pt(178, 252))
+        p.addCurve(to: pt(128, 198), control1: pt(162, 214), control2: pt(148, 202))
+        p.addCurve(to: pt(130, 189), control1: pt(122, 197), control2: pt(122, 190))
+        p.addCurve(to: pt(178, 220), control1: pt(150, 189), control2: pt(166, 198))
+        p.addCurve(to: pt(214, 170), control1: pt(180, 194), control2: pt(192, 178))
+        p.addCurve(to: pt(170, 124), control1: pt(188, 164), control2: pt(176, 146))
+        p.addCurve(to: pt(118, 182), control1: pt(162, 152), control2: pt(144, 172))
+        p.addCurve(to: pt(114, 176), control1: pt(110, 184), control2: pt(108, 178))
+        p.closeSubpath()
+
+        // Path 2: Expressive contemplative profile
+        p.move(to: pt(248, 138))
+        p.addCurve(to: pt(248, 147), control1: pt(242, 137), control2: pt(242, 145))
+        p.addCurve(to: pt(316, 238), control1: pt(296, 156), control2: pt(318, 194))
+        p.addLine(to: pt(336, 274))
+        p.addCurve(to: pt(328, 291), control1: pt(340, 282), control2: pt(338, 288))
+        p.addLine(to: pt(310, 295))
+        p.addCurve(to: pt(305, 324), control1: pt(305, 306), control2: pt(310, 315))
+        p.addCurve(to: pt(246, 342), control1: pt(299, 340), control2: pt(276, 348))
+        p.addLine(to: pt(234, 396))
+        p.addCurve(to: pt(246, 398), control1: pt(232, 404), control2: pt(242, 406))
+        p.addLine(to: pt(256, 356))
+        p.addCurve(to: pt(320, 332), control1: pt(288, 362), control2: pt(314, 352))
+        p.addCurve(to: pt(326, 305), control1: pt(326, 322), control2: pt(320, 314))
+        p.addLine(to: pt(344, 301))
+        p.addCurve(to: pt(352, 270), control1: pt(358, 297), control2: pt(360, 284))
+        p.addLine(to: pt(334, 234))
+        p.addCurve(to: pt(248, 138), control1: pt(336, 184), control2: pt(308, 144))
+        p.closeSubpath()
+
+        return p
+    }
+
+    static func makeTemplateNSImage(size: CGFloat = 19, hasBadge: Bool = false) -> NSImage {
+        let iconSize = max(size, 19)
+        let image = NSImage(size: NSSize(width: iconSize, height: iconSize), flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let cgPath = MorningStarShape(insetFraction: 0.03).path(in: rect).cgPath
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(max(1.15, iconSize * 0.068))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.addPath(cgPath)
+            ctx.drawPath(using: .fillStroke)
+
+            if hasBadge {
+                let badgeRect = CGRect(x: rect.maxX - 4.5, y: rect.minY + 0.5, width: 4, height: 4)
+                ctx.fillEllipse(in: badgeRect)
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }
 
@@ -275,11 +453,90 @@ struct MorningStarMark: View {
     var size: CGFloat = 20
     var color: Color = QMXTheme.textPrimary
 
+    /// Optical weight compensation so fine calligraphic strokes stay bold and legible at small UI sizes.
+    private var opticalStrokeWidth: CGFloat {
+        if size <= 24 {
+            return max(0.95, size * 0.058)
+        } else if size <= 44 {
+            return max(0.65, size * 0.032)
+        }
+        return 0
+    }
+
     var body: some View {
-        MorningStarShape()
-            .fill(color)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        let shape = MorningStarShape(insetFraction: size <= 28 ? 0.02 : 0.04)
+        ZStack {
+            shape.fill(color)
+            if opticalStrokeWidth > 0 {
+                shape.stroke(
+                    color,
+                    style: StrokeStyle(lineWidth: opticalStrokeWidth, lineCap: .round, lineJoin: .round)
+                )
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Classic macOS attached browser tab shape: rounded top corners, flat open bottom.
+struct AttachedTabShape: Shape {
+    var cornerRadius: CGFloat = 9
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, min(rect.width / 2, rect.height))
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Open-bottom 3-sided stroke for AttachedTabShape (left, top, right edges only).
+struct AttachedTabBorderShape: Shape {
+    var cornerRadius: CGFloat = 9
+
+    func path(in rect: CGRect) -> Path {
+        let inset: CGFloat = 0.5
+        let b = rect.insetBy(dx: inset, dy: inset)
+        let r = min(cornerRadius, min(b.width / 2, b.height))
+        var p = Path()
+        p.move(to: CGPoint(x: b.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: b.minX, y: b.minY + r))
+        p.addArc(
+            center: CGPoint(x: b.minX + r, y: b.minY + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: b.maxX - r, y: b.minY))
+        p.addArc(
+            center: CGPoint(x: b.maxX - r, y: b.minY + r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: b.maxX, y: rect.maxY))
+        return p
     }
 }
 
@@ -356,6 +613,39 @@ struct AmbientRimLight: View {
                 spinning = false
             }
         }
+    }
+}
+
+// MARK: - Ring spinner (Herdr-style active task / tab loading indicator)
+
+struct QMXRingSpinner: View {
+    var size: CGFloat = 11.5
+    var lineWidth: CGFloat = 1.75
+    var color: Color = QMXTheme.accent
+    @State private var rotating = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.22), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0.0, to: 0.30)
+                .stroke(
+                    color,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(rotating ? 360 : 0))
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            guard !reduceMotion else { return }
+            rotating = false
+            withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
+                rotating = true
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -638,7 +928,7 @@ struct QMXButtonStyle: ButtonStyle {
         let pressed = configuration.isPressed
         configuration.label
             .fixedSize(horizontal: true, vertical: false)
-            .font(.system(size: 13, weight: variant == .prominent ? .medium : .regular))
+            .font(.system(size: 13, weight: variant == .prominent ? .semibold : .medium))
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, horizontalPad)
             .padding(.vertical, verticalPad)
@@ -728,7 +1018,7 @@ struct QMXChipButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13))
+            .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isHovering ? QMXTheme.textPrimary : QMXTheme.textSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)

@@ -41,6 +41,7 @@ final class BrainClient: ObservableObject {
     @Published var isGenerating: Bool = false
     @Published var emotion: String = "neutral"
     @Published var ttsEnabled: Bool = (UserDefaults.standard.object(forKey: "qmx.ttsEnabled") as? Bool) ?? true
+    @Published var thinkingMode: String = UserDefaults.standard.string(forKey: "qmx.thinkingMode") ?? "auto"
     @Published var currentTurnId: String?
     @Published var toolStatusText: String = ""
     @Published var errorBannerText: String = ""
@@ -256,20 +257,23 @@ final class BrainClient: ObservableObject {
 
     // MARK: - Outbound User Actions
 
+    @discardableResult
     func sendText(
         _ text: String,
         attachments: [StagedAttachment] = [],
         includeScreen: Bool = false,
         turnMode: TurnMode? = nil,
         sourceText: String? = nil,
-        contextRefs: [[String: Any]] = []
-    ) {
+        contextRefs: [[String: Any]] = [],
+        thinkingMode overrideThinkingMode: String? = nil
+    ) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return nil }
         if isGenerating {
             cancelActiveTurn(reason: "superseded")
         }
         let effectiveText = trimmed.isEmpty ? "请分析并总结我发送的附件内容。" : trimmed
+        let effectiveThinkingMode = overrideThinkingMode ?? self.thinkingMode
         let turnId = "turn_\(UUID().uuidString.prefix(12).lowercased())"
         currentTurnId = turnId
         isGenerating = true
@@ -288,6 +292,7 @@ final class BrainClient: ObservableObject {
             var p: [String: Any] = [
                 "action": "ask_with_screen",
                 "data": ["text": effectiveText],
+                "thinking_mode": effectiveThinkingMode,
             ]
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
@@ -296,7 +301,10 @@ final class BrainClient: ObservableObject {
             }
             sendEnvelope(type: "input.action", payload: p, turnId: turnId)
         } else {
-            var p: [String: Any] = ["text": effectiveText]
+            var p: [String: Any] = [
+                "text": effectiveText,
+                "thinking_mode": effectiveThinkingMode,
+            ]
             if !attachments.isEmpty {
                 p["attachments"] = attachments.map(\.artifactId)
             }
@@ -308,6 +316,7 @@ final class BrainClient: ObservableObject {
             sendEnvelope(type: "input.text", payload: p, turnId: turnId)
         }
         scheduleTurnAckWatchdog(turnId)
+        return turnId
     }
 
     /// If Brain never acknowledges a turn (e.g. it crashed before sending
@@ -361,6 +370,18 @@ final class BrainClient: ObservableObject {
         Task {
             _ = await saveSettings(["audio": ["tts": ["enabled": enabled]]])
         }
+    }
+
+    func setThinkingMode(_ mode: String) {
+        let normalized: String
+        switch mode.lowercased() {
+        case "off", "auto", "deep":
+            normalized = mode.lowercased()
+        default:
+            normalized = "auto"
+        }
+        thinkingMode = normalized
+        UserDefaults.standard.set(normalized, forKey: "qmx.thinkingMode")
     }
 
     func setPrivacyMode(_ mode: String) {
@@ -620,14 +641,21 @@ final class BrainClient: ObservableObject {
                 messages[idx].cards.append(card)
             }
 
+        case "output.reasoning_delta":
+            let delta = (payload["delta"] as? String) ?? ""
+            let isFinal = (payload["is_final"] as? Bool) ?? false
+            appendReasoningDelta(turnId: turnId, delta: delta, isFinal: isFinal)
+
         case "output.text_delta":
             let delta = (payload["delta"] as? String) ?? ""
             if !delta.isEmpty {
+                finishReasoningIfStreaming(turnId: turnId)
                 appendDelta(turnId: turnId, delta: delta)
             }
 
         case "output.turn_end":
             let isCurrentTurn = turnId.isEmpty || turnId == currentTurnId
+            finishReasoningIfStreaming(turnId: turnId)
             if let idx = messages.lastIndex(where: { !$0.isUser && $0.turnId == turnId }) {
                 let wasStreaming = messages[idx].isStreaming
                 messages[idx].isStreaming = false
@@ -941,6 +969,40 @@ final class BrainClient: ObservableObject {
             )
         }
         trimMessagesIfNeeded()
+    }
+
+    private func appendReasoningDelta(turnId: String, delta: String, isFinal: Bool) {
+        let targetTurn = turnId.isEmpty ? (currentTurnId ?? "") : turnId
+        guard !targetTurn.isEmpty else { return }
+        if messages.lastIndex(where: { !$0.isUser && $0.turnId == targetTurn }) == nil {
+            ensureAssistantMessage(turnId: targetTurn, meta: "启明星")
+        }
+        guard let idx = messages.lastIndex(where: { !$0.isUser && $0.turnId == targetTurn }) else { return }
+        if messages[idx].reasoningStartedAt == nil && !delta.isEmpty {
+            messages[idx].reasoningStartedAt = Date()
+        }
+        if !delta.isEmpty {
+            messages[idx].reasoningText += delta
+            messages[idx].isReasoningStreaming = !isFinal
+        }
+        if let started = messages[idx].reasoningStartedAt {
+            messages[idx].reasoningElapsedSec = max(0, Date().timeIntervalSince(started))
+        }
+        if isFinal {
+            messages[idx].isReasoningStreaming = false
+        }
+    }
+
+    private func finishReasoningIfStreaming(turnId: String) {
+        let targetTurn = turnId.isEmpty ? (currentTurnId ?? "") : turnId
+        guard !targetTurn.isEmpty,
+              let idx = messages.lastIndex(where: { !$0.isUser && $0.turnId == targetTurn }),
+              messages[idx].isReasoningStreaming
+        else { return }
+        messages[idx].isReasoningStreaming = false
+        if let started = messages[idx].reasoningStartedAt {
+            messages[idx].reasoningElapsedSec = max(0, Date().timeIntervalSince(started))
+        }
     }
 
     /// The live panel only needs the recent tail; workspaces keep the full
@@ -2095,6 +2157,120 @@ final class BrainClient: ObservableObject {
         }
     }
 
+    // MARK: - Workspace Trash & Backup REST APIs
+
+    struct WorkspaceTrashItem: Identifiable, Equatable, Sendable {
+        let kind: String // "doc" or "sheet"
+        let trashName: String
+        let title: String
+        let summary: String
+        let deletedAt: Date
+        var id: String { "\(kind):\(trashName)" }
+    }
+
+    func fetchTrashItems() async -> [WorkspaceTrashItem] {
+        guard let url = URL(string: "\(httpBase)/api/workspace/trash") else { return [] }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200,
+                  let obj = JSONHelper.dict(from: data),
+                  let items = obj["items"] as? [[String: Any]]
+            else { return [] }
+            return items.compactMap { raw in
+                guard let kind = raw["kind"] as? String,
+                      let trashName = raw["trash_name"] as? String,
+                      !trashName.isEmpty
+                else { return nil }
+                let deletedTs = (raw["deleted_at"] as? Double)
+                    ?? Double((raw["deleted_at"] as? Int) ?? 0)
+                return WorkspaceTrashItem(
+                    kind: kind,
+                    trashName: trashName,
+                    title: (raw["title"] as? String) ?? trashName,
+                    summary: (raw["summary"] as? String) ?? "",
+                    deletedAt: Date(timeIntervalSince1970: deletedTs)
+                )
+            }
+        } catch {
+            return []
+        }
+    }
+
+    func restoreTrashItem(kind: String, trashName: String) async -> (ok: Bool, message: String, path: String) {
+        guard let url = URL(string: "\(httpBase)/api/workspace/trash/restore"),
+              let body = try? JSONSerialization.data(withJSONObject: [
+                  "kind": kind,
+                  "trash_name": trashName,
+              ])
+        else { return (false, "参数无效", "") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if (200..<300).contains(status) {
+                return (true, "已恢复「\((obj["title"] as? String) ?? trashName)」", (obj["path"] as? String) ?? "")
+            }
+            return (false, (obj["detail"] as? String) ?? "恢复失败", "")
+        } catch {
+            return (false, error.localizedDescription, "")
+        }
+    }
+
+    func purgeTrash(kind: String? = nil, trashName: String? = nil) async -> (ok: Bool, purged: Int, message: String) {
+        var components = URLComponents(string: "\(httpBase)/api/workspace/trash")
+        var queryItems: [URLQueryItem] = []
+        if let kind, !kind.isEmpty {
+            queryItems.append(URLQueryItem(name: "kind", value: kind))
+        }
+        if let trashName, !trashName.isEmpty {
+            queryItems.append(URLQueryItem(name: "trash_name", value: trashName))
+        }
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems
+        }
+        guard let url = components?.url else { return (false, 0, "地址无效") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if (200..<300).contains(status) {
+                let count = (obj["purged"] as? Int) ?? 0
+                return (true, count, "已彻底清理 \(count) 项")
+            }
+            return (false, 0, (obj["detail"] as? String) ?? "清理失败")
+        } catch {
+            return (false, 0, error.localizedDescription)
+        }
+    }
+
+    func downloadWorkspaceBackup() async -> (ok: Bool, data: Data, filename: String, message: String) {
+        guard let url = URL(string: "\(httpBase)/api/workspace/backup") else {
+            return (false, Data(), "", "备份地址无效")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            guard status == 200, !data.isEmpty else {
+                let detail = (JSONHelper.dict(from: data)?["detail"] as? String) ?? "导出备份失败"
+                return (false, Data(), "", detail)
+            }
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let filename = "qimingxing-backup-\(formatter.string(from: Date())).zip"
+            return (true, data, filename, "已生成本地知识库备份")
+        } catch {
+            return (false, Data(), "", error.localizedDescription)
+        }
+    }
+
     /// Streams an ephemeral in-document AI assist response via SSE with full
     /// QuickEntry-parity context (L1/L2/skills/recent session + tools) without
     /// polluting the main conversation thread history.
@@ -2319,6 +2495,30 @@ final class BrainClient: ObservableObject {
                 totalCostCny: (usage["total_cost_cny"] as? Double) ?? 0,
                 cacheHitRate: (usage["cache_hit_rate"] as? Double) ?? 0
             )
+        } catch {
+            return nil
+        }
+    }
+
+    func fetchStepPlanUsage() async -> StepPlanUsageSnapshot? {
+        guard let url = URL(string: "\(httpBase)/api/config/stepfun/usage") else { return nil }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let obj = JSONHelper.dict(from: data) else { return nil }
+            return StepPlanUsageSnapshot.parse(obj)
+        } catch {
+            return nil
+        }
+    }
+
+    func fetchDeepSeekBalance() async -> DeepSeekBalanceSnapshot? {
+        guard let url = URL(string: "\(httpBase)/api/config/deepseek/balance") else { return nil }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let obj = JSONHelper.dict(from: data) else { return nil }
+            return DeepSeekBalanceSnapshot.parse(obj)
         } catch {
             return nil
         }

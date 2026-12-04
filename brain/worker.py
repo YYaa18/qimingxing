@@ -42,6 +42,92 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "wiki_search",
 }
 
+# Static ordered Router tool buckets: each bucket has a fixed, deterministic
+# tool set so KV / Prefix Cache stays intact per bucket while cutting Schema
+# tokens and tool-selection entropy on lightweight or single-surface turns.
+ROUTER_BUCKET_QUICK: Set[str] = {
+    "ask_user",
+    "clipboard_read",
+    "finder_get_selection",
+    "open_qimingxing_ui",
+    "task_cancel",
+    "task_dispatch",
+    "task_followup",
+    "task_inspect",
+    "web_search",
+    "wiki_read",
+    "wiki_search",
+}
+
+ROUTER_BUCKET_LIVE_DOC: Set[str] = ROUTER_BUCKET_QUICK | {
+    "doc_inspect",
+    "doc_propose_diff",
+}
+
+ROUTER_BUCKET_LIVE_SHEET: Set[str] = ROUTER_BUCKET_QUICK | {
+    "sheet_propose_diff",
+    "sheet_query",
+    "sheet_read",
+    "sheet_run_script",
+    "sheet_script_save",
+}
+
+ROUTER_TOOL_BUCKETS: Dict[str, Set[str]] = {
+    "quick": ROUTER_BUCKET_QUICK,
+    "live_doc": ROUTER_BUCKET_LIVE_DOC,
+    "live_sheet": ROUTER_BUCKET_LIVE_SHEET,
+    "full": ROUTER_TOOL_NAMES,
+}
+
+_FULL_BUCKET_RE = re.compile(
+    r"(日历|日程|提醒|待办|备忘录|笔记|定时|闹钟|每天|每周|每月|取消任务|任务列表"
+    r"|画一张|画一幅|生成图|生图|找图|搜图|配图|壁纸|照片|实拍|外观图"
+    r"|打开工作区|打开设置|唤起输入框|设置页|偏好设置"
+    r"|calendar|reminder|notes?|schedule|generate_image|web_image_search"
+    r"|\.xlsx|\.xls|\.csv|\.pdf|\.docx)",
+    re.IGNORECASE,
+)
+_SHEET_BUCKET_RE = re.compile(
+    r"(智能表|表格|工作表|透视|汇总表|看板|甘特|公式|字段|脚本|sheet_|\.qtable)",
+    re.IGNORECASE,
+)
+_DOC_BUCKET_RE = re.compile(
+    r"(活文档|文档|修订|diff|改稿|润色|段落|全文|doc_inspect|doc_propose)",
+    re.IGNORECASE,
+)
+
+
+def select_router_bucket(
+    user_text: str,
+    *,
+    active_surfaces: Iterable[str] = (),
+    attachments: Iterable[str] = (),
+    context_refs: Iterable[Any] = (),
+) -> str:
+    """Deterministically select a static Router tool bucket from UI state + rules."""
+    text = str(user_text or "").strip()
+    surfaces = {str(s).strip() for s in (active_surfaces or ()) if str(s).strip()}
+    if list(attachments or ()):
+        return "full"
+    if _FULL_BUCKET_RE.search(text):
+        return "full"
+
+    ref_kinds = {
+        str(getattr(ref, "kind", "") or (ref.get("kind") if isinstance(ref, dict) else "")).strip().lower()
+        for ref in (context_refs or ())
+    }
+    has_sheet = "live_sheet" in surfaces or "sheet" in ref_kinds or bool(_SHEET_BUCKET_RE.search(text))
+    has_doc = "live_doc" in surfaces or "wiki" in ref_kinds or "doc" in ref_kinds or bool(_DOC_BUCKET_RE.search(text))
+
+    if has_sheet and has_doc:
+        return "full"
+    if has_sheet:
+        return "live_sheet"
+    if has_doc:
+        return "live_doc"
+    return "quick"
+
+
 WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     "web_research": {
         "web_search",
@@ -151,14 +237,16 @@ def build_router_registry(
     *,
     include_mcp: bool = False,
     extra_tool_names: Optional[Iterable[str]] = None,
+    bucket: Optional[str] = None,
 ) -> ToolRegistry:
-    """Fixed production surface: only the Router allow-list is visible.
+    """Fixed production surface: only the selected static Router bucket is visible.
 
-    Unknown tools are excluded by default. `extra_tool_names` is an explicit
-    test/plugin hook; `include_mcp` is a deliberate opt-in for the MCP e2e
-    harness. Production Hub never sets either to include heavy tools.
+    Unknown tools are excluded by default. `bucket` selects one of the static
+    Prefix-Cache-friendly tool buckets (`quick`, `live_doc`, `live_sheet`, `full`);
+    omitting `bucket` preserves the full `ROUTER_TOOL_NAMES` allow-list.
     """
-    allowed = set(ROUTER_TOOL_NAMES)
+    base_names = ROUTER_TOOL_BUCKETS.get(str(bucket or "full"), ROUTER_TOOL_NAMES)
+    allowed = set(base_names)
     if extra_tool_names:
         allowed.update(str(name) for name in extra_tool_names if str(name).strip())
     registry = ToolRegistry()

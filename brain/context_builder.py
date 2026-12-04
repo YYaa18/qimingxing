@@ -133,6 +133,11 @@ class BuildStats:
     recalled_count: int = 0
     recalled_skills_count: int = 0
     retrieval_ms: float = 0.0
+    pre_llm_ms: float = 0.0
+    turn_end_tail_ms: float = 0.0
+    tool_bucket: str = ""
+    thinking_effort: str = ""
+    l1_snapshot_hit: bool = False
     timeline_expanded: bool = False
     ocr_truncated: bool = False
     has_image_input: bool = False
@@ -182,6 +187,16 @@ class ContextBuilder:
     def __init__(self, budget: Optional[ContextBudgetConfig] = None) -> None:
         self.budget = budget or ContextBudgetConfig()
         self.meter = TokenMeter()
+        # Session-pinned L1 profile snapshots: prevents background MemoryExtractor
+        # fact churn from silently invalidating KV / Prefix Cache mid-session.
+        self._l1_snapshots: Dict[tuple[str, int], str] = {}
+
+    def invalidate_l1_snapshot(self, session_id: Optional[str] = None) -> None:
+        if not session_id:
+            self._l1_snapshots.clear()
+            return
+        for key in [k for k in self._l1_snapshots if k[0] == session_id]:
+            self._l1_snapshots.pop(key, None)
 
     def observe_prompt_usage(
         self,
@@ -209,11 +224,13 @@ class ContextBuilder:
         categories: Optional[Dict[str, MemoryCategory]] = None,
         recalled_skills: Optional[List[MemorySkill]] = None,
         extra_l3_sections: Optional[List[str]] = None,
+        priority_l3_sections: Optional[List[str]] = None,
         context_refs_l3: Optional[str] = None,
         retrieval_ms: float = 0.0,
         system_base_prompt: str = BASE_SYSTEM_PROMPT,
         resolved_budget: Optional[Any] = None,
         tools_tokens: int = 0,
+        session_id: str = "",
     ) -> BuiltContext:
         recent_messages = sanitize_recent_messages(recent_messages)
         stats = BuildStats(
@@ -231,7 +248,7 @@ class ContextBuilder:
             ),
         )
 
-        # --- L0 (100% static) + L1 (low-frequency deterministic user profile) ---
+        # --- L0 (100% static) + L1 (session-pinned deterministic user profile) ---
         l0_text = system_base_prompt.strip()
         stats.l0_tokens = self.meter.count(l0_text)
 
@@ -240,7 +257,17 @@ class ContextBuilder:
             if resolved_budget is not None
             else self.budget.l1_profile_tokens
         )
-        l1_block = self._render_l1_profile(core_facts, categories=categories, max_tokens=l1_cap)
+        snap_key = (session_id, l1_cap) if session_id else None
+        if snap_key is not None and snap_key in self._l1_snapshots:
+            l1_block = self._l1_snapshots[snap_key]
+            stats.l1_snapshot_hit = True
+        else:
+            l1_block = self._render_l1_profile(core_facts, categories=categories, max_tokens=l1_cap)
+            if snap_key is not None and l1_block:
+                if len(self._l1_snapshots) >= 32:
+                    oldest_key = next(iter(self._l1_snapshots))
+                    self._l1_snapshots.pop(oldest_key, None)
+                self._l1_snapshots[snap_key] = l1_block
         stats.l1_tokens = self.meter.count(l1_block)
 
         static_system_parts = [l0_text]
@@ -285,6 +312,13 @@ class ContextBuilder:
             l3_total_cap = 0  # legacy mode: no separate L3 total cap
 
         l3_blocks: List[tuple[str, int, str]] = []  # (kind, priority, text)
+
+        priority_texts = [s.strip() for s in (priority_l3_sections or []) if s and s.strip()]
+        if priority_texts:
+            priority_cap = max(attachments_cap, 1200)
+            priority_text = truncate_to_tokens("\n\n".join(priority_texts), priority_cap)
+            if priority_text:
+                l3_blocks.append(("priority", 0, priority_text))
 
         recall_block = self._render_l3_recalled(recalled_memories, max_tokens=recall_cap)
         if recall_block:

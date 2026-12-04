@@ -29,6 +29,11 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         self == .docs || isKnowledge
     }
 
+    /// Docs, Sheets, Conversations, and Artifacts all use the spacious 2-column Netdisk virtual folder browser.
+    var usesDriveBrowser: Bool {
+        self != .today
+    }
+
     /// Sheets graduated from the placeholder in Phase 1b-2.
     var isPlaceholder: Bool { false }
 
@@ -80,6 +85,17 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         case .sources: return "link"
         }
     }
+
+    var accentColor: Color {
+        switch primarySpace {
+        case .today: return QMXTheme.spaceToday
+        case .docs: return QMXTheme.spaceDocs
+        case .sheets: return QMXTheme.spaceSheets
+        case .conversations: return QMXTheme.spaceConversations
+        case .artifacts: return QMXTheme.spaceArtifacts
+        default: return QMXTheme.accent
+        }
+    }
 }
 
 struct WorkspaceRootView: View {
@@ -96,7 +112,7 @@ struct WorkspaceRootView: View {
     @State var expandedNeighborSections: Set<String> = []
     @State var pitfallItem: WikiNeighborItem?
     @State var wikiSourceMode = false
-    @AppStorage("qmx.workspace.sidebarWidth") var storedSidebarWidth: Double = Double(QMXTheme.sidebarWidth)
+    @AppStorage("qmx.workspace.sidebarWidth.v3") var storedSidebarWidth: Double = Double(QMXTheme.sidebarWidth)
     @State var sidebarDragStartWidth: CGFloat? = nil
     @State var isHoveringSidebarResize = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -132,11 +148,45 @@ struct WorkspaceRootView: View {
     @State var workspaceKeyMonitor: Any? = nil
     @State var openTabs: [WorkspaceTab] = []
     @State var hoveredTabID: String? = nil
+    @State var draggingTabID: String? = nil
+    @State var draggingTabOffsetX: CGFloat = 0
+    @State var tabSwitchForward: Bool = true
     @State var todayEvents: [TodayCalendarEvent] = []
     @State var calendarAuthorized = false
     @State var recentDocs: [WikiPageSummary] = []
+    @StateObject var folderStore = VirtualFolderStore.shared
+    @State var showDriveBrowser = true
+    @State var currentDocsFolderID: String? = nil
+    @State var currentSheetsFolderID: String? = nil
+    @State var currentConversationsFolderID: String? = nil
+    @State var currentArtifactsFolderID: String? = nil
+    @State var selectedBrowserItemPath: String? = nil
+    @State var selectedBrowserItemPaths: Set<String> = []
+    @State var hoveredDriveItemID: String? = nil
+    @State var hoveredSidebarItemID: String? = nil
+    @AppStorage("qmx.workspace.seenAgentTaskIDs") var seenAgentTaskIDsRaw: String = ""
+    @State var marqueeStartPoint: CGPoint? = nil
+    @State var marqueeCurrentPoint: CGPoint? = nil
+    @State var driveCardFrames: [String: CGRect] = [:]
+    @State var driveSearch = ""
+    @State var driveSortMode: DriveSortMode = .updatedDesc
+    @State var driveListPage: Int = 1
+    @State var drivePageForward: Bool = true
+    @AppStorage("qmx.workspace.driveViewMode") var driveViewModeRaw: String = DriveViewMode.grid.rawValue
+    @State var showNewFolderPopover = false
+    @State var newFolderName = ""
+    @State var newFolderColor: FolderColorToken = .blue
+    @State var renamingFolder: VirtualFolder? = nil
+    @State var renameFolderText = ""
+    @State var dropTargetFolderID: String? = nil
+    @State var showTrashSheet = false
+    @State var trashItems: [BrainClient.WorkspaceTrashItem] = []
+    @State var trashLoading = false
+    @State var trashMessage = ""
     @FocusState var isSearchFocused: Bool
     @FocusState var isQuickJumpFocused: Bool
+    @Namespace var driveToolbarNamespace
+    @Namespace var tabBarNamespace
 
     struct WorkspaceTab: Identifiable, Equatable {
         let id: String
@@ -144,6 +194,7 @@ struct WorkspaceRootView: View {
         let selectionID: String
         var title: String
         let icon: String
+        var isPrivate: Bool = false
     }
 
     struct TodayCalendarEvent: Identifiable {
@@ -174,46 +225,60 @@ struct WorkspaceRootView: View {
         HStack(spacing: 0) {
             if !isSidebarCollapsed {
                 filterSidebar
+                    .padding(.leading, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+                    .ignoresSafeArea(.container, edges: .top)
                     .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                 sidebarResizeHandle
+                    .padding(.vertical, 10)
             }
+            let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            let isShowingDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
             HStack(spacing: 0) {
-                if !isListCollapsed && filter == .sheets {
-                    sheetListColumn
-                        .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
-                    Divider().opacity(0.6)
-                } else if !isListCollapsed && !filter.isPlaceholder {
+                if !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder {
                     timelineColumn
                         .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                     Divider().opacity(0.6)
                 }
                 VStack(spacing: 0) {
-                    if !openTabs.isEmpty {
+                    if !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser) {
                         workspaceTabBar
-                        Rectangle()
-                            .fill(QMXTheme.hairline)
-                            .frame(height: 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(2)
+                            .zIndex(10)
                     }
-                    detail
+                    ZStack {
+                        detail
+                            .id(activeTabContentTransitionKey)
+                            .transition(tabContentTransition)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .animation(
+                        QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion),
+                        value: activeTabContentTransitionKey
+                    )
                 }
-                .background(QMXTheme.surface)
+                .background {
+                    if isShowingDriveCanvas {
+                        DriveBlueprintBackdrop(accentColor: filter.accentColor)
+                    } else {
+                        QMXTheme.surface
+                    }
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(rightPaneShape)
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(QMXTheme.canvasBorder, lineWidth: 1)
+                rightPaneShape
+                    .strokeBorder(QMXTheme.floatingSidebarBorder, lineWidth: 0.75)
             )
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(QMXTheme.canvasTopHighlight)
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-                    .allowsHitTesting(false)
-            }
-            .padding(.top, 6)
-            .padding(.trailing, 6)
-            .padding(.bottom, 6)
-            .padding(.leading, isSidebarCollapsed ? 6 : 2)
+            .shadow(color: QMXTheme.cardShadow.opacity(0.55), radius: 8, y: 2)
+            .padding(.leading, isSidebarCollapsed ? 8 : 6)
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
+            .ignoresSafeArea(.container, edges: .top)
         }
         .animation(
             QMXMotion.animation(isSidebarCollapsed ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion),
@@ -251,21 +316,30 @@ struct WorkspaceRootView: View {
                 await store.loadWikiCounts()
                 if filter == .sheets {
                     await store.loadSheetIndex()
-                    if selectedID == nil {
-                        selectedID = store.sheetSummaries.first?.path
-                    }
-                    if let path = selectedID {
+                    if let path = selectedID, !path.isEmpty {
+                        showDriveBrowser = false
                         await store.loadSheet(path: path)
+                    } else {
+                        showDriveBrowser = true
                     }
                 } else if filter.isDocumentBacked {
                     await store.loadWiki(kind: filter.wikiKind)
+                    if filter.usesDriveBrowser {
+                        showDriveBrowser = (selectedID == nil)
+                    }
                 } else if filter == .today {
                     await loadTodayHubData()
                 }
             }
             if selectedID == nil && !filter.isDocumentBacked
                 && filter != .sheets && !filter.isPlaceholder {
-                selectedID = filter == .today ? Self.todayHubID : filteredEntries.first?.id
+                if filter == .today {
+                    selectedID = Self.todayHubID
+                } else if filter.usesDriveBrowser {
+                    showDriveBrowser = true
+                } else {
+                    selectedID = filteredEntries.first?.id
+                }
             }
         }
         .onChange(of: filter) { _ in
@@ -280,39 +354,48 @@ struct WorkspaceRootView: View {
                 pitfallItem = nil
                 wikiSourceMode = false
                 selectedID = preservedID
+                showDriveBrowser = (preservedID == nil)
                 Task {
                     await store.loadSheetIndex()
-                    if selectedID == nil
-                        || !store.sheetSummaries.contains(where: { $0.path == selectedID }) {
-                        selectedID = store.sheetSummaries.first?.path
-                    }
-                    if let path = selectedID {
+                    if let path = preservedID, !path.isEmpty {
                         await store.loadSheet(path: path)
-                    } else {
-                        store.clearSheet()
                     }
                 }
             } else if filter.isDocumentBacked {
                 brainClient.liveSheetBridge.sendClearContext()
                 store.clearSheet()
                 selectedID = preservedID
+                if filter.usesDriveBrowser {
+                    showDriveBrowser = (preservedID == nil)
+                }
                 selectedWikiTag = ""
                 expandedNeighborSections.removeAll()
                 pitfallItem = nil
                 wikiSourceMode = false
-                Task { await store.loadWiki(kind: filter.wikiKind) }
+                Task {
+                    await store.loadWiki(kind: filter.wikiKind)
+                    if let path = preservedID, !path.isEmpty {
+                        await store.openWikiPage(path)
+                    }
+                }
             } else {
                 brainClient.liveDocBridge.sendClearContext()
                 brainClient.liveSheetBridge.sendClearContext()
                 store.clearSheet()
                 if let preservedID {
                     selectedID = preservedID
+                    if filter.usesDriveBrowser {
+                        showDriveBrowser = false
+                    }
                     if filter == .today {
                         Task { await loadTodayHubData() }
                     }
                 } else if filter == .today {
                     selectedID = Self.todayHubID
                     Task { await loadTodayHubData() }
+                } else if filter.usesDriveBrowser {
+                    selectedID = nil
+                    showDriveBrowser = true
                 } else {
                     selectedID = filter.isPlaceholder ? nil : filteredEntries.first?.id
                 }
@@ -361,6 +444,9 @@ struct WorkspaceRootView: View {
         .onChange(of: store.wikiPage?.path) { _ in
             syncActiveTab()
         }
+        .onChange(of: store.wikiPage?.isPrivate) { _ in
+            syncActiveTab()
+        }
         .onChange(of: store.sheetPayload?["sheet_path"] as? String) { _ in
             syncActiveTab()
         }
@@ -380,6 +466,9 @@ struct WorkspaceRootView: View {
             brainClient.liveDocBridge.sendClearContext()
             brainClient.liveSheetBridge.sendClearContext()
         }
+        .sheet(isPresented: $showTrashSheet) {
+            workspaceTrashSheet
+        }
         .alert(
             "移入回收站？",
             isPresented: Binding(
@@ -398,8 +487,13 @@ struct WorkspaceRootView: View {
                 Task {
                     let deleted = await store.deleteWikiPage(path: path, kind: kind)
                     if deleted {
+                        folderStore.removeItemMetadata(path)
                         openTabs.removeAll { $0.selectionID == path }
-                        if let nextPath = store.wikiPage?.path {
+                        if currentSpaceTabs.isEmpty && filter.usesDriveBrowser {
+                            selectedID = nil
+                            showDriveBrowser = true
+                            brainClient.liveDocBridge.sendClearContext()
+                        } else if let nextPath = store.wikiPage?.path {
                             selectedID = nextPath
                         } else {
                             selectedID = nil
@@ -416,6 +510,9 @@ struct WorkspaceRootView: View {
     // MARK: Workspace Multi-Tab Bar
 
     func syncActiveTab() {
+        if filter.usesDriveBrowser && showDriveBrowser {
+            return
+        }
         let tab: WorkspaceTab? = {
             if filter == .sheets,
                let path = selectedID,
@@ -438,11 +535,13 @@ struct WorkspaceRootView: View {
                     filter: filter,
                     selectionID: page.path,
                     title: page.title.isEmpty ? page.path : page.title,
-                    icon: filter.icon
+                    icon: filter.icon,
+                    isPrivate: page.isPrivate
                 )
             }
             if let selectedID, selectedID != Self.todayHubID,
-               let entry = filteredEntries.first(where: { $0.id == selectedID }) {
+               let entry = filteredEntries.first(where: { $0.id == selectedID })
+                   ?? allEntries.first(where: { $0.id == selectedID }) {
                 return WorkspaceTab(
                     id: "entry:\(entry.id)",
                     filter: filter,
@@ -459,13 +558,34 @@ struct WorkspaceRootView: View {
             openTabs[idx] = tab
         } else {
             openTabs.append(tab)
-            if openTabs.count > 8 {
-                openTabs.removeFirst(openTabs.count - 8)
+            let space = tab.filter.primarySpace
+            let spaceTabs = openTabs.filter { $0.filter.primarySpace == space }
+            if spaceTabs.count > 8 {
+                let overflowIDs = Set(spaceTabs.prefix(spaceTabs.count - 8).map(\.id))
+                openTabs.removeAll { overflowIDs.contains($0.id) }
             }
         }
     }
 
+    var currentSpaceTabs: [WorkspaceTab] {
+        let space = filter.primarySpace
+        return openTabs.filter { $0.filter.primarySpace == space }
+    }
+
+    var driveLibraryTabTitle: String {
+        switch filter.primarySpace {
+        case .docs: return "文档库"
+        case .sheets: return "表格库"
+        case .conversations: return "对话库"
+        case .artifacts: return "产物库"
+        default: return "文件库"
+        }
+    }
+
     var activeTabID: String? {
+        if filter.usesDriveBrowser && showDriveBrowser {
+            return nil
+        }
         if filter == .sheets, let path = selectedID {
             return "sheet:\(path)"
         }
@@ -478,8 +598,49 @@ struct WorkspaceRootView: View {
         return nil
     }
 
+    var activeTabOrderIndex: Int {
+        if filter.usesDriveBrowser && showDriveBrowser {
+            return -1
+        }
+        if let activeID = activeTabID,
+           let idx = currentSpaceTabs.firstIndex(where: { $0.id == activeID }) {
+            return idx
+        }
+        return 0
+    }
+
+    var activeTabContentTransitionKey: String {
+        if filter.usesDriveBrowser && showDriveBrowser {
+            return "drive:\(filter.primarySpace.rawValue)"
+        }
+        if let activeID = activeTabID {
+            return "tab:\(activeID)"
+        }
+        return "space:\(filter.primarySpace.rawValue)|\(selectedID ?? "")"
+    }
+
+    var tabContentTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        let insertEdge: Edge = tabSwitchForward ? .trailing : .leading
+        let removeEdge: Edge = tabSwitchForward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertEdge).combined(with: .opacity),
+            removal: .move(edge: removeEdge).combined(with: .opacity)
+        )
+    }
+
     func activateTab(_ tab: WorkspaceTab) {
-        navigate(to: tab.filter, selecting: tab.selectionID)
+        let currentIdx = activeTabOrderIndex
+        let targetIdx = currentSpaceTabs.firstIndex(where: { $0.id == tab.id }) ?? (currentIdx + 1)
+        tabSwitchForward = targetIdx >= currentIdx
+        draggingTabID = nil
+        draggingTabOffsetX = 0
+        withAnimation(QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion)) {
+            showDriveBrowser = false
+            navigate(to: tab.filter, selecting: tab.selectionID)
+        }
         if tab.filter == .sheets {
             Task { await store.loadSheet(path: tab.selectionID) }
         } else if tab.filter.isDocumentBacked {
@@ -489,22 +650,77 @@ struct WorkspaceRootView: View {
 
     func closeTab(_ tab: WorkspaceTab) {
         let wasActive = activeTabID == tab.id
-        openTabs.removeAll { $0.id == tab.id }
-        if wasActive, let fallback = openTabs.last {
-            activateTab(fallback)
+        let space = tab.filter.primarySpace
+        withAnimation(QMXMotion.animation(.qmxSnap, reduceMotion: reduceMotion)) {
+            openTabs.removeAll { $0.id == tab.id }
+        }
+        store.removeDraftThread(id: tab.selectionID)
+        if wasActive {
+            tabSwitchForward = false
+            if let fallback = openTabs.last(where: { $0.filter.primarySpace == space }) {
+                activateTab(fallback)
+            } else if filter.usesDriveBrowser {
+                withAnimation(QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion)) {
+                    selectedID = nil
+                    showDriveBrowser = true
+                }
+            }
         }
     }
 
+    enum TabExecutionState {
+        case idle
+        case running
+        case needsAttention
+    }
+
+    func tabExecutionState(_ tab: WorkspaceTab) -> TabExecutionState {
+        guard tab.id.hasPrefix("entry:") else { return .idle }
+        let targetID = tab.selectionID
+        if let thread = allThreads.first(where: { $0.id == targetID }) {
+            if thread.isStreaming {
+                return .running
+            }
+            if brainClient.isGenerating, let last = thread.turns.last, last.status == "waiting", !WorkspaceThread.isStaleWaiting(last) {
+                return .running
+            }
+            return .idle
+        }
+        if let item = store.items.first(where: { $0.id == targetID && $0.kind == .task }) {
+            switch item.status {
+            case "running", "queued", "planning", "verifying":
+                return .running
+            case "waiting_input", "waiting_approval":
+                return .needsAttention
+            default:
+                return .idle
+            }
+        }
+        return .idle
+    }
+
+    func startNewWorkspaceConversation() {
+        let draft = store.createDraftThread()
+        threadFollowUpText = ""
+        threadAttachments = []
+        showThreadRefPopover = false
+        showDriveBrowser = false
+        navigate(to: .conversations, selecting: draft.id)
+        syncActiveTab()
+    }
+
     func closeOtherTabs(keeping tab: WorkspaceTab) {
-        openTabs = [tab]
+        let space = tab.filter.primarySpace
+        openTabs.removeAll { $0.filter.primarySpace == space && $0.id != tab.id }
         if activeTabID != tab.id {
             activateTab(tab)
         }
     }
 
     func closeTabsToRight(of tab: WorkspaceTab) {
-        guard let idx = openTabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        let removedIDs = Set(openTabs.suffix(from: idx + 1).map(\.id))
+        let spaceTabs = openTabs.filter { $0.filter.primarySpace == tab.filter.primarySpace }
+        guard let idx = spaceTabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let removedIDs = Set(spaceTabs.suffix(from: idx + 1).map(\.id))
         guard !removedIDs.isEmpty else { return }
         openTabs.removeAll { removedIDs.contains($0.id) }
         if let activeID = activeTabID, removedIDs.contains(activeID) {
@@ -513,42 +729,172 @@ struct WorkspaceRootView: View {
     }
 
     func closeAllTabs() {
-        openTabs.removeAll()
+        let space = filter.primarySpace
+        openTabs.removeAll { $0.filter.primarySpace == space }
         hoveredTabID = nil
+        draggingTabID = nil
+        if filter.usesDriveBrowser {
+            selectedID = nil
+            showDriveBrowser = true
+        }
+    }
+
+    func moveTab(sourceID: String, toTargetID targetID: String) {
+        guard sourceID != targetID,
+              let fromIndex = openTabs.firstIndex(where: { $0.id == sourceID }),
+              let toIndex = openTabs.firstIndex(where: { $0.id == targetID }),
+              openTabs[fromIndex].filter.primarySpace == openTabs[toIndex].filter.primarySpace
+        else { return }
+        withAnimation(reduceMotion ? nil : .qmxSnap) {
+            let moved = openTabs.remove(at: fromIndex)
+            openTabs.insert(moved, at: toIndex)
+        }
     }
 
     var currentActiveTab: WorkspaceTab? {
+        let tabs = currentSpaceTabs
         if let activeID = activeTabID,
-           let matched = openTabs.first(where: { $0.id == activeID }) {
+           let matched = tabs.first(where: { $0.id == activeID }) {
             return matched
         }
-        return openTabs.last
+        return tabs.last
+    }
+
+    @ViewBuilder
+    private func attachedActiveTabBackground(accent: Color, isDriveCanvas: Bool) -> some View {
+        let shape = AttachedTabShape(cornerRadius: 9)
+        ZStack(alignment: .top) {
+            if isDriveCanvas {
+                shape.fill(QMXTheme.driveCanvasBed)
+                shape.fill(
+                    LinearGradient(
+                        colors: [accent.opacity(0.16), accent.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else {
+                shape.fill(QMXTheme.surface)
+            }
+
+            // Soft downward top-edge semantic glow
+            shape.fill(
+                LinearGradient(
+                    colors: [accent.opacity(0.13), Color.clear],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.45)
+                )
+            )
+
+            // Crisp hairline semantic highlight along the top edge only
+            Capsule(style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [accent.opacity(0.15), accent, accent.opacity(0.15)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(height: 2)
+                .padding(.horizontal, 10)
+                .padding(.top, 0.5)
+        }
+        .overlay(
+            AttachedTabBorderShape(cornerRadius: 9)
+                .stroke(QMXTheme.tabAttachedBorder, lineWidth: 0.75)
+        )
     }
 
     var workspaceTabBar: some View {
-        let activeTab = currentActiveTab
-        let activeIndex = activeTab.flatMap { t in openTabs.firstIndex(where: { $0.id == t.id }) }
-        let hasRightTabs = activeIndex.map { $0 < openTabs.count - 1 } ?? false
+        let spaceTabs = currentSpaceTabs
+        let newTabHovered = hoveredTabID == "__new_tab__"
+        let isDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
 
-        return HStack(spacing: 4) {
+        return HStack(alignment: .bottom, spacing: 4) {
+            if filter.usesDriveBrowser {
+                let libHovered = hoveredTabID == "__library__"
+                let libAccent = filter.primarySpace.accentColor
+                Button {
+                    guard !showDriveBrowser else { return }
+                    tabSwitchForward = false
+                    draggingTabID = nil
+                    draggingTabOffsetX = 0
+                    withAnimation(QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion)) {
+                        showDriveBrowser = true
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: filter.primarySpace.icon)
+                            .font(.system(size: 11.5, weight: showDriveBrowser ? .semibold : .medium))
+                            .foregroundStyle(libAccent.opacity(showDriveBrowser ? 1.0 : (libHovered ? 0.92 : 0.72)))
+                        Text(driveLibraryTabTitle)
+                            .font(.system(size: 12.5, weight: showDriveBrowser ? .semibold : .medium))
+                            .foregroundStyle(showDriveBrowser || libHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: showDriveBrowser ? 34 : 28)
+                    .background {
+                        if showDriveBrowser {
+                            attachedActiveTabBackground(accent: libAccent, isDriveCanvas: true)
+                        } else if libHovered {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(QMXTheme.tabHoverFill)
+                        }
+                    }
+                    .padding(.bottom, showDriveBrowser ? 0 : 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .zIndex(showDriveBrowser ? 2 : 0)
+                .onHover { inside in
+                    hoveredTabID = inside ? "__library__" : (hoveredTabID == "__library__" ? nil : hoveredTabID)
+                }
+                .padding(.leading, isSidebarCollapsed ? 86 : 10)
+                .help("返回\(driveLibraryTabTitle)")
+
+                Rectangle()
+                    .fill(QMXTheme.hairline)
+                    .frame(width: 1, height: 15)
+                    .padding(.bottom, 10)
+                    .padding(.horizontal, 2)
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(Array(openTabs.enumerated()), id: \.element.id) { idx, tab in
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(Array(spaceTabs.enumerated()), id: \.element.id) { idx, tab in
                         let isActive = activeTabID == tab.id
                         let isHovered = hoveredTabID == tab.id
+                        let isDragging = draggingTabID == tab.id
+                        let tabAccent = tab.filter.accentColor
+                        let execState = tabExecutionState(tab)
                         HStack(spacing: 6) {
                             Button {
                                 activateTab(tab)
                             } label: {
-                                HStack(spacing: 5) {
+                                HStack(spacing: 6) {
                                     Image(systemName: tab.icon)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(isActive ? QMXTheme.accent : QMXTheme.textTertiary)
+                                        .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                                        .foregroundStyle(tabAccent.opacity(isActive ? 1.0 : (isHovered ? 0.92 : 0.70)))
                                     Text(tab.title)
-                                        .font(.system(size: 12, weight: isActive ? .medium : .regular))
-                                        .foregroundStyle(isActive ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                        .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                                        .foregroundStyle(isActive || isHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                                         .lineLimit(1)
-                                        .frame(maxWidth: 140, alignment: .leading)
+                                        .frame(maxWidth: 152, alignment: .leading)
+                                    if tab.isPrivate {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(QMXTheme.warning)
+                                            .help("私密文档（不参与 AI 自动召回）")
+                                    }
+                                    if execState == .running {
+                                        QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
+                                            .help("正在执行中")
+                                    } else if execState == .needsAttention {
+                                        Circle()
+                                            .fill(QMXTheme.warning)
+                                            .frame(width: 6.5, height: 6.5)
+                                            .help("等待你的确认")
+                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -559,27 +905,62 @@ struct WorkspaceRootView: View {
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .frame(width: 14, height: 14)
-                                    .contentShape(Rectangle())
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                    .frame(width: 16, height: 16)
+                                    .background(
+                                        Circle()
+                                            .fill(isHovered ? QMXTheme.tabHoverFill : .clear)
+                                    )
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .opacity(isActive || isHovered ? 0.85 : 0)
+                            .opacity(isActive || isHovered ? 0.9 : 0)
                             .help("关闭标签页")
                         }
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isActive ? QMXTheme.surfaceRaised : (isHovered ? QMXTheme.surfaceRaised.opacity(0.45) : .clear))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(isActive ? QMXTheme.borderSubtle : .clear, lineWidth: 0.75)
-                        )
+                        .padding(.horizontal, 12)
+                        .frame(height: isActive ? 34 : 28)
+                        .background {
+                            if isActive {
+                                attachedActiveTabBackground(accent: tabAccent, isDriveCanvas: false)
+                            } else if isHovered || isDragging {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(QMXTheme.tabHoverFill)
+                            }
+                        }
+                        .padding(.bottom, isActive ? 0 : 4)
+                        .offset(x: isDragging ? draggingTabOffsetX : 0, y: 0)
+                        .zIndex(isDragging ? 10 : (isActive ? 2 : 0))
                         .onHover { inside in
                             hoveredTabID = inside ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
                         }
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    if draggingTabID == nil {
+                                        draggingTabID = tab.id
+                                    }
+                                    guard draggingTabID == tab.id else { return }
+                                    // Lock strictly to horizontal X-axis only (zero vertical movement)
+                                    let dx = value.translation.width
+                                    draggingTabOffsetX = dx
+                                    let threshold: CGFloat = 58
+                                    let currentTabs = currentSpaceTabs
+                                    guard let curIdx = currentTabs.firstIndex(where: { $0.id == tab.id }) else { return }
+                                    if dx > threshold, curIdx < currentTabs.count - 1 {
+                                        moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx + 1].id)
+                                        draggingTabOffsetX = 0
+                                    } else if dx < -threshold, curIdx > 0 {
+                                        moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx - 1].id)
+                                        draggingTabOffsetX = 0
+                                    }
+                                }
+                                .onEnded { _ in
+                                    withAnimation(reduceMotion ? nil : .qmxSnap) {
+                                        draggingTabID = nil
+                                        draggingTabOffsetX = 0
+                                    }
+                                }
+                        )
                         .contextMenu {
                             Button("关闭标签页") {
                                 closeTab(tab)
@@ -587,11 +968,11 @@ struct WorkspaceRootView: View {
                             Button("关闭其他标签页") {
                                 closeOtherTabs(keeping: tab)
                             }
-                            .disabled(openTabs.count <= 1)
+                            .disabled(spaceTabs.count <= 1)
                             Button("关闭右侧标签页") {
                                 closeTabsToRight(of: tab)
                             }
-                            .disabled(idx >= openTabs.count - 1)
+                            .disabled(idx >= spaceTabs.count - 1)
                             Divider()
                             Button("关闭全部标签页") {
                                 closeAllTabs()
@@ -599,66 +980,78 @@ struct WorkspaceRootView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 8)
+                .frame(height: 40, alignment: .bottom)
+                .padding(.leading, (isSidebarCollapsed && !filter.usesDriveBrowser) ? 86 : 4)
+                .padding(.trailing, 8)
+                .background(HorizontalScrollLock())
             }
+            .frame(height: 40)
+            .clipped()
 
             Spacer(minLength: 4)
 
             Menu {
-                Button("新建文档 (⌘N)") {
-                    filter = .docs
-                    Task { await createNewWikiDocument() }
+                Button {
+                    startNewWorkspaceConversation()
+                } label: {
+                    Label("新对话", systemImage: "bubble.left.and.bubble.right")
                 }
-                Button("新建空白表格") {
+                Button {
+                    filter = .docs
+                    Task { @MainActor in await createDocInCurrentFolder() }
+                } label: {
+                    Label("新建文档 (⌘N)", systemImage: "doc.text")
+                }
+                Button {
                     filter = .sheets
-                    Task { @MainActor in await createSheetDirectly() }
+                    Task { @MainActor in await createSheetInCurrentFolder() }
+                } label: {
+                    Label("新建空白表格", systemImage: "tablecells")
                 }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(newTabHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(newTabHovered ? QMXTheme.tabHoverFill : .clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
-            .help("新建文档或表格")
-
-            Menu {
-                if let activeTab {
-                    Button("关闭当前标签页 (⌘W)") {
-                        closeTab(activeTab)
-                    }
-                    Button("关闭其他标签页") {
-                        closeOtherTabs(keeping: activeTab)
-                    }
-                    .disabled(openTabs.count <= 1)
-                    Button("关闭右侧标签页") {
-                        closeTabsToRight(of: activeTab)
-                    }
-                    .disabled(!hasRightTabs)
-                    Divider()
-                }
-                Button("关闭全部标签页 (⌘⇧W)") {
-                    closeAllTabs()
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+            .padding(.bottom, 6)
+            .onHover { inside in
+                hoveredTabID = inside ? "__new_tab__" : (hoveredTabID == "__new_tab__" ? nil : hoveredTabID)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("管理与批量关闭标签页")
-            .padding(.trailing, 8)
+            .help("新建对话、文档或表格")
+            .padding(.trailing, 10)
         }
-        .frame(height: 36)
-        .background(QMXTheme.listSurface)
+        .frame(height: 40, alignment: .bottom)
+        .animation(
+            QMXMotion.animation(.qmxSnap, reduceMotion: reduceMotion),
+            value: activeTabContentTransitionKey
+        )
+        .background {
+            ZStack(alignment: .bottom) {
+                if isDriveCanvas {
+                    QMXTheme.tabRailTint
+                } else {
+                    QMXTheme.tabRail.opacity(0.92)
+                }
+                Rectangle()
+                    .fill(QMXTheme.tabAttachedBorder.opacity(0.85))
+                    .frame(height: 0.75)
+            }
+        }
     }
 
     func navigate(to targetFilter: WorkspaceFilter, selecting id: String) {
+        if targetFilter.usesDriveBrowser {
+            showDriveBrowser = false
+        }
         if filter != targetFilter {
             pendingSelectionID = id
             filter = targetFilter
@@ -668,6 +1061,7 @@ struct WorkspaceRootView: View {
 
     func handleSheetOpenRequest(_ req: SheetOpenRequest) {
         brainClient.liveSheetBridge.pendingOpenRequest = nil
+        showDriveBrowser = false
         navigate(to: .sheets, selecting: req.sheetPath)
         Task {
             if store.sheetSummaries.isEmpty {
@@ -684,6 +1078,7 @@ struct WorkspaceRootView: View {
 
     func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
         brainClient.liveDocBridge.pendingOpenRequest = nil
+        showDriveBrowser = false
         let targetFilter: WorkspaceFilter
         if req.docPath.hasPrefix("docs/") {
             targetFilter = .docs
@@ -708,7 +1103,9 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     var detail: some View {
-        if filter == .sheets {
+        if filter.usesDriveBrowser && showDriveBrowser {
+            driveBrowserView
+        } else if filter == .sheets {
             sheetDetailView
         } else if filter.isDocumentBacked {
             if let page = store.wikiPage {
@@ -743,7 +1140,7 @@ struct WorkspaceRootView: View {
 
 
     var detailNeedsTrafficLightClearance: Bool {
-        isSidebarCollapsed && (isListCollapsed || filter.isPlaceholder)
+        isSidebarCollapsed && (isListCollapsed || filter.usesDriveBrowser || filter.isPlaceholder)
     }
 
     var sidebarRestoreButton: some View {
@@ -768,38 +1165,43 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     var focusModeToggleButton: some View {
-        HStack(spacing: 6) {
-            if detailNeedsTrafficLightClearance {
-                sidebarRestoreButton
-            }
-            if !filter.isPlaceholder {
-                Button {
-                    isListCollapsed.toggle()
-                } label: {
-                    Image(systemName: isListCollapsed ? "rectangle.lefthalf.inset.filled" : "sidebar.squares.left")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(isListCollapsed ? QMXTheme.accentSoft : .clear)
-                        )
-                        .contentShape(Rectangle())
+        if detailNeedsTrafficLightClearance || (!filter.isPlaceholder && !filter.usesDriveBrowser) {
+            HStack(spacing: 6) {
+                if detailNeedsTrafficLightClearance {
+                    sidebarRestoreButton
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("\\", modifiers: .command)
-                .help(isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)")
-                .accessibilityLabel(isListCollapsed ? "展开目录列表" : "专注模式")
+                if !filter.isPlaceholder && !filter.usesDriveBrowser {
+                    Button {
+                        isListCollapsed.toggle()
+                    } label: {
+                        Image(systemName: isListCollapsed ? "rectangle.lefthalf.inset.filled" : "sidebar.squares.left")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(isListCollapsed ? QMXTheme.accentSoft : .clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("\\", modifiers: .command)
+                    .help(isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)")
+                    .accessibilityLabel(isListCollapsed ? "展开目录列表" : "专注模式")
+                }
             }
+            .padding(.leading, 0)
         }
-        .padding(.leading, detailNeedsTrafficLightClearance ? 62 : 0)
     }
 
 
     // MARK: Filtering
 
     var allThreads: [WorkspaceThread] {
-        WorkspaceThread.group(store.items.filter { $0.kind == .answer })
+        let grouped = WorkspaceThread.group(store.items.filter { $0.kind == .answer })
+        let existingIDs = Set(grouped.map(\.id))
+        let activeDrafts = store.draftThreads.filter { !existingIDs.contains($0.id) }
+        return (activeDrafts + grouped).sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var allEntries: [WorkspaceEntry] {
@@ -891,4 +1293,68 @@ struct WorkspaceRootView: View {
         return formatter.string(from: date)
     }
 
+}
+
+/// Locks an enclosing SwiftUI `ScrollView(.horizontal)` strictly to the X axis on macOS,
+/// preventing `.fullSizeContentView` titlebar safe-area insets from enabling vertical scroll/bounce.
+private struct HorizontalScrollLock: NSViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async { [weak view] in
+            context.coordinator.attach(from: view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { [weak nsView] in
+            context.coordinator.attach(from: nsView)
+        }
+    }
+
+    final class Coordinator: NSObject {
+        private weak var observedClipView: NSClipView?
+
+        func attach(from view: NSView?) {
+            guard let scrollView = view?.enclosingScrollView else { return }
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets = NSEdgeInsetsZero
+            scrollView.scrollerInsets = NSEdgeInsetsZero
+            scrollView.hasVerticalScroller = false
+            scrollView.verticalScrollElasticity = .none
+            clampVerticalOrigin(scrollView.contentView)
+            if observedClipView !== scrollView.contentView {
+                if let old = observedClipView {
+                    NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
+                }
+                observedClipView = scrollView.contentView
+                scrollView.contentView.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(
+                    self,
+                    selector: #selector(handleBoundsChanged(_:)),
+                    name: NSView.boundsDidChangeNotification,
+                    object: scrollView.contentView
+                )
+            }
+        }
+
+        @objc private func handleBoundsChanged(_ notification: Notification) {
+            guard let clipView = notification.object as? NSClipView else { return }
+            clampVerticalOrigin(clipView)
+        }
+
+        private func clampVerticalOrigin(_ clipView: NSClipView) {
+            let origin = clipView.bounds.origin
+            if abs(origin.y) > 0.5 {
+                clipView.scroll(to: NSPoint(x: origin.x, y: 0))
+                clipView.enclosingScrollView?.reflectScrolledClipView(clipView)
+            }
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+    }
 }

@@ -102,7 +102,7 @@ extension WorkspaceRootView {
                 .buttonStyle(.qmxIcon)
                 .help("刷新列表与计数（外部编辑 .md 后使用）")
             }
-            .padding(.leading, isSidebarCollapsed ? 76 : 10)
+            .padding(.leading, 10)
             .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
 
@@ -395,7 +395,7 @@ extension WorkspaceRootView {
                     }()
                 )
             }
-            .padding(.leading, isSidebarCollapsed ? 76 : 10)
+            .padding(.leading, 10)
             .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
 

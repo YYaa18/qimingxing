@@ -45,7 +45,7 @@ struct MediaViewerContent: View {
 
     private var pendingBanner: some View {
         HStack(spacing: 8) {
-            MorningStarMark(size: 12, color: QMXTheme.accent)
+            MorningStarMark(size: 15, color: QMXTheme.accent)
             Text("新回答包含 \(model.pendingItems.count) 项媒体")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textSecondary)

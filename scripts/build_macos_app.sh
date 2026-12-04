@@ -163,22 +163,82 @@ glow = glow.filter(ImageFilter.GaussianBlur(64))
 tile.alpha_composite(glow)
 tile = Image.composite(tile, Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0)), mask)
 
-if sprite_path.exists():
-    avatar = Image.open(sprite_path).convert("RGBA")
-    bbox = avatar.getbbox()
-    if bbox:
-        avatar = avatar.crop(bbox)
-    max_dim = int(TILE_SIZE * 0.78)
-    scale = min(max_dim / avatar.width, max_dim / avatar.height)
-    new_w = max(1, int(round(avatar.width * scale)))
-    new_h = max(1, int(round(avatar.height * scale)))
-    avatar = avatar.resize((new_w, new_h), Image.Resampling.LANCZOS)
-    ax = (SIZE - new_w) // 2
-    ay = (SIZE - new_h) // 2 + 12
-    tile.alpha_composite(avatar, (ax, ay))
-else:
-    sdraw2 = ImageDraw.Draw(tile)
-    sdraw2.ellipse([362, 362, 662, 662], fill=(56, 189, 248, 220))
+# Render bespoke calligraphic MorningStar mark at 4x supersampling so AppIcon.icns
+# always matches the unified brand logo with crisp vector edges.
+def cubic_bezier(p0, p1, p2, p3, scale, steps=48):
+    pts = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = (mt**3)*p0[0] + 3*(mt**2)*t*p1[0] + 3*mt*(t**2)*p2[0] + (t**3)*p3[0]
+        y = (mt**3)*p0[1] + 3*(mt**2)*t*p1[1] + 3*mt*(t**2)*p2[1] + (t**3)*p3[1]
+        pts.append((x * scale, y * scale))
+    return pts
+
+def build_poly(start, segments, scale):
+    pts = [(start[0] * scale, start[1] * scale)]
+    cur = start
+    for seg in segments:
+        if seg[0] == "C":
+            _, c1, c2, end = seg
+            pts.extend(cubic_bezier(cur, c1, c2, end, scale))
+            cur = end
+        elif seg[0] == "L":
+            _, end = seg
+            pts.append((end[0] * scale, end[1] * scale))
+            cur = end
+    return pts
+
+SUP = 2048
+SC = SUP / 512.0
+mark_hi = Image.new("RGBA", (SUP, SUP), (0, 0, 0, 0))
+md = ImageDraw.Draw(mark_hi)
+p1 = build_poly((114, 176), [
+    ("C", (140, 168), (158, 144), (168, 104)),
+    ("C", (170, 96),  (176, 96),  (178, 104)),
+    ("C", (186, 142), (200, 162), (234, 166)),
+    ("C", (242, 167), (242, 174), (234, 177)),
+    ("C", (198, 190), (186, 208), (186, 244)),
+    ("C", (186, 252), (178, 252), (174, 244)),
+    ("C", (162, 214), (148, 202), (128, 198)),
+    ("C", (122, 197), (122, 190), (130, 189)),
+    ("C", (150, 189), (166, 198), (178, 220)),
+    ("C", (180, 194), (192, 178), (214, 170)),
+    ("C", (188, 164), (176, 146), (170, 124)),
+    ("C", (162, 152), (144, 172), (118, 182)),
+    ("C", (110, 184), (108, 178), (114, 176)),
+], SC)
+p2 = build_poly((248, 138), [
+    ("C", (242, 137), (242, 145), (248, 147)),
+    ("C", (296, 156), (318, 194), (316, 238)),
+    ("L", (336, 274)),
+    ("C", (340, 282), (338, 288), (328, 291)),
+    ("L", (310, 295)),
+    ("C", (305, 306), (310, 315), (305, 324)),
+    ("C", (299, 340), (276, 348), (246, 342)),
+    ("L", (234, 396)),
+    ("C", (232, 404), (242, 406), (246, 398)),
+    ("L", (256, 356)),
+    ("C", (288, 362), (314, 352), (320, 332)),
+    ("C", (326, 322), (320, 314), (326, 305)),
+    ("L", (344, 301)),
+    ("C", (358, 297), (360, 284), (352, 270)),
+    ("L", (334, 234)),
+    ("C", (336, 184), (308, 144), (248, 138)),
+], SC)
+md.polygon(p1, fill=(245, 245, 247, 255))
+md.polygon(p2, fill=(245, 245, 247, 255))
+bbox = mark_hi.getbbox()
+if bbox:
+    mark_hi = mark_hi.crop(bbox)
+max_dim = int(TILE_SIZE * 0.66)
+scale_fit = min(max_dim / mark_hi.width, max_dim / mark_hi.height)
+new_w = max(1, int(round(mark_hi.width * scale_fit)))
+new_h = max(1, int(round(mark_hi.height * scale_fit)))
+avatar = mark_hi.resize((new_w, new_h), Image.Resampling.LANCZOS)
+ax = (SIZE - new_w) // 2
+ay = (SIZE - new_h) // 2
+tile.alpha_composite(avatar, (ax, ay))
 
 canvas = Image.alpha_composite(shadow, tile)
 

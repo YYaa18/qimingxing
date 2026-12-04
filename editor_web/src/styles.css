@@ -2,9 +2,9 @@
   color-scheme: light;
   /* Crisp Paper Light (design-tokens.json v3.0.0) */
   --bg: #ffffff;
-  --fg: #18181b;
-  --fg-muted: #63636a;
-  --fg-subtle: #8e8e93;
+  --fg: #111113;
+  --fg-muted: #3f3f46;
+  --fg-subtle: #686873;
   --border: rgba(24, 24, 27, 0.07);
   --border-subtle: rgba(24, 24, 27, 0.11);
   --surface: #eceef0;
@@ -47,11 +47,12 @@
 
 html[data-theme="dark"] {
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
   /* Herdr Graphite Dark (design-tokens.json v3.0.0) */
   --bg: #17171a;
-  --fg: #ededef;
-  --fg-muted: #8e8e93;
-  --fg-subtle: #5e5e66;
+  --fg: #f5f5f7;
+  --fg-muted: #b4b4bc;
+  --fg-subtle: #82828c;
   --border: rgba(255, 255, 255, 0.06);
   --border-subtle: rgba(255, 255, 255, 0.10);
   --surface: #1f1f24;
@@ -92,10 +93,10 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font-family: -apple-system, "SF Pro Display", "SF Pro Text", "PingFang SC", sans-serif;
+  font-family: -apple-system, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
   font-size: 15.5px;
   line-height: 1.74;
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: auto;
 }
 
 ::selection {
@@ -671,12 +672,17 @@ body {
 
 .ProseMirror h2 {
   font-size: 1.42em;
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.32;
   margin: 1.15em 0 0.4em;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.ProseMirror strong,
+.ProseMirror b {
+  font-weight: 600;
 }
 
 .ProseMirror h3 {

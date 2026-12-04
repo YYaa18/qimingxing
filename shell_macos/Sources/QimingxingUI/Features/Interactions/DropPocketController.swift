@@ -1176,7 +1176,7 @@ struct EdgeShelfRootView: View {
     private var idleEarContent: some View {
         if controller.dockEdge == .top {
             ZStack {
-                MorningStarMark(size: 16, color: QMXTheme.textPrimary)
+                MorningStarMark(size: 20, color: QMXTheme.textPrimary)
 
                 // Docked top-edge cyan horizontal light streak
                 VStack {
@@ -1213,7 +1213,7 @@ struct EdgeShelfRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ZStack {
-                MorningStarMark(size: 18, color: QMXTheme.textPrimary)
+                MorningStarMark(size: 22, color: QMXTheme.textPrimary)
 
                 HStack {
                     if controller.dockEdge == .right { Spacer() }

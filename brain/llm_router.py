@@ -148,6 +148,8 @@ class LLMRouter(ProviderStreamMixin, OpenAIStreamMixin):
         profile_name: Optional[str] = None,
         *,
         json_mode: bool = False,
+        thinking_effort: Optional[str] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> AsyncIterator[str]:
         profile = self.get_profile(profile_name)
         self.last_annotations = []
@@ -163,9 +165,21 @@ class LLMRouter(ProviderStreamMixin, OpenAIStreamMixin):
             if profile.provider == "mock":
                 gen = self._stream_mock(messages, profile)
             elif profile.provider == "openai_compatible" and is_gemini_native_profile(profile):
-                gen = self._stream_gemini_native(messages, profile, json_mode=json_mode)
+                gen = self._stream_gemini_native(
+                    messages,
+                    profile,
+                    json_mode=json_mode,
+                    thinking_effort=thinking_effort,
+                    on_reasoning_delta=on_reasoning_delta,
+                )
             elif profile.provider == "openai_compatible":
-                gen = self._stream_openai_compatible(messages, profile, json_mode=json_mode)
+                gen = self._stream_openai_compatible(
+                    messages,
+                    profile,
+                    json_mode=json_mode,
+                    thinking_effort=thinking_effort,
+                    on_reasoning_delta=on_reasoning_delta,
+                )
             elif profile.provider == "anthropic":
                 gen = self._stream_anthropic(messages, profile)
             else:

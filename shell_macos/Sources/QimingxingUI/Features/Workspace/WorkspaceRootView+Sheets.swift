@@ -82,7 +82,7 @@ extension WorkspaceRootView {
                 .help("专注模式：收起目录列表 (⌘\\)")
                 .accessibilityLabel("收起目录列表")
             }
-            .padding(.leading, isSidebarCollapsed ? 76 : 10)
+            .padding(.leading, 10)
             .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
 
@@ -207,9 +207,9 @@ extension WorkspaceRootView {
     @ViewBuilder
     var sheetDetailView: some View {
         VStack(spacing: 0) {
-            if isListCollapsed || detailNeedsTrafficLightClearance {
+            if (!filter.usesDriveBrowser && isListCollapsed) || detailNeedsTrafficLightClearance {
                 HStack(spacing: 8) {
-                    if isListCollapsed {
+                    if !filter.usesDriveBrowser && isListCollapsed {
                         sheetListExpandButton
                     } else if detailNeedsTrafficLightClearance {
                         sidebarRestoreButton
@@ -222,7 +222,7 @@ extension WorkspaceRootView {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, detailNeedsTrafficLightClearance ? 68 : 10)
+                .padding(.leading, 12)
                 .padding(.trailing, 12)
                 .frame(height: 36)
                 .background(QMXTheme.surface)

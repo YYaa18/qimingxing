@@ -238,6 +238,7 @@ def build_request(
     config: AppConfig,
     *,
     json_mode: bool = False,
+    thinking_effort: Optional[str] = None,
 ) -> Dict[str, Any]:
     system_text, contents = convert_messages(messages)
     if system_text and not json_mode:
@@ -253,6 +254,7 @@ def build_request(
     generation: Dict[str, Any] = {}
     if profile.temperature is not None:
         generation["temperature"] = float(profile.temperature)
+    override = (thinking_effort or "").strip().lower()
     if json_mode:
         generation["responseMimeType"] = "application/json"
         # Structured internal tasks stay fast; explicit user levels still win.
@@ -260,10 +262,28 @@ def build_request(
             level = "LOW" if supports_thinking_level(profile.model) else ""
         else:
             level = _normalized_thinking_level(config, profile.model)
+        if level:
+            generation["thinkingConfig"] = {"thinkingLevel": level}
+    elif override == "off":
+        if supports_thinking_level(profile.model):
+            generation["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        else:
+            generation["thinkingConfig"] = {"thinkingBudget": 0}
+    elif override in ("low", "medium", "high"):
+        if supports_thinking_level(profile.model):
+            generation["thinkingConfig"] = {
+                "thinkingLevel": "HIGH" if override == "high" else "LOW",
+                "includeThoughts": True,
+            }
+        else:
+            generation["thinkingConfig"] = {
+                "thinkingBudget": 8192 if override == "high" else 1024,
+                "includeThoughts": True,
+            }
     else:
         level = _normalized_thinking_level(config, profile.model)
-    if level:
-        generation["thinkingConfig"] = {"thinkingLevel": level}
+        if level:
+            generation["thinkingConfig"] = {"thinkingLevel": level}
     if generation:
         body["generationConfig"] = generation
 

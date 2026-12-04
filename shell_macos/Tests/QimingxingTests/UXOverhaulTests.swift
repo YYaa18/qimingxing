@@ -32,7 +32,7 @@ final class UXOverhaulTests: XCTestCase {
         )
         XCTAssertEqual(
             QuickEntryRootView.completedStatusSummary(toolLabel: "", elapsedSec: 0.02),
-            "已思考 · 0.1s"
+            "已完成 · 0.1s"
         )
     }
 

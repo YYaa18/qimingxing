@@ -47,6 +47,7 @@ from brain.config_models import (
     ShortcutsConfig,
     DeepSeekConfig,
     GeminiConfig,
+    StepFunConfig,
     AppConfig,
     is_local_provider,
 )
@@ -671,6 +672,14 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         url_context=bool(gem_raw.get("url_context", False)),
     )
 
+    step_raw = raw.get("stepfun") or {}
+    if not isinstance(step_raw, dict):
+        step_raw = {}
+    step_effort = str(step_raw.get("reasoning_effort", "") or "").strip().lower()
+    if step_effort not in ("", "low", "medium", "high", "xhigh", "max"):
+        step_effort = ""
+    stepfun = StepFunConfig(reasoning_effort=step_effort)
+
     def _parse_slot(slot_key: str, def_prov: str, def_model: str, def_voice: str = "") -> SlotRouteConfig:
         sraw = raw_routing.get(slot_key) if isinstance(raw_routing, dict) else None
         if not isinstance(sraw, dict):
@@ -798,6 +807,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         shortcuts=shortcuts,
         deepseek=deepseek,
         gemini=gemini,
+        stepfun=stepfun,
     )
 
 
@@ -1052,6 +1062,9 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "thinking_level": cfg.gemini.thinking_level,
             "google_search": cfg.gemini.google_search,
             "url_context": cfg.gemini.url_context,
+        },
+        "stepfun": {
+            "reasoning_effort": cfg.stepfun.reasoning_effort,
         },
         "providers": {
             pname: {
@@ -1719,7 +1732,16 @@ def save_settings_to_yaml(
                 if key in gem_up:
                     gem_sec[key] = bool(gem_up[key])
 
-    # 6d. Image search provider
+    # 6d. StepFun-specific reasoning controls
+    step_up = updates.get("stepfun")
+    if isinstance(step_up, dict):
+        step_sec = raw.setdefault("stepfun", {})
+        if isinstance(step_sec, dict) and "reasoning_effort" in step_up:
+            val = str(step_up["reasoning_effort"] or "").strip().lower()
+            if val in ("", "low", "medium", "high", "xhigh", "max"):
+                step_sec["reasoning_effort"] = val
+
+    # 6e. Image search provider
     img_up = updates.get("image_search")
     if isinstance(img_up, dict):
         img_sec = raw.setdefault("tools", {}).setdefault("image_search", {})

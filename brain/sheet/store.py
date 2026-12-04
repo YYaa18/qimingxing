@@ -1196,6 +1196,84 @@ class SheetStore:
         os.replace(path, target)
         return target.relative_to(self.root).as_posix()
 
+    def list_trash(self) -> List[Dict[str, Any]]:
+        """List soft-deleted Smart Tables currently in ``sheets/.trash``."""
+        self.ensure()
+        trash_dir = (self.root / ".trash").resolve()
+        if not trash_dir.is_dir():
+            return []
+        items: List[Dict[str, Any]] = []
+        for path in trash_dir.glob(f"*{QTABLE_SUFFIX}"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                raw = self._load_raw(path)
+                deleted_at = path.stat().st_mtime
+            except (SheetStoreError, SheetNotFoundError, OSError):
+                continue
+            slug = re.sub(r"\.\d{10,16}$", "", self.slug_from_path(path.name)) or self.slug_from_path(path.name)
+            title = str(raw.get("title") or "").strip() or slug
+            rows = raw.get("rows")
+            row_count = len(rows) if isinstance(rows, list) else 0
+            schema = raw.get("schema")
+            cols = schema.get("columns") if isinstance(schema, dict) else []
+            col_count = len(cols) if isinstance(cols, list) else 0
+            items.append(
+                {
+                    "kind": "sheet",
+                    "trash_name": path.name,
+                    "title": title,
+                    "summary": f"{row_count} 行 · {col_count} 列",
+                    "deleted_at": deleted_at,
+                }
+            )
+        items.sort(key=lambda item: item["deleted_at"], reverse=True)
+        return items
+
+    def restore_from_trash(self, trash_name: str) -> Dict[str, Any]:
+        """Restore a soft-deleted Smart Table from ``sheets/.trash``."""
+        self.ensure()
+        clean_name = Path(str(trash_name or "").strip()).name
+        if not clean_name or clean_name != str(trash_name or "").strip() or not clean_name.endswith(QTABLE_SUFFIX):
+            raise SheetPathError("非法回收站表格文件名")
+        trash_dir = (self.root / ".trash").resolve()
+        source = (trash_dir / clean_name).resolve()
+        if trash_dir not in source.parents or source.is_symlink() or not source.is_file():
+            raise SheetNotFoundError(f"回收站中不存在智能表: {clean_name}")
+        raw = self._load_raw(source)
+        slug = re.sub(r"\.\d{10,16}$", "", self.slug_from_path(clean_name)) or "restored"
+        candidate = f"{slug}{QTABLE_SUFFIX}"
+        suffix = 2
+        while (self.root / candidate).exists():
+            candidate = f"{slug}-restored-{suffix}{QTABLE_SUFFIX}"
+            suffix += 1
+        dest = self._path(candidate, must_exist=False)
+        os.replace(source, dest)
+        title = str(raw.get("title") or "").strip() or slug
+        return {"restored": True, "kind": "sheet", "path": candidate, "title": title}
+
+    def purge_trash(self, trash_name: Optional[str] = None) -> Dict[str, Any]:
+        """Permanently delete one trashed sheet or empty ``sheets/.trash``."""
+        self.ensure()
+        trash_dir = (self.root / ".trash").resolve()
+        if not trash_dir.is_dir():
+            return {"purged": 0}
+        if trash_name:
+            clean_name = Path(str(trash_name).strip()).name
+            if not clean_name or clean_name != str(trash_name).strip() or not clean_name.endswith(QTABLE_SUFFIX):
+                raise SheetPathError("非法回收站表格文件名")
+            target = (trash_dir / clean_name).resolve()
+            if trash_dir not in target.parents or target.is_symlink() or not target.is_file():
+                raise SheetNotFoundError(f"回收站中不存在智能表: {clean_name}")
+            target.unlink(missing_ok=True)
+            return {"purged": 1}
+        count = 0
+        for path in list(trash_dir.glob(f"*{QTABLE_SUFFIX}")):
+            if path.is_file() and not path.is_symlink():
+                path.unlink(missing_ok=True)
+                count += 1
+        return {"purged": count}
+
     @staticmethod
     def _title_slug(title: str) -> str:
         allowed = set("-_")

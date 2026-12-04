@@ -31,6 +31,8 @@ SourceRole = Literal["body", "brain", "senses"]
 
 PrivacyMode = Literal["off", "meta_only", "full_on_demand"]
 
+ThinkingMode = Literal["off", "auto", "deep"]
+
 
 def new_event_id() -> str:
     """Generate a unique event ID."""
@@ -241,6 +243,7 @@ class InputTextPayload(ProtocolModel):
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
+    thinking_mode: Optional[ThinkingMode] = None
 
 
 class InputActionPayload(ProtocolModel):
@@ -250,6 +253,7 @@ class InputActionPayload(ProtocolModel):
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
+    thinking_mode: Optional[ThinkingMode] = None
 
 
 class InputCancelPayload(ProtocolModel):
@@ -362,6 +366,12 @@ class OutputTurnEndPayload(ProtocolModel):
 
 
 class OutputTextDeltaPayload(ProtocolModel):
+    seq: int
+    delta: str
+    is_final: bool = False
+
+
+class OutputReasoningDeltaPayload(ProtocolModel):
     seq: int
     delta: str
     is_final: bool = False
@@ -756,6 +766,7 @@ PAYLOAD_REGISTRY: Dict[str, Type[BaseModel]] = {
     "output.turn_start": OutputTurnStartPayload,
     "output.turn_end": OutputTurnEndPayload,
     "output.text_delta": OutputTextDeltaPayload,
+    "output.reasoning_delta": OutputReasoningDeltaPayload,
     "output.tool_status": OutputToolStatusPayload,
     "output.proactive_notice": OutputProactiveNoticePayload,
     "output.card": OutputCardPayload,

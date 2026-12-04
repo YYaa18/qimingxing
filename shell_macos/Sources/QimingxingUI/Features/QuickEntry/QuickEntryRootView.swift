@@ -43,11 +43,14 @@ struct QuickEntryRootView: View {
     @State private var showModelDrawer = false
     @State private var hoveredModelProfileName: String? = nil
     @State private var showSourcesDrawer = false
+    @State private var showReasoningDetail = false
     @State private var showContextPicker = false
     @State private var contextPickerQuery = ""
     @State private var contextCandidates: [QuickEntryContextCandidate] = []
     @State private var contextPickerLoading = false
     @State private var contextPickerSelectedIndex = 0
+    @State private var hoveredContextCandidateId: String? = nil
+    @State private var isAtButtonHovered = false
     @State private var contextPickerKeyMonitor: Any?
     @FocusState private var isContextPickerFocused: Bool
     @State private var showPromoteDrawer = false
@@ -274,6 +277,7 @@ struct QuickEntryRootView: View {
             copiedAnswer = false
             promotedAnswer = false
             showSourcesDrawer = false
+            showReasoningDetail = false
             answerRating = nil
             turnStartedAt = brainClient.isGenerating ? Date() : nil
             lastToolLabel = ""
@@ -309,6 +313,9 @@ struct QuickEntryRootView: View {
             onDesiredHeightChange(chatHeight, false)
         }
         .onChange(of: showSourcesDrawer) { _ in
+            onDesiredHeightChange(chatHeight, true)
+        }
+        .onChange(of: showReasoningDetail) { _ in
             onDesiredHeightChange(chatHeight, true)
         }
         .onChange(of: inputState.stagedAttachments.count) { count in
@@ -412,7 +419,7 @@ struct QuickEntryRootView: View {
 
     private var inputRow: some View {
         HStack(spacing: 14) {
-            MorningStarMark(size: 16, color: QMXTheme.textPrimary)
+            MorningStarMark(size: 20, color: QMXTheme.textPrimary)
                 .padding(.leading, 2)
 
             ChineseIMETextView(
@@ -432,34 +439,52 @@ struct QuickEntryRootView: View {
                 maxHeight: QuickEntryLayout.inputHeight + inputExtraHeight
             )
 
-            Button {
-                openContextPicker()
-            } label: {
-                Text("@")
-                    .font(.system(size: 13, weight: .medium, design: .monospaced))
-                    .foregroundStyle(isContextPickerVisible ? QMXTheme.accent : QMXTheme.textTertiary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                            .fill(isContextPickerVisible ? QMXTheme.accentSoft : .clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("引用工作区上下文 (@)")
+            HStack(spacing: 8) {
+                Button {
+                    if isContextPickerVisible {
+                        closeContextPicker()
+                    } else {
+                        openContextPicker()
+                    }
+                } label: {
+                    Text("@")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(
+                            isContextPickerVisible || isAtButtonHovered
+                                ? QMXTheme.textPrimary
+                                : QMXTheme.textSecondary
+                        )
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(
+                                    isContextPickerVisible
+                                        ? QMXTheme.quickEntryPillFillActive
+                                        : (isAtButtonHovered ? QMXTheme.quickEntryPillFill : QMXTheme.quickEntryKeycapFill)
+                                )
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isAtButtonHovered = $0 }
+                .help("引用工作区上下文 (@)")
 
-            Button(action: handleEscapeAction) {
-                Text("esc")
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.horizontal, 7)
-                    .frame(height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                            .fill(QMXTheme.surfaceRaised)
-                    )
+                Button(action: handleEscapeAction) {
+                    Text("esc")
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(QMXTheme.quickEntryKeycapFill)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭 (Esc)")
             }
-            .buttonStyle(.plain)
-            .help("关闭 (Esc)")
         }
         .padding(.horizontal, 24)
         .frame(height: QuickEntryLayout.inputHeight + inputExtraHeight)
@@ -677,43 +702,54 @@ struct QuickEntryRootView: View {
         }
         .padding(.horizontal, 24)
         .frame(height: 36)
-        .background(QMXTheme.listSurface)
+        .background(QMXTheme.quickEntryStripSurface)
     }
 
     private var contextRefsChip: some View {
-        Menu {
-            ForEach(inputState.contextRefs) { ref in
-                Button {
-                    removeContextRef(ref)
-                } label: {
-                    Label("\(ref.badge) · \(ref.displayLabel)", systemImage: "xmark.circle")
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(inputState.contextRefs) { ref in
+                    HStack(spacing: 5) {
+                        Button {
+                            if isContextPickerVisible {
+                                closeContextPicker()
+                            } else {
+                                openContextPicker()
+                            }
+                        } label: {
+                            Text("@ \(ref.displayLabel)")
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            removeContextRef(ref)
+                        } label: {
+                            Text("×")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .frame(width: 14, height: 14)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除 @ \(ref.displayLabel)")
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.quickEntryPillFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    )
                 }
             }
-            Divider()
-            Button {
-                openContextPicker()
-            } label: {
-                Label("添加 @ 上下文…", systemImage: "at")
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "at")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("\(inputState.contextRefs.count) 项上下文")
-                    .font(.system(size: 12, weight: .medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-            }
-            .foregroundStyle(QMXTheme.accent)
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                    .fill(QMXTheme.accentSoft)
-            )
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var isContextPickerVisible: Bool {
@@ -721,7 +757,7 @@ struct QuickEntryRootView: View {
     }
 
     private var contextPickerDrawerHeight: CGFloat {
-        isContextPickerVisible ? 236 : 0
+        isContextPickerVisible ? 248 : 0
     }
 
     private var promoteDrawerHeight: CGFloat {
@@ -731,52 +767,57 @@ struct QuickEntryRootView: View {
     private var contextPickerDrawer: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "at")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(QMXTheme.accent)
-                Text("工作区上下文")
-                    .font(.system(size: 13, weight: .medium))
+                Text("@ 工作区上下文")
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
-                Text("↑↓ 选择 · ↵ 勾选 · \(filteredContextCandidates.count) 项")
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                Text(
+                    inputState.contextRefs.isEmpty
+                        ? "↑↓ 选择 · ↵ 勾选 · 上限 8"
+                        : "↑↓ 选择 · ↵ 勾选 · 已选 \(inputState.contextRefs.count)/8"
+                )
+                .font(.system(size: 11.5, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(QMXTheme.textTertiary)
                 Button {
                     closeContextPicker()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(QMXTheme.textTertiary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 24)
             .frame(height: 34)
 
-            Divider().opacity(0.6)
-
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索智能表、活文档或主题库…", text: $contextPickerQuery)
+                TextField("搜索智能表、活文档或主题…", text: $contextPickerQuery)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .focused($isContextPickerFocused)
                     .onSubmit {
                         toggleHighlightedContextCandidate()
                     }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .frame(height: 30)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(QMXTheme.surfaceRaised)
+                    .fill(QMXTheme.quickEntryKeycapFill)
             )
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
             .onChange(of: contextPickerQuery) { _ in
                 contextPickerSelectedIndex = 0
             }
@@ -784,13 +825,13 @@ struct QuickEntryRootView: View {
             if contextPickerLoading {
                 ProgressView()
                     .controlSize(.small)
-                    .padding(.vertical, 22)
+                    .padding(.vertical, 28)
                 Spacer(minLength: 0)
             } else if filteredContextCandidates.isEmpty {
                 Text("没有匹配的工作区内容")
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textTertiary)
-                    .padding(.vertical, 22)
+                    .padding(.vertical, 28)
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
@@ -799,25 +840,26 @@ struct QuickEntryRootView: View {
                             contextCandidateRow(candidate, isHighlighted: index == contextPickerSelectedIndex)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 10)
                 }
-                .frame(maxHeight: 224)
+                .frame(maxHeight: 176)
                 .overlay(alignment: .bottom) {
                     if filteredContextCandidates.count > 4 {
                         LinearGradient(
-                            colors: [QMXTheme.listSurface.opacity(0), QMXTheme.listSurface],
+                            colors: [QMXTheme.quickEntryStripSurface.opacity(0), QMXTheme.quickEntryStripSurface],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: 18)
+                        .frame(height: 16)
                         .allowsHitTesting(false)
                     }
                 }
             }
         }
-        .background(QMXTheme.listSurface)
+        .background(QMXTheme.quickEntryStripSurface)
         .onDisappear {
+            hoveredContextCandidateId = nil
             removeContextPickerKeyMonitor()
         }
     }
@@ -834,44 +876,79 @@ struct QuickEntryRootView: View {
 
     private func contextCandidateRow(_ candidate: QuickEntryContextCandidate, isHighlighted: Bool) -> some View {
         let selected = inputState.contextRefs.contains { $0.id == candidate.id }
+        let isHovered = hoveredContextCandidateId == candidate.id
         return Button {
             toggleContextCandidate(candidate)
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: contextKindIcon(candidate.kind))
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(selected || isHighlighted ? QMXTheme.accent : QMXTheme.textSecondary)
-                    .frame(width: 18)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(candidate.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(1)
-                    Text(candidate.subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(QMXTheme.accent)
-                } else if isHighlighted {
-                    Text("↵")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textTertiary)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(
+                        selected || isHighlighted
+                            ? contextKindColor(candidate.kind)
+                            : QMXTheme.textTertiary
+                    )
+                    .frame(width: 16)
+
+                Text(candidate.title)
+                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+
+                Text(candidate.subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(selected ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                    }
+                    if isHighlighted {
+                        Text("↵")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
+                                    .fill(QMXTheme.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
+                                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                            )
+                    }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(height: 36)
             .background(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(selected ? QMXTheme.accentSoft : (isHighlighted ? QMXTheme.surfaceRaised : .clear))
+                    .fill(
+                        selected
+                            ? QMXTheme.quickEntryRowSelected
+                            : ((isHighlighted || isHovered) ? QMXTheme.quickEntryRowHover : .clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.5)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredContextCandidateId = candidate.id
+            } else if hoveredContextCandidateId == candidate.id {
+                hoveredContextCandidateId = nil
+            }
+        }
     }
 
     private func contextKindIcon(_ kind: String) -> String {
@@ -883,6 +960,17 @@ struct QuickEntryRootView: View {
         case "source": return "link"
         case "recipe": return "terminal"
         default: return "at"
+        }
+    }
+
+    private func contextKindColor(_ kind: String) -> Color {
+        switch kind {
+        case "live_sheet", "sheet": return QMXTheme.spaceSheets
+        case "live_doc", "doc": return QMXTheme.spaceDocs
+        case "topic": return QMXTheme.spaceConversations
+        case "journal": return QMXTheme.spaceToday
+        case "source": return QMXTheme.spaceArtifacts
+        default: return QMXTheme.textPrimary
         }
     }
 
@@ -1357,15 +1445,24 @@ struct QuickEntryRootView: View {
                 }
 
                 if isThinking {
-                    HStack(spacing: 8) {
-                        GlobeSpinner(size: 18, color: QMXTheme.accent)
-                        Text(brainClient.toolStatusText.isEmpty ? "正在思考与调度…" : brainClient.toolStatusText)
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            GlobeSpinner(size: 18, color: QMXTheme.accent)
+                            Text(brainClient.toolStatusText.isEmpty ? "正在思考与调度…" : brainClient.toolStatusText)
+                                .font(.system(size: 14, weight: .regular))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
+
+                        if let turn = latestTurn, !turn.reasoningText.isEmpty {
+                            reasoningStrip(turn, isLive: true)
+                        }
                     }
-                    .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
                 } else if let turn = latestTurn, !turn.answer.isEmpty {
+                    if !turn.reasoningText.isEmpty {
+                        reasoningStrip(turn, isLive: false)
+                    }
                     answerView(turn)
 
                     if !turn.cards.isEmpty {
@@ -1416,6 +1513,63 @@ struct QuickEntryRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: latestTurn?.sources.isEmpty ?? true)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: latestTurn?.media.isEmpty ?? true)
+    }
+
+    private func reasoningStrip(_ turn: LiveTurn, isLive: Bool) -> some View {
+        let elapsedText = String(format: "%.1fs", max(0.1, turn.reasoningElapsedSec))
+        let headerLabel = isLive
+            ? "思考过程（\(elapsedText)）"
+            : "思考过程 · \(elapsedText)"
+        let compactPreview = turn.reasoningText
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(QMXMotion.animation(showReasoningDetail ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion)) {
+                    showReasoningDetail.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "brain")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(isLive ? QMXTheme.accent : QMXTheme.textTertiary)
+                    Text("\(headerLabel) \(showReasoningDetail ? "▴" : "▾")")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isLive || showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showReasoningDetail {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(turn.reasoningText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 150)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(QMXTheme.listSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                )
+            } else if isLive, !compactPreview.isEmpty {
+                Text(compactPreview)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(2)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
     private func sourcesAndMediaStrip(
@@ -2235,7 +2389,8 @@ struct QuickEntryRootView: View {
 
             Spacer(minLength: 8)
 
-            // Right: Streamlined 4 controls (Model switcher + Attachments/Tools menu + New chat + Send/Stop)
+            // Right: Streamlined controls (Thinking mode + Model switcher + Attachments/Tools menu + New chat + Send/Stop)
+            thinkingModeButton
             if brainClient.profiles.isEmpty {
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenSettings, object: "routing")
@@ -2366,6 +2521,46 @@ struct QuickEntryRootView: View {
         .frame(height: QuickEntryLayout.footerHeight)
     }
 
+    private var thinkingModeButton: some View {
+        let mode = brainClient.thinkingMode
+        let (icon, label, tint, fill): (String, String, Color, Color) = {
+            switch mode {
+            case "off":
+                return ("bolt.fill", "极速", QMXTheme.success, QMXTheme.success.opacity(0.12))
+            case "deep":
+                return ("sparkles", "深度", QMXTheme.accent, QMXTheme.accentSoft)
+            default:
+                return ("brain", "思考", QMXTheme.textTertiary, .clear)
+            }
+        }()
+        return Button {
+            let next: String
+            switch mode {
+            case "auto": next = "off"
+            case "off": next = "deep"
+            default: next = "auto"
+            }
+            brainClient.setThinkingMode(next)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(label)
+                    .font(.system(size: 11.5, weight: mode == "auto" ? .regular : .medium))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(fill)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("切换思考模式（点击循环：自动 / 极速免思考 / 深度思考）")
+    }
+
     // MARK: Data
 
     private struct LiveTurn {
@@ -2373,6 +2568,9 @@ struct QuickEntryRootView: View {
         var prompt: String = ""
         var answer: String = ""
         var isStreaming: Bool = false
+        var reasoningText: String = ""
+        var isReasoningStreaming: Bool = false
+        var reasoningElapsedSec: Double = 0
         var sources: [SourceItem] = []
         var media: [MediaItem] = []
         var cards: [OutputCardItem] = []
@@ -2562,7 +2760,7 @@ struct QuickEntryRootView: View {
             .trimmingCharacters(in: CharacterSet(charactersIn: "…. "))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return "已思考 · \(sec)"
+            return "已完成 · \(sec)"
         }
         let withoutPrefix = trimmed.hasPrefix("正在")
             ? String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
@@ -2607,6 +2805,9 @@ struct QuickEntryRootView: View {
             } else {
                 turn.answer = qmxCleanAssistantText(message.text)
                 turn.isStreaming = message.isStreaming
+                turn.reasoningText = message.reasoningText
+                turn.isReasoningStreaming = message.isReasoningStreaming
+                turn.reasoningElapsedSec = message.reasoningElapsedSec
                 turn.sources = message.sources
                 turn.media = message.media
                 turn.cards = message.cards
