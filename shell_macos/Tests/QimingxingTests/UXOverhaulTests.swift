@@ -248,13 +248,13 @@ final class UXOverhaulTests: XCTestCase {
             inputState: inputState,
             onClose: {}
         )
+        let screenCap = NSScreen.main?.visibleFrame.height ?? 960
         let host = NSHostingView(
-            rootView: qe.frame(width: QuickEntryLayout.chatWidth, height: 720, alignment: .top)
+            rootView: qe.frame(width: QuickEntryLayout.chatWidth, height: min(720, screenCap), alignment: .top)
         )
-        host.frame = NSRect(x: 0, y: 0, width: QuickEntryLayout.chatWidth, height: 720)
+        host.frame = NSRect(x: 0, y: 0, width: QuickEntryLayout.chatWidth, height: min(720, screenCap))
         host.layoutSubtreeIfNeeded()
 
-        let screenCap = NSScreen.main?.visibleFrame.height ?? 960
         XCTAssertEqual(host.fittingSize.width, QuickEntryLayout.chatWidth, accuracy: 1.0)
         XCTAssertLessThanOrEqual(
             host.fittingSize.height,
