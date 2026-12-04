@@ -1314,6 +1314,7 @@ private struct HorizontalScrollLock: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         private weak var observedClipView: NSClipView?
 
