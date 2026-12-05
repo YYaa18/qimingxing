@@ -1,0 +1,11 @@
+# Architecture Decision Records
+
+> ADR 记录长期决策、替代方案与后果，不承载逐阶段实施日志。已被取代的 ADR 保留并链接新决策。
+
+| ADR | 决策 | 状态 |
+| :--- | :--- | :--- |
+| [0001 Host Capability Bridge](0001-host-capability-bridge.md) | Protocol v1.0 上的原生宿主能力桥接 | accepted |
+| [0002 Live Document Workbench](0002-live-doc-workbench-and-surface-protocol.md) | Live Document 与 `surface.*` 协同协议 | accepted |
+| [0003 Smart Table Workbench](0003-live-sheet-workbench-and-quickentry-context.md) | Smart Table、持久化配方与 QuickEntry 跨工作区上下文 | accepted |
+
+当前接口契约见 [docs/current/protocol-*.md](../current)。

@@ -27,6 +27,8 @@ jobs:
         run: |
           .venv/bin/python -m protocol.export_schema
           git diff --exit-code protocol.schema.json
+      - name: Docs links
+        run: .venv/bin/python scripts/check_docs_links.py
       - name: Install Web catalog dependencies
         run: |
           npm --prefix editor_web ci
@@ -76,7 +78,8 @@ jobs:
             tests/test_attachments_and_clipboard.py \
             tests/test_batch_context_and_desktop_io.py \
             tests/test_macos_apps.py \
-            tests/test_ui_catalog.py
+            tests/test_ui_catalog.py \
+            tests/test_docs_links.py
 
   swift-build:
     runs-on: macos-15
