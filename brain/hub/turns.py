@@ -53,7 +53,7 @@ from brain.rich_content import (
 )
 from brain.stream_parser import CardEvent, EmotionEvent, StreamParser, TextEvent
 from brain.tools import ToolExecutionContext
-from brain.tools.base import ToolTraceStep
+from brain.tools.base import ToolTraceStep, finish_trace_span, resolve_trace_emitter, start_trace_span, trace_span_id
 from brain.workspace_context import WorkspaceContextAssembler
 from brain.worker import build_router_registry, select_router_bucket
 
@@ -511,6 +511,17 @@ class TurnStreamMixin:
             text_flush_task = None
             await _flush_text_delta_buffer()
 
+        trace_id = f"trc_{turn_id}"
+        trace_emitter = resolve_trace_emitter(self)
+        root_handle = start_trace_span(
+            trace_emitter, self.config,
+            trace_id=trace_id, parent_span_id="", ticket_id="", turn_id=turn_id,
+            origin_turn_id=turn_id, session_id=str(getattr(conn, "session_id", "") or ""),
+            branch="main", run_mode="prod", phase="router", component="turn",
+            summary=f"前台对话 {turn_mode}", input_preview=user_text,
+        )
+        root_span_id = trace_span_id(root_handle)
+        turn_outcome = "ok"
         try:
             # Resolve the profile inside the try: a missing/invalid model must
             # still produce system.error + output.turn_end instead of escaping
@@ -541,6 +552,86 @@ class TurnStreamMixin:
                     turn_id=turn_id,
                 ),
             )
+
+            # Subscription direct follow-up bypass: if the user explicitly
+            # targets a workspace surface / task card currently owned by an
+            # active background Ticket, route directly to that Worker and skip
+            # foreground Router LLM inference.
+            if (
+                self.task_runner is not None
+                and context_refs
+                and not force_screen
+                and not attachments
+                and hasattr(self.task_runner, "find_owner_ticket_for_refs")
+            ):
+                owner_ticket = self.task_runner.find_owner_ticket_for_refs(context_refs)
+                if owner_ticket is not None:
+                    bypass_handle = start_trace_span(
+                        trace_emitter, self.config, trace_id=trace_id,
+                        parent_span_id=root_span_id, turn_id=turn_id, origin_turn_id=turn_id,
+                        session_id=str(getattr(conn, "session_id", "") or ""),
+                        phase="router", component="owner_bypass",
+                        summary="Owner 订阅旁路转交既有任务",
+                        metrics={"ticket_id": owner_ticket.ticket_id},
+                    )
+                    finish_trace_span(
+                        self.config, bypass_handle, outcome="ok",
+                        summary="Owner 订阅旁路转交既有任务",
+                        metrics={"ticket_id": owner_ticket.ticket_id},
+                    )
+                    ok, _ack_msg = await self.task_runner.followup(
+                        owner_ticket.ticket_id, user_text
+                    )
+                    if ok:
+                        await self._emit_direct_guidance(
+                            conn,
+                            turn_id,
+                            f"已把你的补充要求直接转给正在处理该对象的后台任务「{owner_ticket.title}」（`{owner_ticket.ticket_id}`），主对话不受阻塞。",
+                            emotion="happy",
+                        )
+                        return
+
+            # Explicit @Worker mention bypass: when the user directly invokes
+            # an enabled WorkerSpec via @slug or @alias, create a Ticket and
+            # dispatch immediately without wasting a Router inference turn.
+            if (
+                self.task_runner is not None
+                and turn_mode == "default"
+                and not force_screen
+                and not attachments
+                and getattr(self.task_runner, "worker_spec_store", None) is not None
+            ):
+                matched_worker = self.task_runner.worker_spec_store.find_by_mention(
+                    user_text
+                )
+                if matched_worker is not None:
+                    spec_mandate = matched_worker.to_worker_mandate(
+                        origin="mention_worker"
+                    )
+                    mention_session_id = ""
+                    if self.memory_backend is not None:
+                        mention_session = await self.memory_backend.get_or_create_active_session()
+                        mention_session_id = mention_session.session_id
+                    bg_rec = await self.task_runner.submit(
+                        title=f"[{matched_worker.identity.name}] {user_text.strip()[:42]}",
+                        goal_prompt=user_text.strip(),
+                        source_session_id=mention_session_id,
+                        packs=list(spec_mandate.allowed_packs),
+                        mandate=spec_mandate.to_dict(),
+                        origin="mention_worker",
+                        worker_slug=matched_worker.slug,
+                        trace_id=trace_id,
+                        origin_turn_id=turn_id,
+                        parent_span_id=root_span_id,
+                        trace_emitter=trace_emitter,
+                    )
+                    await self._emit_direct_guidance(
+                        conn,
+                        turn_id,
+                        f"已直接派发给专职代理「{matched_worker.identity.name}」（任务 `{bg_rec.task_id}`）后台执行，你可以继续做其他事。",
+                        emotion="happy",
+                    )
+                    return
 
             wants_screen = force_screen or (
                 not attachments and self.intent_detector.detect(user_text)
@@ -1099,24 +1190,58 @@ class TurnStreamMixin:
                     on_host_capability=_on_host_capability,
                     on_surface_action=_on_surface_action,
                     task_runner=self.task_runner,
+                    trace_emitter=trace_emitter,
+                    trace_id=trace_id,
+                    origin_turn_id=turn_id,
+                    parent_span_id=root_span_id,
                 )
-                loop_res = await self.tool_executor.run(
-                    messages=messages,
-                    registry=self.router_tool_registry,
-                    ctx=tool_ctx,
-                    profile_name=profile.name,
-                    on_text_delta=_on_text_delta,
-                    on_reasoning_delta=_queue_reasoning_delta,
-                    max_context_tokens=(
+                run_kwargs: Dict[str, Any] = {
+                    "messages": messages,
+                    "registry": self.router_tool_registry,
+                    "ctx": tool_ctx,
+                    "profile_name": profile.name,
+                    "on_text_delta": _on_text_delta,
+                    "on_reasoning_delta": _queue_reasoning_delta,
+                    "max_context_tokens": (
                         built.stats.total_tokens + resolved_budget.tool_loop_max
                     ),
-                    tools_schema=tools_schema,
-                    on_server_tool_event=_on_server_tool_event,
-                    thinking_effort=thinking_effort,
-                )
+                    "tools_schema": tools_schema,
+                    "on_server_tool_event": _on_server_tool_event,
+                    "thinking_effort": thinking_effort,
+                }
+                if self.task_runner is not None and turn_mode == "default":
+                    try:
+                        exec_params = inspect.signature(self.tool_executor.run).parameters
+                    except (TypeError, ValueError):
+                        exec_params = {}
+                    if "escalate_after_steps" in exec_params:
+                        run_kwargs["escalate_after_steps"] = 2
+                loop_res = await self.tool_executor.run(**run_kwargs)
                 trace_steps = loop_res.trace_steps
                 turn_usages = loop_res.usages
                 loop_sources = list(loop_res.sources)
+                if loop_res.stopped_reason == "escalated" and self.task_runner is not None:
+                    esc_prompt = user_text
+                    if loop_res.escalation_context:
+                        esc_prompt = (
+                            f"{user_text}\n\n【前台已完成的前置观测】\n"
+                            f"{loop_res.escalation_context}"
+                        )
+                    bg_rec = await self.task_runner.submit(
+                        title=user_text.strip()[:48] or "后台任务",
+                        goal_prompt=esc_prompt,
+                        source_session_id=active_session_id,
+                        origin="router_escalated",
+                        trace_id=trace_id,
+                        origin_turn_id=turn_id,
+                        parent_span_id=root_span_id,
+                        trace_emitter=trace_emitter,
+                    )
+                    ack_text = (
+                        f"这个问题需要多步深入处理，我已把前两步的进展转交后台任务「{bg_rec.title}」"
+                        f"（`{bg_rec.task_id}`）继续推进，你可以继续问别的。"
+                    )
+                    await _on_text_delta(ack_text)
                 if loop_res.usages:
                     self.context_builder.observe_prompt_usage(
                         built.stats.total_with_tools,
@@ -1462,9 +1587,11 @@ class TurnStreamMixin:
             if tts_task is not None:
                 await tts_task
         except asyncio.CancelledError:
+            turn_outcome = "error"
             logger.info("Turn task cancelled cleanly turn_id=%s", turn_id)
             raise
         except LLMError as exc:
+            turn_outcome = "error"
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             logger.error("Turn failed with LLMError turn_id=%s code=%s", turn_id, exc.code)
             try:
@@ -1503,6 +1630,7 @@ class TurnStreamMixin:
                 )
             )
         except Exception as exc:
+            turn_outcome = "error"
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             logger.exception("Unexpected error in turn_id=%s", turn_id)
             try:
@@ -1541,6 +1669,11 @@ class TurnStreamMixin:
                 )
             )
         finally:
+            finish_trace_span(
+                self.config, root_handle, outcome=turn_outcome,
+                summary=f"前台对话结束（{turn_outcome}）", input_preview=user_text,
+                metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
+            )
             task = text_flush_task
             if task is not None and not task.done():
                 task.cancel()

@@ -1,5 +1,5 @@
 {
-  "$schema": "https://qimingxing.local/schemas/design-tokens.v2.1.schema.json",
+  "$schema": "./ui-catalog/schema/design-tokens.v3.schema.json",
   "meta": {
     "name": "Qimingxing Desktop Workbench Design Tokens",
     "version": "3.0.0",
@@ -241,9 +241,9 @@
       "screenHeightRatio": 0.80
     },
     "layout": {
-      "sidebarWidth": 176,
-      "sidebarMinWidth": 160,
-      "sidebarMaxWidth": 240,
+      "sidebarWidth": 252,
+      "sidebarMinWidth": 220,
+      "sidebarMaxWidth": 320,
       "listColumnWidth": 256,
       "topbarHeight": 44,
       "footerStripHeight": 36,

@@ -15,6 +15,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
     case today = "今天"
     case conversations = "对话"
     case tasks = "任务"
+    case workers = "专职代理"
     case journal = "日记"
     case topics = "主题库"
     case sources = "来源库"
@@ -31,7 +32,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
 
     /// Docs, Sheets, Conversations, and Artifacts all use the spacious 2-column Netdisk virtual folder browser.
     var usesDriveBrowser: Bool {
-        self != .today
+        self != .today && self != .workers
     }
 
     /// Sheets graduated from the placeholder in Phase 1b-2.
@@ -46,9 +47,9 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         }
     }
 
-    /// P0-2: 5 orthogonal primary spaces displayed in the Herdr Graphite sidebar.
+    /// Primary spaces displayed in the Herdr Graphite sidebar.
     static let primarySidebarSpaces: [WorkspaceFilter] = [
-        .today, .docs, .sheets, .conversations, .artifacts
+        .today, .docs, .sheets, .conversations, .artifacts, .workers
     ]
 
     /// Maps sub-tab filters back to their parent primary sidebar space.
@@ -59,6 +60,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         case .sheets: return .sheets
         case .conversations, .tasks: return .conversations
         case .artifacts, .sources: return .artifacts
+        case .workers: return .workers
         }
     }
 
@@ -80,6 +82,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         case .today: return "sun.max"
         case .conversations: return "bubble.left.and.bubble.right"
         case .tasks: return "clock"
+        case .workers: return "cpu.fill"
         case .journal: return "calendar"
         case .topics: return "books.vertical"
         case .sources: return "link"
@@ -93,6 +96,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
         case .sheets: return QMXTheme.spaceSheets
         case .conversations: return QMXTheme.spaceConversations
         case .artifacts: return QMXTheme.spaceArtifacts
+        case .workers: return QMXTheme.accent
         default: return QMXTheme.accent
         }
     }
@@ -125,6 +129,7 @@ struct WorkspaceRootView: View {
     @State var showAllEarlierTurnsThreadID: String? = nil
     @State var threadFollowUpText = ""
     @State var threadAttachments: [StagedAttachment] = []
+    @State var threadContextRefs: [QuickEntryContextRef] = []
     @State var showThreadRefPopover = false
     @State var threadRefCandidates: [WikiPageSummary] = []
     @State var copiedTurnID: String? = nil
@@ -236,7 +241,7 @@ struct WorkspaceRootView: View {
             let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             let isShowingDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
             HStack(spacing: 0) {
-                if !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder {
+                if !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers {
                     timelineColumn
                         .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                     Divider().opacity(0.6)
@@ -313,6 +318,7 @@ struct WorkspaceRootView: View {
                 handleSheetOpenRequest(request)
             }
             Task {
+                await brainClient.refreshWorkerCount()
                 await store.loadWikiCounts()
                 if filter == .sheets {
                     await store.loadSheetIndex()
@@ -528,16 +534,32 @@ struct WorkspaceRootView: View {
                     icon: "tablecells"
                 )
             }
-            if filter.isDocumentBacked,
-               let page = store.wikiPage {
-                return WorkspaceTab(
-                    id: "wiki:\(page.path)",
-                    filter: filter,
-                    selectionID: page.path,
-                    title: page.title.isEmpty ? page.path : page.title,
-                    icon: filter.icon,
-                    isPrivate: page.isPrivate
-                )
+            if filter.isDocumentBacked {
+                if let page = store.wikiPage,
+                   (selectedID == nil || selectedID == page.path) {
+                    return WorkspaceTab(
+                        id: "wiki:\(page.path)",
+                        filter: filter,
+                        selectionID: page.path,
+                        title: page.title.isEmpty ? page.path : page.title,
+                        icon: filter.icon,
+                        isPrivate: page.isPrivate
+                    )
+                }
+                if let path = selectedID, !path.isEmpty {
+                    let summary = store.wikiPages.first(where: { $0.path == path })
+                    let existing = openTabs.first(where: { $0.id == "wiki:\(path)" })
+                    let title = summary?.title ?? existing?.title ?? path
+                    return WorkspaceTab(
+                        id: "wiki:\(path)",
+                        filter: filter,
+                        selectionID: path,
+                        title: title.isEmpty ? path : title,
+                        icon: filter.icon,
+                        isPrivate: summary?.isPrivate ?? existing?.isPrivate ?? false
+                    )
+                }
+                return nil
             }
             if let selectedID, selectedID != Self.todayHubID,
                let entry = filteredEntries.first(where: { $0.id == selectedID })
@@ -651,6 +673,13 @@ struct WorkspaceRootView: View {
     func closeTab(_ tab: WorkspaceTab) {
         let wasActive = activeTabID == tab.id
         let space = tab.filter.primarySpace
+        if hoveredTabID == tab.id {
+            hoveredTabID = nil
+        }
+        if draggingTabID == tab.id {
+            draggingTabID = nil
+            draggingTabOffsetX = 0
+        }
         withAnimation(QMXMotion.animation(.qmxSnap, reduceMotion: reduceMotion)) {
             openTabs.removeAll { $0.id == tab.id }
         }
@@ -703,6 +732,7 @@ struct WorkspaceRootView: View {
         let draft = store.createDraftThread()
         threadFollowUpText = ""
         threadAttachments = []
+        threadContextRefs = []
         showThreadRefPopover = false
         showDriveBrowser = false
         navigate(to: .conversations, selecting: draft.id)
@@ -899,6 +929,34 @@ struct WorkspaceRootView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 8)
+                                    .onChanged { value in
+                                        if draggingTabID == nil {
+                                            draggingTabID = tab.id
+                                        }
+                                        guard draggingTabID == tab.id else { return }
+                                        // Lock strictly to horizontal X-axis only (zero vertical movement)
+                                        let dx = value.translation.width
+                                        draggingTabOffsetX = dx
+                                        let threshold: CGFloat = 58
+                                        let currentTabs = currentSpaceTabs
+                                        guard let curIdx = currentTabs.firstIndex(where: { $0.id == tab.id }) else { return }
+                                        if dx > threshold, curIdx < currentTabs.count - 1 {
+                                            moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx + 1].id)
+                                            draggingTabOffsetX = 0
+                                        } else if dx < -threshold, curIdx > 0 {
+                                            moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx - 1].id)
+                                            draggingTabOffsetX = 0
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        withAnimation(reduceMotion ? nil : .qmxSnap) {
+                                            draggingTabID = nil
+                                            draggingTabOffsetX = 0
+                                        }
+                                    }
+                            )
 
                             Button {
                                 closeTab(tab)
@@ -906,7 +964,7 @@ struct WorkspaceRootView: View {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .semibold))
                                     .foregroundStyle(QMXTheme.textSecondary)
-                                    .frame(width: 16, height: 16)
+                                    .frame(width: 18, height: 18)
                                     .background(
                                         Circle()
                                             .fill(isHovered ? QMXTheme.tabHoverFill : .clear)
@@ -914,10 +972,12 @@ struct WorkspaceRootView: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .opacity(isActive || isHovered ? 0.9 : 0)
+                            .opacity(isActive || isHovered ? 0.92 : 0)
+                            .allowsHitTesting(isActive || isHovered)
                             .help("关闭标签页")
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.leading, 12)
+                        .padding(.trailing, 8)
                         .frame(height: isActive ? 34 : 28)
                         .background {
                             if isActive {
@@ -933,34 +993,6 @@ struct WorkspaceRootView: View {
                         .onHover { inside in
                             hoveredTabID = inside ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
                         }
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 6)
-                                .onChanged { value in
-                                    if draggingTabID == nil {
-                                        draggingTabID = tab.id
-                                    }
-                                    guard draggingTabID == tab.id else { return }
-                                    // Lock strictly to horizontal X-axis only (zero vertical movement)
-                                    let dx = value.translation.width
-                                    draggingTabOffsetX = dx
-                                    let threshold: CGFloat = 58
-                                    let currentTabs = currentSpaceTabs
-                                    guard let curIdx = currentTabs.firstIndex(where: { $0.id == tab.id }) else { return }
-                                    if dx > threshold, curIdx < currentTabs.count - 1 {
-                                        moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx + 1].id)
-                                        draggingTabOffsetX = 0
-                                    } else if dx < -threshold, curIdx > 0 {
-                                        moveTab(sourceID: tab.id, toTargetID: currentTabs[curIdx - 1].id)
-                                        draggingTabOffsetX = 0
-                                    }
-                                }
-                                .onEnded { _ in
-                                    withAnimation(reduceMotion ? nil : .qmxSnap) {
-                                        draggingTabID = nil
-                                        draggingTabOffsetX = 0
-                                    }
-                                }
-                        )
                         .contextMenu {
                             Button("关闭标签页") {
                                 closeTab(tab)
@@ -1103,7 +1135,9 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     var detail: some View {
-        if filter.usesDriveBrowser && showDriveBrowser {
+        if filter == .workers {
+            WorkersCenterView(brainClient: brainClient)
+        } else if filter.usesDriveBrowser && showDriveBrowser {
             driveBrowserView
         } else if filter == .sheets {
             sheetDetailView
@@ -1228,7 +1262,7 @@ struct WorkspaceRootView: View {
                 .filter { $0.kind == .artifact }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map(WorkspaceEntry.item)
-        case .docs, .sheets, .journal, .topics, .sources:
+        case .docs, .sheets, .workers, .journal, .topics, .sources:
             return []
         }
     }

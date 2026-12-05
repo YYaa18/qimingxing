@@ -3,9 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set, Tuple
 
 from brain.config import AppConfig
 from brain.llm_router import LLMRouter, LLMUsage
@@ -17,6 +21,138 @@ from brain.platform import (
 )
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
+
+
+logger = logging.getLogger("qimingxing.trace")
+_active_tool_trace: ContextVar[Dict[str, Any]] = ContextVar("active_tool_trace", default={})
+
+
+def current_tool_trace() -> Dict[str, Any]:
+    """Inherit Router context in dispatch tools that cannot accept new params."""
+    return dict(_active_tool_trace.get())
+
+
+@contextmanager
+def tool_trace_context(ctx: "ToolExecutionContext", *, parent_span_id: str = "") -> Any:
+    token = _active_tool_trace.set({
+        "trace_id": ctx.trace_id,
+        "origin_turn_id": ctx.origin_turn_id,
+        "run_mode": ctx.run_mode,
+        "parent_span_id": parent_span_id or ctx.parent_span_id,
+        "trace_emitter": ctx.trace_emitter,
+    })
+    try:
+        yield
+    finally:
+        _active_tool_trace.reset(token)
+
+
+def resolve_trace_emitter(owner: Any = None) -> Any:
+    """Find an injected emitter without making telemetry a runtime dependency."""
+    candidates = [
+        getattr(owner, "trace_emitter", None),
+        getattr(getattr(owner, "config", None), "trace_emitter", None),
+        getattr(getattr(owner, "config", None), "telemetry", None),
+        getattr(getattr(getattr(owner, "config", None), "telemetry", None), "emitter", None),
+    ]
+    telemetry = getattr(owner, "telemetry", None)
+    candidates.extend([getattr(telemetry, "emitter", None), telemetry])
+    for candidate in candidates:
+        if candidate is not None and callable(getattr(candidate, "start_span", None)):
+            return candidate
+    try:
+        from brain.telemetry.emitter import NullEmitter
+
+        return NullEmitter()
+    except ImportError:
+        # Allows the execution chain to boot before the telemetry package lands.
+        return None
+
+
+def safe_trace_text(config: Any, value: Any, limit: int) -> str:
+    """Redact before truncating so a cut credential cannot escape partially."""
+    try:
+        text = str(value or "")
+        redact = getattr(config, "redact_secrets", None)
+        if callable(redact):
+            text = redact(text)
+        return text[:limit]
+    except Exception:
+        return ""
+
+
+def trace_span_id(handle: Any) -> str:
+    if handle is None:
+        return ""
+    try:
+        return str(getattr(handle, "span_id", "") or getattr(getattr(handle, "_span", None), "span_id", "") or "")
+    except Exception:
+        return ""
+
+
+def start_trace_span(emitter: Any, config: Any, **kwargs: Any) -> Any:
+    """Synchronous, failure-isolated span creation; Trace never owns task fate."""
+    if emitter is None:
+        return None
+    try:
+        for key, limit in (("summary", 160), ("input_preview", 400), ("output_preview", 400)):
+            if key in kwargs:
+                kwargs[key] = safe_trace_text(config, kwargs[key], limit)
+        kwargs.pop("outcome", None)
+        kwargs.pop("pitfall_code", None)
+        handle = emitter.start_span(**kwargs)
+        # Some emitter implementations expose the id on the handle, others only
+        # through finish. Never infer causality from process-global state.
+        return handle
+    except Exception:
+        logger.debug("Trace start_span failed", exc_info=True)
+        return None
+
+
+def finish_trace_span(config: Any, handle: Any, **kwargs: Any) -> None:
+    """Synchronous, failure-isolated completion. Deliberately never awaited."""
+    if handle is None:
+        return
+    try:
+        metrics = kwargs.pop("metrics", None) or {}
+        kwargs.pop("input_preview", None)  # input_preview belongs to start_span.
+        pitfall_code = kwargs.get("pitfall_code")
+        if isinstance(pitfall_code, str) and pitfall_code:
+            try:
+                from brain.telemetry.models import PitfallCode
+
+                kwargs["pitfall_code"] = PitfallCode(pitfall_code)
+            except (ImportError, ValueError):
+                kwargs.pop("pitfall_code", None)
+        duration_ms = kwargs.get("duration_ms", metrics.get("duration_ms"))
+        if duration_ms is not None:
+            kwargs["duration_ms"] = duration_ms
+        if "usage" not in kwargs and any(
+            key in metrics for key in (
+                "prompt_tokens", "cached_tokens", "completion_tokens",
+                "prompt_cache_hit_tokens", "estimated_cost_cny",
+            )
+        ):
+            kwargs["usage"] = metrics
+        for key, limit in (("summary", 160), ("output_preview", 400)):
+            if key in kwargs:
+                kwargs[key] = safe_trace_text(config, kwargs[key], limit)
+        handle.finish(**kwargs)
+    except Exception:
+        logger.debug("Trace span finish failed", exc_info=True)
+
+
+def trace_metrics(usage: Any = None, **extra: Any) -> Dict[str, Any]:
+    metrics: Dict[str, Any] = dict(extra)
+    if usage is not None:
+        for key in (
+            "prompt_tokens", "cached_tokens", "prompt_cache_hit_tokens", "completion_tokens",
+            "estimated_cost_cny", "cost_cny",
+        ):
+            value = getattr(usage, key, None)
+            if value is not None:
+                metrics[key] = value
+    return metrics
 
 
 @dataclass
@@ -89,8 +225,17 @@ class ToolExecutionContext:
         tool_argument_narrowing: Optional[Dict[str, Any]] = None,
         on_step_start: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
         on_step_complete: Optional[Callable[[int, ToolTraceStep], Awaitable[None]]] = None,
+        pop_steer_messages: Optional[Callable[[], List[str]]] = None,
+        trace_emitter: Any = None,
+        trace_id: str = "",
+        origin_turn_id: str = "",
+        ticket_id: str = "",
+        branch: str = "main",
+        run_mode: Literal["prod", "dry_run"] = "prod",
+        injected_skill_ids: Optional[List[str]] = None,
+        parent_span_id: str = "",
     ) -> None:
-        self.turn_id = turn_id
+        self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
         self.config = config
         self.llm_router = llm_router
@@ -117,6 +262,45 @@ class ToolExecutionContext:
         self.tool_argument_narrowing = tool_argument_narrowing or {}
         self.on_step_start = on_step_start
         self.on_step_complete = on_step_complete
+        self.pop_steer_messages = pop_steer_messages
+        self.trace_emitter = trace_emitter
+        self.trace_id = trace_id
+        self.origin_turn_id = origin_turn_id or turn_id
+        self.ticket_id = ticket_id
+        self.branch = branch
+        self.run_mode = run_mode
+        self.injected_skill_ids = list(injected_skill_ids or [])
+        self.parent_span_id = parent_span_id
+
+    def start_trace_span(self, *, component: str, phase: str = "execute", parent_span_id: Optional[str] = None, **kwargs: Any) -> Any:
+        try:
+            return start_trace_span(
+                self.trace_emitter,
+                self.config,
+                trace_id=self.trace_id,
+                parent_span_id=parent_span_id if parent_span_id is not None else self.parent_span_id,
+                ticket_id=self.ticket_id,
+                turn_id=self.turn_id,
+                origin_turn_id=self.origin_turn_id,
+                session_id=self.session_id,
+                branch=self.branch,
+                run_mode=self.run_mode,
+                worker_slug=str(
+                    getattr(self.worker_record, "worker_slug", "")
+                    or (getattr(self.worker_record, "checkpoint", None) or {}).get("worker_slug", "")
+                    or ""
+                ),
+                injected_skill_ids=list(self.injected_skill_ids),
+                component=component,
+                phase=phase,
+                **kwargs,
+            )
+        except Exception:
+            logger.debug("Trace context preparation failed", exc_info=True)
+            return None
+
+    def finish_trace_span(self, handle: Any, **kwargs: Any) -> None:
+        finish_trace_span(self.config, handle, **kwargs)
 
     def is_cancelled(self) -> bool:
         return self.cancel_event.is_set()

@@ -21,10 +21,6 @@ struct SettingsRootView: View {
     var previewSkills: SkillsSnapshot? = nil
     var previewScheduledTasks: [ScheduledTaskListItem] = []
     var previewSkillsTab: Int = 0
-    var previewWorkerProfiles: [WorkerProfileSummary]? = nil
-    var previewWorkerProfileDetail: WorkerProfileDetail? = nil
-    var previewWorkerProfileConfig: WorkerProfileConfig? = nil
-    var previewWorkerProfileOptions: WorkerProfileOptions? = nil
 
     @State private var showingCustomProvider = false
     @State private var providerPendingRemoval: String?
@@ -173,7 +169,6 @@ struct SettingsRootView: View {
     private static let extensionSubtabs: [(label: String, section: SettingsSection)] = [
         ("知识与后台", .knowledge),
         ("技能与定时", .skills),
-        ("任务模板", .workerProfiles),
         ("浏览器", .browser),
         ("MCP 扩展", .mcp),
     ]
@@ -184,7 +179,7 @@ struct SettingsRootView: View {
         case .routing: return "模型与服务"
         case .shortcuts: return "快捷键"
         case .voicePrivacy: return "语音与隐私"
-        case .knowledge, .skills, .workerProfiles, .browser, .mcp: return "知识与扩展"
+        case .knowledge, .skills, .browser, .mcp: return "知识与扩展"
         }
     }
 
@@ -309,16 +304,6 @@ struct SettingsRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(QMXTheme.surface)
 
-        case .workerProfiles:
-            WorkerProfileSettingsPane(
-                brainClient: brainClient,
-                desktopActions: desktopActions,
-                previewProfiles: previewWorkerProfiles,
-                previewDetail: previewWorkerProfileDetail,
-                previewConfig: previewWorkerProfileConfig,
-                previewOptions: previewWorkerProfileOptions
-            )
-            .background(QMXTheme.surface)
         }
     }
 

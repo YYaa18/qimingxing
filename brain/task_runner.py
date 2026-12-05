@@ -12,6 +12,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.config import AppConfig
 from brain.decision_router import DecisionRouter
+from brain.git_engine import GitEngine
+from brain.workers.store import WorkerSpecStore
+from brain.tickets import (
+    SubscriptionRef,
+    TicketMandate,
+    TicketRecord,
+    TicketStore,
+)
 from brain.llm_router import LLMRouter, LLMUsage, parse_dsml_tool_calls
 from brain.memory.backend import MemoryBackend
 from brain.rich_content import collect_media
@@ -26,7 +34,7 @@ from brain.memory.models import (
     new_work_id,
 )
 from brain.platform import HostCapabilityResult, SurfaceActionResult
-from brain.tools.base import ToolExecutionContext
+from brain.tools.base import ToolExecutionContext, current_tool_trace, finish_trace_span, resolve_trace_emitter, start_trace_span
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
 from brain.watchdog import SemanticWatchdog, WatchdogDecision
@@ -164,9 +172,26 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
 
         max_conc = max(1, int(config.background_tasks.max_concurrency))
         self._semaphore = asyncio.Semaphore(max_conc)
+        # Dedicated +1 human-priority slot so human follow-ups/resumes never
+        # starve behind a saturated background queue.
+        self._human_priority_semaphore = asyncio.Semaphore(1)
         self._tasks: Dict[str, asyncio.Task[None]] = {}
         self._cancel_events: Dict[str, asyncio.Event] = {}
         self._resume_events: Dict[str, asyncio.Event] = {}
+        self._steer_queues: Dict[str, List[str]] = {}
+        self._ticket_transition_lock = asyncio.Lock()
+        self.git_engine = GitEngine()
+        self.ticket_store = TicketStore(self.artifact_dir.parent / ".qmx_tickets")
+        wiki_root_str = getattr(getattr(config, "wiki", None), "root_dir", "")
+        workers_dir = (
+            Path(wiki_root_str).expanduser().resolve().parent / "workers"
+            if wiki_root_str
+            else self.artifact_dir.parent / "workers"
+        )
+        repo_candidate = workers_dir.parent if (workers_dir.parent / ".git").exists() else None
+        self.worker_spec_store = WorkerSpecStore(
+            workers_dir, git_engine=self.git_engine, repo_root=repo_candidate
+        )
         self._watchdog_task: Optional[asyncio.Task[None]] = None
         self._watchdog_stop = asyncio.Event()
         self.watchdog = SemanticWatchdog(
@@ -265,8 +290,22 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         packs: Optional[List[str]] = None,
         mandate: Optional[Dict[str, Any]] = None,
         origin: str = "explicit_user",
+        worker_slug: str = "general",
+        subscriptions: Optional[List[SubscriptionRef]] = None,
+        repo_root: Optional[Path] = None,
+        trace_id: str = "",
+        origin_turn_id: str = "",
+        run_mode: str = "prod",
+        trace_emitter: Any = None,
+        parent_span_id: str = "",
     ) -> BackgroundTaskRecord:
         task_id = new_bg_task_id()
+        inherited = current_tool_trace()
+        parent_span_id = parent_span_id or inherited.get("parent_span_id", "")
+        trace_id = trace_id or inherited.get("trace_id", "")
+        origin_turn_id = origin_turn_id or inherited.get("origin_turn_id", "")
+        run_mode = run_mode if run_mode in ("prod", "dry_run") else inherited.get("run_mode", "prod")
+        trace_emitter = trace_emitter or inherited.get("trace_emitter") or resolve_trace_emitter(self)
         now = time.time()
         clean_title = (title or "后台分析任务").strip()[:120]
         raw_mandate = dict(mandate or {})
@@ -274,6 +313,62 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             raw_mandate["allowed_packs"] = list(packs)
         raw_mandate.setdefault("origin", origin)
         mandate_obj = WorkerMandate.from_dict(raw_mandate)
+        ticket_mandate = TicketMandate.from_worker_mandate(
+            mandate_obj,
+            worker_slug=worker_slug or "general",
+            goal=goal_prompt.strip(),
+        )
+        ticket_subs = list(subscriptions or [])
+        if not any(s.kind == "task_card" and s.ref == task_id for s in ticket_subs):
+            ticket_subs.insert(0, SubscriptionRef(kind="task_card", ref=task_id, mode="owner"))
+        repo_str = str(Path(repo_root).expanduser().resolve()) if repo_root is not None else ""
+        try:
+            self.ticket_store.create_ticket(
+                ticket_id=task_id,
+                title=clean_title,
+                mandate=ticket_mandate,
+                origin_session_id=source_session_id,
+                repo_root=repo_str,
+                is_git_backed=bool(repo_str),
+                subscriptions=ticket_subs,
+                trace_id=trace_id,
+                origin_turn_id=origin_turn_id,
+                run_mode=run_mode,  # type: ignore[arg-type]
+            )
+        except Exception:
+            logger.debug("Failed creating ticket record for %s", task_id, exc_info=True)
+        checkpoint: Dict[str, Any] = {
+            "ticket_id": task_id,
+            "worker_slug": worker_slug or "general",
+            "trace_id": trace_id,
+            "origin_turn_id": origin_turn_id,
+            "run_mode": run_mode,
+            "parent_span_id": parent_span_id,
+        }
+        dispatch_handle = start_trace_span(
+            trace_emitter, self.config,
+            trace_id=trace_id, parent_span_id=parent_span_id, ticket_id=task_id,
+            turn_id=task_id, origin_turn_id=origin_turn_id,
+            session_id=source_session_id, branch="main", run_mode=run_mode,
+            phase="dispatch", component="task_runner",
+            worker_slug=worker_slug or "general",
+            summary=f"创建后台任务 {clean_title}",
+        )
+        finish_trace_span(
+            self.config, dispatch_handle, outcome="ok",
+            summary=f"创建后台任务 {clean_title}",
+            metrics={"queued": True},
+        )
+        if repo_str:
+            checkpoint["repo_root"] = repo_str
+        clean_worker_slug = str(worker_slug or "general").strip().lower()
+        if clean_worker_slug != "general":
+            try:
+                checkpoint["worker_spec"] = self.worker_spec_store.get(
+                    clean_worker_slug
+                ).to_yaml_dict()
+            except Exception:
+                logger.debug("WorkerSpec snapshot unavailable for %s", clean_worker_slug, exc_info=True)
         record = BackgroundTaskRecord(
             task_id=task_id,
             title=clean_title,
@@ -286,7 +381,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             worker_session_id=new_session_id(),
             origin=origin,
             mandate=mandate_obj.to_dict(),
-            checkpoint={},
+            checkpoint=checkpoint,
             result_refs=[],
             watchdog_state={},
             last_heartbeat_at=now,
@@ -295,10 +390,203 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         await self.backend.add_background_task(record)
         cancel_ev = asyncio.Event()
         self._cancel_events[task_id] = cancel_ev
+        self._steer_queues[task_id] = []
         bg_task = asyncio.create_task(self._run_task(record, cancel_ev))
         self._tasks[task_id] = bg_task
         await self._emit_status(record)
         return record
+
+    def _ticket_trace_context(self, ticket: TicketRecord, checkpoint: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        cp = checkpoint if checkpoint is not None else {}
+        return {
+            "trace_emitter": resolve_trace_emitter(self),
+            "config": self.config,
+            "trace_id": cp.get("trace_id", ticket.trace_id),
+            "ticket_id": ticket.ticket_id,
+            "turn_id": ticket.ticket_id,
+            "origin_turn_id": cp.get("origin_turn_id", ticket.origin_turn_id),
+            "session_id": ticket.origin_session_id,
+            "branch": ticket.current_event_branch,
+            "run_mode": cp.get("run_mode", ticket.run_mode),
+            "parent_span_id": cp.get("parent_span_id", ""),
+            "worker_slug": ticket.worker_slug,
+        }
+
+    def pop_steer_messages(self, task_id: str) -> List[str]:
+        queue = self._steer_queues.get(task_id)
+        if not queue:
+            return []
+        items = list(queue)
+        queue.clear()
+        return items
+
+    async def steer(
+        self,
+        task_id: str,
+        instruction: str,
+        *,
+        sender: str = "user_steer",
+    ) -> tuple[bool, str]:
+        """Inject a Pi-style mid-flight steer message into a running Worker."""
+        rec = await self.backend.get_background_task(task_id)
+        if rec is None:
+            return False, f"未找到后台任务 `{task_id}`。"
+        if rec.status in _TERMINAL_TASK_STATUSES:
+            return False, f"后台任务 `{task_id}` 当前状态为 {rec.status}，无法接收实时纠偏。"
+        clean = (instruction or "").strip()
+        if not clean:
+            return False, "纠偏指令不能为空。"
+        self._steer_queues.setdefault(task_id, []).append(clean)
+        if self.ticket_store.get_ticket(task_id) is not None:
+            ev_kind = "watchdog_nudge" if sender == "watchdog" else "user_steer"
+            ticket = self.ticket_store.get_ticket(task_id)
+            self.ticket_store.append_event(
+                task_id,
+                ev_kind,
+                {"sender": sender, "content": clean},
+                trace_id=rec.checkpoint.get("trace_id", "") if rec.checkpoint else "",
+                origin_turn_id=rec.checkpoint.get("origin_turn_id", "") if rec.checkpoint else "",
+            )
+            steer_handle = start_trace_span(
+                resolve_trace_emitter(self), self.config,
+                trace_id=(rec.checkpoint or {}).get("trace_id", ticket.trace_id if ticket else ""),
+                ticket_id=task_id, turn_id=task_id,
+                origin_turn_id=(rec.checkpoint or {}).get("origin_turn_id", ""),
+                branch=ticket.current_event_branch if ticket else "main",
+                run_mode=(rec.checkpoint or {}).get("run_mode", "prod"),
+                phase="execute", component="steer", summary="收到实时纠偏指令",
+                input_preview=clean,
+            )
+            finish_trace_span(
+                self.config, steer_handle, outcome="ok", summary="收到实时纠偏指令",
+                input_preview=clean, metrics={"skips_remaining_tools": True},
+            )
+        resume = self._resume_events.get(task_id)
+        if resume is not None:
+            resume.set()
+        return True, f"已向任务 `{task_id}` 注入实时纠偏指令。"
+
+    def find_owner_ticket_for_refs(self, context_refs: Optional[List[Any]]) -> Optional[TicketRecord]:
+        """Resolve whether any explicit workspace ref is owned by an active Ticket."""
+        for item in context_refs or []:
+            kind = str(
+                getattr(item, "kind", "")
+                or (item.get("kind") if isinstance(item, dict) else "")
+            ).strip()
+            ref = str(
+                getattr(item, "ref", "")
+                or (item.get("ref") if isinstance(item, dict) else "")
+            ).strip()
+            if kind in ("live_doc", "live_sheet", "task_card", "external_dir") and ref:
+                owner = self.ticket_store.find_owner_ticket(kind, ref)  # type: ignore[arg-type]
+                if owner is not None:
+                    return owner
+        return None
+
+    def get_ticket_git_state(self, task_id: str) -> Dict[str, Any]:
+        ticket = self.ticket_store.get_ticket(task_id)
+        if ticket is None:
+            return {"merged_commit": "", "reverted_commit": "", "can_revert": False}
+        reverted_commit = ""
+        for event in reversed(self.ticket_store.load_events(task_id)):
+            if event.kind == "status_change" and event.payload.get("action") == "reverted":
+                reverted_commit = event.git_commit
+                break
+        return {
+            "merged_commit": "" if reverted_commit else ticket.merged_commit,
+            "reverted_commit": reverted_commit,
+            "can_revert": bool(ticket.merged_commit and not reverted_commit),
+        }
+
+    async def get_ticket_diff(self, task_id: str) -> Optional[Dict[str, Any]]:
+        ticket = self.ticket_store.get_ticket(task_id)
+        if ticket is None or not ticket.is_git_backed or not ticket.repo_root or not ticket.branch_name:
+            return None
+        summary = await self.git_engine.diff_summary(
+            Path(ticket.repo_root), ticket.base_commit, ticket.branch_name
+        )
+        return {
+            "ticket_id": ticket.ticket_id,
+            "branch_name": ticket.branch_name,
+            "base_commit": summary.base_commit,
+            "has_changes": summary.has_changes,
+            "total_insertions": summary.total_insertions,
+            "total_deletions": summary.total_deletions,
+            "files": [
+                {
+                    "status": f.status,
+                    "path": f.path,
+                    "insertions": f.insertions,
+                    "deletions": f.deletions,
+                }
+                for f in summary.files
+            ],
+        }
+
+    async def merge_ticket(self, task_id: str) -> Dict[str, Any]:
+        async with self._ticket_transition_lock:
+            ticket = self.ticket_store.get_ticket(task_id)
+            if ticket is None:
+                return {"ok": False, "message": f"未找到 Ticket `{task_id}`"}
+            if ticket.status != "ready_for_review":
+                return {
+                    "ok": False,
+                    "message": f"任务当前状态为 `{ticket.status}`，仅 `ready_for_review` 可合并",
+                }
+            if not ticket.is_git_backed or not ticket.repo_root or not ticket.branch_name:
+                return {"ok": False, "message": "该任务未绑定 Git Worktree 分支"}
+            res = await self.git_engine.merge_ticket(
+                Path(ticket.repo_root),
+                ticket.branch_name,
+                message=f"merge: apply ticket {ticket.ticket_id} ({ticket.title})",
+                trace_context=self._ticket_trace_context(ticket),
+            )
+            if res.ok:
+                self.ticket_store.update_ticket_status(
+                    task_id,
+                    "merged",
+                    merged_commit=res.merged_commit,
+                    reason="user_merged",
+                )
+                if ticket.worktree_path:
+                    await self.git_engine.cleanup_worktree(
+                        Path(ticket.repo_root),
+                        Path(ticket.worktree_path),
+                        ticket.branch_name,
+                        delete_branch=True,
+                    )
+            return {
+                "ok": res.ok,
+                "merged_commit": res.merged_commit,
+                "has_conflict": res.has_conflict,
+                "conflict_files": list(res.conflict_files),
+                "message": res.message,
+            }
+
+    async def revert_ticket(self, task_id: str) -> Dict[str, Any]:
+        ticket = self.ticket_store.get_ticket(task_id)
+        if ticket is None:
+            return {"ok": False, "message": f"未找到 Ticket `{task_id}`"}
+        if not ticket.merged_commit or not ticket.repo_root:
+            return {"ok": False, "message": "该任务尚未合并或无回滚锚点"}
+        res = await self.git_engine.revert_ticket(
+            Path(ticket.repo_root), ticket.merged_commit,
+            trace_context=self._ticket_trace_context(ticket),
+        )
+        if res.ok:
+            self.ticket_store.append_event(
+                task_id,
+                "status_change",
+                {"action": "reverted", "reverted_from": ticket.merged_commit},
+                git_commit=res.merged_commit,
+            )
+        return {
+            "ok": res.ok,
+            "reverted_commit": res.merged_commit,
+            "has_conflict": res.has_conflict,
+            "conflict_files": list(res.conflict_files),
+            "message": res.message,
+        }
 
     async def followup(self, task_id: str, instruction: str) -> tuple[bool, str]:
         rec = await self.backend.get_background_task(task_id)
@@ -310,6 +598,29 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         if not clean:
             return False, "补充指令不能为空。"
         await self.backend.add_task_inbox(task_id, sender="user_followup", content=clean)
+        if self.ticket_store.get_ticket(task_id) is not None:
+            ticket = self.ticket_store.get_ticket(task_id)
+            self.ticket_store.append_event(
+                task_id,
+                "user_followup",
+                {"sender": "user_followup", "content": clean},
+                trace_id=(rec.checkpoint or {}).get("trace_id", ticket.trace_id if ticket else ""),
+                origin_turn_id=(rec.checkpoint or {}).get("origin_turn_id", ""),
+            )
+            followup_handle = start_trace_span(
+                resolve_trace_emitter(self), self.config,
+                trace_id=(rec.checkpoint or {}).get("trace_id", ticket.trace_id if ticket else ""),
+                ticket_id=task_id, turn_id=task_id,
+                origin_turn_id=(rec.checkpoint or {}).get("origin_turn_id", ""),
+                branch=ticket.current_event_branch if ticket else "main",
+                run_mode=(rec.checkpoint or {}).get("run_mode", "prod"),
+                phase="execute", component="followup", summary="收到任务补充指令",
+                input_preview=clean,
+            )
+            finish_trace_span(
+                self.config, followup_handle, outcome="ok", summary="收到任务补充指令",
+                input_preview=clean,
+            )
         resume = self._resume_events.get(task_id)
         if resume is not None:
             resume.set()
@@ -650,6 +961,20 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         summary_text: str,
         artifact_path: str,
     ) -> None:
+        cp = dict(record.checkpoint or {})
+        ticket = self.ticket_store.get_ticket(record.task_id)
+        deliver_handle = start_trace_span(
+            resolve_trace_emitter(self), self.config,
+            trace_id=cp.get("trace_id", ticket.trace_id if ticket else ""),
+            ticket_id=record.task_id, turn_id=record.task_id,
+            origin_turn_id=cp.get("origin_turn_id", ""),
+            session_id=record.source_session_id,
+            branch=ticket.current_event_branch if ticket else "main",
+            run_mode=cp.get("run_mode", "prod"),
+            phase="deliver", component="task_runner",
+            worker_slug=cp.get("worker_slug", ""),
+            summary=f"交付后台任务 {record.title}", output_preview=summary_text,
+        )
         if self.on_notice is not None:
             notice = OutputProactiveNoticePayload(
                 notice_id=new_notice_id(),
@@ -676,3 +1001,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 await self.on_artifact_capsule(capsule)
             except Exception:
                 logger.debug("Failed sending artifact capsule for %s", record.task_id)
+        finish_trace_span(
+            self.config, deliver_handle, outcome="ok",
+            summary=f"交付后台任务 {record.title}", output_preview=summary_text,
+            artifact_ref=artifact_path,
+        )

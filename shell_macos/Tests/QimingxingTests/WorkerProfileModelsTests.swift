@@ -102,12 +102,12 @@ final class WorkerProfileModelsTests: XCTestCase {
         XCTAssertNotNil(object)
     }
 
-    func testWorkerProfilesSettingsSectionRegistered() {
-        XCTAssertEqual(SettingsSection.workerProfiles.title, "Worker 配置")
-        XCTAssertEqual(
-            SettingsSection.workerProfiles.iconName,
-            "person.crop.rectangle.stack"
+    func testWorkersPromotedOutOfSettingsToWorkspace() {
+        XCTAssertTrue(WorkspaceFilter.primarySidebarSpaces.contains(.workers))
+        XCTAssertEqual(WorkspaceFilter.workers.rawValue, "专职代理")
+        XCTAssertEqual(WorkspaceFilter.workers.icon, "cpu.fill")
+        XCTAssertFalse(
+            SettingsSection.allCases.map(\.title).contains("Worker 配置")
         )
-        XCTAssertTrue(SettingsSection.allCases.contains(.workerProfiles))
     }
 }

@@ -37,7 +37,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case voicePrivacy = "语音与隐私"
     case knowledge = "知识与后台"
     case skills = "技能与经验"
-    case workerProfiles = "Worker 配置"
     case shortcuts = "快捷键"
     case browser = "浏览器自动化"
     case mcp = "MCP 服务"
@@ -52,7 +51,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .voicePrivacy: return "waveform.and.mic"
         case .knowledge: return "books.vertical"
         case .skills: return "square.grid.2x2"
-        case .workerProfiles: return "person.crop.rectangle.stack"
         case .shortcuts: return "command"
         case .browser: return "safari"
         case .mcp: return "puzzlepiece.extension"
@@ -71,7 +69,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .routing: return .routing
         case .shortcuts: return .shortcuts
         case .voicePrivacy: return .voicePrivacy
-        case .knowledge, .skills, .workerProfiles, .browser, .mcp:
+        case .knowledge, .skills, .browser, .mcp:
             return .knowledge
         }
     }
@@ -87,7 +85,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .voicePrivacy: return "隐私模式与语音播报"
         case .knowledge: return "知识库、技能、浏览器与 MCP 扩展"
         case .skills: return "避坑经验、外部技能与定时任务"
-        case .workerProfiles: return "后台任务模板与工具边界"
         case .shortcuts: return "全局与壳内快捷键"
         case .browser: return "隔离浏览器与实时接管"
         case .mcp: return "第三方 MCP 服务扩展"

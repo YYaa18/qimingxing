@@ -1,0 +1,13 @@
+{
+  "captured_at": "2026-12-06",
+  "scope": "ToolExecutor with 20 deterministic 50ms no-op tools, real SQLite Trace writer, 5 paired runs",
+  "tool_count": 20,
+  "tool_delay_ms": 50,
+  "enabled_median_ms": 1020.943,
+  "disabled_median_ms": 1022.14,
+  "median_delta_pct": -0.1171,
+  "span_count_per_enabled_run": 41,
+  "dropped_spans": 0,
+  "result": "PASS",
+  "gate": "abs(median_delta_pct) < 1.0"
+}

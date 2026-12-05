@@ -1,6 +1,7 @@
 # Design System: Qimingxing (启明星) — Warm Editorial macOS Desktop Workbench (v2.1.0)
 
-> **Single Source of Truth**: [`design-tokens.json`](../design-tokens.json)
+> **Status**: Historical v2.1 Warm Editorial reference. Current v3 product components and tokens are indexed in [`ui-catalog/AI_INDEX.md`](../ui-catalog/AI_INDEX.md); values below are preserved for design archaeology and are not the current implementation contract.
+> **Historical Single Source of Truth**: [`design-tokens.json`](../design-tokens.json) (now v3.0.0; no longer synchronized with this v2.1 document)
 > **Stitch Project**: `projects/12669618342539363563`
 > **Stitch Design System**: `assets/canvas_node_node_mcp-ds-node-assets1102733204978141809`
 > **Last Synced**: `2026-12-03T02:29:50Z` (32 screens + 1 design system)

@@ -228,6 +228,32 @@ enum QMXTheme {
     static let isHeadlessDump: Bool = ProcessInfo.processInfo.arguments.contains("--dump-ui")
 }
 
+/// Shared SwiftUI type roles. Product-specific views should not invent new font sizes.
+enum QMXTypography {
+    static let pageTitle = Font.system(size: 19, weight: .semibold)
+    static let sectionTitle = Font.system(size: 16, weight: .semibold)
+    static let rowTitle = Font.system(size: 14, weight: .semibold)
+    static let cardTitle = Font.system(size: 13.5, weight: .semibold)
+    static let body = Font.system(size: 13)
+    static let bodyMono = Font.system(size: 13, design: .monospaced)
+    static let label = Font.system(size: 12, weight: .medium)
+    static let caption = Font.system(size: 12)
+    static let monoLabel = Font.system(size: 12, weight: .medium, design: .monospaced)
+    static let monoValue = Font.system(size: 12, weight: .semibold, design: .monospaced)
+    static let icon = Font.system(size: 16, weight: .semibold)
+}
+
+/// Shared spacing roles. Page gutters are product-derived layout values, not canonical tokens.
+enum QMXSpacing {
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 8
+    static let ms: CGFloat = 12
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 24
+    static let xl: CGFloat = 32
+    static let pageInset: CGFloat = 28
+}
+
 enum QMXAppearanceMode: String, CaseIterable, Identifiable {
     case system
     case light

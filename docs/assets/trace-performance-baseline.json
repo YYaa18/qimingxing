@@ -1,0 +1,39 @@
+{
+  "captured_at": "2026-12-05",
+  "scope": "Trace admission only: span creation, redaction, serialization, bounded enqueue",
+  "span_count": 10000,
+  "enabled": {
+    "total_sec": 0.2399345,
+    "mean_ms": 0.0238940754,
+    "p50_ms": 0.020666,
+    "p95_ms": 0.0315,
+    "p99_ms": 0.083291
+  },
+  "null": {
+    "total_sec": 0.002497208,
+    "mean_ms": 0.0001797145,
+    "p50_ms": 0.000167,
+    "p95_ms": 0.000209,
+    "p99_ms": 0.00025
+  },
+  "queue": {
+    "enqueued": 10000,
+    "written": 0,
+    "dropped": 0,
+    "dropped_previews": 0,
+    "dropped_oversize": 0,
+    "errors": 0,
+    "writer_errors": 0,
+    "ws_errors": 0,
+    "ws_dropped": 0,
+    "ws_dispatched": 0,
+    "stop_timeouts": 0,
+    "queue_items": 10000,
+    "queue_bytes": 7279780,
+    "ws_queue_items": 0,
+    "ws_queue_bytes": 0,
+    "started": false,
+    "stopped": false
+  },
+  "notes": "Admission-only microbenchmark; no absolute timing gate. Real Worker E2E comparison is required before release."
+}

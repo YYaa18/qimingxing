@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS memory_skills (
     status TEXT NOT NULL DEFAULT 'active',
     updated_at REAL NOT NULL,
     kind TEXT NOT NULL DEFAULT 'procedure',
+    dedup_key TEXT NOT NULL DEFAULT '',
+    worker_slug TEXT NOT NULL DEFAULT '',
+    tool_name TEXT NOT NULL DEFAULT '',
+    pitfall_code TEXT NOT NULL DEFAULT '',
+    evidence_count INTEGER NOT NULL DEFAULT 0,
+    last_injected_at REAL NOT NULL DEFAULT 0,
     anti_patterns_json TEXT NOT NULL DEFAULT '[]',
     pack_tags_json TEXT NOT NULL DEFAULT '[]',
     last_used_at REAL NOT NULL DEFAULT 0
@@ -265,4 +271,78 @@ CREATE TABLE IF NOT EXISTS sheet_proposals (
 
 CREATE INDEX IF NOT EXISTS idx_sheet_proposals_path_status
     ON sheet_proposals(sheet_path, status, created_at DESC);
+
+-- SQLite is the complete, bounded-retention source of truth for traces.
+-- Trace tables are deliberately excluded from export_snapshot/import_snapshot.
+CREATE TABLE IF NOT EXISTS trace_spans (
+    span_id TEXT PRIMARY KEY,
+    parent_span_id TEXT NOT NULL DEFAULT '',
+    trace_id TEXT NOT NULL,
+    ticket_id TEXT NOT NULL DEFAULT '',
+    turn_id TEXT NOT NULL DEFAULT '',
+    origin_turn_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL DEFAULT '',
+    branch TEXT NOT NULL DEFAULT 'main',
+    run_mode TEXT NOT NULL DEFAULT 'prod',
+    phase TEXT NOT NULL,
+    component TEXT NOT NULL,
+    worker_slug TEXT NOT NULL DEFAULT '',
+    outcome TEXT NOT NULL DEFAULT 'ok',
+    pitfall_code TEXT NOT NULL DEFAULT '',
+    started_at REAL NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_cny REAL NOT NULL DEFAULT 0.0,
+    summary TEXT NOT NULL DEFAULT '',
+    input_preview TEXT NOT NULL DEFAULT '',
+    output_preview TEXT NOT NULL DEFAULT '',
+    artifact_ref TEXT NOT NULL DEFAULT '',
+    injected_skill_ids_json TEXT NOT NULL DEFAULT '[]',
+    resolved INTEGER NOT NULL DEFAULT 0,
+    recovery_span_id TEXT NOT NULL DEFAULT '',
+    is_abandoned INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trace_spans_trace_time
+    ON trace_spans(trace_id, created_at ASC, span_id ASC);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_worker_pitfall_time
+    ON trace_spans(run_mode, worker_slug, pitfall_code, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_ticket
+    ON trace_spans(ticket_id, created_at ASC, span_id ASC);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_retention
+    ON trace_spans(created_at ASC);
+
+CREATE TABLE IF NOT EXISTS worker_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    worker_slug TEXT NOT NULL,
+    pitfall_code TEXT NOT NULL,
+    title TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    patch_json TEXT NOT NULL DEFAULT '{}',
+    evidence_trace_ids_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'pending',
+    before_metrics_json TEXT NOT NULL DEFAULT '{}',
+    after_metrics_json TEXT NOT NULL DEFAULT '{}',
+    applied_git_commit TEXT NOT NULL DEFAULT '',
+    base_git_commit TEXT NOT NULL DEFAULT '',
+    reverted_git_commit TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    applied_at REAL NULL,
+    reverted_at REAL NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_worker_proposals_slug_status
+    ON worker_proposals(worker_slug, status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS trace_distillations (
+    trace_id TEXT PRIMARY KEY,
+    ticket_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    error TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
 """

@@ -154,6 +154,14 @@ tools:
   enabled: true
   max_tool_steps: 8
   approval_timeout_sec: 60
+  telemetry:
+    enabled: true
+    max_queue_items: 10000
+    max_queue_bytes: 8388608
+    flush_interval_ms: 100
+    flush_batch_size: 100
+    ws_dispatch_interval_ms: 100
+    retention_days: 30
   web_search:
     enabled: true
     provider: "deepseek"  # 复用 DEEPSEEK_API_KEY

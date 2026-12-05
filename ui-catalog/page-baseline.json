@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "counts": {
+    "STYLE-FONT-001": {
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 11,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 74,
+      "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 104,
+      "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 30,
+      "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 46,
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 10,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 7,
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 16
+    },
+    "STYLE-RADIUS-001": {
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 7,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 13,
+      "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 3,
+      "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 10,
+      "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 3,
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 4,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 2,
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 1
+    },
+    "STYLE-CARD-001": {
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 0
+    }
+  }
+}

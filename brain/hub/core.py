@@ -1614,6 +1614,33 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 except Exception:
                     logger.debug("Failed broadcasting task.status to %s", client.client_id)
 
+    async def dispatch_trace_events(self, events: List[Dict[str, Any]]) -> None:
+        """Dispatch expendable Trace events without blocking task execution."""
+        clients = [
+            client for client in list(self.clients.values())
+            if client.role in ("body", None) and client.ui_subscribed and not client.disconnected
+        ]
+        if not clients or not events:
+            return
+
+        async def _send_client(client: ClientConnection) -> None:
+            for event in events:
+                envelope = make_envelope(
+                    "brain",
+                    "trace.span_event",
+                    event,
+                    turn_id=str(event.get("origin_turn_id") or event.get("turn_id") or "") or None,
+                )
+                await client.send_envelope(envelope, queue_on_disconnect=False)
+
+        async def _send_bounded(client: ClientConnection) -> None:
+            try:
+                await asyncio.wait_for(_send_client(client), timeout=0.5)
+            except Exception:
+                logger.debug("Trace client %s dropped a batch", client.client_id)
+
+        await asyncio.gather(*(_send_bounded(client) for client in clients), return_exceptions=True)
+
     async def _broadcast_to_bodies(self, envelope: Any, label: str) -> None:
         for client in list(self.clients.values()):
             if client.role in ("body", None):

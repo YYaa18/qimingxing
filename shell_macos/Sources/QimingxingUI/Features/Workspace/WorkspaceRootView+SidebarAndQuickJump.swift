@@ -373,6 +373,7 @@ extension WorkspaceRootView {
         case newDoc
         case newSheet
         case todayJournal
+        case openWorkers
         case toggleFocusMode
         case showShortcuts
         case openSettings
@@ -400,6 +401,7 @@ extension WorkspaceRootView {
             ("action:new_doc", "square.and.pencil", "新建活文档", "在文档空间创建一篇空白 Markdown 文档", "new doc markdown 新建文档 写文档", .newDoc),
             ("action:new_sheet", "tablecells.badge.ellipsis", "新建空白智能表", "零弹窗直接创建一张空白智能表", "new sheet table 新建表格 智能表", .newSheet),
             ("action:journal", "calendar", "写今日日记", "打开或创建今天的日记页面", "journal today 日记 今日手记", .todayJournal),
+            ("action:workers", "cpu.fill", "打开专职代理中心", "可视化管理内置与自定义 Worker 并隔离试跑", "worker agent 专职代理 模板 沙盒", .openWorkers),
             ("action:focus", "sidebar.squares.left", isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)", "切换工作台双栏与沉浸单栏", "focus mode 专注模式 收起 展开", .toggleFocusMode),
             ("action:shortcuts", "keyboard", "快捷键速查表 (⌘/)", "查看全局入口、工作台导航与标签管理快捷键", "shortcut hotkey help 快捷键 速查 帮助", .showShortcuts),
             ("action:settings", "gearshape", "打开系统设置 (⌘,)", "外观主题、模型路由、快捷键与隐私配置", "settings config 设置 快捷键 主题", .openSettings),
@@ -595,7 +597,7 @@ extension WorkspaceRootView {
             case "/":
                 showShortcutCheatSheet.toggle()
                 return nil
-            case "1", "2", "3", "4", "5":
+            case "1", "2", "3", "4", "5", "6":
                 if let idx = Int(chars), idx >= 1, idx <= WorkspaceFilter.primarySidebarSpaces.count {
                     let target = WorkspaceFilter.primarySidebarSpaces[idx - 1]
                     if target.usesDriveBrowser {
@@ -652,6 +654,9 @@ extension WorkspaceRootView {
                 showDriveBrowser = false
                 filter = .journal
                 Task { await createOrOpenTodayJournal() }
+            case .openWorkers:
+                showDriveBrowser = false
+                filter = .workers
             case .toggleFocusMode:
                 isListCollapsed.toggle()
             case .showShortcuts:
@@ -842,6 +847,9 @@ extension WorkspaceRootView {
         if item == .sheets {
             return store.sheetSummaries.count
         }
+        if item == .workers {
+            return brainClient.workerCount
+        }
         if item.isDocumentBacked {
             return store.wikiCounts[item.wikiKind] ?? 0
         }
@@ -984,7 +992,7 @@ extension WorkspaceRootView {
 
                     VStack(alignment: .leading, spacing: 14) {
                         shortcutGroup("工作台导航", items: [
-                            ("⌘1 – ⌘5", "切换 5 大空间"),
+                            ("⌘1 – ⌘6", "切换工作区空间"),
                             ("⌘K", "全局命令面板"),
                             ("⌘\\", "切换专注模式"),
                             ("⌘⌥S", "收起 / 展开侧栏"),

@@ -27,6 +27,23 @@ jobs:
         run: |
           .venv/bin/python -m protocol.export_schema
           git diff --exit-code protocol.schema.json
+      - name: Install Web catalog dependencies
+        run: |
+          npm --prefix editor_web ci
+          npm --prefix sheet_web ci
+      - name: UI page consumption report
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          .venv/bin/python scripts/ui_catalog.py pages 2>&1 | tee ui-page-report.txt
+      - name: Upload UI page report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-page-report
+          path: ui-page-report.txt
+      - name: UI catalog drift
+        run: .venv/bin/python scripts/ui_catalog.py check --strict-tokens --strict-pages
       - name: Test
         run: .venv/bin/python -m pytest -q --timeout=120
       - name: Metrics
@@ -58,7 +75,8 @@ jobs:
             tests/test_protocol_v1_ga.py \
             tests/test_attachments_and_clipboard.py \
             tests/test_batch_context_and_desktop_io.py \
-            tests/test_macos_apps.py
+            tests/test_macos_apps.py \
+            tests/test_ui_catalog.py
 
   swift-build:
     runs-on: macos-15
@@ -92,7 +110,7 @@ jobs:
         run: |
           mkdir -p /tmp/qmx-ui
           ./shell_macos/.build/debug/Qimingxing --dump-ui /tmp/qmx-ui --no-panel-lifecycle
-          test "$(ls /tmp/qmx-ui/*.png | wc -l | tr -d ' ')" = "51"
+          test "$(ls /tmp/qmx-ui/*.png | wc -l | tr -d ' ')" = "62"
       - uses: actions/upload-artifact@v4
         with:
           name: ui-snapshots

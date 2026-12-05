@@ -45,6 +45,7 @@ _EXPECTED_ROUTER_TOOLS = {
     "task_dispatch",
     "task_followup",
     "task_inspect",
+    "trace_inspect",
     "web_image_search",
     "web_search",
     "wiki_read",

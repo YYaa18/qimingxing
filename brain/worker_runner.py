@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -24,8 +26,9 @@ from brain.skills.profile_merge import (
     apply_tool_policy,
 )
 from brain.skills.profile_store import WorkerProfileStore
-from brain.tools.base import ToolExecutionContext, ToolResult
+from brain.tools.base import ToolExecutionContext, ToolResult, finish_trace_span, resolve_trace_emitter, start_trace_span, trace_metrics, trace_span_id
 from brain.tools.executor import ToolExecutor
+from brain.tools.shell_tool import ShellTool
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
 from brain.worker_bundle import (
     artifact_state,
@@ -42,6 +45,8 @@ from brain.worker_plan import (
     build_plan_messages,
     parse_worker_plan,
 )
+from brain.workers.dry_run import apply_worker_spec_tool_policy
+from brain.workers.spec import BUILTIN_WORKERS, WorkerSpec
 from brain.worker_verifier import SemanticVerdict, verify_semantic
 
 logger = logging.getLogger("qimingxing.worker.runner")
@@ -642,6 +647,25 @@ class WorkerRunMixin:
         mandate = (
             profile_projection.mandate if profile_projection is not None else base_mandate
         )
+        worker_spec: Optional[WorkerSpec] = None
+        cp_slug = str((record.checkpoint or {}).get("worker_slug") or "").strip().lower()
+        if cp_slug and cp_slug != "general":
+            raw_spec = (record.checkpoint or {}).get("worker_spec")
+            try:
+                if isinstance(raw_spec, dict):
+                    worker_spec = WorkerSpec.model_validate(raw_spec)
+                elif cp_slug in BUILTIN_WORKERS:
+                    # Legacy tasks may predate snapshots. Built-ins are code-defined
+                    # and safe to reconstruct; mutable custom specs are never loaded
+                    # from the live store for an already-submitted task.
+                    worker_spec = BUILTIN_WORKERS[cp_slug].model_copy(deep=True)
+            except Exception:
+                logger.debug("Frozen WorkerSpec snapshot invalid for %s", cp_slug, exc_info=True)
+            if worker_spec is not None:
+                mandate.max_steps = min(mandate.max_steps, worker_spec.model.max_steps)
+                mandate.max_wall_seconds = min(
+                    mandate.max_wall_seconds, worker_spec.model.max_wall_seconds
+                )
         max_steps = max(
             1, min(int(self.config.background_tasks.max_steps), mandate.max_steps)
         )
@@ -663,10 +687,79 @@ class WorkerRunMixin:
         exec_usage_slot = usage_slot
         self._resume_events.setdefault(task_id, asyncio.Event()).set()
 
+        worktree_handle = None
+        ticket_store = getattr(self, "ticket_store", None)
+        git_engine = getattr(self, "git_engine", None)
+        checkpoint = dict(record.checkpoint or {})
+        try:
+            initial_ticket = ticket_store.get_ticket(task_id) if ticket_store is not None else None
+        except Exception:
+            logger.debug("Trace ticket lookup failed", exc_info=True)
+            initial_ticket = None
+        trace_id = str(checkpoint.get("trace_id") or (initial_ticket.trace_id if initial_ticket else "") or "")
+        origin_turn_id = str(checkpoint.get("origin_turn_id") or (initial_ticket.origin_turn_id if initial_ticket else "") or "")
+        run_mode = str(checkpoint.get("run_mode") or (initial_ticket.run_mode if initial_ticket else "prod"))
+        trace_emitter = resolve_trace_emitter(self)
+        worker_outcome = "error"
+        worker_handle = start_trace_span(
+            trace_emitter, self.config,
+            trace_id=trace_id, parent_span_id=str(checkpoint.get("parent_span_id", "")),
+            ticket_id=task_id, turn_id=task_id, origin_turn_id=origin_turn_id,
+            session_id=record.source_session_id,
+            branch=initial_ticket.current_event_branch if initial_ticket else "main",
+            run_mode=run_mode, phase="execute", component="worker",
+            worker_slug=checkpoint.get("worker_slug", ""),
+            summary=f"Worker 执行 {record.title}", input_preview=record.goal_prompt,
+        )
+        worker_span_id = trace_span_id(worker_handle)
+
+        def _trace_context() -> Dict[str, Any]:
+            try:
+                ticket = ticket_store.get_ticket(task_id) if ticket_store is not None else initial_ticket
+            except Exception:
+                ticket = initial_ticket
+            return {
+                "trace_emitter": trace_emitter, "config": self.config,
+                "trace_id": trace_id, "parent_span_id": worker_span_id,
+                "ticket_id": task_id, "turn_id": task_id, "origin_turn_id": origin_turn_id,
+                "session_id": record.source_session_id,
+                "branch": ticket.current_event_branch if ticket else "main",
+                "run_mode": run_mode, "worker_slug": checkpoint.get("worker_slug", ""),
+            }
+
+        def _start_span(**kwargs: Any) -> Any:
+            try:
+                context = {k: v for k, v in _trace_context().items() if k not in ("trace_emitter", "config")}
+                return start_trace_span(trace_emitter, self.config, **context, **kwargs)
+            except Exception:
+                logger.debug("Trace span preparation failed", exc_info=True)
+                return None
+
         try:
             async with self._semaphore:
                 if cancel_ev.is_set():
                     raise asyncio.CancelledError("Task cancelled before execution")
+
+                if ticket_store is not None and git_engine is not None:
+                    tkt = ticket_store.get_ticket(task_id)
+                    if tkt is not None and tkt.repo_root:
+                        worktree_handle = await git_engine.create_worktree(
+                            Path(tkt.repo_root),
+                            task_id,
+                            trace_context=_trace_context(),
+                        )
+                        tkt.worktree_path = str(worktree_handle.worktree_path)
+                        tkt.branch_name = worktree_handle.branch_name
+                        tkt.base_commit = worktree_handle.base_commit
+                        tkt.is_git_backed = worktree_handle.is_git_backed
+                        tkt.status = "running"
+                        ticket_store.save_ticket(tkt)
+                        if str(worktree_handle.worktree_path) not in mandate.writable_paths:
+                            mandate.writable_paths.append(str(worktree_handle.worktree_path))
+                        cp_init = dict(record.checkpoint or {})
+                        cp_init["worktree_path"] = str(worktree_handle.worktree_path)
+                        cp_init["branch_name"] = worktree_handle.branch_name
+                        record.checkpoint = cp_init
 
                 lock_keys = mandate.resource_keys()
                 for key in lock_keys:
@@ -856,7 +949,26 @@ class WorkerRunMixin:
                     apply_tool_policy(
                         sub_registry, profile_projection, self.tool_registry
                     )
-                profile_name = self._resolve_bg_profile_name()
+                if worker_spec is not None:
+                    # The submitted mandate/sub_registry is the authority. A frozen
+                    # WorkerSpec may narrow it, but must never add new capabilities.
+                    apply_worker_spec_tool_policy(
+                        sub_registry, worker_spec, sub_registry
+                    )
+                if worktree_handle is not None and sub_registry.get("shell_exec") is not None:
+                    sub_registry.register(
+                        ShellTool(
+                            replace(
+                                self.config.tools.shell,
+                                default_cwd=str(worktree_handle.worktree_path),
+                            )
+                        )
+                    )
+                profile_name = (
+                    worker_spec.model.profile_name
+                    if worker_spec is not None and worker_spec.model.profile_name
+                    else self._resolve_bg_profile_name()
+                )
 
                 def _profile_for_step(step_idx: int) -> Optional[str]:
                     if watchdog_replan_step["value"] == step_idx:
@@ -942,10 +1054,31 @@ class WorkerRunMixin:
                     )
                     if wait_rec is not None:
                         await self._emit_status(wait_rec)
+                    approval_handle = _start_span(
+                        phase="execute", component="approval",
+                        summary=f"等待工具审批 {tool_name}", input_preview=summary,
+                    )
                     try:
-                        return await self.on_request_approval(
+                        approved, remember = await self.on_request_approval(
                             task_id, tool_name, risk_level, summary, details, wait_sec
                         )
+                        finish_trace_span(
+                            self.config, approval_handle,
+                            outcome="ok" if approved else "denied",
+                            summary=f"工具审批 {tool_name} {'通过' if approved else '拒绝或超时'}",
+                            input_preview=summary,
+                            pitfall_code=None if approved else "APPROVAL_DENIED",
+                            metrics={"remember_for_session": remember},
+                        )
+                        return approved, remember
+                    except BaseException as exc:
+                        finish_trace_span(
+                            self.config, approval_handle, outcome="denied",
+                            summary=f"工具审批 {tool_name} 异常", input_preview=summary,
+                            output_preview=f"{type(exc).__name__}: {exc}",
+                            pitfall_code="APPROVAL_DENIED",
+                        )
+                        raise
                     finally:
                         cur = await self.backend.get_background_task(task_id)
                         if cur is not None and cur.status == "waiting_approval":
@@ -1083,6 +1216,17 @@ class WorkerRunMixin:
                     ).hexdigest()
                     if state.get("last_signature") == signature:
                         state["repeat_count"] = int(state.get("repeat_count") or 0) + 1
+                        if state["repeat_count"] >= 2:
+                            repeat_handle = _start_span(
+                                phase="execute", component="watchdog:repeat",
+                                summary=f"工具同参数重复空转 {step.tool_name}",
+                                pitfall_code="LOOP_REPEAT",
+                            )
+                            finish_trace_span(
+                                self.config, repeat_handle, outcome="wasted",
+                                summary=f"工具同参数重复空转 {step.tool_name}",
+                                pitfall_code="LOOP_REPEAT", metrics={"repeat_count": state["repeat_count"]},
+                            )
                     else:
                         state["repeat_count"] = 1
                         state["last_signature"] = signature
@@ -1135,6 +1279,33 @@ class WorkerRunMixin:
                         checkpoint=cp,
                         watchdog_state=state,
                     )
+                    if ticket_store is not None and ticket_store.get_ticket(task_id) is not None:
+                        commit_sha = ""
+                        if (
+                            worktree_handle is not None
+                            and worktree_handle.is_git_backed
+                            and cp.get("has_side_effect")
+                            and git_engine is not None
+                        ):
+                            try:
+                                commit_sha = await git_engine.checkpoint_commit(
+                                    worktree_handle.worktree_path,
+                                    f"checkpoint(step {step_idx}): {step.tool_name}",
+                                    trace_context=_trace_context(),
+                                )
+                            except Exception:
+                                logger.debug("Worktree checkpoint commit skipped", exc_info=True)
+                        ticket_store.append_event(
+                            task_id,
+                            "tool_result",
+                            {
+                                "step": step_idx,
+                                "tool": step.tool_name,
+                                "status": step.status,
+                                "summary": step.summary[:200],
+                            },
+                            git_commit=commit_sha,
+                        )
 
                 on_host_cap = None
                 if getattr(self, "on_host_capability", None) is not None:
@@ -1199,11 +1370,35 @@ class WorkerRunMixin:
                     ),
                     on_step_start=_on_step_start,
                     on_step_complete=_on_step_complete,
+                    pop_steer_messages=(
+                        (lambda: self.pop_steer_messages(task_id))
+                        if hasattr(self, "pop_steer_messages")
+                        else None
+                    ),
+                    trace_emitter=trace_emitter,
+                    trace_id=trace_id,
+                    origin_turn_id=origin_turn_id,
+                    ticket_id=task_id,
+                    branch=initial_ticket.current_event_branch if initial_ticket else "main",
+                    run_mode=run_mode,  # type: ignore[arg-type]
+                    injected_skill_ids=[*injected_skill_ids, *injected_external_ids],
+                    parent_span_id=worker_span_id,
                 )
 
                 messages: List[Dict[str, Any]] = [
                     {"role": "system", "content": _BG_TASK_SYSTEM_PROMPT},
                 ]
+                if worktree_handle is not None:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"隔离工作目录：{worktree_handle.worktree_path}。"
+                                "所有文件写入、测试和 shell_exec 都必须在此目录内；"
+                                "shell_exec 的 cwd 已默认绑定到此目录，不要覆盖为其他路径。"
+                            ),
+                        }
+                    )
                 if context_bundle.text:
                     messages.append(
                         {"role": "system", "content": context_bundle.text}
@@ -1215,6 +1410,16 @@ class WorkerRunMixin:
                             "content": (
                                 f"[WorkerProfile:{profile_projection.profile_id} 执行约束]\n"
                                 + profile_projection.instructions
+                            ),
+                        }
+                    )
+                if worker_spec is not None and worker_spec.output.system_instructions:
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"[WorkerSpec:{worker_spec.slug} 专职约束]\n"
+                                + worker_spec.output.system_instructions
                             ),
                         }
                     )
@@ -1236,6 +1441,11 @@ class WorkerRunMixin:
                         profile_name=profile_name,
                         max_steps=max_steps,
                         profile_name_resolver=_profile_for_step,
+                        thinking_effort=(
+                            worker_spec.model.thinking_effort
+                            if worker_spec is not None
+                            else None
+                        ),
                     ),
                     timeout=timeout_sec,
                 )
@@ -1246,10 +1456,23 @@ class WorkerRunMixin:
 
                 summary_text = (loop_res.final_text or "").strip() or "后台任务已完成。"
 
+                async def _collect_artifact_paths() -> List[str]:
+                    paths = collect_result_files(trace_steps)
+                    if worktree_handle is not None:
+                        try:
+                            diff_info = await self.get_ticket_diff(task_id)
+                            for change in (diff_info or {}).get("files", []):
+                                candidate = worktree_handle.worktree_path / str(change.get("path") or "")
+                                if candidate.is_file():
+                                    paths.append(str(candidate))
+                        except Exception:
+                            logger.debug("Worktree artifact collection skipped", exc_info=True)
+                    return list(dict.fromkeys(paths))
+
                 # Two-layer pre-delivery verification: deterministic structure
                 # first, then an independent semantic Critic. One bounded rework
                 # pass is allowed; we never silently claim a missing file.
-                artifact_paths = collect_result_files(trace_steps)
+                artifact_paths = await _collect_artifact_paths()
                 pre_rework_state = artifact_state(artifact_paths)
                 verify_ok, verify_issues = verify_delivery(
                     summary=summary_text,
@@ -1263,6 +1486,31 @@ class WorkerRunMixin:
                     for criterion in profile_projection.verifier_criteria:
                         if criterion not in acceptance_criteria:
                             acceptance_criteria.append(criterion)
+                if worker_spec is not None:
+                    spec_ok, spec_issues = worker_spec.verify_output(summary_text)
+                    if not spec_ok:
+                        verify_ok = False
+                        verify_issues.extend(spec_issues)
+                    for criterion in worker_spec.effective_acceptance_criteria():
+                        if criterion not in acceptance_criteria:
+                            acceptance_criteria.append(criterion)
+
+                def _emit_verifier(passed: bool, issues: List[str], *, component: str = "verifier:deterministic", usage: Any = None) -> None:
+                    handle = _start_span(
+                        phase="verify", component=component,
+                        summary="交付验收通过" if passed else "交付验收未通过",
+                        output_preview="; ".join(issues[:5]),
+                    )
+                    finish_trace_span(
+                        self.config, handle,
+                        outcome="ok" if passed else "error",
+                        summary="交付验收通过" if passed else "交付验收未通过",
+                        output_preview="; ".join(issues[:5]),
+                        pitfall_code=None if passed else "VERIFIER_REJECT",
+                        metrics=trace_metrics(usage, rework_count=int(checkpoint.get("rework_count") or 0)),
+                    )
+
+                _emit_verifier(verify_ok, verify_issues)
 
                 async def _critic_pass(
                     paths: List[str],
@@ -1296,8 +1544,9 @@ class WorkerRunMixin:
                         profile_name=self._resolve_worker_phase_profile("critic"),
                         decision_router=getattr(self, "decision_router", None),
                         fastpass_noul=self.config.decision.critic_fastpass_noul,
-                        fastpass_score=self.config.decision.critic_fastpass_score,
-                    )
+                fastpass_score=self.config.decision.critic_fastpass_score,
+                trace_context=_trace_context(),
+            )
                     if (
                         int(verdict.usage.prompt_tokens or 0)
                         + int(verdict.usage.completion_tokens or 0)
@@ -1340,6 +1589,46 @@ class WorkerRunMixin:
                     rework_checkpoint["rework_count"] = (
                         int(rework_checkpoint.get("rework_count") or 0) + 1
                     )
+                    if ticket_store is not None and ticket_store.get_ticket(task_id) is not None:
+                        active_events = ticket_store.load_active_branch(task_id)
+                        healthy_parent = next(
+                            (
+                                ev.event_id
+                                for ev in reversed(active_events)
+                                if ev.kind in ("ticket_created", "checkpoint_commit")
+                                or (ev.kind == "tool_result" and ev.payload.get("status") == "ok")
+                            ),
+                            active_events[-1].event_id if active_events else "",
+                        )
+                        ticket_store.append_event(
+                            task_id,
+                            "verifier_result",
+                            {"ok": False, "issues": list(verify_issues[:5])},
+                            phase="verify", outcome="error", pitfall_code="VERIFIER_REJECT",
+                            metrics={"rework_count": rework_checkpoint["rework_count"]},
+                        )
+                        if healthy_parent:
+                            new_branch = f"rework-{rework_checkpoint['rework_count']}"
+                            fork_handle = _start_span(
+                                phase="verify", component="ticket:fork",
+                                summary=f"Verifier 打回，切换到分支 {new_branch}",
+                                output_preview="; ".join(verify_issues[:2]),
+                            )
+                            ticket_store.fork_from(
+                                task_id,
+                                healthy_parent,
+                                branch=new_branch,
+                                reason="; ".join(verify_issues[:2]),
+                            )
+                            ctx.branch = new_branch
+                            rework_checkpoint["branch"] = new_branch
+                            finish_trace_span(
+                                self.config, fork_handle, outcome="retried",
+                                summary=f"Verifier 打回，切换到分支 {new_branch}",
+                                output_preview="; ".join(verify_issues[:2]),
+                                pitfall_code="DETOUR_WASTE",
+                                metrics={"rework_count": rework_checkpoint["rework_count"]},
+                            )
                     progress_state["in_rework"] = True
                     rework_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 93)
                     progress_state["pct"] = rework_pct
@@ -1368,6 +1657,25 @@ class WorkerRunMixin:
                     rework_messages = build_rework_messages(
                         messages, summary_text, rework_instruction
                     )
+                    if trace_id:
+                        try:
+                            from brain.telemetry.digest import build_model_trace_digest
+
+                            query_service = getattr(self, "trace_query_service", None)
+                            if query_service is not None:
+                                trace = query_service.get_trace(trace_id, limit=200)
+                                if inspect.isawaitable(trace):
+                                    trace = await trace
+                                digest = build_model_trace_digest(
+                                    trace, budget_tokens=800, focus="pitfalls"
+                                )
+                                if digest:
+                                    rework_messages.append({
+                                        "role": "system",
+                                        "content": f"【刚发生的踩坑简报】\n{digest}",
+                                    })
+                        except Exception:
+                            logger.debug("Trace rework digest unavailable", exc_info=True)
                     # Replan/rework is a cognition phase: use the planner route
                     # and book its cost separately from normal execution.
                     rework_done = True
@@ -1396,7 +1704,7 @@ class WorkerRunMixin:
                             rework_usages,
                             slot="worker_plan",
                         )
-                    artifact_paths = collect_result_files(trace_steps)
+                    artifact_paths = await _collect_artifact_paths()
                     disk_ok, disk_issue = verify_rework_disk_change(
                         pre_rework_state,
                         artifact_paths,
@@ -1426,6 +1734,7 @@ class WorkerRunMixin:
                             + summary_text
                         )
 
+                _emit_verifier(verify_ok, verify_issues, component="verifier:rework")
                 summary_text = clean_result_narration(summary_text)
                 summary_text = with_doc_key_facts(summary_text, trace_steps)
                 artifact_path = write_report_artifact(
@@ -1433,7 +1742,7 @@ class WorkerRunMixin:
                 )
                 bundle_path = str(Path(artifact_path).parent)
                 result_files = [artifact_path] + copy_task_results(
-                    Path(bundle_path), collect_result_files(trace_steps)
+                    Path(bundle_path), await _collect_artifact_paths()
                 )
                 refs = [result_ref(task_id, "report"), artifact_ref(task_id, artifact_path)]
                 seen_steps = set()
@@ -1488,11 +1797,42 @@ class WorkerRunMixin:
                     verify_ok=verify_ok,
                 )
 
+                async with self._ticket_transition_lock:
+                    if (
+                        worktree_handle is not None
+                        and worktree_handle.is_git_backed
+                        and git_engine is not None
+                        and ticket_store is not None
+                    ):
+                        try:
+                            final_sha = await git_engine.checkpoint_commit(
+                                worktree_handle.worktree_path,
+                                f"ticket({task_id}): final delivery",
+                                trace_context=_trace_context(),
+                            )
+                            diff_info = await self.get_ticket_diff(task_id)
+                            if diff_info is not None:
+                                await _checkpoint_with({"git_diff": diff_info, "final_commit": final_sha})
+                            ticket_store.update_ticket_status(
+                                task_id,
+                                (
+                                    "ready_for_review" if (diff_info and diff_info.get("has_changes")) else "merged"
+                                ) if verify_ok else "failed",
+                                reason="worker_completed" if verify_ok else "verifier_rejected",
+                            )
+                        except Exception:
+                            logger.debug("Final worktree checkpoint/diff skipped", exc_info=True)
+                    elif ticket_store is not None and ticket_store.get_ticket(task_id) is not None:
+                        ticket_store.update_ticket_status(
+                            task_id, "merged" if verify_ok else "failed",
+                            reason="worker_completed" if verify_ok else "verifier_rejected",
+                        )
+
                 done_rec = await self.backend.update_background_task(
                     task_id,
-                    status="completed",
-                    progress_pct=100,
-                    current_step="任务已完成",
+                    status="completed" if verify_ok else "failed",
+                    progress_pct=100 if verify_ok else min(99, int(record.progress_pct or 0)),
+                    current_step="任务已完成" if verify_ok else "交付验收未通过，任务已标记失败",
                     result_summary=result_summary_preview(summary_text),
                     artifact_path=artifact_path,
                     bundle_path=bundle_path,
@@ -1504,7 +1844,22 @@ class WorkerRunMixin:
                 if done_rec is not None:
                     await self._emit_status(done_rec)
 
-                await self._deliver_completion(record, summary_text, artifact_path)
+                worker_outcome = "ok" if verify_ok else "error"
+                if verify_ok:
+                    distiller = getattr(self, "trace_distiller", None)
+                    if distiller is not None and trace_id:
+                        try:
+                            distiller.enqueue(trace_id, task_id)
+                        except Exception:
+                            logger.debug("Trace distillation enqueue failed", exc_info=True)
+                    await self._deliver_completion(record, summary_text, artifact_path)
+                else:
+                    finish_trace_span(
+                        self.config, worker_handle, outcome="error",
+                        summary="Worker 验收失败", output_preview=summary_text,
+                        pitfall_code="VERIFIER_REJECT",
+                    )
+                    worker_handle = None
 
         except asyncio.CancelledError:
             await self._record_bg_usage(
@@ -1614,6 +1969,31 @@ class WorkerRunMixin:
                 await self._emit_status(fail_rec)
         finally:
             try:
+                final_ticket = ticket_store.get_ticket(task_id) if ticket_store is not None else initial_ticket
+            except Exception:
+                final_ticket = initial_ticket
+            finish_trace_span(
+                self.config, worker_handle, outcome=worker_outcome,
+                summary=f"Worker 执行结束（{worker_outcome}）",
+                metrics={
+                    "trace_id": trace_id,
+                    "branch": final_ticket.current_event_branch if final_ticket else "main",
+                    "rework_count": int(checkpoint.get("rework_count") or 0),
+                },
+            )
+            if worktree_handle is not None and git_engine is not None and ticket_store is not None:
+                ticket = ticket_store.get_ticket(task_id)
+                if ticket is None or ticket.status != "ready_for_review":
+                    try:
+                        await git_engine.cleanup_worktree(
+                            worktree_handle.repo_root,
+                            worktree_handle.worktree_path,
+                            worktree_handle.branch_name,
+                            delete_branch=True,
+                        )
+                    except Exception:
+                        logger.debug("Failed cleaning worker worktree for %s", task_id, exc_info=True)
+            try:
                 from brain.browser_runtime import shutdown_runtime
 
                 await shutdown_runtime(task_id)
@@ -1624,4 +2004,5 @@ class WorkerRunMixin:
             self._tasks.pop(task_id, None)
             self._cancel_events.pop(task_id, None)
             self._resume_events.pop(task_id, None)
+            self._steer_queues.pop(task_id, None)
 

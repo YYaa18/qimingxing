@@ -390,6 +390,32 @@ class PythonSandboxConfig:
 
 
 @dataclass
+class TelemetryConfig:
+    """Bounded, asynchronous trace collection settings (SQLite is authoritative)."""
+
+    enabled: bool = True
+    max_queue_items: int = 10_000
+    max_queue_bytes: int = 8 * 1024 * 1024
+    flush_interval_ms: int = 100
+    flush_batch_size: int = 100
+    ws_dispatch_interval_ms: int = 100
+    retention_days: int = 30
+
+    def __post_init__(self) -> None:
+        positive_fields = (
+            "max_queue_items",
+            "max_queue_bytes",
+            "flush_interval_ms",
+            "flush_batch_size",
+            "ws_dispatch_interval_ms",
+            "retention_days",
+        )
+        for name in positive_fields:
+            if getattr(self, name) <= 0:
+                raise ValueError(f"telemetry.{name} must be positive")
+
+
+@dataclass
 class ToolsConfig:
     enabled: bool = True
     max_tool_steps: int = 8
@@ -408,6 +434,7 @@ class ToolsConfig:
     )
     data_rsi: DataRSIConfig = field(default_factory=DataRSIConfig)
     usage_alert: UsageAlertConfig = field(default_factory=UsageAlertConfig)
+    telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
 
 
 @dataclass

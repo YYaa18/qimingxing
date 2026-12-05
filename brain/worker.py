@@ -37,6 +37,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "task_dispatch",
     "task_followup",
     "task_inspect",
+    "trace_inspect",
     "web_image_search",
     "web_search",
     "wiki_read",
@@ -83,7 +84,7 @@ ROUTER_TOOL_BUCKETS: Dict[str, Set[str]] = {
 _FULL_BUCKET_RE = re.compile(
     r"(日历|日程|提醒|待办|备忘录|笔记|定时|闹钟|每天|每周|每月|取消任务|任务列表"
     r"|画一张|画一幅|生成图|生图|找图|搜图|配图|壁纸|照片|实拍|外观图"
-    r"|打开工作区|打开设置|唤起输入框|设置页|偏好设置"
+    r"|打开工作区|打开设置|唤起输入框|设置页|偏好设置|排障|返工|踩坑|trace"
     r"|calendar|reminder|notes?|schedule|generate_image|web_image_search"
     r"|\.xlsx|\.xls|\.csv|\.pdf|\.docx)",
     re.IGNORECASE,
@@ -141,6 +142,7 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     "dev_ops": {
         "shell_exec",
         "python_sandbox",
+        "trace_inspect",
         "work_history_inspect",
         "inbox_scan",
         "finder_get_selection",

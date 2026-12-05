@@ -40,6 +40,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(tab: String? = nil) {
+        if let tab, ["worker_profiles", "worker-profiles", "workers"].contains(tab.lowercased()) {
+            NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+            return
+        }
         if let tab, let sec = Self.section(for: tab) {
             store.selectedSection = sec
         }
@@ -88,7 +92,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "voice", "privacy": return .voicePrivacy
         case "knowledge", "wiki", "sandbox": return .knowledge
         case "skills", "skill": return .skills
-        case "worker_profiles", "worker-profiles", "workers": return .workerProfiles
         case "shortcuts": return .shortcuts
         case "browser": return .browser
         case "mcp": return .mcp

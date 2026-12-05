@@ -200,241 +200,24 @@ extension WorkspaceRootView {
 
     func threadContinueDock(_ thread: WorkspaceThread) -> some View {
         let isTodayThread = Calendar.current.isDateInToday(thread.day)
-        let isGenerating = brainClient.isGenerating
-        let hasInput = !threadFollowUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !threadAttachments.isEmpty
-        let canSend = hasInput && !isGenerating
-        let activeModelName: String = {
-            if let match = brainClient.profiles.first(where: { $0.name == brainClient.activeProfile }) {
-                return match.label.isEmpty ? match.name : match.label
+        return QMXChatComposer(
+            brainClient: brainClient,
+            text: $threadFollowUpText,
+            attachments: $threadAttachments,
+            contextRefs: $threadContextRefs,
+            placeholder: thread.turns.isEmpty
+                ? "输入消息，或输入 @ / 引用智能表、文档与主题…"
+                : (isTodayThread ? "继续对话，或输入 @ / 引用工作区上下文…" : "基于这段历史对话继续延伸…"),
+            isBusy: brainClient.isGenerating,
+            busyStatusText: brainClient.toolStatusText.isEmpty ? "启明星正在思考与生成…" : brainClient.toolStatusText,
+            contextHint: (!isTodayThread && !thread.turns.isEmpty) ? "延续 \(dayLabel(thread.day)) 上下文" : nil,
+            onSubmit: {
+                submitThreadFollowUp(threadFollowUpText, from: thread)
+            },
+            onCancel: {
+                brainClient.cancelActiveTurn(reason: "user_cancelled")
             }
-            return brainClient.activeProfile.isEmpty ? "默认模型" : brainClient.activeProfile
-        }()
-
-        return VStack(spacing: 8) {
-            // Subtle floating status pill above composer while generating (matches modern chat UX)
-            if isGenerating {
-                HStack(spacing: 7) {
-                    QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
-                    Text(brainClient.toolStatusText.isEmpty ? "启明星正在思考与生成…" : brainClient.toolStatusText)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 26)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(QMXTheme.surfaceRaised)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                )
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
-            }
-
-            // Floating Rounded Composer Card (Screenshot 2 style)
-            VStack(spacing: 0) {
-                if !threadAttachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(threadAttachments) { att in
-                                HStack(spacing: 5) {
-                                    Image(systemName: "paperclip")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(QMXTheme.accent)
-                                    Text(att.filename)
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(QMXTheme.textPrimary)
-                                        .lineLimit(1)
-                                    Button {
-                                        threadAttachments.removeAll { $0.id == att.id }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .semibold))
-                                            .foregroundStyle(QMXTheme.textTertiary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.horizontal, 9)
-                                .frame(height: 24)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(QMXTheme.accentSoft)
-                                )
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                    }
-                }
-
-                TextField(
-                    thread.turns.isEmpty
-                        ? "输入消息，或输入 / 引用本地文档与主题…"
-                        : (isTodayThread ? "继续对话，或输入 / 引用文档…" : "基于这段历史对话继续延伸…"),
-                    text: $threadFollowUpText,
-                    axis: .vertical
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 14.5))
-                .foregroundStyle(QMXTheme.textPrimary)
-                .lineLimit(1...6)
-                .padding(.horizontal, 16)
-                .padding(.top, 13)
-                .padding(.bottom, 10)
-                .onChange(of: threadFollowUpText) { newVal in
-                    if newVal == "/" || newVal.hasSuffix(" /") {
-                        Task { await openThreadRefPopover() }
-                    }
-                }
-                .onSubmit {
-                    submitThreadFollowUp(threadFollowUpText, from: thread)
-                }
-
-                // Bottom Toolbar inside Composer
-                HStack(spacing: 8) {
-                    Button {
-                        pickThreadAttachment()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(threadAttachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                Circle()
-                                    .fill(threadAttachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
-                            )
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("附带本地文件")
-
-                    Button {
-                        Task { await openThreadRefPopover() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 11, weight: .medium))
-                            Text("引用")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(showThreadRefPopover ? QMXTheme.accent : QMXTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(showThreadRefPopover ? QMXTheme.accentSoft : QMXTheme.surfaceRaised.opacity(0.65))
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showThreadRefPopover, arrowEdge: .top) {
-                        threadRefPopoverContent
-                    }
-                    .help("引用本地文档或主题页（输入 / 也可呼出）")
-
-                    if !isTodayThread && !thread.turns.isEmpty {
-                        Text("延续 \(dayLabel(thread.day)) 上下文")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if !brainClient.profiles.isEmpty {
-                        Menu {
-                            ForEach(brainClient.profiles) { profile in
-                                Button {
-                                    brainClient.setActiveProfile(profile.name)
-                                } label: {
-                                    let label = profile.label.isEmpty ? profile.name : profile.label
-                                    if profile.name == brainClient.activeProfile {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(activeModelName)
-                                    .font(.system(size: 12, weight: .medium))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    } else {
-                        Text(activeModelName)
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-
-                    Button {
-                        NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
-                    } label: {
-                        Image(systemName: "mic")
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("语音输入")
-
-                    if isGenerating {
-                        Button {
-                            brainClient.cancelActiveTurn(reason: "user_cancelled")
-                        } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(QMXTheme.primaryText)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    Circle().fill(QMXTheme.primaryFill)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("停止生成")
-                    } else {
-                        Button {
-                            submitThreadFollowUp(threadFollowUpText, from: thread)
-                        } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    Circle()
-                                        .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                        .help("发送 (↵)")
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(QMXTheme.cardSurface)
-                    .shadow(color: QMXTheme.cardShadow.opacity(1.25), radius: 10, y: 3)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(QMXTheme.cardBorderHover.opacity(0.75), lineWidth: 0.9)
-            )
-        }
+        )
         .padding(.horizontal, 36)
         .padding(.top, 6)
         .padding(.bottom, 16)
@@ -538,11 +321,15 @@ extension WorkspaceRootView {
 
     func submitThreadFollowUp(_ raw: String, from thread: WorkspaceThread) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!trimmed.isEmpty || !threadAttachments.isEmpty), !brainClient.isGenerating else { return }
+        guard (!trimmed.isEmpty || !threadAttachments.isEmpty || !threadContextRefs.isEmpty), !brainClient.isGenerating else { return }
 
-        let displayPrompt = trimmed.isEmpty
-            ? threadAttachments.map { "[附件:\($0.filename)]" }.joined(separator: " ")
-            : trimmed
+        let staged = threadAttachments
+        let stagedRefs = threadContextRefs
+        let displayPrompt: String = {
+            if !trimmed.isEmpty { return trimmed }
+            let parts = stagedRefs.map { "@\($0.displayLabel)" } + staged.map { "[附件:\($0.filename)]" }
+            return parts.joined(separator: " ")
+        }()
         let needsHistoryContext = !thread.turns.isEmpty
             && (!Calendar.current.isDateInToday(thread.day) || store.lastActiveBrainThreadID != thread.id)
 
@@ -553,18 +340,22 @@ extension WorkspaceRootView {
                 let a = String(QMXCardMarkers.strip(turn.body).trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
                 return "用户：\(q)\n助手：\(a)"
             }.joined(separator: "\n---\n")
-            let question = trimmed.isEmpty ? "请分析我附带的文件" : trimmed
+            let question = trimmed.isEmpty ? "请分析我引用的上下文与文件" : trimmed
             outgoing = "[延续 \(dayLabel(thread.day)) 历史对话上下文]\n\(recentContext)\n\n当前追问：\(question)"
         } else {
-            outgoing = trimmed
+            outgoing = trimmed.isEmpty ? "请分析我引用的上下文与文件" : trimmed
         }
 
-        let staged = threadAttachments
         threadFollowUpText = ""
         threadAttachments = []
+        threadContextRefs = []
         showThreadRefPopover = false
 
-        if let turnId = brainClient.sendText(outgoing, attachments: staged) {
+        if let turnId = brainClient.sendText(
+            outgoing,
+            attachments: staged,
+            contextRefs: stagedRefs.map(\.payload)
+        ) {
             store.registerTurn(turnId, inThread: thread.id, displayPrompt: displayPrompt)
             selectedID = thread.id
             syncActiveTab()

@@ -132,6 +132,9 @@
     "task.watchdog_alert": {
       "$ref": "#/$defs/TaskWatchdogAlertPayload"
     },
+    "trace.span_event": {
+      "$ref": "#/$defs/TraceSpanEventPayload"
+    },
     "ui.command": {
       "$ref": "#/$defs/UICommandPayload"
     },
@@ -2500,6 +2503,119 @@
         "approved"
       ],
       "title": "ToolApprovalResponsePayload",
+      "type": "object"
+    },
+    "TraceSpanEventPayload": {
+      "description": "Compact realtime Trace event; full spans are fetched through REST.",
+      "properties": {
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "parent_span_id": {
+          "default": "",
+          "title": "Parent Span Id",
+          "type": "string"
+        },
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "ticket_id": {
+          "default": "",
+          "title": "Ticket Id",
+          "type": "string"
+        },
+        "turn_id": {
+          "default": "",
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "origin_turn_id": {
+          "default": "",
+          "title": "Origin Turn Id",
+          "type": "string"
+        },
+        "session_id": {
+          "default": "",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "branch": {
+          "default": "main",
+          "title": "Branch",
+          "type": "string"
+        },
+        "run_mode": {
+          "default": "prod",
+          "enum": [
+            "prod",
+            "dry_run"
+          ],
+          "title": "Run Mode",
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "router",
+            "dispatch",
+            "execute",
+            "verify",
+            "deliver"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "component": {
+          "title": "Component",
+          "type": "string"
+        },
+        "worker_slug": {
+          "default": "",
+          "title": "Worker Slug",
+          "type": "string"
+        },
+        "outcome": {
+          "default": "ok",
+          "enum": [
+            "ok",
+            "error",
+            "blocked",
+            "denied",
+            "wasted",
+            "retried"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "pitfall_code": {
+          "default": "",
+          "title": "Pitfall Code",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "number"
+        },
+        "duration_ms": {
+          "default": 0,
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "summary": {
+          "default": "",
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "span_id",
+        "trace_id",
+        "phase",
+        "component",
+        "started_at"
+      ],
+      "title": "TraceSpanEventPayload",
       "type": "object"
     },
     "UICommandPayload": {

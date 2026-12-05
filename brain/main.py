@@ -26,7 +26,9 @@ from brain.app.routes.settings import build_settings_router
 from brain.app.routes.sheet import build_sheet_router
 from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
+from brain.app.routes.traces import build_traces_router
 from brain.app.routes.worker_profiles import build_worker_profiles_router
+from brain.app.routes.workers import build_workers_router
 from brain.app.routes.wiki import build_wiki_router
 from brain.app.routes._deps import RouteDeps
 from brain.audio import ASRProvider, TTSProvider
@@ -50,6 +52,10 @@ from brain.memory.retrieval import MemoryRetriever
 from brain.scheduler import TaskScheduler
 from brain.screen_router import DeepSeekOCRProvider, ScreenUnderstandingRouter
 from brain.task_runner import BackgroundTaskRunner
+from brain.telemetry.distiller import PitfallDistiller
+from brain.telemetry.emitter import NullEmitter, TraceEmitter
+from brain.telemetry.proposals import ProposalService
+from brain.telemetry.query import TraceQueryService
 from brain.tools.desktop_io import CommandRunner
 from brain.tools.mcp_client import MCPClientManager
 from brain.tools.mcp_oauth import MCPOAuthCoordinator
@@ -233,11 +239,58 @@ def create_app(
     )
     hub.task_runner = task_runner
 
+    trace_query_service = TraceQueryService(backend)
+    trace_emitter = (
+        TraceEmitter(
+            cfg,
+            writer=backend.add_trace_spans,
+            ws_dispatcher=hub.dispatch_trace_events,
+        )
+        if cfg.tools.telemetry.enabled and hasattr(backend, "add_trace_spans")
+        else NullEmitter()
+    )
+    proposal_service = ProposalService(
+        backend=backend,
+        spec_store=task_runner.worker_spec_store,
+        query_service=trace_query_service,
+    )
+    trace_distiller = PitfallDistiller(
+        backend=backend,
+        query_service=trace_query_service,
+        llm_router=router,
+        config=cfg,
+        proposal_service=proposal_service,
+    )
+    hub.trace_emitter = trace_emitter
+    hub.trace_query_service = trace_query_service
+    task_runner.trace_emitter = trace_emitter
+    task_runner.trace_query_service = trace_query_service
+    task_runner.trace_distiller = trace_distiller
+    trace_inspect = next(
+        (tool for tool in hub.tool_registry.list_tools() if tool.name == "trace_inspect"),
+        None,
+    )
+    if trace_inspect is None:
+        from brain.tools.trace_tools import TraceInspectTool
+
+        trace_inspect = TraceInspectTool()
+        hub.tool_registry.register(trace_inspect)
+    if hasattr(trace_inspect, "set_query_service"):
+        trace_inspect.set_query_service(trace_query_service)
+
     mcp_state = {"starting": False}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await backend.initialize()
+        try:
+            await trace_emitter.start()
+        except Exception:
+            logger.warning("Trace emitter startup degraded", exc_info=True)
+        try:
+            trace_distiller.start()
+        except Exception:
+            logger.warning("Trace distiller startup degraded", exc_info=True)
         if not _config_injected and wiki_store is not None:
             try:
                 from brain.sheet.store import SheetStore
@@ -288,6 +341,14 @@ def create_app(
             yield
         finally:
             await task_runner.shutdown()
+            try:
+                await trace_distiller.stop()
+            except Exception:
+                logger.debug("Trace distiller shutdown degraded", exc_info=True)
+            try:
+                await trace_emitter.stop()
+            except Exception:
+                logger.debug("Trace emitter shutdown degraded", exc_info=True)
             await active_scheduler.stop()
             if mcp_start_task is not None and not mcp_start_task.done():
                 mcp_start_task.cancel()
@@ -354,6 +415,10 @@ def create_app(
     app.state.hub = hub
     app.state.scheduler = active_scheduler
     app.state.task_runner = task_runner
+    app.state.trace_query_service = trace_query_service
+    app.state.trace_emitter = trace_emitter
+    app.state.proposal_service = proposal_service
+    app.state.trace_distiller = trace_distiller
     app.state.mcp_manager = active_mcp
     app.state.oauth_coordinator = active_oauth
 
@@ -463,9 +528,13 @@ def create_app(
 
     app.include_router(build_tasks_router(deps=deps))
 
+    app.include_router(build_traces_router(deps=deps))
+
     app.include_router(build_skills_router(deps=deps))
 
     app.include_router(build_worker_profiles_router(deps=deps))
+
+    app.include_router(build_workers_router(deps=deps))
 
     app.include_router(build_wiki_router(deps=deps))
 

@@ -10,7 +10,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.context_builder import estimate_tokens
 from brain.llm_router import LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
-from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep
+from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep, finish_trace_span, tool_trace_context, trace_metrics, trace_span_id
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
 from brain.worker_bundle import describe_deliverable_disk_state
@@ -50,14 +50,22 @@ _META_TOOL_NAMES = frozenset({"plan_update"})
 _META_ROUND_EXEMPTION_LIMIT = 6
 
 
+# Task-control tools already represent delegation/inspection and should not
+# trigger automatic foreground-to-worker escalation.
+_DELEGATION_TOOL_NAMES = frozenset(
+    {"task_dispatch", "task_followup", "task_inspect", "task_cancel", "bg_task_submit"}
+)
+
+
 @dataclass
 class ToolLoopResult:
     final_text: str
     trace_steps: List[ToolTraceStep] = field(default_factory=list)
     usages: List[LLMUsage] = field(default_factory=list)
-    stopped_reason: str = "completed"  # "completed" | "max_steps" | "circuit_breaker"
+    stopped_reason: str = "completed"  # "completed" | "max_steps" | "circuit_breaker" | "escalated"
     called_tools: List[str] = field(default_factory=list)
     sources: List[Dict[str, Any]] = field(default_factory=list)
+    escalation_context: str = ""
 
 
 class ToolExecutor:
@@ -81,6 +89,7 @@ class ToolExecutor:
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
         thinking_effort: Optional[str] = None,
+        escalate_after_steps: Optional[int] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
         schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
@@ -92,6 +101,8 @@ class ToolExecutor:
         called_tools: List[str] = []
         final_sources: List[Dict[str, Any]] = []
         consecutive_errors: Dict[str, int] = {}
+        model_span_id = ""
+        base_parent_span_id = ctx.parent_span_id
 
         async def _emit_delta(tok: str) -> None:
             spoken_parts.append(tok)
@@ -103,15 +114,85 @@ class ToolExecutor:
         step_idx = 1
         meta_exemptions = 0
 
+        async def _complete_model(
+            call_messages: List[Dict[str, Any]],
+            call_schema: List[Dict[str, Any]],
+            kwargs: Dict[str, Any],
+            *,
+            summary: str,
+            component: str = "model_turn",
+        ) -> Any:
+            nonlocal model_span_id
+            model_handle = ctx.start_trace_span(
+                component=component,
+                summary=summary,
+                input_preview=str(call_messages[-1].get("content", "")) if call_messages else "",
+            )
+            started = time.perf_counter()
+            model_span_id = trace_span_id(model_handle)
+            try:
+                completion = await self.llm_router.complete_with_tools(
+                    call_messages, call_schema, **kwargs
+                )
+            except BaseException as exc:
+                finish_trace_span(
+                    ctx.config, model_handle,
+                    outcome="error",
+                    summary=f"{summary}失败",
+                    output_preview=f"{type(exc).__name__}: {exc}",
+                    metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
+                )
+                raise
+            finish_trace_span(
+                ctx.config, model_handle,
+                outcome="ok",
+                summary=f"{summary}完成",
+                output_preview=str(completion.content or "")[:400],
+                metrics=trace_metrics(
+                    completion.usage,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                ),
+            )
+            return completion
+
+        def _finish_tool(
+            handle: Any,
+            result: ToolResult,
+            *,
+            elapsed_ms: int = 0,
+            pitfall_code: Optional[str] = None,
+        ) -> None:
+            finish_trace_span(
+                ctx.config, handle,
+                outcome=("ok" if result.ok else result.status if result.status in ("blocked", "denied", "wasted", "retried") else "error"),
+                pitfall_code=pitfall_code,
+                summary=result.summary,
+                output_preview=result.output,
+                metrics={"duration_ms": elapsed_ms},
+            )
+
         async def _on_search_status(status: str) -> None:
             label = "正在联网检索…" if status == "running" else "联网检索完成"
             await ctx.emit_status(status, "gemini_web_search", label, step_idx, limit)
 
         while step_idx <= limit:
+            ctx.parent_span_id = base_parent_span_id
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
 
             if max_context_tokens is not None:
+                if self._message_tokens(working_messages) > max_context_tokens:
+                    fold_handle = ctx.start_trace_span(
+                        component="context_fold",
+                        summary="模型上下文超出预算，折叠旧工具输出",
+                        pitfall_code="CONTEXT_OVERFLOW",
+                    )
+                    finish_trace_span(
+                        ctx.config, fold_handle, outcome="wasted",
+                        summary="模型上下文超出预算，折叠旧工具输出",
+                        pitfall_code="CONTEXT_OVERFLOW",
+                        metrics={"max_tokens": max_context_tokens},
+                    )
                 working_messages = self._fold_old_tool_outputs(
                     working_messages,
                     max_tokens=max_context_tokens,
@@ -140,11 +221,11 @@ class ToolExecutor:
             # Text deltas are per-round; a previous round's leaked DSML must
             # never become this round's final answer.
             spoken_parts.clear()
-            res = await self.llm_router.complete_with_tools(
-                working_messages,
-                schema,
-                **completion_kwargs,
+            res = await _complete_model(
+                working_messages, schema, completion_kwargs,
+                summary=f"第 {step_idx} 步模型推理",
             )
+            ctx.parent_span_id = model_span_id
             usages.append(res.usage)
             ctx.usage_collector.append(res.usage)
 
@@ -161,6 +242,17 @@ class ToolExecutor:
                     if cleaned_text:
                         spoken_parts.append(cleaned_text)
                 elif "<｜｜DSML" in raw_text:
+                    parser_handle = ctx.start_trace_span(
+                        component="tool_call_parser",
+                        outcome="error",
+                        summary="模型返回未解析 DSML 工具调用",
+                        pitfall_code="TOOL_SCHEMA_ERROR",
+                    )
+                    finish_trace_span(
+                        ctx.config, parser_handle,
+                        outcome="error", summary="模型返回未解析 DSML 工具调用",
+                        pitfall_code="TOOL_SCHEMA_ERROR", output_preview=raw_text,
+                    )
                     raise LLMError(
                         "UNPARSED_DSML_TOOL_CALL",
                         "模型返回了未解析的工具调用标记（DSML），请重试。",
@@ -173,6 +265,33 @@ class ToolExecutor:
                     stopped_reason="completed",
                     called_tools=called_tools,
                     sources=list(res.annotations),
+                )
+
+            # Structural foreground-to-worker escalation gate: if the Router
+            # has already completed `escalate_after_steps` tool rounds and the
+            # model still requests another non-delegation tool call, hand off
+            # cleanly to a background Worker Ticket instead of blocking chat.
+            if (
+                escalate_after_steps is not None
+                and escalate_after_steps > 0
+                and step_idx > escalate_after_steps
+                and not any(tc.name in _DELEGATION_TOOL_NAMES for tc in res.tool_calls)
+                and not any(name in _DELEGATION_TOOL_NAMES for name in called_tools)
+            ):
+                obs_lines: List[str] = []
+                for st in trace_steps:
+                    preview = (st.output_preview or st.summary or "").strip().replace("\n", " ")[:220]
+                    obs_lines.append(f"- 第 {st.step} 步 `{st.tool_name}` ({st.status}): {preview}")
+                next_tools = ", ".join(tc.name for tc in res.tool_calls[:4])
+                obs_lines.append(f"- 第 {step_idx} 步模型拟继续调用: {next_tools}")
+                return ToolLoopResult(
+                    final_text="",
+                    trace_steps=trace_steps,
+                    usages=usages,
+                    stopped_reason="escalated",
+                    called_tools=called_tools,
+                    sources=list(res.annotations),
+                    escalation_context="\n".join(obs_lines),
                 )
 
             assistant_message: Dict[str, Any] = {
@@ -215,27 +334,71 @@ class ToolExecutor:
             parallel_groups = self._parallel_group_indices(
                 res.tool_calls, registry, ctx
             )
+            parallel_call_indices = {idx for group in parallel_groups.values() for idx in group}
             parallel_results: Dict[int, tuple[ToolResult, int]] = {}
+            steered_messages: List[str] = []
             for call_idx, tc in enumerate(res.tool_calls):
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError("Turn cancelled during tool dispatch")
-                if circuit_broken and call_idx not in parallel_results:
-                    # The assistant message declared this tool_call; providers
-                    # reject the next request unless every id gets a tool reply.
-                    # Calls already executed inside a read-only batch must still
-                    # be written back, even if an earlier result tripped the
-                    # breaker.
+                if (circuit_broken or steered_messages) and call_idx not in parallel_results:
+                    skip_reason = (
+                        "SKIPPED: 收到实时纠偏指令（Steer），跳过本轮后续工具调用。"
+                        if steered_messages
+                        else "SKIPPED: 同一轮后续工具调用因熔断未执行。"
+                    )
                     working_messages.append(
                         {
                             "role": "tool",
                             "tool_call_id": tc.id,
-                            "content": "SKIPPED: 同一轮后续工具调用因熔断未执行。",
+                            "content": skip_reason,
                         }
+                    )
+                    skipped_handle = ctx.start_trace_span(
+                        component=f"tool:{tc.name}",
+                        summary="本轮后续工具调用已跳过",
+                        output_preview=skip_reason,
+                    )
+                    finish_trace_span(
+                        ctx.config, skipped_handle,
+                        outcome="wasted", summary="本轮后续工具调用已跳过",
+                        output_preview=skip_reason,
+                        pitfall_code="DETOUR_WASTE" if steered_messages else "LOOP_REPEAT",
                     )
                     continue
 
+                tool_handle = None if call_idx in parallel_call_indices else ctx.start_trace_span(
+                    component=f"tool:{tc.name}",
+                    summary=f"工具调用 {tc.name}",
+                    input_preview=tc.arguments_json,
+                )
                 called_tools.append(tc.name)
                 args = tc.parsed_arguments()
+                try:
+                    parsed_args = json.loads(tc.arguments_json) if str(tc.arguments_json or "").strip() else {}
+                except (TypeError, ValueError):
+                    parsed_args = None
+                if not isinstance(parsed_args, dict):
+                    err_msg = f"Error: invalid JSON arguments for tool '{tc.name}'."
+                    trace_steps.append(
+                        ToolTraceStep(
+                            step=step_idx, tool_name=tc.name, arguments={}, risk_level="blocked",
+                            status="error", summary="工具参数不是合法 JSON 对象", output_preview=err_msg,
+                        )
+                    )
+                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    working_messages.append(
+                        {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
+                    )
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=err_msg, summary="工具参数 JSON 非法", status="error"),
+                        pitfall_code="TOOL_SCHEMA_ERROR",
+                    )
+                    if consecutive_errors[tc.name] >= 2:
+                        circuit_broken = True
+                        stopped_reason = "circuit_breaker"
+                    continue
+                args = parsed_args
                 tool = registry.get(tc.name)
                 if tool is None:
                     err_msg = f"Error: tool '{tc.name}' is not registered."
@@ -251,6 +414,11 @@ class ToolExecutor:
                         )
                     )
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=err_msg, summary="未注册工具", status="error"),
+                        pitfall_code="TOOL_SCHEMA_ERROR",
+                    )
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
                     )
@@ -285,6 +453,11 @@ class ToolExecutor:
                         {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {mandate_reason}"}
                     )
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=mandate_reason, summary="超出 Worker mandate", status="blocked"),
+                        pitfall_code="PATH_MANDATE_VIOLATION",
+                    )
                     continue
 
                 narrowing_reason = None
@@ -310,6 +483,11 @@ class ToolExecutor:
                         {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {narrowing_reason}"}
                     )
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=narrowing_reason, summary="超出 WorkerProfile 参数收窄", status="blocked"),
+                        pitfall_code="PATH_MANDATE_VIOLATION",
+                    )
                     continue
 
                 risk = tool.classify_risk(args)
@@ -338,6 +516,11 @@ class ToolExecutor:
                         )
                     )
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=blocked_out, summary="命中安全红线已拦截", status="blocked"),
+                        pitfall_code="SAFETY_BLOCKED",
+                    )
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
                     )
@@ -366,6 +549,7 @@ class ToolExecutor:
                             ctx=ctx,
                             step_idx=step_idx,
                             limit=limit,
+                            parent_span_id=model_span_id,
                         )
                     )
 
@@ -418,6 +602,11 @@ class ToolExecutor:
                         working_messages.append(
                             {"role": "tool", "tool_call_id": tc.id, "content": denied_out}
                         )
+                        _finish_tool(
+                            tool_handle,
+                            ToolResult(ok=False, output=denied_out, summary="用户拒绝或超时", status="denied"),
+                            pitfall_code="APPROVAL_DENIED",
+                        )
                         continue
 
                 batched = parallel_results.pop(call_idx, None)
@@ -468,7 +657,8 @@ class ToolExecutor:
                             )
                     if not app_lock_blocked:
                         try:
-                            result = await tool.execute(args, ctx)
+                            with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
+                                result = await tool.execute(args, ctx)
                         except asyncio.CancelledError:
                             raise
                         except Exception as exc:
@@ -493,6 +683,13 @@ class ToolExecutor:
                     consecutive_errors[tc.name] = 0
                 else:
                     consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                if tool_handle is not None:
+                    _finish_tool(
+                        tool_handle, result, elapsed_ms=elapsed_ms,
+                        pitfall_code=(
+                            "LOOP_REPEAT" if consecutive_errors.get(tc.name, 0) >= 2 else None
+                        ),
+                    )
 
                 await ctx.emit_status(
                     "completed" if result.ok else "error",
@@ -546,14 +743,36 @@ class ToolExecutor:
                     )
                     circuit_broken = True
                     stopped_reason = "circuit_breaker"
+                if not circuit_broken and ctx.pop_steer_messages is not None:
+                    incoming_steers = [str(s).strip() for s in (ctx.pop_steer_messages() or []) if str(s).strip()]
+                    if incoming_steers:
+                        steered_messages.extend(incoming_steers)
 
+            if steered_messages:
+                working_messages.append(
+                    {
+                        "role": "system",
+                        "content": "[实时纠偏指令/steer] " + "\n".join(steered_messages),
+                    }
+                )
             if circuit_broken:
                 break
             if step_idx >= limit:
                 stopped_reason = "max_steps"
+                cap_handle = ctx.start_trace_span(
+                    component="watchdog",
+                    summary="任务触顶最大执行步数",
+                    pitfall_code="DETOUR_WASTE",
+                )
+                finish_trace_span(
+                    ctx.config, cap_handle, outcome="wasted",
+                    summary="任务触顶最大执行步数", pitfall_code="DETOUR_WASTE",
+                    metrics={"max_steps": limit},
+                )
             step_idx += 1
 
         # Produce a final natural-language wrap-up without tools when cap/circuit breaker stops the loop
+        ctx.parent_span_id = base_parent_span_id
         if not ctx.is_cancelled():
             effective_limit = max(1, limit - meta_exemptions)
             guard_note = (
@@ -568,6 +787,16 @@ class ToolExecutor:
             guard_note += "\n\n" + describe_deliverable_disk_state(trace_steps)
             wrap_messages = working_messages + [{"role": "system", "content": guard_note}]
             if max_context_tokens is not None:
+                if self._message_tokens(wrap_messages) > max_context_tokens:
+                    overflow_handle = ctx.start_trace_span(
+                        component="context_fold", summary="收尾上下文折叠或截断",
+                        pitfall_code="CONTEXT_OVERFLOW",
+                    )
+                    finish_trace_span(
+                        ctx.config, overflow_handle, outcome="wasted",
+                        summary="收尾上下文折叠或截断", pitfall_code="CONTEXT_OVERFLOW",
+                        metrics={"max_tokens": max_context_tokens},
+                    )
                 wrap_messages = self._fold_old_tool_outputs(
                     wrap_messages,
                     max_tokens=max_context_tokens,
@@ -586,10 +815,11 @@ class ToolExecutor:
                 wrap_kwargs["on_search_status"] = _on_search_status
             if on_server_tool_event is not None and self._supports_server_events():
                 wrap_kwargs["on_server_tool_event"] = on_server_tool_event
-            final_res = await self.llm_router.complete_with_tools(
-                wrap_messages,
-                [],
-                **wrap_kwargs,
+            if thinking_effort is not None and self._supports_thinking_effort():
+                wrap_kwargs["thinking_effort"] = thinking_effort
+            final_res = await _complete_model(
+                wrap_messages, [], wrap_kwargs,
+                summary="收尾模型调用", component="model_turn_wrapup",
             )
             usages.append(final_res.usage)
             ctx.usage_collector.append(final_res.usage)
@@ -611,10 +841,9 @@ class ToolExecutor:
                     }
                 ]
                 spoken_parts.clear()
-                retry_res = await self.llm_router.complete_with_tools(
-                    retry_messages,
-                    [],
-                    **wrap_kwargs,
+                retry_res = await _complete_model(
+                    retry_messages, [], wrap_kwargs,
+                    summary="收尾模型重试", component="model_turn_wrapup",
                 )
                 usages.append(retry_res.usage)
                 ctx.usage_collector.append(retry_res.usage)
@@ -654,6 +883,12 @@ class ToolExecutor:
         if tool is None:
             return False
         args = tc.parsed_arguments()
+        try:
+            raw_args = json.loads(tc.arguments_json) if str(tc.arguments_json or "").strip() else {}
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(raw_args, dict):
+            return False
         if ctx.worker_mandate is not None:
             from brain.worker import validate_tool_allowed
 
@@ -725,6 +960,7 @@ class ToolExecutor:
         ctx: ToolExecutionContext,
         step_idx: int,
         limit: int,
+        parent_span_id: str = "",
     ) -> Dict[int, tuple[ToolResult, int]]:
         """Execute one read-only group concurrently, preserving per-call timing.
 
@@ -735,6 +971,13 @@ class ToolExecutor:
         """
         if ctx.is_cancelled():
             raise asyncio.CancelledError("Turn cancelled before parallel tool batch")
+        parallel_handle = ctx.start_trace_span(
+            component="tool_batch",
+            parent_span_id=parent_span_id or ctx.parent_span_id,
+            summary=f"并行只读工具批次（{len(group)} 个）",
+            metrics={"tool_calls": len(group)},
+        )
+        parallel_started = time.perf_counter()
         for idx in group:
             tc = calls[idx]
             tool = registry.get(tc.name)
@@ -754,16 +997,24 @@ class ToolExecutor:
             tc = calls[index]
             tool = registry.get(tc.name)
             args = tc.parsed_arguments()
+            tool_handle = ctx.start_trace_span(
+                component=f"tool:{tc.name}",
+                parent_span_id=parent_span_id or ctx.parent_span_id,
+                summary=f"并行工具调用 {tc.name}",
+                input_preview=tc.arguments_json,
+            )
             if tool is None:
-                return (
-                    ToolResult(
-                        ok=False,
-                        output=f"Error: tool '{tc.name}' is not registered.",
-                        summary="未注册工具",
-                        status="error",
-                    ),
-                    0,
+                result = ToolResult(
+                    ok=False,
+                    output=f"Error: tool '{tc.name}' is not registered.",
+                    summary="未注册工具",
+                    status="error",
                 )
+                finish_trace_span(
+                    ctx.config, tool_handle, outcome="error", summary=result.summary,
+                    output_preview=result.output, pitfall_code="TOOL_SCHEMA_ERROR",
+                )
+                return result, 0
             async with semaphore:
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError(
@@ -771,7 +1022,8 @@ class ToolExecutor:
                     )
                 t0 = time.perf_counter()
                 try:
-                    result = await tool.execute(args, ctx)
+                    with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
+                        result = await tool.execute(args, ctx)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -788,7 +1040,14 @@ class ToolExecutor:
                         summary=f"异常: {type(exc).__name__}",
                         status="error",
                     )
-                return result, int((time.perf_counter() - t0) * 1000)
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                finish_trace_span(
+                    ctx.config, tool_handle,
+                    outcome="ok" if result.ok else "error",
+                    summary=result.summary, output_preview=result.output,
+                    metrics={"duration_ms": elapsed_ms},
+                )
+                return result, elapsed_ms
 
         gathered = await asyncio.gather(
             *(_execute_one(index) for index in group),
@@ -814,6 +1073,15 @@ class ToolExecutor:
                 )
             else:
                 results[index] = item
+        finish_trace_span(
+            ctx.config, parallel_handle,
+            outcome="ok" if all(result.ok for result, _ in results.values()) else "error",
+            summary=f"并行只读工具批次完成（{len(results)} 个）",
+            metrics={
+                "duration_ms": int((time.perf_counter() - parallel_started) * 1000),
+                "tool_calls": len(results),
+            },
+        )
         return results
 
     def _supports_server_events(self) -> bool:
@@ -842,7 +1110,9 @@ class ToolExecutor:
             params = inspect.signature(self.llm_router.complete_with_tools).parameters
         except (TypeError, ValueError):
             return False
-        return "thinking_effort" in params
+        return "thinking_effort" in params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
 
     @staticmethod
     def _message_tokens(messages: List[Dict[str, Any]]) -> int:
