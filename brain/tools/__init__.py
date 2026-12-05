@@ -82,6 +82,7 @@ from brain.tools.skill_tools import (
     SkillManageTool,
 )
 from brain.tools.surface_tools import DocProposeDiffTool
+from brain.tools.trace_tools import TraceInspectTool
 from brain.tools.ui_control import OpenQimingxingUITool
 from brain.tools.wiki_tools import (
     JournalAppendTool,
@@ -146,6 +147,7 @@ def build_default_tool_registry(
     ))
     registry.register(InboxScanTool(config))
     registry.register(WorkHistoryInspectTool())
+    registry.register(TraceInspectTool())
     registry.register(DocInspectTool())
     registry.register(SheetReadTool())
     registry.register(SheetQueryTool())
@@ -217,6 +219,7 @@ __all__ = [
     "TaskDispatchTool",
     "TaskFollowupTool",
     "TaskInspectTool",
+    "TraceInspectTool",
     "ListTasksTool",
     "MCPClientManager",
     "MCPOAuthCoordinator",

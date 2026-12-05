@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from brain.app.routes._deps import RouteDeps
+from brain.workers.store import WorkerSpecError
+
+
+def _check_loopback(request: Request, deps: RouteDeps) -> None:
+    host = request.client.host if request.client else ""
+    if host not in deps.loopback_hosts:
+        raise HTTPException(status_code=403, detail="Traces access is restricted to localhost.")
+
+
+def _service(request: Request, name: str) -> Any:
+    service = getattr(request.app.state, name, None)
+    if service is None:
+        raise HTTPException(status_code=503, detail=f"{name} unavailable")
+    return service
+
+
+def _cursor(raw: str) -> Optional[tuple[float, str]]:
+    if not raw:
+        return None
+    try:
+        created, span_id = raw.split(":", 1)
+        return float(created), span_id
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="invalid trace cursor")
+
+
+def _wire_trace(result: Dict[str, Any]) -> Dict[str, Any]:
+    payload = dict(result)
+    cursor = payload.get("next_cursor")
+    if isinstance(cursor, (tuple, list)) and len(cursor) == 2:
+        payload["next_cursor"] = f"{cursor[0]}:{cursor[1]}"
+    return payload
+
+
+def _wire_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
+    payload = dict(proposal)
+    patch = payload.get("patch_json") or "{}"
+    if isinstance(patch, str):
+        try:
+            patch = json.loads(patch)
+        except (TypeError, json.JSONDecodeError):
+            patch = {}
+    if isinstance(patch, dict):
+        for key in ("before_yaml", "after_yaml", "unified_diff"):
+            if key in patch:
+                payload[key] = patch[key]
+    return payload
+
+
+def build_traces_router(*, deps: RouteDeps) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/api/traces/analytics")
+    async def analytics(request: Request, window: str = "7d", worker_slug: str = "") -> JSONResponse:
+        _check_loopback(request, deps)
+        days = 1 if window == "24h" else 7
+        service = _service(request, "trace_query_service")
+        return JSONResponse(
+            {"status": "ok", "analytics": await service.analytics(window_days=days, worker_slug=worker_slug or None)}
+        )
+
+    @router.get("/api/traces/by-task/{task_id}")
+    async def by_task(
+        request: Request,
+        task_id: str,
+        include_abandoned: bool = True,
+        limit: int = 100,
+        cursor: str = "",
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 50 or limit > 200:
+            raise HTTPException(status_code=422, detail="limit must be between 50 and 200")
+        service = _service(request, "trace_query_service")
+        trace_id = await service.get_by_task(task_id)
+        if not trace_id:
+            raise HTTPException(status_code=404, detail="trace not found")
+        trace = await service.get_trace(
+            trace_id,
+            include_abandoned=include_abandoned,
+            limit=limit,
+            cursor=_cursor(cursor),
+        )
+        return JSONResponse({"status": "ok", "trace_id": trace_id, "trace": _wire_trace(trace)})
+
+    @router.get("/api/traces/{trace_id}/pitfalls")
+    async def pitfalls(request: Request, trace_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        service = _service(request, "trace_query_service")
+        return JSONResponse({"status": "ok", "pitfalls": await service.get_pitfalls(trace_id)})
+
+    @router.get("/api/traces/{trace_id}")
+    async def trace(
+        request: Request,
+        trace_id: str,
+        include_abandoned: bool = False,
+        limit: int = 100,
+        cursor: str = "",
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 50 or limit > 200:
+            raise HTTPException(status_code=422, detail="limit must be between 50 and 200")
+        service = _service(request, "trace_query_service")
+        result = await service.get_trace(
+            trace_id,
+            include_abandoned=include_abandoned,
+            limit=limit,
+            cursor=_cursor(cursor),
+        )
+        if not result.get("spans"):
+            raise HTTPException(status_code=404, detail="trace not found")
+        return JSONResponse({"status": "ok", "trace": _wire_trace(result)})
+
+    @router.get("/api/workers/{slug}/proposals")
+    async def list_proposals(request: Request, slug: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        service = _service(request, "proposal_service")
+        return JSONResponse({"status": "ok", "proposals": [_wire_proposal(item) for item in await service.list_for_worker(slug)]})
+
+    @router.post("/api/workers/{slug}/proposals/{proposal_id}/apply")
+    async def apply_proposal(request: Request, slug: str, proposal_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        service = _service(request, "proposal_service")
+        try:
+            proposal = await service.apply(proposal_id, expected_slug=slug)
+        except WorkerSpecError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if str(proposal.get("worker_slug") or "") != slug:
+            raise HTTPException(status_code=409, detail="proposal worker mismatch")
+        return JSONResponse({"status": "ok", "proposal": _wire_proposal(proposal)})
+
+    @router.post("/api/workers/{slug}/proposals/{proposal_id}/dismiss")
+    async def dismiss_proposal(request: Request, slug: str, proposal_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        service = _service(request, "proposal_service")
+        try:
+            proposal = await service.dismiss(proposal_id, expected_slug=slug)
+        except WorkerSpecError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if str(proposal.get("worker_slug") or "") != slug:
+            raise HTTPException(status_code=409, detail="proposal worker mismatch")
+        return JSONResponse({"status": "ok", "proposal": _wire_proposal(proposal)})
+
+    @router.post("/api/workers/{slug}/proposals/{proposal_id}/revert")
+    async def revert_proposal(request: Request, slug: str, proposal_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        service = _service(request, "proposal_service")
+        try:
+            proposal = await service.revert(proposal_id, expected_slug=slug)
+        except WorkerSpecError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if str(proposal.get("worker_slug") or "") != slug:
+            raise HTTPException(status_code=409, detail="proposal worker mismatch")
+        return JSONResponse({"status": "ok", "proposal": _wire_proposal(proposal)})
+
+    return router

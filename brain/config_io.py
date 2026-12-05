@@ -31,6 +31,7 @@ from brain.config_models import (
     WikiConfig,
     ShellToolConfig,
     SkillsConfig,
+    TelemetryConfig,
     UsageAlertConfig,
     ToolsConfig,
     SchedulerConfig,
@@ -290,6 +291,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     )
     ig_raw = tools_raw.get("image_gen") or {}
     shell_raw = tools_raw.get("shell") or {}
+    telemetry_raw = tools_raw.get("telemetry") or {}
+    if not isinstance(telemetry_raw, dict):
+        telemetry_raw = {}
     skills_raw = tools_raw.get("skills") or {}
     external_raw = tools_raw.get("external_skills") or {}
     if not isinstance(external_raw, dict):
@@ -394,6 +398,15 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             timeout_sec=int(shell_raw.get("timeout_sec", 30)),
             default_cwd=str(shell_raw.get("default_cwd", "~")),
             max_output_chars=int(shell_raw.get("max_output_chars", 4000)),
+        ),
+        telemetry=TelemetryConfig(
+            enabled=bool(telemetry_raw.get("enabled", True)),
+            max_queue_items=int(telemetry_raw.get("max_queue_items", 10_000)),
+            max_queue_bytes=int(telemetry_raw.get("max_queue_bytes", 8 * 1024 * 1024)),
+            flush_interval_ms=int(telemetry_raw.get("flush_interval_ms", 100)),
+            flush_batch_size=int(telemetry_raw.get("flush_batch_size", 100)),
+            ws_dispatch_interval_ms=int(telemetry_raw.get("ws_dispatch_interval_ms", 100)),
+            retention_days=int(telemetry_raw.get("retention_days", 30)),
         ),
         skills=SkillsConfig(
             auto_learn=bool(skills_raw.get("auto_learn", True)),

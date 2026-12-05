@@ -93,6 +93,12 @@ class TaskDispatchTool(Tool):
             },
             "allow_downloads": {"type": "boolean"},
             "max_page_actions": {"type": "integer", "minimum": 1, "maximum": 200},
+            "worker_slug": {
+                "type": "string",
+                "description": (
+                    "可选专职代理 slug（如 research_analyst / doc_secretary / sheet_architect / code_craftsman / browser_scout 或自定义 slug）"
+                ),
+            },
             "profile_id": {
                 "type": "string",
                 "description": (
@@ -158,7 +164,7 @@ class TaskDispatchTool(Tool):
             packs = ["web_research"]
         accepted = {
             "web_research", "dev_ops", "macos_office", "media_studio",
-            "doc_office", "browser_auto",
+            "doc_office", "knowledge_wiki", "browser_auto",
         }
         clean_packs = [
             str(p).strip() for p in packs
@@ -198,6 +204,7 @@ class TaskDispatchTool(Tool):
             "max_page_actions": int(arguments.get("max_page_actions") or 40),
             "profile_id": str(arguments.get("profile_id") or "").strip()[:80],
         }
+        worker_slug = str(arguments.get("worker_slug") or "").strip().lower() or "general"
         record = await runner.submit(
             title=title,
             goal_prompt=goal,
@@ -205,6 +212,7 @@ class TaskDispatchTool(Tool):
             packs=clean_packs,
             mandate=mandate,
             origin="explicit_user",
+            worker_slug=worker_slug,
         )
         return ToolResult(
             ok=True,

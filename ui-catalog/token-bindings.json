@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "description": "Mechanical token bindings. Product-derived values are reported as DRIFT; use --strict-tokens to enforce zero drift.",
+  "bindings": [
+    {
+      "token": "semantic.light.accent.default",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let accent = dynamic\\(\\s*light: hex\\(0x([0-9A-Fa-f]+)\\),\\s*dark: hex\\(0x([0-9A-Fa-f]+)\\)",
+          "group": 1,
+          "format": "hex-rgb"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--accent:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--accent:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.dark.accent.default",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let accent = dynamic\\(\\s*light: hex\\(0x([0-9A-Fa-f]+)\\),\\s*dark: hex\\(0x([0-9A-Fa-f]+)\\)",
+          "group": 2,
+          "format": "hex-rgb"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--accent:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--accent:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.light.surface.canvas",
+      "targets": [
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.dark.surface.canvas",
+      "targets": [
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.light.text.primary",
+      "targets": [
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--fg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--fg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.dark.text.primary",
+      "targets": [
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--fg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--fg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.light.action.primaryBg",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let primaryFill = dynamic\\(light: hex\\(0x([0-9A-Fa-f]+)\\), dark: hex\\(0x([0-9A-Fa-f]+)\\)\\)",
+          "group": 1,
+          "format": "hex-rgb"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--action-primary-bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--action-primary-bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": ":root",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "semantic.dark.action.primaryBg",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let primaryFill = dynamic\\(light: hex\\(0x([0-9A-Fa-f]+)\\), dark: hex\\(0x([0-9A-Fa-f]+)\\)\\)",
+          "group": 2,
+          "format": "hex-rgb"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "--action-primary-bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "--action-primary-bg:\\s*(#[0-9A-Fa-f]{6})\\s*;",
+          "scope": "html[data-theme=\"dark\"]",
+          "format": "hex"
+        }
+      ]
+    },
+    {
+      "token": "primitive.radius.control",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let controlRadius:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "border-radius:\\s*([0-9.]+)px\\s*;",
+          "scope": ".qmx-diff-btn",
+          "format": "number"
+        },
+        {
+          "path": "sheet_web/src/styles.css",
+          "regex": "border-radius:\\s*([0-9.]+)px\\s*;",
+          "scope": ".toolbar-button",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "token": "component.layout.listColumnWidth",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let listColumnWidth:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "token": "component.layout.readingMaxWidth",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let readingMaxWidth:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        },
+        {
+          "path": "editor_web/src/styles.css",
+          "regex": "max-width:\\s*([0-9.]+)px\\s*;",
+          "scope": ".editor-shell",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "token": "component.layout.sidebarWidth",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let sidebarWidth:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "token": "component.layout.sidebarMinWidth",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let sidebarMinWidth:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        }
+      ]
+    },
+    {
+      "token": "component.layout.sidebarMaxWidth",
+      "targets": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/UI/DesignSystem.swift",
+          "regex": "static let sidebarMaxWidth:\\s*CGFloat\\s*=\\s*([0-9.]+)",
+          "format": "number"
+        }
+      ]
+    }
+  ]
+}

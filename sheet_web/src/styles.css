@@ -2,7 +2,7 @@
   color-scheme: light;
   /* design-tokens.json v3.0.0 — Crisp Paper Light */
   --bg: #ffffff;
-  --fg: #111113;
+  --fg: #18181b;
   --fg-muted: #3f3f46;
   --fg-subtle: #686873;
   --border: rgba(24, 24, 27, 0.10);
@@ -17,9 +17,9 @@
   --action-primary-bg: #18181b;
   --action-primary-hover: #2c2c32;
   --action-primary-fg: #ffffff;
-  --accent: #2563eb;
-  --accent-soft: rgba(37, 99, 235, 0.09);
-  --selection-bg: rgba(37, 99, 235, 0.12);
+  --accent: #2f4f7f;
+  --accent-soft: rgba(47, 79, 127, 0.09);
+  --selection-bg: rgba(47, 79, 127, 0.12);
   --warning: #d97706;
   --diff-add-bg: rgba(22, 163, 74, 0.10);
   --diff-add-text: #16a34a;
@@ -50,7 +50,7 @@ html[data-theme="dark"] {
   -webkit-font-smoothing: antialiased;
   /* design-tokens.json v3.0.0 — Herdr Graphite Dark */
   --bg: #17171a;
-  --fg: #f5f5f7;
+  --fg: #ededef;
   --fg-muted: #b4b4bc;
   --fg-subtle: #82828c;
   --border: rgba(255, 255, 255, 0.06);

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from protocol.models import TaskWatchdogAlertPayload
 
 from brain.memory.models import BackgroundTaskRecord
+from brain.telemetry.digest import build_model_trace_digest
 from brain.watchdog import SemanticWatchdog, WatchdogDecision
 
 logger = logging.getLogger("qimingxing.worker.watchdog")
@@ -67,6 +68,25 @@ class WatchdogMixin:
             await self._apply_watchdog_decision(record, decision)
         return decisions
 
+    async def _trace_avoidance_brief(self, record: BackgroundTaskRecord) -> str:
+        service = getattr(self, "trace_query_service", None)
+        if service is None:
+            return ""
+        trace_id = str((record.checkpoint or {}).get("trace_id") or "")
+        if not trace_id:
+            return ""
+        try:
+            trace = await asyncio.wait_for(
+                service.get_trace(trace_id, include_abandoned=True, limit=200),
+                timeout=0.2,
+            )
+            return build_model_trace_digest(
+                trace.get("spans") or [], budget_tokens=800, focus="pitfalls"
+            )
+        except Exception:
+            logger.debug("Trace avoidance brief unavailable for %s", record.task_id, exc_info=True)
+            return ""
+
     async def _apply_watchdog_decision(
         self,
         record: BackgroundTaskRecord,
@@ -82,6 +102,7 @@ class WatchdogMixin:
 
         if decision.action == "nudge":
             state["nudge_count"] = int(state.get("nudge_count") or 0) + 1
+            brief = await self._trace_avoidance_brief(record)
             await self.backend.add_task_inbox(
                 task_id,
                 sender="watchdog",
@@ -90,6 +111,7 @@ class WatchdogMixin:
                     + " 如果任务有执行计划，请先调用 plan_update 修订当前里程碑"
                     "（标记 blocked 或调整状态）再换方法；若被环境或权限卡住，"
                     "请直接说明阻塞点，不要重复同一调用。"
+                    + (f"\n\n【前情避坑简报】\n{brief}" if brief else "")
                 ),
             )
             await self.backend.update_background_task(

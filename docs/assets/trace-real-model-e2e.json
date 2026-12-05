@@ -1,0 +1,19 @@
+{
+  "captured_at": "2026-12-06",
+  "model": "deepseek-flash",
+  "scope": "Real-model Worker E2E: create Python calculator package, run unittest, merge and revert",
+  "runs": [
+    {"mode": "enabled", "elapsed_sec": 24.221, "span_count": 34, "status": "completed", "merged": true, "reverted": true},
+    {"mode": "disabled", "elapsed_sec": 20.082, "span_count": 0, "status": "completed", "merged": true, "reverted": true},
+    {"mode": "enabled", "elapsed_sec": 21.629, "span_count": 37, "status": "completed", "merged": true, "reverted": true},
+    {"mode": "disabled", "elapsed_sec": 22.274, "span_count": 0, "status": "completed", "merged": true, "reverted": true},
+    {"mode": "enabled", "elapsed_sec": 67.562, "span_count": 56, "status": "completed", "merged": true, "reverted": true},
+    {"mode": "disabled", "elapsed_sec": 17.796, "span_count": 0, "status": "completed", "merged": true, "reverted": true}
+  ],
+  "enabled_median_sec": 24.221,
+  "disabled_median_sec": 20.082,
+  "median_delta_pct": 20.6105,
+  "functional_result": "PASS",
+  "performance_conclusion": "Inconclusive for the <1% gate: real-model latency variance (17.8-67.6s) dominates Trace overhead. The deterministic 20-tool benchmark is the performance gate.",
+  "trace_integrity": "All enabled runs produced prod-only spans covering model turns, tools, approvals, Verifier and Git merge/revert; zero dropped spans."
+}

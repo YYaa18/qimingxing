@@ -2,7 +2,7 @@
   color-scheme: light;
   /* Crisp Paper Light (design-tokens.json v3.0.0) */
   --bg: #ffffff;
-  --fg: #111113;
+  --fg: #18181b;
   --fg-muted: #3f3f46;
   --fg-subtle: #686873;
   --border: rgba(24, 24, 27, 0.07);
@@ -13,11 +13,11 @@
   --action-primary-bg: #18181b;
   --action-primary-hover: #2c2c32;
   --action-primary-fg: #ffffff;
-  --accent: #2563eb;
-  --accent-soft: rgba(37, 99, 235, 0.09);
-  --selection-bg: rgba(37, 99, 235, 0.12);
-  --chip-bg: rgba(37, 99, 235, 0.09);
-  --chip-fg: #2563eb;
+  --accent: #2f4f7f;
+  --accent-soft: rgba(47, 79, 127, 0.09);
+  --selection-bg: rgba(47, 79, 127, 0.12);
+  --chip-bg: rgba(47, 79, 127, 0.09);
+  --chip-fg: #2f4f7f;
   --code-bg: #f4f5f6;
   --code-fg: #dc2626;
   --diff-del-bg: rgba(220, 38, 38, 0.09);
@@ -27,7 +27,7 @@
   --diff-add-fg: #16a34a;
   --diff-accept-bg: #16a34a;
   --shadow-float: 0 8px 26px rgba(24, 24, 27, 0.11), 0 1px 3px rgba(24, 24, 27, 0.06);
-  --callout-note-bg: rgba(37, 99, 235, 0.07);
+  --callout-note-bg: rgba(47, 79, 127, 0.07);
   --callout-tip-bg: rgba(22, 163, 74, 0.08);
   --callout-important-bg: #f4f5f6;
   --callout-warning-bg: rgba(217, 119, 6, 0.10);
@@ -50,7 +50,7 @@ html[data-theme="dark"] {
   -webkit-font-smoothing: antialiased;
   /* Herdr Graphite Dark (design-tokens.json v3.0.0) */
   --bg: #17171a;
-  --fg: #f5f5f7;
+  --fg: #ededef;
   --fg-muted: #b4b4bc;
   --fg-subtle: #82828c;
   --border: rgba(255, 255, 255, 0.06);

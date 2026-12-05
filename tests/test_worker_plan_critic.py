@@ -632,7 +632,8 @@ async def test_worker_runs_plan_execute_critic_and_bounded_rework(
             await asyncio.sleep(0.05)
 
         current = await runner.get_task(record.task_id)
-        assert current is not None and current.status == "completed"
+        assert current is not None and current.status == "failed"
+        assert "验收未通过" in current.current_step
         assert router.planner_calls == 1
         assert router.critic_calls == 2
         assert router.rework_seen is True

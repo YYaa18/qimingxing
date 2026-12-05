@@ -656,83 +656,126 @@ enum UIPreviewDumper {
             )
         }
 
-        let demoProfileComponents: [String: Any] = [
-            "instructions": [
-                "append_worker_prompt": "只修改授权输出目录中的文件；不得覆盖源文件。"
-            ],
-            "packs_and_tools": [
-                "allowed_packs": ["doc_office", "knowledge_wiki"],
-                "disable_tools": ["shell_exec"],
-                "argument_narrowing": [
-                    "doc_generate": [
-                        "output_path": ["deny_patterns": ["/源文件/"]]
+        let demoWorkerItems: [WorkerListItem] = [
+            WorkerListItem(
+                slug: "research_analyst",
+                spec: WorkerSpec(
+                    identity: WorkerIdentitySpec(
+                        slug: "research_analyst",
+                        name: "深度调研员",
+                        icon: "magnifyingglass.circle.fill",
+                        accentColor: "indigo",
+                        description: "联网检索多源一手资料、交叉核验事实并沉淀到活文档。",
+                        enabled: true,
+                        builtin: true,
+                        triggers: WorkerTriggersSpec(mentions: ["@调研员"])
+                    ),
+                    model: WorkerModelSpec(thinkingEffort: "medium", maxSteps: 18),
+                    tools: WorkerToolsSpec(allowedPacks: ["web_research", "knowledge_wiki"])
+                ),
+                resolvedTools: ["ask_user", "web_fetch", "web_search", "wiki_read", "wiki_search"],
+                stats: WorkerStats7d(
+                    runs7d: 14,
+                    completed7d: 13,
+                    failed7d: 1,
+                    successRate7d: 0.929,
+                    avgDurationMs7d: 18400,
+                    lastRunAt: now.timeIntervalSince1970 - 1200,
+                    topPitfalls: [
+                        WorkerPitfallStat(code: .pathMandateViolation, count: 5, rate: 0.36),
+                        WorkerPitfallStat(code: .toolSchemaError, count: 3, rate: 0.21),
+                        WorkerPitfallStat(code: .loopRepeat, count: 2, rate: 0.14),
                     ]
-                ],
-            ],
-            "mandate": ["max_steps": 12, "browser_mode": "isolated"],
-            "skills": ["visibility": "scoped", "allowed_tags": ["doc_office"]],
-            "verifier": ["acceptance_criteria": ["所有产物均位于授权目录且可正常打开"]],
-        ]
-        let demoProfileSummary = WorkerProfileSummary(
-            profileId: "doc_office_strict",
-            name: "办公文档严格交付",
-            description: "只使用 doc_office，禁止 shell 兜底，所有产物必须落在授权目录。",
-            version: 1,
-            source: "seed",
-            seed: true,
-            isDefault: true,
-            domains: WorkerProfileDomainSummary(
-                allowedPacks: ["doc_office", "knowledge_wiki"],
-                enabledTools: [],
-                disabledTools: ["shell_exec"],
-                argumentNarrowingTools: ["doc_generate"],
-                skillVisibility: "scoped",
-                pinnedSkills: [],
-                mcpServers: [],
-                verifierCriteria: ["所有产物均位于授权目录且可正常打开"]
-            )
-        )
-        let demoProfileDetail = WorkerProfileDetail(
-            profileId: demoProfileSummary.profileId,
-            name: demoProfileSummary.name,
-            description: demoProfileSummary.description,
-            version: demoProfileSummary.version,
-            source: demoProfileSummary.source,
-            seed: demoProfileSummary.seed,
-            isDefault: demoProfileSummary.isDefault,
-            domains: demoProfileSummary.domains,
-            componentsJSON: WorkerProfileDetail.prettyJSON(demoProfileComponents)
-        )
-        let demoProfileConfig = WorkerProfileConfig(
-            enabled: true,
-            defaultProfileId: "doc_office_strict",
-            allowSharedImport: false,
-            rootDir: "/tmp/qmx_demo_worker_profiles"
-        )
-        let demoProfileOptions = WorkerProfileOptions(
-            packs: [
-                "web_research", "dev_ops", "macos_office", "media_studio",
-                "doc_office", "knowledge_wiki", "external_skills", "browser_auto",
-            ],
-            tools: ["doc_generate", "doc_inspect", "python_sandbox", "shell_exec"],
-            skillVisibilities: ["inherit", "scoped", "strict"],
-            browserModes: ["isolated", "live"]
-        )
-        store.selectedSection = .workerProfiles
-        render(
-            SettingsRootView(
-                store: store,
-                brainClient: client,
-                supervisor: supervisor,
-                desktopActions: desktop,
-                onClose: {},
-                previewWorkerProfiles: [demoProfileSummary],
-                previewWorkerProfileDetail: demoProfileDetail,
-                previewWorkerProfileConfig: demoProfileConfig,
-                previewWorkerProfileOptions: demoProfileOptions
+                )
             ),
-            size: CGSize(width: 860, height: 760),
-            to: outputDir.appendingPathComponent("settings_worker_profiles.png")
+            WorkerListItem(
+                slug: "doc_secretary",
+                spec: WorkerSpec(
+                    identity: WorkerIdentitySpec(
+                        slug: "doc_secretary",
+                        name: "办公文档秘书",
+                        icon: "doc.text.fill",
+                        accentColor: "blue",
+                        description: "处理 PDF、Word、Excel 整理与批量重命名，禁止 shell 兜底。",
+                        enabled: true,
+                        builtin: true,
+                        triggers: WorkerTriggersSpec(mentions: ["@文档秘书"])
+                    ),
+                    model: WorkerModelSpec(thinkingEffort: "low", maxSteps: 16),
+                    tools: WorkerToolsSpec(allowedPacks: ["doc_office"], disableTools: ["shell_exec"])
+                ),
+                resolvedTools: ["ask_user", "doc_generate", "doc_inspect", "doc_match_rename"],
+                stats: WorkerStats7d(
+                    runs7d: 8,
+                    completed7d: 8,
+                    failed7d: 0,
+                    successRate7d: 1.0,
+                    avgDurationMs7d: 9200,
+                    lastRunAt: now.timeIntervalSince1970 - 3600
+                )
+            ),
+        ]
+        render(
+            WorkersCenterView(brainClient: client, previewItems: demoWorkerItems),
+            size: CGSize(width: 920, height: 680),
+            to: outputDir.appendingPathComponent("workspace_workers.png")
+        )
+
+        let emptyWorkers = WorkersStore(previewItems: [])
+        render(
+            WorkersCenterView(brainClient: client, previewStore: emptyWorkers),
+            size: CGSize(width: 920, height: 680),
+            to: outputDir.appendingPathComponent("workers_empty.png")
+        )
+
+        let failedWorkers = WorkersStore(previewItems: [])
+        failedWorkers.statusMessage = "无法连接本地 Brain 服务，请确认服务已启动。"
+        failedWorkers.statusIsError = true
+        render(
+            WorkersCenterView(brainClient: client, previewStore: failedWorkers),
+            size: CGSize(width: 920, height: 680),
+            to: outputDir.appendingPathComponent("workers_error.png")
+        )
+
+        let noMatchWorkers = WorkersStore(previewItems: demoWorkerItems)
+        noMatchWorkers.searchQuery = "不存在的代理"
+        render(
+            WorkersCenterView(brainClient: client, previewStore: noMatchWorkers),
+            size: CGSize(width: 820, height: 540),
+            to: outputDir.appendingPathComponent("workers_no_results.png")
+        )
+
+        let studioWorkers = WorkersStore(
+            previewItems: demoWorkerItems,
+            previewProposals: ["research_analyst": [proposalPreview()]]
+        )
+        studioWorkers.openWorkbench(for: demoWorkerItems[0])
+        studioWorkers.coBuildMessages = [
+            WorkerCoBuildMessage(
+                role: .user,
+                text: "把联网调研作为核心能力，并保留来源引用。"
+            ),
+            WorkerCoBuildMessage(
+                role: .assistant,
+                text: "已更新能力包与确定性验收要求。右侧六个模块现在可以直接微调。",
+                changedModules: [.tools, .verifier]
+            ),
+        ]
+        render(
+            WorkersCenterView(brainClient: client, previewStore: studioWorkers),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workers_studio.png")
+        )
+        render(
+            WorkersCenterView(brainClient: client, previewStore: studioWorkers),
+            size: CGSize(width: 820, height: 540),
+            to: outputDir.appendingPathComponent("workers_studio_narrow.png")
+        )
+
+        render(
+            previewFrameworkFoundation,
+            size: CGSize(width: 920, height: 760),
+            to: outputDir.appendingPathComponent("framework_foundation.png")
         )
 
         store.selectedSection = .shortcuts
@@ -1241,6 +1284,62 @@ enum UIPreviewDumper {
         )
         render(taskView, size: CGSize(width: 920, height: 620), to: outputDir.appendingPathComponent("workspace_task_phase.png"))
 
+        let healthyTrace = tracePreviewResponse(unresolvedPitfall: false)
+        render(
+            TaskTraceXRayView(
+                taskId: "task_bg_trace_healthy",
+                taskStatus: "completed",
+                brainClient: client,
+                previewResponse: healthyTrace,
+                initialExpanded: false
+            ),
+            size: CGSize(width: 760, height: 120),
+            to: outputDir.appendingPathComponent("trace_xray_collapsed.png")
+        )
+        render(
+            TaskTraceXRayView(
+                taskId: "task_bg_trace_failed",
+                taskStatus: "failed",
+                brainClient: client,
+                previewResponse: tracePreviewResponse(unresolvedPitfall: true)
+            ),
+            size: CGSize(width: 760, height: 520),
+            to: outputDir.appendingPathComponent("trace_xray_failed_expanded.png")
+        )
+        render(
+            TaskTraceXRayView(
+                taskId: "task_bg_trace_pitfalls",
+                taskStatus: "completed",
+                brainClient: client,
+                previewResponse: tracePreviewResponse(unresolvedPitfall: true),
+                initialExpanded: true,
+                initialPitfallsOnly: true
+            ),
+            size: CGSize(width: 760, height: 360),
+            to: outputDir.appendingPathComponent("trace_xray_pitfalls_only.png")
+        )
+        render(
+            TaskTraceXRayView(
+                taskId: "task_bg_trace_branches",
+                taskStatus: "completed",
+                brainClient: client,
+                previewResponse: tracePreviewResponse(unresolvedPitfall: false),
+                initialExpanded: true,
+                initialIncludeAbandoned: true
+            ),
+            size: CGSize(width: 760, height: 560),
+            to: outputDir.appendingPathComponent("trace_xray_branches.png")
+        )
+        render(
+            WorkerProposalDiffSheet(
+                proposal: proposalPreview(),
+                onClose: {},
+                onAction: { _ in }
+            ),
+            size: CGSize(width: 680, height: 520),
+            to: outputDir.appendingPathComponent("worker_proposal_diff.png")
+        )
+
         // 7. Real NSPanel lifecycle verification (idle -> Q&A -> New Chat).
         // Offscreen-only CI runs pass includePanelLifecycle=false.
         if includePanelLifecycle {
@@ -1389,6 +1488,241 @@ enum UIPreviewDumper {
         let safeArea = panel.contentView?.safeAreaInsets ?? NSEdgeInsets()
         print("PANEL_VERIFY PASS idle=\(idleFrame.size) thinking=\(thinkingFrame.size) streamMid=\(streamMidFrame.size) streamLong=\(streamLongFrame.size) final=\(finalFrame.size) after_new_chat=\(collapsedFrame.size) safeArea=(\(safeArea.top),\(safeArea.left),\(safeArea.bottom),\(safeArea.right)) isExpanded=\(controller.debugInputState.isExpanded) canBecomeKey=\(panel.canBecomeKey)")
         controller.hideAndRestoreFocus()
+    }
+
+    private static func tracePreviewResponse(unresolvedPitfall: Bool) -> TraceResponse {
+        let root = TraceSpan(
+            spanID: "spn_root",
+            traceID: "trc_preview",
+            ticketID: "bg_trace_preview",
+            originTurnID: "turn_preview",
+            phase: .router,
+            component: "router",
+            workerSlug: "router",
+            startedAt: 1_700_000_000,
+            durationMS: 40,
+            summary: "识别到调研任务并派发给专职代理"
+        )
+        let dispatch = TraceSpan(
+            spanID: "spn_dispatch",
+            parentSpanID: root.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .dispatch,
+            component: "dispatcher",
+            workerSlug: "research_analyst",
+            startedAt: 1_700_000_000.05,
+            durationMS: 20,
+            summary: "@调研员 直派命中"
+        )
+        let search = TraceSpan(
+            spanID: "spn_search",
+            parentSpanID: dispatch.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .execute,
+            component: "tool:web_search",
+            workerSlug: "research_analyst",
+            startedAt: 1_700_000_000.1,
+            durationMS: 820,
+            promptTokens: 420,
+            completionTokens: 120,
+            summary: "完成 6 个一手来源检索"
+        )
+        let pitfall = TraceSpan(
+            spanID: "spn_path_guard",
+            parentSpanID: dispatch.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .execute,
+            component: "tool:shell",
+            workerSlug: "research_analyst",
+            outcome: .blocked,
+            pitfallCode: .pathMandateViolation,
+            startedAt: 1_700_000_001,
+            durationMS: 12,
+            summary: "输出路径越过授权目录，已被代码层拦截",
+            resolved: !unresolvedPitfall,
+            recoverySpanID: unresolvedPitfall ? "" : "spn_recovery"
+        )
+        let recovery = TraceSpan(
+            spanID: "spn_recovery",
+            parentSpanID: dispatch.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .execute,
+            component: "tool:doc_generate",
+            workerSlug: "research_analyst",
+            startedAt: 1_700_000_001.05,
+            durationMS: 460,
+            summary: "改用授权输出目录并生成调研文档"
+        )
+        let verify = TraceSpan(
+            spanID: "spn_verify",
+            parentSpanID: dispatch.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .verify,
+            component: "verifier",
+            workerSlug: "research_analyst",
+            outcome: unresolvedPitfall ? .error : .ok,
+            startedAt: 1_700_000_002,
+            durationMS: 180,
+            summary: unresolvedPitfall ? "验收未通过：产物路径仍不在授权目录" : "来源、章节与产物路径验收通过"
+        )
+        let deliver = TraceSpan(
+            spanID: "spn_deliver",
+            parentSpanID: root.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            phase: .deliver,
+            component: "git_engine",
+            workerSlug: "research_analyst",
+            outcome: unresolvedPitfall ? .error : .ok,
+            startedAt: 1_700_000_002.2,
+            durationMS: 90,
+            summary: unresolvedPitfall ? "任务失败，保留完整轨迹用于返工" : "交付物已合并到主工作区"
+        )
+        let abandoned = TraceSpan(
+            spanID: "spn_abandoned_verify",
+            parentSpanID: dispatch.spanID,
+            traceID: root.traceID,
+            ticketID: root.ticketID,
+            originTurnID: root.originTurnID,
+            branch: "fork_from_spn_dispatch",
+            phase: .verify,
+            component: "verifier",
+            workerSlug: "research_analyst",
+            outcome: .error,
+            pitfallCode: .verifierReject,
+            startedAt: 1_700_000_001.5,
+            durationMS: 150,
+            summary: "旧分支缺少来源 URL，验收打回",
+            isAbandoned: true
+        )
+        return TraceResponse(
+            spans: [root, dispatch, search, pitfall, recovery, verify, deliver, abandoned],
+            summary: TraceSummary(
+                totalSpans: 12,
+                totalDurationMS: 2_290,
+                totalTokens: 540,
+                estimatedCostCNY: 0.018,
+                pitfallCount: 2,
+                resolvedPitfallCount: unresolvedPitfall ? 1 : 2,
+                unresolvedPitfallCount: unresolvedPitfall ? 1 : 0,
+                abandonedBranchCount: 1
+            ),
+            abandonedBranches: ["fork_from_spn_dispatch"],
+            nextCursor: nil
+        )
+    }
+
+    private static func proposalPreview() -> WorkerProposal {
+        WorkerProposal(
+            proposalID: "prop_preview",
+            workerSlug: "research_analyst",
+            pitfallCode: .pathMandateViolation,
+            title: "收窄调研输出目录",
+            rationale: "近 7 天出现 5 次路径越界。将写入范围收窄到独立调研目录，可减少无效重试并保留来源追踪。",
+            status: .pending,
+            beforeYAML: "mandate:\n  allowed_paths: []\n",
+            afterYAML: "mandate:\n  allowed_paths:\n    - /tmp/qmx-research\n",
+            unifiedDiff: " mandate:\n-  allowed_paths: []\n+  allowed_paths:\n+    - /tmp/qmx-research\n",
+            beforeMetrics: WorkerProposalMetrics(
+                successRate: 0.78,
+                averageSteps: 14,
+                averageCostCNY: 0.18,
+                pitfallRate: 0.18,
+                runs: 18
+            ),
+            afterMetrics: WorkerProposalMetrics(
+                successRate: 0.94,
+                averageSteps: 11,
+                averageCostCNY: 0.12,
+                pitfallRate: 0.04,
+                runs: 17
+            ),
+            baseGitCommit: "9f12ab34cd56",
+            appliedGitCommit: "",
+            revertedGitCommit: "",
+            evidenceTraceIDs: ["trc_preview"],
+            createdAt: 1_700_000_000,
+            updatedAt: 1_700_000_000
+        )
+    }
+
+    private static var previewFrameworkFoundation: some View {
+        QMXPageScaffold {
+            QMXPageHeader(
+                title: "框架基础组件",
+                subtitle: "页面骨架、状态、反馈与紧凑控件的统一样板。",
+                statusText: "Quiet Native v3"
+            ) {
+                Button("主要操作") {}
+                    .buttonStyle(.qmxProminent)
+            }
+        } content: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: QMXSpacing.md) {
+                    HStack(spacing: QMXSpacing.ms) {
+                        QMXSegmentedControl(
+                            options: [("all", "全部"), ("active", "在岗")],
+                            selection: .constant("all")
+                        )
+                        Spacer()
+                        QMXSearchField(text: .constant(""), placeholder: "搜索对象")
+                    }
+
+                    QMXInlineStatusBanner(
+                        message: "配置已保存并提交到 Git。",
+                        isError: false,
+                        onDismiss: {}
+                    )
+
+                    HStack(spacing: QMXSpacing.ms) {
+                        QMXCardContainer {
+                            VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+                                Text("静态卡片")
+                                    .font(QMXTypography.cardTitle)
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                Text("内容由页面提供，表面与交互状态由框架统一。")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                            }
+                            .frame(height: 90, alignment: .topLeading)
+                        }
+                        QMXCardContainer(isUpdated: true, action: {}) {
+                            VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+                                Text("可点击卡片")
+                                    .font(QMXTypography.cardTitle)
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                Text("刚更新")
+                                    .font(QMXTypography.label)
+                                    .foregroundStyle(QMXTheme.success)
+                            }
+                            .frame(height: 90, alignment: .topLeading)
+                        }
+                    }
+
+                    QMXInputField(label: "名称", placeholder: "输入对象名称", text: .constant(""))
+                    QMXStepperRow(label: "最大步数", value: .constant(12), range: 1...30, step: 1)
+
+                    QMXPageStateView(
+                        style: .noResults,
+                        title: "没有匹配的对象",
+                        message: "清空筛选词后再试。"
+                    )
+                    .frame(height: 180)
+                }
+                .padding(QMXSpacing.pageInset)
+            }
+        }
     }
 
     private static func render<V: View>(_ view: V, size: CGSize, to url: URL) {

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>启明星 · UI 组件资产目录</title>
+  <style>
+    :root {
+      --bg: #f2f3f6; --surface: #ffffff; --raised: #eceef0; --hover: #e4e6ea;
+      --text: #18181b; --secondary: #63636a; --tertiary: #8e8e93;
+      --border: rgba(24, 24, 27, .10); --accent: #2f4f7f; --accent-soft: #eaeff5;
+      --success: #246340; --warning: #b87333; --danger: #dc2626;
+      --radius: 12px; --shadow: 0 12px 36px rgba(17, 17, 19, .08);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      color: var(--text); background: var(--bg);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111113; --surface: #17171a; --raised: #1f1f24; --hover: #28282e;
+        --text: #ededef; --secondary: #b4b4bc; --tertiary: #82828c;
+        --border: rgba(255, 255, 255, .10); --accent: #60a5fa; --accent-soft: rgba(96, 165, 250, .14);
+        --success: #30d158; --warning: #f5a524; --danger: #ff453a;
+        --shadow: 0 16px 44px rgba(0, 0, 0, .36);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    button, input, select { font: inherit; color: inherit; }
+    button, select { cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 3px;
+    }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    code { font-family: "SF Mono", ui-monospace, monospace; font-size: .86em; }
+    .topbar {
+      position: sticky; top: 0; z-index: 5; padding: 18px 28px;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      border-bottom: 1px solid var(--border); backdrop-filter: blur(20px);
+    }
+    .topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; max-width: 1480px; margin: auto; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .mark { width: 30px; height: 30px; border-radius: 9px; background: var(--text); position: relative; }
+    .mark::after { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); left: 11px; top: 11px; }
+    h1 { font-size: 17px; letter-spacing: -.02em; margin: 0; font-weight: 650; }
+    .subtitle { color: var(--secondary); font-size: 12px; margin-top: 2px; }
+    .stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .stat { font-size: 12px; color: var(--secondary); border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px; }
+    main { max-width: 1480px; margin: auto; padding: 28px; }
+    .intro { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
+    .intro h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.035em; }
+    .intro p { margin: 0; color: var(--secondary); font-size: 14px; line-height: 1.6; max-width: 760px; }
+    .toolbar { display: grid; grid-template-columns: minmax(220px, 1fr) auto auto; gap: 10px; margin-bottom: 18px; }
+    .search, .filter {
+      height: 38px; border: 1px solid var(--border); border-radius: 9px;
+      background: var(--surface); padding: 0 12px;
+    }
+    .search { width: 100%; }
+    .search::placeholder { color: var(--tertiary); }
+    .filter { padding-right: 28px; }
+    .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--secondary); font-size: 12px; margin: 0 0 18px; }
+    .legend span { display: inline-flex; gap: 6px; align-items: center; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tertiary); }
+    .dot.actual { background: var(--success); } .dot.headless { background: var(--warning); } .dot.reference { background: var(--tertiary); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+    .card {
+      display: flex; flex-direction: column; min-height: 300px; text-align: left;
+      border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+      padding: 0; overflow: hidden; box-shadow: 0 1px 0 rgba(0,0,0,.02); transition: border-color .15s, transform .15s;
+    }
+    .card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-2px); }
+    .preview { height: 158px; background: var(--raised); border-bottom: 1px solid var(--border); display: grid; place-items: center; overflow: hidden; position: relative; }
+    .preview img { width: 100%; height: 100%; object-fit: contain; }
+    .preview-code { padding: 24px; color: var(--secondary); font: 12px/1.7 "SF Mono", ui-monospace, monospace; text-align: left; width: 100%; }
+    .preview-code strong { display: block; color: var(--text); font-size: 13px; margin-bottom: 8px; }
+    .card-body { padding: 16px; display: flex; flex-direction: column; gap: 9px; flex: 1; }
+    .card-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .card-title h3 { margin: 0; font-size: 15px; letter-spacing: -.015em; }
+    .id { color: var(--tertiary); font-size: 11px; margin-top: 3px; }
+    .badges { display: flex; gap: 5px; flex-wrap: wrap; }
+    .badge { font-size: 10px; line-height: 1; padding: 5px 7px; border-radius: 5px; background: var(--raised); color: var(--secondary); white-space: nowrap; }
+    .badge.stable { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+    .badge.experimental { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
+    .badge.reference, .badge.historical { color: var(--tertiary); }
+    .purpose { color: var(--secondary); font-size: 12px; line-height: 1.6; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .card-footer { margin-top: auto; padding-top: 8px; display: flex; justify-content: space-between; gap: 8px; color: var(--tertiary); font-size: 11px; }
+    .empty { padding: 64px 20px; text-align: center; color: var(--secondary); border: 1px dashed var(--border); border-radius: var(--radius); }
+    dialog { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    dialog::backdrop { background: rgba(0, 0, 0, .42); backdrop-filter: blur(4px); }
+    .detail-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 22px 24px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .detail-head h2 { margin: 0 0 5px; font-size: 22px; letter-spacing: -.025em; }
+    .close { border: 1px solid var(--border); background: var(--raised); border-radius: 8px; width: 30px; height: 30px; font-size: 18px; line-height: 1; }
+    .detail-body { padding: 22px 24px 28px; }
+    .detail-preview { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--raised); margin-bottom: 22px; }
+    .detail-preview img { display: block; width: 100%; max-height: 360px; object-fit: contain; }
+    .detail-preview a { display: block; padding: 16px; font-size: 13px; }
+    .detail-grid { display: grid; grid-template-columns: 130px 1fr; gap: 12px 18px; font-size: 13px; line-height: 1.65; }
+    .detail-grid dt { color: var(--tertiary); }
+    .detail-grid dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    .detail-grid pre { margin: 6px 0 0; padding: 12px; border-radius: 8px; background: var(--raised); white-space: pre-wrap; }
+    .section { margin-top: 24px; }
+    .section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--tertiary); margin: 0 0 8px; }
+    .section p, .section li { font-size: 13px; line-height: 1.7; }
+    .section ul { margin: 0; padding-left: 18px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
+    .action { border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; background: var(--raised); font-size: 12px; }
+    .action.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
+    footer { max-width: 1480px; margin: auto; padding: 8px 28px 32px; color: var(--tertiary); font-size: 11px; line-height: 1.7; }
+    @media (max-width: 720px) {
+      .topbar { padding: 14px 18px; } main { padding: 20px 18px; } .stats { display: none; }
+      .intro { display: block; } .toolbar { grid-template-columns: 1fr 1fr; } .search { grid-column: 1 / -1; }
+      .detail-grid { grid-template-columns: 1fr; gap: 4px; } .detail-grid dd { margin-bottom: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand"><div class="mark" aria-hidden="true"></div><div><h1>启明星 · UI 组件资产</h1><div class="subtitle">单一账本 / 真实源码 / 离线可视 / AI 可读</div></div></div>
+      <div class="stats" id="stats" aria-label="目录统计"></div>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <div><h2>先查资产，再写界面。</h2><p>产品组件描述当前实现；Stitch 与历史审计仅作设计参考。每条记录都说明何时使用、何时不要使用、源码在哪里，以及预览的可信度。</p></div>
+    </section>
+    <div class="toolbar">
+      <input class="search" id="search" type="search" placeholder="搜索组件、用途、源码或 token…" aria-label="搜索组件">
+      <select class="filter" id="category" aria-label="按分类筛选"><option value="">全部分类</option></select>
+      <select class="filter" id="scope" aria-label="按资产范围筛选"><option value="product">产品组件</option><option value="reference">设计参考</option><option value="all">全部资产</option></select>
+    </div>
+    <div class="legend"><span><i class="dot actual"></i>真实预览</span><span><i class="dot headless"></i>Headless 降级</span><span><i class="dot reference"></i>源稿 / 历史参考</span></div>
+    <section class="grid" id="grid" aria-live="polite"></section>
+    <div class="empty" id="empty" hidden>没有匹配的资产。试试更短的关键词，或切换到“全部资产”。</div>
+  </main>
+  <footer>数据源：<code>ui-catalog/catalog.json</code> · Token：<code>design-tokens.json</code> · 由 <code>scripts/ui_catalog.py</code> 生成。AI 使用说明见 <code>AI_INDEX.md</code>。</footer>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="detail-head"><div><h2 id="detail-title"></h2><div class="id" id="detail-id"></div></div><button class="close" id="close" aria-label="关闭详情">×</button></div>
+    <div class="detail-body" id="detail-body"></div>
+  </dialog>
+  <script type="application/json" id="catalog-data">__CATALOG_DATA__</script>
+  <script>
+    const entries = JSON.parse(document.getElementById('catalog-data').textContent);
+    const grid = document.getElementById('grid');
+    const empty = document.getElementById('empty');
+    const search = document.getElementById('search');
+    const category = document.getElementById('category');
+    const scope = document.getElementById('scope');
+    const detail = document.getElementById('detail');
+    let lastOpener = null;
+    const categoryLabels = {
+      foundation: '设计基础', input: '输入', cards: '卡片', 'rich-content': '富内容',
+      media: '媒体', navigation: '导航', workspace: '工作区', 'web-surface': 'Web 表面', 'design-reference': '设计参考'
+    };
+    const implementationLabels = { swiftui: 'SwiftUI', html: 'HTML / Web', 'design-reference': '设计稿', 'external-reference': '外部参考' };
+    const fidelityLabels = { actual: '真实预览', headless: 'Headless 降级', 'online-source': '联网源稿', 'offline-source': '离线源稿', reference: '参考' };
+    const statusLabels = { stable: '稳定', experimental: '实验性', reference: '参考', historical: '历史', generated: '生成产物' };
+    const make = (tag, className, text) => {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    };
+    const badge = (text, className = '') => make('span', `badge ${className}`, text);
+    const assetPath = path => path ? `../${path}` : '';
+    const products = entries.filter(entry => entry.kind !== 'reference');
+    const references = entries.filter(entry => entry.kind === 'reference');
+    document.getElementById('stats').replaceChildren(
+      make('span', 'stat', `${products.length} 个产品资产`),
+      make('span', 'stat', `${references.length} 份设计参考`),
+      make('span', 'stat', `${entries.length} 条记录`)
+    );
+    [...new Set(entries.map(entry => entry.category))].sort().forEach(value => {
+      const option = make('option', '', categoryLabels[value] || value); option.value = value; category.append(option);
+    });
+    function previewNode(entry, large = false) {
+      const image = entry.previews.find(item => item.path && /\.(png|jpg|jpeg|webp|gif)$/i.test(item.path));
+      if (!image) {
+        const box = make('div', large ? 'detail-preview' : 'preview');
+        const code = make('div', 'preview-code');
+        code.append(make('strong', '', entry.source.symbol || entry.source.path));
+        code.append(document.createTextNode(entry.previews.map(item => `${item.label} · ${fidelityLabels[item.fidelity]}`).join('\n')));
+        box.append(code); return box;
+      }
+      const box = make('div', large ? 'detail-preview' : 'preview');
+      const img = make('img'); img.src = assetPath(image.path); img.alt = `${entry.title}：${image.label}`; img.loading = large ? 'eager' : 'lazy';
+      img.addEventListener('error', () => { box.replaceChildren(); const fallback = make('div', 'preview-code', `预览不可用：${image.path}`); box.append(fallback); });
+      box.append(img); return box;
+    }
+    function card(entry) {
+      const button = make('button', 'card'); button.type = 'button'; button.setAttribute('aria-label', `查看 ${entry.title}`);
+      button.append(previewNode(entry));
+      const body = make('div', 'card-body');
+      const title = make('div', 'card-title'); const heading = make('div');
+      heading.append(make('h3', '', entry.title), make('div', 'id', entry.id));
+      const badges = make('div', 'badges'); badges.append(badge(statusLabels[entry.status], entry.status), badge(implementationLabels[entry.implementation]));
+      title.append(heading, badges); body.append(title, make('p', 'purpose', entry.usage.when));
+      const footer = make('div', 'card-footer'); footer.append(make('span', '', categoryLabels[entry.category] || entry.category), make('span', '', `${entry.states.length} 个状态`));
+      body.append(footer); button.append(body); button.addEventListener('click', () => openDetail(entry, button)); return button;
+    }
+    function addRow(list, label, value) {
+      list.append(make('dt', '', label));
+      const dd = make('dd');
+      if (value instanceof Node) dd.append(value); else dd.textContent = value;
+      list.append(dd);
+    }
+    function openDetail(entry, opener) {
+      document.getElementById('detail-title').textContent = entry.title;
+      document.getElementById('detail-id').textContent = `${entry.id} · ${categoryLabels[entry.category]} · ${statusLabels[entry.status]}`;
+      const body = document.getElementById('detail-body'); body.replaceChildren(); body.append(previewNode(entry, true));
+      const list = make('dl', 'detail-grid');
+      const source = entry.source.path + (entry.source.symbol ? ` :: ${entry.source.symbol}` : '');
+      const sourceLink = make('a', '', source); sourceLink.href = assetPath(entry.source.path); sourceLink.target = '_blank'; sourceLink.rel = 'noreferrer';
+      addRow(list, '源码', sourceLink);
+      addRow(list, '适用场景', entry.usage.when);
+      addRow(list, '不要用于', entry.usage.notWhen);
+      addRow(list, '状态', entry.states.join(' / ') || '未声明');
+      if (entry.variants?.length) addRow(list, '变体', entry.variants.join(' / '));
+      addRow(list, 'Tokens', entry.tokens.join('\n') || '无');
+      addRow(list, '依赖', entry.dependencies?.join(', ') || '无');
+      addRow(list, '无障碍', entry.accessibility.join('；') || '未登记');
+      entry.previews.forEach(item => addRow(list, fidelityLabels[item.fidelity], `${item.label}${item.path ? ` · ${item.path}` : ''}`));
+      body.append(list);
+      if (entry.usage.example) {
+        const section = make('section', 'section'); section.append(make('h3', '', '使用示例'));
+        const pre = make('pre', '', entry.usage.example); section.append(pre); body.append(section);
+      }
+      if (entry.notes?.length) {
+        const section = make('section', 'section'); section.append(make('h3', '', '注意事项'));
+        const ul = make('ul'); entry.notes.forEach(note => ul.append(make('li', '', note))); section.append(ul); body.append(section);
+      }
+      const actions = make('div', 'actions');
+      const copy = make('button', 'action primary', '复制给 AI 的组件说明'); copy.addEventListener('click', async () => {
+        const text = JSON.stringify(entry, null, 2);
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const textarea = document.createElement('textarea');
+          textarea.value = text; textarea.style.position = 'fixed'; textarea.style.opacity = '0';
+          document.body.append(textarea); textarea.select(); document.execCommand('copy'); textarea.remove();
+        }
+        copy.textContent = '已复制';
+      });
+      const raw = make('a', 'action', '打开源文件'); raw.href = assetPath(entry.source.path); raw.target = '_blank'; raw.rel = 'noreferrer';
+      actions.append(copy, raw); body.append(actions);
+      lastOpener = opener;
+      detail.showModal();
+    }
+    document.getElementById('close').addEventListener('click', () => detail.close());
+    detail.addEventListener('click', event => { if (event.target === detail) detail.close(); });
+    detail.addEventListener('close', () => { (lastOpener || search).focus(); });
+    function render() {
+      const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = entries.filter(entry => {
+        if (scope.value === 'product' && entry.kind === 'reference') return false;
+        if (scope.value === 'reference' && entry.kind !== 'reference') return false;
+        if (category.value && entry.category !== category.value) return false;
+        const haystack = JSON.stringify(entry).toLowerCase();
+        return terms.every(term => haystack.includes(term));
+      });
+      grid.replaceChildren(...matches.map(entry => card(entry)));
+      empty.hidden = matches.length > 0;
+    }
+    search.addEventListener('input', render); category.addEventListener('change', render); scope.addEventListener('change', render);
+    render();
+  </script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 
 /// Exponential backoff policy for Brain WebSocket reconnection.
@@ -47,6 +48,7 @@ final class BrainClient: ObservableObject {
     @Published var errorBannerText: String = ""
 
     @Published var backgroundTasks: [BackgroundTaskItem] = []
+    @Published var workerCount: Int = 0
     @Published var taskFollowupAcks: [String: String] = [:]
     @Published var taskWatchdogAlerts: [String: String] = [:]
     @Published var pendingApprovals: [PendingApprovalItem] = []
@@ -63,10 +65,13 @@ final class BrainClient: ObservableObject {
     var onShortcutsSynced: ((String, String, String) -> Void)?
     var onPendingApprovalsUpdated: (([PendingApprovalItem]) -> Void)?
     var onApprovalResolved: ((String) -> Void)?
+    var onTraceResync: (() -> Void)?
+    let traceEventSubject = PassthroughSubject<TraceSpanEvent, Never>()
 
     private let httpBase: String
     var apiBase: String { httpBase }
     private let wsURL: URL
+    let urlSession: URLSession
     private let appVersion: String
     private let desktopActions: DesktopActions
     private let audioPlayer: AudioStreamPlayer
@@ -92,10 +97,12 @@ final class BrainClient: ObservableObject {
         audioPlayer: AudioStreamPlayer,
         hostCapabilityDispatcher: HostCapabilityDispatcher? = nil,
         liveDocBridge: LiveDocSurfaceBridge? = nil,
-        liveSheetBridge: LiveSheetSurfaceBridge? = nil
+        liveSheetBridge: LiveSheetSurfaceBridge? = nil,
+        urlSession: URLSession = .shared
     ) {
         self.httpBase = httpBase
         self.wsURL = URL(string: wsURLString) ?? URL(string: "ws://127.0.0.1:18790/ws")!
+        self.urlSession = urlSession
         self.appVersion = appVersion
         self.desktopActions = desktopActions
         self.audioPlayer = audioPlayer
@@ -172,8 +179,7 @@ final class BrainClient: ObservableObject {
         pingTask?.cancel()
         webSocketTask?.cancel(with: .goingAway, reason: nil)
 
-        let session = URLSession(configuration: .default)
-        let task = session.webSocketTask(with: wsURL)
+        let task = urlSession.webSocketTask(with: wsURL)
         self.webSocketTask = task
         task.resume()
 
@@ -455,6 +461,19 @@ final class BrainClient: ObservableObject {
                 onShortcutsSynced?(chatHk, settingsHk, cancelHk)
             }
             Task { await refreshTasks() }
+            onTraceResync?()
+
+        case "trace.span_event":
+            // The envelope is already parsed for dispatch; decode the compact
+            // typed payload off the main actor before publishing it.
+            guard let eventData = try? JSONSerialization.data(withJSONObject: payload) else { break }
+            Task.detached(priority: .utility) { [weak self] in
+                guard let event = try? JSONDecoder().decode(TraceSpanEvent.self, from: eventData),
+                      !event.spanID.isEmpty else { return }
+                await MainActor.run { [weak self] in
+                    self?.traceEventSubject.send(event)
+                }
+            }
 
         case "system.shortcuts_sync":
             let chatHk = (payload["chat_input_hotkey"] as? String) ?? "option+space"

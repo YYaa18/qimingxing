@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qimingxing.local/schemas/ui-catalog.v1.schema.json",
+  "title": "Qimingxing UI Catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tokenSource", "referenceSources", "pages", "entries"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tokenSource": { "type": "string" },
+    "referenceSources": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "pages": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "symbol": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when", "notWhen", "example"],
+      "properties": {
+        "when": { "type": "string", "minLength": 1 },
+        "notWhen": { "type": "string", "minLength": 1 },
+        "example": { "type": "string", "minLength": 1 }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "fidelity"],
+      "properties": {
+        "path": { "type": "string" },
+        "url": { "type": "string" },
+        "label": { "type": "string", "minLength": 1 },
+        "appearance": { "enum": ["light", "dark", "both", "not-applicable"] },
+        "fidelity": {
+          "enum": ["actual", "headless", "online-source", "offline-source", "reference"]
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "entryPoint", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^page\\.[a-z0-9]+(?:[.-][a-z0-9]+)*$" },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "symbol"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "symbol": { "type": "string", "pattern": "^[A-Z]\\w*$" }
+          }
+        },
+        "entryPoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "symbol"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "symbol": { "type": "string", "pattern": "^[A-Z]\\w*$" }
+          }
+        },
+        "status": { "enum": ["reference", "migrating", "custom-shell"] },
+        "requiredFrameworks": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "reason": { "type": "string", "minLength": 1 },
+        "expiresAt": { "type": "string", "format": "date" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "reference" } } },
+          "then": { "required": ["requiredFrameworks"], "properties": { "requiredFrameworks": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "migrating" } } },
+          "then": { "required": ["reason", "expiresAt"] }
+        },
+        {
+          "if": { "properties": { "status": { "const": "custom-shell" } } },
+          "then": { "required": ["reason"] }
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "title", "category", "kind", "status", "implementation",
+        "source", "usage", "tokens", "states", "accessibility", "previews"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*$" },
+        "title": { "type": "string", "minLength": 1 },
+        "category": {
+          "enum": ["foundation", "input", "cards", "rich-content", "media", "navigation", "workspace", "web-surface", "design-reference"]
+        },
+        "kind": { "enum": ["component", "module", "pattern", "reference"] },
+        "status": { "enum": ["stable", "experimental", "reference", "historical", "generated"] },
+        "implementation": { "enum": ["swiftui", "html", "design-reference", "external-reference"] },
+        "source": { "$ref": "#/$defs/source" },
+        "usage": { "$ref": "#/$defs/usage" },
+        "tokens": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "variants": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "states": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "dependencies": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "accessibility": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "previews": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/preview" },
+          "minItems": 1
+        },
+        "fixture": { "$ref": "#/$defs/source" },
+        "generated": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["paths", "command"],
+          "properties": {
+            "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+            "command": { "type": "string" }
+          }
+        },
+        "related": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "verifiedAt": { "type": "string", "format": "date" },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height"],
+          "properties": {
+            "width": { "type": "integer", "minimum": 1 },
+            "height": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "stitchId": { "type": "string" }
+      }
+    }
+  }
+}

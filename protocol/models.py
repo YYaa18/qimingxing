@@ -732,6 +732,28 @@ class SurfaceActionResultPayload(ProtocolModel):
     error_message: str = ""
 
 
+class TraceSpanEventPayload(ProtocolModel):
+    """Compact realtime Trace event; full spans are fetched through REST."""
+
+    span_id: str
+    parent_span_id: str = ""
+    trace_id: str
+    ticket_id: str = ""
+    turn_id: str = ""
+    origin_turn_id: str = ""
+    session_id: str = ""
+    branch: str = "main"
+    run_mode: Literal["prod", "dry_run"] = "prod"
+    phase: Literal["router", "dispatch", "execute", "verify", "deliver"]
+    component: str
+    worker_slug: str = ""
+    outcome: Literal["ok", "error", "blocked", "denied", "wasted", "retried"] = "ok"
+    pitfall_code: str = ""
+    started_at: float
+    duration_ms: int = 0
+    summary: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Registry & Helpers
 # ---------------------------------------------------------------------------
@@ -779,6 +801,7 @@ PAYLOAD_REGISTRY: Dict[str, Type[BaseModel]] = {
     "task.state_changed": TaskStateChangedPayload,
     "task.followup_acked": TaskFollowupAckedPayload,
     "task.watchdog_alert": TaskWatchdogAlertPayload,
+    "trace.span_event": TraceSpanEventPayload,
     "ui.command": UICommandPayload,
     "ui.command_result": UICommandResultPayload,
     "ui.state": UIStatePayload,

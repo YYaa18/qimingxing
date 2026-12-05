@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from brain.llm_router import LLMRouter, LLMUsage
+from brain.tools.base import finish_trace_span, start_trace_span, trace_metrics
 from brain.utils import truncate_head_tail
 
 logger = logging.getLogger("qimingxing.worker.verifier")
@@ -248,8 +249,39 @@ async def verify_semantic(
     decision_router: Any = None,
     fastpass_noul: float = 0.85,
     fastpass_score: float = 4.0,
+    trace_context: Optional[Dict[str, Any]] = None,
 ) -> SemanticVerdict:
     """Layer 2: independent Critic call with a strict JSON contract."""
+    context = trace_context or {}
+    verifier_handle = start_trace_span(
+        context.get("trace_emitter"), context.get("config"),
+        trace_id=str(context.get("trace_id", "")),
+        parent_span_id=str(context.get("parent_span_id", "")),
+        ticket_id=str(context.get("ticket_id", "")),
+        turn_id=str(context.get("turn_id", "")),
+        origin_turn_id=str(context.get("origin_turn_id", "")),
+        session_id=str(context.get("session_id", "")),
+        branch=str(context.get("branch", "main")),
+        run_mode=str(context.get("run_mode", "prod")),
+        phase="verify", component="verifier:semantic",
+        worker_slug=str(context.get("worker_slug", "")),
+        summary="独立语义验收", input_preview=summary,
+    )
+
+    def _finish(verdict: SemanticVerdict, *, degraded: bool = False) -> SemanticVerdict:
+        finish_trace_span(
+            context.get("config"), verifier_handle,
+            outcome="ok" if verdict.passed and not degraded else "error",
+            summary=(
+                "语义验收降级放行" if degraded else
+                "语义验收通过" if verdict.passed else "语义验收打回"
+            ),
+            output_preview=verdict.error or "; ".join(verdict.issues),
+            pitfall_code=None if verdict.passed else "VERIFIER_REJECT",
+            metrics=trace_metrics(verdict.usage, degraded=degraded),
+        )
+        return verdict
+
     criteria_items = list(
         acceptance_criteria or ["结果完整、可交付、无编造"]
     )
@@ -305,12 +337,12 @@ async def verify_semantic(
                     and all(value >= fastpass_noul for value in nouls)
                     and score >= fastpass_score
                 ):
-                    return SemanticVerdict(
+                    return _finish(SemanticVerdict(
                         passed=True,
                         issues=[],
                         rework_hint="",
                         usage=usage,
-                    )
+                    ))
         except Exception as exc:
             logger.debug("Decision critic fast-pass degraded: %s", exc)
     criteria = "\n".join(f"- {item}" for item in criteria_items)
@@ -336,17 +368,17 @@ async def verify_semantic(
         )
         parsed = _parse_verdict(result.content or "")
         issues = [str(item)[:300] for item in (parsed.get("issues") or []) if str(item).strip()]
-        return SemanticVerdict(
+        return _finish(SemanticVerdict(
             passed=bool(parsed.get("passed", False)),
             issues=issues,
             rework_hint=str(parsed.get("rework_hint") or "")[:500],
             usage=result.usage,
-        )
+        ))
     except Exception as exc:
         logger.warning("Semantic Critic failed; delivery check degrades gracefully: %s", exc)
-        return SemanticVerdict(
+        return _finish(SemanticVerdict(
             passed=True,
             issues=[],
             rework_hint="",
             error=f"{type(exc).__name__}: {exc}",
-        )
+        ), degraded=True)

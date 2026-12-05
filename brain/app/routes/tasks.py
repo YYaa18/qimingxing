@@ -91,11 +91,21 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
         tasks = await deps.task_runner.list_tasks(
             status=status_filter, limit=limit  # type: ignore[arg-type]
         )
+        task_payloads = []
+        for task in tasks:
+            payload = _task_payload(task)
+            get_git_state = getattr(deps.task_runner, "get_ticket_git_state", None)
+            payload["git_state"] = (
+                get_git_state(task.task_id)
+                if callable(get_git_state)
+                else {"merged_commit": "", "reverted_commit": "", "can_revert": False}
+            )
+            task_payloads.append(payload)
         return JSONResponse(
             {
                 "status": "ok",
                 "active_count": deps.task_runner.active_count(),
-                "tasks": [_task_payload(t) for t in tasks],
+                "tasks": task_payloads,
             }
         )
 
@@ -112,6 +122,67 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
         return JSONResponse(
             {"status": "ok" if ok else "noop", "ok": ok, "message": msg}
         )
+
+    @router.post("/api/tasks/{task_id}/steer")
+    async def steer_background_task(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task control is restricted to localhost."
+            )
+        body = await request.json()
+        instruction = str((body or {}).get("instruction") or "").strip()
+        ok, msg = await deps.task_runner.steer(task_id, instruction)
+        if not ok and "未找到" in msg:
+            raise HTTPException(status_code=404, detail=msg)
+        return JSONResponse({"status": "ok" if ok else "error", "ok": ok, "message": msg})
+
+    @router.get("/api/tasks/{task_id}/git-state")
+    async def get_task_git_state(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task access is restricted to localhost."
+            )
+        get_git_state = getattr(deps.task_runner, "get_ticket_git_state", None)
+        state = (
+            get_git_state(task_id)
+            if callable(get_git_state)
+            else {"merged_commit": "", "reverted_commit": "", "can_revert": False}
+        )
+        return JSONResponse({"status": "ok", "git_state": state})
+
+    @router.get("/api/tasks/{task_id}/diff")
+    async def get_task_git_diff(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task access is restricted to localhost."
+            )
+        diff = await deps.task_runner.get_ticket_diff(task_id)
+        if diff is None:
+            raise HTTPException(status_code=404, detail="No Git diff available for this task.")
+        return JSONResponse({"status": "ok", "diff": diff})
+
+    @router.post("/api/tasks/{task_id}/merge")
+    async def merge_task_worktree(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task control is restricted to localhost."
+            )
+        result = await deps.task_runner.merge_ticket(task_id)
+        return JSONResponse({"status": "ok" if result.get("ok") else "conflict", **result})
+
+    @router.post("/api/tasks/{task_id}/revert")
+    async def revert_task_merge(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task control is restricted to localhost."
+            )
+        result = await deps.task_runner.revert_ticket(task_id)
+        return JSONResponse({"status": "ok" if result.get("ok") else "error", **result})
 
     @router.get("/api/scheduled_tasks")
     async def list_scheduled_tasks(request: Request) -> JSONResponse:

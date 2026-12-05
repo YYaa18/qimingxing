@@ -91,6 +91,18 @@ extension WorkspaceRootView {
             // Stitch Screen 04: Option B Dawn Indigo 3-Segment Micro-Track (zero pill soup)
             taskPhaseTrajectory(item)
 
+            TaskTraceXRayView(
+                taskId: item.id,
+                taskStatus: item.status,
+                brainClient: brainClient
+            )
+
+            TaskWorktreeControlView(
+                taskId: item.id,
+                taskStatus: item.status,
+                brainClient: brainClient
+            )
+
             // Understated Knowledge Promotion Margin Note (Option B)
             if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
                 HStack(spacing: 12) {

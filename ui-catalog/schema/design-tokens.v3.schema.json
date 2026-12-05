@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "./design-tokens.v3.schema.json",
+  "title": "Qimingxing Design Tokens v3",
+  "type": "object",
+  "required": ["$schema", "meta", "primitive", "semantic", "typography", "component"],
+  "properties": {
+    "$schema": { "const": "./ui-catalog/schema/design-tokens.v3.schema.json" },
+    "meta": {
+      "type": "object",
+      "required": ["name", "version", "theme", "targets"],
+      "properties": {
+        "version": { "const": "3.0.0" },
+        "theme": { "type": "string", "minLength": 1 },
+        "targets": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    "primitive": {
+      "type": "object",
+      "required": ["color", "space", "radius", "motion"],
+      "properties": {
+        "color": { "type": "object" },
+        "space": { "type": "object" },
+        "radius": { "type": "object" },
+        "motion": { "type": "object" }
+      }
+    },
+    "semantic": {
+      "type": "object",
+      "required": ["light", "dark"],
+      "properties": {
+        "light": { "$ref": "#/$defs/theme" },
+        "dark": { "$ref": "#/$defs/theme" }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "required": ["fontFamily", "scale", "minimumFontSize"]
+    },
+    "component": {
+      "type": "object",
+      "required": ["window", "layout", "controls", "conversation"]
+    }
+  },
+  "$defs": {
+    "theme": {
+      "type": "object",
+      "required": ["surface", "text", "border", "action", "accent", "status", "diff"],
+      "properties": {
+        "surface": { "type": "object", "required": ["window", "sidebar", "list", "canvas", "subtle", "elevated", "hover", "active"] },
+        "text": { "type": "object", "required": ["primary", "secondary", "tertiary", "muted", "inverted"] },
+        "border": { "type": "object", "required": ["hairline", "subtle", "strong"] },
+        "action": { "type": "object", "required": ["primaryBg", "primaryHoverBg", "primaryFg", "secondaryBg", "secondaryHoverBg", "secondaryFg"] },
+        "accent": { "type": "object", "required": ["default", "soft", "selection"] },
+        "status": { "type": "object", "required": ["success", "successSoft", "warning", "warningSoft", "error", "errorSoft", "unsavedDot"] },
+        "diff": { "type": "object", "required": ["addBg", "addText", "removeBg", "removeText"] }
+      }
+    }
+  }
+}
