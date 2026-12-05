@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # AI Smart Table Workbench (`live_sheet`), Persisted Sandbox Recipes & QuickEntry Cross-Workspace Context on Protocol v1.0
@@ -242,4 +242,4 @@ We are introducing Qimingxing's second collaborative desktop surface—**AI Smar
 - Reuses Seatbelt `python_sandbox` fail-closed isolation so persisted table scripts never gain network or out-of-sandbox disk access; declared `pandas`/`numpy` dependencies increase install size and CI time, so they must be covered by sandbox tests.
 - Establishes `sheet_web/` alongside `editor_web/` as portable offline WebView bundles reusable on Windows `WebView2`.
 - `sheets/` stays outside `WikiStore` page roots, so `.qtable.json` files never pollute Markdown FTS/index/listing behavior.
-- Deliverables must include `protocol.schema.json` regeneration, a `docs/protocol-sheet.md` (or an extended `docs/protocol-surface.md`), and corresponding `GLOSSARY.md` entries for AI Smart Table, Table Recipe, Sheet Proposal, and Context Ref.
+- Deliverables must include `protocol.schema.json` regeneration, a `docs/current/protocol-sheet.md` (or an extended `docs/current/protocol-surface.md`), and corresponding `GLOSSARY.md` entries for AI Smart Table, Table Recipe, Sheet Proposal, and Context Ref.

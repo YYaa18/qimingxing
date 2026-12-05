@@ -1,0 +1,23 @@
+# 版本时间线
+
+> 本目录保存发布事实。缺失版本如实标注，不补造历史。
+
+| 版本 | 日期 | 主题 | 记录 |
+| :--- | :--- | :--- | :--- |
+| v1.0–v1.1 | 2026-11-26 ～ 2026-11-28 | GA、原生交互模型、选中即用 | [v1.2 之前的验收见档案](../archive/acceptance) |
+| v1.2.0 | 2026-11-30 | 原生结果出口与富媒体 | [发布说明](release-notes-v1.2.0.md) |
+| v1.3.0 | 2026-11-30 | 能力与交互精修 | [发布说明](release-notes-v1.3.0.md) |
+| v1.4.0 | 2026-11-30 | 上下文与任务能力演进 | [发布说明](release-notes-v1.4.0.md) |
+| v1.5–v1.7 | 2026-11 下旬 ～ 2026-12-01 | System One、Wiki、技能与任务轨迹 | 发布说明缺失；见[设计史](../design-history/README.md)与[P3–P4 计划](../archive/plans/p3-p4-capability-evolution-plan.md) |
+| v1.8.0 | 2026-12-01 | 外部技能、WorkerProfile、进化闭环 | [发布说明](release-notes-v1.8.0.md) |
+| v1.9.0 | 2026-12-03 | Live Document、Host Capabilities、视觉统一 | [发布说明](release-notes-v1.9.0.md) |
+| v2.0.0 | 2026-12-03 | Live Document + Smart Table 双 Surface | [发布说明](release-notes-v2.0.0.md) |
+| v2.0.1 | 2026-12-04 | 双主题、引导、Step Router、诊断 | [发布说明](release-notes-v2.0.1.md) |
+| v2.1.0 | 2026-12-05 | 思考流、网盘工作区、安全与性能 | [发布说明](release-notes-v2.1.0.md) |
+| main 未发布 | 2026-12-06 | Worker v2、Trace & Evolution、UI Catalog | 见[当前文档](../current) |
+
+## 使用规则
+
+- Release notes 记录“这个版本交付了什么”，不替代当前协议或架构参考。
+- 后续修正以补记或新版本说明追加，不覆写历史结论。
+- Tag 命名存在历史差异，本时间线以发布说明和验收记录为准，不单纯依赖 tag。

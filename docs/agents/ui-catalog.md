@@ -34,18 +34,22 @@ python3 scripts/ui_catalog.py pages --strict
    - `offline-source`：可离线打开的源稿；
    - `reference`：纯参考。
 8. **静态检查不等于视觉验收**：截图存在、页面能打开，不代表交互与像素正确。
-9. **新页面必须登记页面契约**：工作台页面在 `catalog.json` 的 `pages` 中登记，并从 Workspace `detail`、窗口 root 或 Sheet 挂载缝直接接入；`reference` 页面必须消费 `QMXPageScaffold` 及契约声明的共享组件。
+9. **新页面必须登记页面契约**：工作台页面在 `catalog.json` 的 `pages` 中登记，并从 Workspace `detail`、窗口 root 或 Sheet 挂载缝接入；可通过私有 `var/func` 包装，但必须保持挂载链可解析。`reference` 页面必须消费 `QMXPageScaffold` 及契约声明的共享组件。
 10. **页面样式只许改善**：`page-baseline.json` 按规则和文件封顶；新增文件从零开始，已有文件不得增加直接系统字号、数值圆角或手造卡片表面。
 
 ## 页面消费检查
 
-`pages` 以 `catalog.json` 的 `pages` 契约为准，不把所有 `View` 都当作页面。检查器只发现三类真实挂载缝：
+`pages` 以 `catalog.json` 的 `pages` 契约为准，不把所有 `View` 都当作页面。检查器从三类真实挂载缝开始做有界引用遍历：
 
-- Workspace `detail` 中直接实例化的项目页面类型；
-- `NSHostingController/NSHostingView(rootView:)` 直接实例化的项目页面类型；
-- `.sheet` 内容中直接实例化的项目页面类型。
+- Workspace `detail`；
+- Features 中窗口/面板 Controller 的 `NSHostingController/NSHostingView(rootView:)`；
+- `.sheet` 内容闭包。
 
-新页面应直接挂载并登记契约。私有叶子视图、Preview、测试、共享 UI 自身和图形几何不按页面规则扫描。
+解析支持同类型私有 `var/func`、`@ViewBuilder`、extension 跨文件成员、`root/rootView/view` 局部变量、条件赋值，以及 `Group`、`VStack/HStack/ZStack`、`ScrollView`、`GeometryReader`、`AnyView` 等透明包装。`PAGE-001` 会输出完整挂载链，例如 `detail -> reportsPage -> ReportsPageView`。
+
+遇到具体项目 View 后停止进入其 `body`；`ForEach`、`List`、`Button`、`Menu`、`TextField`、context menu、overlay、Task 和生命周期回调视为不透明边界。直接挂载接受任意项目 View；间接 helper 只自动接纳 `*PageView`、`*Pane`、`*RootView`、`*CenterView`、`*Sheet`、`*EditorView` 等页面语义明确的类型，避免把行、空态和辅助组件升级为页面。
+
+新页面应挂载到上述缝并登记契约。私有叶子视图、Preview、测试、共享 UI 自身和图形几何不按页面规则扫描。
 
 首版规则：
 

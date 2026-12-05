@@ -1,5 +1,7 @@
 # 启明星（Qimingxing）— v2.1.0
 
+> 当前 main@f61a51d 在 v2.1.0 基础上包含尚未发布的 Worker v2、Trace & Evolution 与 UI Catalog。文档入口见 [docs/README.md](docs/README.md)。
+
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
 ---
@@ -56,11 +58,12 @@
   - `context_builder.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（`L0 静态人设` → `L1 稳定画像` → `L2 滚动摘要/近期原文` → `L3 召回记忆/活跃 Surface/焦点/OCR`）。
   - `memory/`：后端无关的三层长期记忆子包（`SQLiteMemoryStore` WAL/FTS5、动态分类注册表、热/冷消息分离、RRF 混合检索留槽、`MemoryExtractor` 冲突消解与运维 `cli.py`）。
   - `hub/`、`worker.py`、`worker_runner.py`、`watchdog.py`、`doc_office.py`、`browser_runtime.py`、`rich_content.py`、`media_cache.py`。
+  - `telemetry/`：有界异步 Trace、SQLite Span 索引、Digest、Distiller 与人工确认的 Worker 进化提案。
 - `editor_web/` & `sheet_web/`：TypeScript + Vite 单文件离线前端，分别构建至 `shell_macos/Sources/QimingxingUI/Resources/LiveDocEditor/index.html` 与 `LiveSheetTable/index.html`。
 - `senses/` & `mock_senses/`：跨平台桌面感官客户端（`WindowProvider` + `PrivacyGuard` + `ScreenCapture`）及离线模拟器。
 - `shell_macos/`：原生 Swift 6 / SwiftUI 桌面壳（QuickEntry、Workspace 模块化 7 子视图、LiveDoc/LiveSheet `WKWebView` 双宿主桥接、Settings、MenuBar、12 项 Host Capabilities 提供者）。
-- `.stitch/`：32 份 DESIGN_V2 UI 参考稿与单源 Token 映射规范（`design-tokens.json`）。
-- `tests/`：全量自动化测试集（**601 Python pytest** + **192 Swift XCTest** + **48 Vitest**）。
+- `.stitch/`：32 份 DESIGN_V2 历史 UI 参考稿；当前 UI 资产以 `ui-catalog/` 与 `design-tokens.json` 为准。
+- `tests/`：全量自动化测试集（**723 Python pytest** + **215 Swift XCTest** + **48 Vitest**）。
 
 ---
 
@@ -144,7 +147,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
-- **v2.1.0**：契约式思考强度与独立思考流、虚拟文件夹网盘、Keychain/回收站/ZIP 备份、StepFun 与 DeepSeek 额度查询，以及 Router/上下文/尾端响应性能优化。详见 [docs/release-notes-v2.1.0.md](docs/release-notes-v2.1.0.md)。
-- **v2.0.1**：双主题精修、首次使用引导、Step Router V1、快捷键速查、诊断脱敏与智能表绘制修复。详见 [docs/release-notes-v2.0.1.md](docs/release-notes-v2.0.1.md)。
-- **v2.0.0**：AI Smart Table 智能表格完整三期落地（`live_sheet` 双 Surface 协同、5 视图与拖拽、13 类字段/公式/跨表关联/AI 列、Seatbelt 沙箱脚本与配方、QuickEntry 跨表沉淀）及 `WorkspaceRootView` 模块化拆分。详见 [docs/release-notes-v2.0.0.md](docs/release-notes-v2.0.0.md)。
-- **v1.9.0**：Live Document 活文档协同工作台、18 屏 Stitch v2.1 视觉统一、Protocol v1.0 12/12 全量 macOS Host Capabilities 桥接。详见 [docs/release-notes-v1.9.0.md](docs/release-notes-v1.9.0.md)。
+- **v2.1.0**：契约式思考强度与独立思考流、虚拟文件夹网盘、Keychain/回收站/ZIP 备份、StepFun 与 DeepSeek 额度查询，以及 Router/上下文/尾端响应性能优化。详见 [docs/releases/release-notes-v2.1.0.md](docs/releases/release-notes-v2.1.0.md)。
+- **v2.0.1**：双主题精修、首次使用引导、Step Router V1、快捷键速查、诊断脱敏与智能表绘制修复。详见 [docs/releases/release-notes-v2.0.1.md](docs/releases/release-notes-v2.0.1.md)。
+- **v2.0.0**：AI Smart Table 智能表格完整三期落地（`live_sheet` 双 Surface 协同、5 视图与拖拽、13 类字段/公式/跨表关联/AI 列、Seatbelt 沙箱脚本与配方、QuickEntry 跨表沉淀）及 `WorkspaceRootView` 模块化拆分。详见 [docs/releases/release-notes-v2.0.0.md](docs/releases/release-notes-v2.0.0.md)。
+- **v1.9.0**：Live Document 活文档协同工作台、18 屏 Stitch v2.1 视觉统一、Protocol v1.0 12/12 全量 macOS Host Capabilities 桥接。详见 [docs/releases/release-notes-v1.9.0.md](docs/releases/release-notes-v1.9.0.md)。

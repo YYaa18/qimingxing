@@ -4,9 +4,9 @@
 
 ## 打开
 
-直接用浏览器打开 [`catalog.html`](./catalog.html)，无需启动服务或联网。
+直接用浏览器打开 [`catalog.html`](catalog.html)，无需启动服务或联网。
 
-AI 会话先读 [`AI_INDEX.md`](./AI_INDEX.md)，或运行：
+AI 会话先读 [`AI_INDEX.md`](AI_INDEX.md)，或运行：
 
 ```bash
 python3 scripts/ui_catalog.py list

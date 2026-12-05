@@ -1,8 +1,8 @@
 # 安全模型与已知边界
 
-> 更新：2026-11-28  
-> 适用版本：`main`（v1.1 开发线，Phase 0–5 已合入）  
-> 对照：`docs/product-design-v1.1.md`、`docs/restructuring-plan-v2.md`
+> 更新：2026-12-06
+> 适用版本：`main`（基线 `f61a51d`，含 v2.1.0 与未发布的 Worker v2 / Trace）
+> 对照：[当前架构](docs/current/architecture.md)、[Host Capability ADR](docs/adr/0001-host-capability-bridge.md)、[Surface ADR](docs/adr/0002-live-doc-workbench-and-surface-protocol.md)、[Trace 安全约束](docs/agents/trace-observability.md)
 
 启明星是**单用户、本机运行**的桌面 AI 助手。本文说明它信任什么、防御什么、以及明确不防御什么。
 
