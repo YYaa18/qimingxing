@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS memory_skills (
     pitfall_code TEXT NOT NULL DEFAULT '',
     evidence_count INTEGER NOT NULL DEFAULT 0,
     last_injected_at REAL NOT NULL DEFAULT 0,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
     anti_patterns_json TEXT NOT NULL DEFAULT '[]',
     pack_tags_json TEXT NOT NULL DEFAULT '[]',
     last_used_at REAL NOT NULL DEFAULT 0
@@ -345,4 +346,20 @@ CREATE TABLE IF NOT EXISTS trace_distillations (
     error TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS skill_observation_events (
+    observation_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL,
+    skill_id TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    pitfall_code TEXT NOT NULL DEFAULT '',
+    recovered INTEGER NOT NULL DEFAULT 0,
+    run_mode TEXT NOT NULL DEFAULT 'prod',
+    created_at REAL NOT NULL,
+    UNIQUE(task_id, skill_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_observations_skill_created
+    ON skill_observation_events(skill_id, created_at DESC);
 """

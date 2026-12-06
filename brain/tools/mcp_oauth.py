@@ -22,16 +22,12 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger("qimingxing.tools.mcp_oauth")
 
 
+from brain.platform.paths import get_default_oauth_dir
+
+
 def _default_oauth_dir() -> Path:
     """Per-user data dir; never the repo/signed bundle."""
-    if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support" / "Qimingxing"
-    elif os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home()) / "Qimingxing"
-    else:
-        data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-        base = Path(data_home) / "qimingxing"
-    return base / "mcp_oauth"
+    return get_default_oauth_dir()
 
 
 def _legacy_oauth_dir() -> Path:

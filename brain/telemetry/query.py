@@ -62,22 +62,35 @@ class QueryService:
             }
             - {""}
         )
+        summary_payload = _jsonable(summary)
+        if isinstance(summary_payload, dict):
+            prompt_tokens = int(summary_payload.get("prompt_tokens") or 0)
+            cached_tokens = int(summary_payload.get("cached_tokens") or 0)
+            summary_payload["cache_hit_ratio"] = (
+                round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
+                if prompt_tokens > 0
+                else 0.0
+            )
         return {
             "trace_id": str(trace_id),
             "spans": [_jsonable(span) for span in spans],
-            "summary": _jsonable(summary),
+            "summary": summary_payload,
             "abandoned_branches": abandoned_branches,
             "next_cursor": list(next_cursor) if next_cursor is not None else None,
         }
 
-    async def get_by_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+    async def resolve_trace_id_by_task(self, task_id: str) -> Optional[str]:
         get_by_task = getattr(self.backend, "get_trace_by_task", None)
         if not callable(get_by_task):
             return None
         trace_id = await get_by_task(task_id)
+        return str(trace_id) if trace_id else None
+
+    async def get_by_task(self, task_id: str) -> Optional[Dict[str, Any]]:
+        trace_id = await self.resolve_trace_id_by_task(task_id)
         if not trace_id:
             return None
-        return await self.get_trace(str(trace_id))
+        return await self.get_trace(trace_id)
 
     async def get_pitfalls(
         self, trace_id: str, *, limit: int = 100
@@ -117,16 +130,61 @@ class QueryService:
                 "window_days": int(window_days),
                 "worker_slug": worker_slug,
                 "trace_count": 0,
+                "runs": 0,
+                "success_count": 0,
                 "success_rate": 0.0,
                 "average_steps": 0.0,
                 "average_duration_ms": 0.0,
                 "average_tokens": 0.0,
+                "average_cost_cny": 0.0,
+                "pitfall_rate": 0.0,
                 "top_pitfalls": [],
+                "tool_calls": 0,
+                "tool_failures": 0,
                 "tool_failure_rate": 0.0,
             }
         return _jsonable(
             await get_analytics(window_days=window_days, worker_slug=worker_slug)
         )
+
+    async def analytics_between(
+        self,
+        start_at: float,
+        end_at: float,
+        *,
+        pitfall_code: Optional[str] = None,
+        worker_slug: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        get_analytics = getattr(self.backend, "get_trace_analytics", None)
+        if not callable(get_analytics):
+            return await self.analytics(window_days=1, worker_slug=worker_slug)
+        return _jsonable(
+            await get_analytics(
+                window_days=1,
+                start_at=start_at,
+                end_at=end_at,
+                pitfall_code=pitfall_code,
+                worker_slug=worker_slug,
+            )
+        )
+
+    async def worker_pitfall_trace_ids(
+        self,
+        worker_slug: str,
+        pitfall_code: str,
+        start_at: float,
+        end_at: float,
+        limit: int = 50,
+    ) -> List[str]:
+        get_ids = getattr(self.backend, "list_worker_pitfall_trace_ids", None)
+        if not callable(get_ids):
+            return []
+        return [
+            str(item)
+            for item in await get_ids(
+                worker_slug, pitfall_code, start_at, end_at, limit=self._limit(limit)
+            )
+        ]
 
     async def worker_top_pitfalls(
         self, *, window_days: int = 7, limit: int = 3

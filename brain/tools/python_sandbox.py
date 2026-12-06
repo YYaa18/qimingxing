@@ -8,17 +8,21 @@ import os
 import re
 import resource
 import shutil
-import signal
 import sys
 import sysconfig
 import tempfile
-import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from brain.config_models import PythonSandboxConfig
+from brain.platform.sandbox import (
+    SandboxPolicy,
+    SandboxUnavailableError,
+    compile_sbpl_profile,
+    default_denied_paths,
+    resolve_sandbox_provider,
+)
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
-from brain.tools.shell_tool import _read_capped
 from protocol.models import RiskLevel
 
 _BLOCKED_IMPORTS = {
@@ -216,17 +220,13 @@ def _within(path: Path, roots: Iterable[str]) -> bool:
     return False
 
 
-def _seatbelt_profile(
+def _python_sandbox_reads(
     *,
     work_dir: Path,
     output_dir: Path,
     input_paths: Sequence[Path],
-) -> str:
-    def esc(path: Path) -> str:
-        return str(path).replace("\\", "\\\\").replace('"', '\\"')
-
-    python = _sandbox_python()
-    reads = [
+) -> tuple[str, ...]:
+    return (
         sys.prefix,
         sys.base_prefix,
         str(_sandbox_python().resolve()),
@@ -240,24 +240,29 @@ def _seatbelt_profile(
         str(work_dir),
         str(output_dir),
         *[str(path) for path in input_paths],
-    ]
-    read_rules = "\n".join(
-        f'(allow file-read* (subpath "{esc(Path(item))}"))'
-        for item in dict.fromkeys(reads)
     )
-    return f"""(version 1)
-(deny default)
-(allow process-exec (literal "{esc(_sandbox_python().resolve())}"))
-(allow sysctl-read)
-(allow mach-lookup)
-(allow file-read-metadata)
-(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random")
-  (literal "/etc/apache2/mime.types") (literal "/private/etc/apache2/mime.types")
-  (literal "/etc/mime.types") (literal "/private/etc/mime.types"))
-{read_rules}
-(allow file-write* (subpath "{esc(work_dir)}") (subpath "{esc(output_dir)}"))
-(deny network*)
-"""
+
+
+def _seatbelt_profile(
+    *,
+    work_dir: Path,
+    output_dir: Path,
+    input_paths: Sequence[Path],
+) -> str:
+    policy = SandboxPolicy(
+        cwd=str(work_dir),
+        mode="strict_exec",
+        executable_path=str(_sandbox_python().resolve()),
+        readable_paths=_python_sandbox_reads(
+            work_dir=work_dir,
+            output_dir=output_dir,
+            input_paths=input_paths,
+        ),
+        writable_paths=(str(work_dir), str(output_dir)),
+        denied_paths=default_denied_paths(),
+        allow_network=False,
+    )
+    return compile_sbpl_profile(policy)
 
 
 class PythonSandboxTool(Tool):
@@ -456,31 +461,6 @@ class PythonSandboxTool(Tool):
             if not keep_output and keep_stdout is None:
                 shutil.rmtree(work_dir, ignore_errors=True)
 
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
-            "HOME": str(work_dir),
-            "TMPDIR": str(work_dir),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "MPLBACKEND": "Agg",
-            "QMX_OUT_DIR": str(output_dir),
-            "QMX_INPUT_PATHS": json.dumps([str(p) for p in input_paths]),
-        }
-        command = [str(_sandbox_python()), "-I", str(script)]
-        if (
-            self.config.use_seatbelt
-            and sys.platform == "darwin"
-            and _SANDBOX_EXEC.exists()
-        ):
-            profile = _seatbelt_profile(
-                work_dir=work_dir,
-                output_dir=output_dir,
-                input_paths=input_paths,
-            )
-            command = [str(_SANDBOX_EXEC), "-p", profile, *command]
-
-        proc: Optional[asyncio.subprocess.Process] = None
-        stdout_task: Optional[asyncio.Task[bytes]] = None
-        stderr_task: Optional[asyncio.Task[bytes]] = None
         read_cap = max(
             64 * 1024,
             min(
@@ -488,65 +468,57 @@ class PythonSandboxTool(Tool):
                 int(self.config.max_stdout_chars) * 4 + 8192,
             ),
         )
+        env_overrides = (
+            ("PATH", os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")),
+            ("HOME", str(work_dir)),
+            ("TMPDIR", str(work_dir)),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+            ("MPLBACKEND", "Agg"),
+            ("QMX_OUT_DIR", str(output_dir)),
+            ("QMX_INPUT_PATHS", json.dumps([str(p) for p in input_paths])),
+        )
+        strict_os = bool(self.config.use_seatbelt and sys.platform == "darwin")
+        policy = SandboxPolicy(
+            cwd=str(work_dir),
+            mode="strict_exec",
+            executable_path=str(_sandbox_python().resolve()),
+            readable_paths=_python_sandbox_reads(
+                work_dir=work_dir,
+                output_dir=output_dir,
+                input_paths=input_paths,
+            ),
+            writable_paths=(str(work_dir), str(output_dir)),
+            denied_paths=default_denied_paths(),
+            allow_network=False,
+            env_overrides=env_overrides,
+            timeout_sec=timeout,
+            max_output_bytes=read_cap,
+            max_memory_mb=max(64, int(self.config.max_memory_mb)),
+            max_fsize_bytes=max(1024, int(self.config.max_output_bytes)),
+            strict_enforcement=strict_os,
+            merge_stderr=False,
+        )
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *command,
-                cwd=str(work_dir),
-                env=env,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-                preexec_fn=self._limits,
+            provider = resolve_sandbox_provider(
+                policy,
+                allow_soft_fallback=not strict_os,
             )
-            stdout_task = asyncio.create_task(
-                _read_capped(proc.stdout, read_cap)
+            exec_res = await provider.execute_argv(
+                [str(_sandbox_python()), "-I", str(script)],
+                policy,
             )
-            stderr_task = asyncio.create_task(
-                _read_capped(proc.stderr, read_cap)
-            )
-            await asyncio.wait_for(
-                asyncio.gather(stdout_task, stderr_task, proc.wait()),
-                timeout=timeout,
-            )
-            stdout_b = stdout_task.result()
-            stderr_b = stderr_task.result()
-        except asyncio.TimeoutError:
-            if proc is not None and proc.returncode is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                except Exception:
-                    proc.kill()
-                try:
-                    await proc.wait()
-                except Exception:
-                    pass
-            for task in (stdout_task, stderr_task):
-                if task is not None and not task.done():
-                    task.cancel()
+        except SandboxUnavailableError as exc:
             _cleanup_work_dir()
             return ToolResult(
                 ok=False,
-                output=f"Python 沙箱执行超时（{timeout} 秒），已终止进程组。",
-                summary="沙箱执行超时",
-                status="error",
+                output=f"BLOCKED: {exc}",
+                summary="OS 沙箱不可用，已拒绝执行",
+                status="blocked",
             )
         except asyncio.CancelledError:
-            if proc is not None and proc.returncode is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except Exception:
-                    pass
-            for task in (stdout_task, stderr_task):
-                if task is not None and not task.done():
-                    task.cancel()
             _cleanup_work_dir()
             raise
         except Exception as exc:
-            for task in (stdout_task, stderr_task):
-                if task is not None and not task.done():
-                    task.cancel()
             _cleanup_work_dir()
             return ToolResult(
                 ok=False,
@@ -555,6 +527,21 @@ class PythonSandboxTool(Tool):
                 status="error",
             )
 
+        if exec_res.timed_out:
+            _cleanup_work_dir()
+            return ToolResult(
+                ok=False,
+                output=f"Python 沙箱执行超时（{timeout} 秒），已终止进程组。",
+                summary="沙箱执行超时",
+                status="error",
+                metadata={
+                    "sandbox_backend": exec_res.backend_name,
+                    "sandbox_enforcement": exec_res.enforcement_mode,
+                },
+            )
+
+        stdout_b = exec_res.stdout
+        stderr_b = exec_res.stderr
         stdout = ctx.config.redact_secrets(
             stdout_b.decode("utf-8", errors="replace")
         )
@@ -607,12 +594,7 @@ class PythonSandboxTool(Tool):
             if Path(path).suffix.lower() in _OUTPUT_EXTENSIONS
             or Path(path).suffix.lower() in _IMAGE_EXTENSIONS
         ]
-        media_paths = [
-            path
-            for path in output_files
-            if Path(path).suffix.lower() in _IMAGE_EXTENSIONS
-        ]
-        ok = proc.returncode == 0
+        ok = exec_res.exit_code == 0
         body = stdout.strip()
         if stderr.strip():
             body += ("\n" if body else "") + "[stderr]\n" + stderr.strip()
@@ -627,7 +609,7 @@ class PythonSandboxTool(Tool):
             summary=(
                 f"沙箱完成，{len(output_files)} 个产物"
                 if ok
-                else f"沙箱退出码 {proc.returncode}"
+                else f"沙箱退出码 {exec_res.exit_code}"
             ),
             status="ok" if ok else "error",
             metadata={
@@ -637,5 +619,7 @@ class PythonSandboxTool(Tool):
                 "media_paths": output_files,
                 "output_dir": str(output_dir),
                 "stdout_path": stdout_path,
+                "sandbox_backend": exec_res.backend_name,
+                "sandbox_enforcement": exec_res.enforcement_mode,
             },
         )

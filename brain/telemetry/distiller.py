@@ -34,13 +34,11 @@ class PitfallDistiller:
         llm_router: Any,
         config: Any,
         queue_size: int = 128,
-        proposal_service: Any = None,
     ) -> None:
         self.backend = backend
         self.query_service = query_service
         self.llm_router = llm_router
         self.config = config
-        self.proposal_service = proposal_service
         self._queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=queue_size)
         self._task: Optional[asyncio.Task[None]] = None
         self._pending: set[tuple[str, str]] = set()
@@ -96,9 +94,11 @@ class PitfallDistiller:
             await self.backend.mark_trace_distilled(trace_id, ticket_id, "skipped")
             return
         verifier_ok = any(
-            span.get("phase") == "verify"
-            and span.get("component") in {"verifier", "worker_verifier"}
-            and span.get("outcome") == "ok"
+            span.get("outcome") == "ok"
+            and (
+                str(span.get("component") or "").startswith("verifier")
+                or span.get("phase") == "deliver"
+            )
             for span in spans
         )
         if not verifier_ok:
@@ -147,8 +147,3 @@ class PitfallDistiller:
             confidence=result.confidence,
         )
         await self.backend.mark_trace_distilled(trace_id, ticket_id, "distilled")
-        if self.proposal_service is not None and worker_slug:
-            try:
-                await self.proposal_service.generate_for_worker(worker_slug)
-            except Exception:
-                logger.debug("Proposal generation failed for %s", worker_slug, exc_info=True)

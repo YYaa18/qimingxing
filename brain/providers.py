@@ -310,19 +310,93 @@ class GeminiNativeAdapter(ProviderAdapter):
 class AnthropicAdapter(ProviderAdapter):
     style = "anthropic"
 
-    def build_request(self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None):
+    @staticmethod
+    def _convert_tools(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        converted: List[Dict[str, Any]] = []
+        for item in tools or []:
+            if not isinstance(item, dict):
+                continue
+            fn = item.get("function") if item.get("type") == "function" else item
+            if not isinstance(fn, dict) or not fn.get("name"):
+                continue
+            converted.append(
+                {
+                    "name": str(fn["name"]),
+                    "description": str(fn.get("description") or ""),
+                    "input_schema": fn.get("parameters")
+                    or fn.get("input_schema")
+                    or {"type": "object", "properties": {}},
+                }
+            )
+        if converted:
+            converted[-1] = {**converted[-1], "cache_control": {"type": "ephemeral"}}
+        return converted
+
+    def build_request(
+        self, messages, tools, profile, config, *, json_mode=False, thinking_effort=None
+    ):
         if not profile.api_key:
             raise ValueError(f"模型配置 {profile.name} ({profile.model}) 未设置 API Key。")
-        base_url = profile.base_url or "https://api.anthropic.com"
+        base_url = (profile.base_url or "https://api.anthropic.com").rstrip("/")
         system_parts: List[str] = []
         chat_messages: List[Dict[str, Any]] = []
+
         for msg in messages:
-            if msg.get("role") == "system":
-                system_parts.append(str(msg.get("content", "")))
+            role = msg.get("role")
+            if role == "system":
+                text = str(msg.get("content", "")).strip()
+                if text:
+                    system_parts.append(text)
                 continue
+
+            if role == "tool":
+                tool_result_block = {
+                    "type": "tool_result",
+                    "tool_use_id": str(msg.get("tool_call_id") or ""),
+                    "content": str(msg.get("content", "")),
+                }
+                if (
+                    chat_messages
+                    and chat_messages[-1].get("role") == "user"
+                    and isinstance(chat_messages[-1].get("content"), list)
+                    and chat_messages[-1]["content"]
+                    and chat_messages[-1]["content"][0].get("type") == "tool_result"
+                ):
+                    chat_messages[-1]["content"].append(tool_result_block)
+                else:
+                    chat_messages.append({"role": "user", "content": [tool_result_block]})
+                continue
+
+            if role == "assistant" and msg.get("tool_calls"):
+                blocks: List[Dict[str, Any]] = []
+                text = str(msg.get("content") or "").strip()
+                if text:
+                    blocks.append({"type": "text", "text": text})
+                for tc in msg.get("tool_calls") or []:
+                    if not isinstance(tc, dict):
+                        continue
+                    fn = tc.get("function") or {}
+                    raw_args = fn.get("arguments") or "{}"
+                    try:
+                        parsed_input = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    except (TypeError, ValueError):
+                        parsed_input = {}
+                    if not isinstance(parsed_input, dict):
+                        parsed_input = {}
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": str(tc.get("id") or ""),
+                            "name": str(fn.get("name") or ""),
+                            "input": parsed_input,
+                        }
+                    )
+                chat_messages.append({"role": "assistant", "content": blocks})
+                continue
+
             raw_content = msg.get("content", "")
             if isinstance(raw_content, list):
-                blocks: List[Dict[str, Any]] = []
+                blocks = []
                 for part in raw_content:
                     if part.get("type") == "text":
                         blocks.append({"type": "text", "text": str(part.get("text", ""))})
@@ -331,25 +405,65 @@ class AnthropicAdapter(ProviderAdapter):
                         if url_val.startswith("data:") and ";base64," in url_val:
                             header_part, b64_data = url_val.split(";base64,", 1)
                             media_type = header_part[5:] or "image/jpeg"
-                            blocks.append({
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": media_type,
-                                    "data": b64_data,
-                                },
-                            })
-                chat_messages.append({"role": msg.get("role", "user"), "content": blocks})
+                            blocks.append(
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": media_type,
+                                        "data": b64_data,
+                                    },
+                                }
+                            )
+                chat_messages.append({"role": role or "user", "content": blocks})
             else:
-                chat_messages.append({"role": msg.get("role", "user"), "content": str(raw_content)})
-        body = {
+                chat_messages.append({"role": role or "user", "content": str(raw_content)})
+
+        anthropic_tools = self._convert_tools(tools)
+        joined_system = "\n\n".join(system_parts)
+        use_cache_blocks = bool(anthropic_tools) or len(joined_system) >= 1024
+        system_payload: Any = (
+            [
+                {
+                    "type": "text",
+                    "text": joined_system,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
+            if (use_cache_blocks and joined_system)
+            else joined_system
+        )
+
+        # Mark the penultimate message as a prompt-cache breakpoint on multi-turn loops.
+        if use_cache_blocks and len(chat_messages) >= 3:
+            target = chat_messages[-2]
+            content = target.get("content")
+            if isinstance(content, list) and content:
+                content[-1] = {**content[-1], "cache_control": {"type": "ephemeral"}}
+            elif isinstance(content, str) and content:
+                target["content"] = [
+                    {
+                        "type": "text",
+                        "text": content,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ]
+
+        req_max = int(
+            getattr(profile, "request_max_tokens", 0)
+            or getattr(getattr(config, "context_budget", None), "request_max_tokens", 0)
+            or 4096
+        )
+        body: Dict[str, Any] = {
             "model": profile.model,
-            "max_tokens": 2048,
-            "system": "\n\n".join(system_parts),
+            "max_tokens": max(1024, req_max),
+            "system": system_payload,
             "messages": chat_messages,
             "temperature": profile.temperature,
             "stream": True,
         }
+        if anthropic_tools:
+            body["tools"] = anthropic_tools
         return ProviderRequest(
             url=f"{base_url}/v1/messages",
             headers={
@@ -360,6 +474,9 @@ class AnthropicAdapter(ProviderAdapter):
             body=body,
             style="anthropic",
         )
+
+    def timeout_seconds(self, profile: ProfileConfig) -> float:
+        return max(float(profile.timeout_seconds or 0), 120.0)
 
 
 def resolve_provider_adapter(profile: ProfileConfig) -> ProviderAdapter:

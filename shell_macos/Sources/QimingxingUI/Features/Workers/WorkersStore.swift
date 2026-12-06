@@ -1,8 +1,9 @@
 import Foundation
 import SwiftUI
 
-enum WorkerProposalAction {
+enum WorkerProposalAction: Equatable {
     case apply
+    case applyWithGate
     case dismiss
     case revert
 }
@@ -70,6 +71,7 @@ struct WorkerCoBuildMessage: Identifiable, Equatable {
     let text: String
     let changedModules: [WorkerModuleID]
     let dryRunReport: WorkerDryRunReport?
+    let specSnapshot: WorkerSpec?
     let isError: Bool
     let createdAt: Date
 
@@ -80,6 +82,7 @@ struct WorkerCoBuildMessage: Identifiable, Equatable {
         text: String,
         changedModules: [WorkerModuleID] = [],
         dryRunReport: WorkerDryRunReport? = nil,
+        specSnapshot: WorkerSpec? = nil,
         isError: Bool = false,
         createdAt: Date = Date()
     ) {
@@ -89,6 +92,7 @@ struct WorkerCoBuildMessage: Identifiable, Equatable {
         self.text = text
         self.changedModules = changedModules
         self.dryRunReport = dryRunReport
+        self.specSnapshot = specSnapshot
         self.isError = isError
         self.createdAt = createdAt
     }
@@ -107,6 +111,9 @@ final class WorkersStore: ObservableObject {
     @Published private(set) var proposalsByWorker: [String: [WorkerProposal]] = [:]
     @Published private(set) var loadingProposalSlugs: Set<String> = []
     @Published private(set) var mutatingProposalIDs: Set<String> = []
+    @Published private(set) var gatingProposalIDs: Set<String> = []
+    @Published private(set) var regressionGateByProposal: [String: ProposalRegressionGateResult] = [:]
+    @Published private(set) var proposalErrorByID: [String: String] = [:]
 
     @Published var searchQuery = ""
     @Published var scopeFilter: ScopeFilter = .all
@@ -117,6 +124,14 @@ final class WorkersStore: ObservableObject {
     @Published var quickDraftPrompt = ""
     @Published var dryRunPrompt = ""
     @Published var dryRunReport: WorkerDryRunReport? = nil
+    @Published var saveResult: WorkerSaveResult? = nil
+
+    struct WorkerSaveResult: Equatable {
+        let spec: WorkerSpec
+        let alias: String
+        let commit: String
+        let message: String
+    }
 
     // Split Co-Builder Studio (Concept D) state
     @Published var coBuildMessages: [WorkerCoBuildMessage] = []
@@ -138,6 +153,22 @@ final class WorkersStore: ObservableObject {
     var isDryRunStale: Bool {
         guard let snapshot = dryRunSpecSnapshot, dryRunReport != nil else { return false }
         return snapshot != editingSpec
+    }
+
+    var unsupportedTriggerWarning: String? {
+        guard let spec = editingSpec else { return nil }
+        if !spec.identity.triggers.scheduleCron.isEmpty {
+            return "已保存定时配置，但当前版本不支持定时触发，不会自动运行。"
+        }
+        if !spec.identity.triggers.autoDispatchKeywords.isEmpty {
+            return "已保存自动派发关键词，但当前版本不会自动触发；请使用 @别名明确调用。"
+        }
+        return nil
+    }
+
+    static func callAlias(for spec: WorkerSpec) -> String {
+        let mention = spec.identity.triggers.mentions.first(where: { !$0.isEmpty }) ?? spec.slug
+        return mention.hasPrefix("@") ? mention : "@\(mention)"
     }
 
     var currentListItem: WorkerListItem? {
@@ -216,6 +247,7 @@ final class WorkersStore: ObservableObject {
         recentlyUpdatedModules = []
         statusMessage = ""
         statusIsError = false
+        saveResult = nil
     }
 
     func openBlankCustom() {
@@ -231,6 +263,7 @@ final class WorkersStore: ObservableObject {
         composerMode = .build
         statusMessage = ""
         statusIsError = false
+        saveResult = nil
     }
 
     func closeWorkbench() {
@@ -242,6 +275,7 @@ final class WorkersStore: ObservableObject {
         dryRunReport = nil
         coBuildMessages = []
         recentlyUpdatedModules = []
+        saveResult = nil
     }
 
     func flashModules(_ modules: [WorkerModuleID]) {
@@ -264,8 +298,8 @@ final class WorkersStore: ObservableObject {
         brainClient: BrainClient
     ) async {
         let rawText = (overridePrompt ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
-        let stagedRefs = overridePrompt == nil ? composerContextRefs : []
-        let stagedFiles = overridePrompt == nil ? composerAttachments : []
+        let stagedRefs = composerContextRefs
+        let stagedFiles = composerAttachments
         guard !rawText.isEmpty || !stagedRefs.isEmpty || !stagedFiles.isEmpty else { return }
 
         let effectiveMode: WorkerCoBuildMode = {
@@ -319,7 +353,8 @@ final class WorkersStore: ObservableObject {
             let shouldRefine = (editingSpec != nil) && !(isCreatingNew && baselineSpec == nil && editingSpec?.identity.name == "新建专职代理")
             let res = await brainClient.draftWorker(
                 prompt: enrichedPrompt,
-                currentSpec: shouldRefine ? editingSpec : nil
+                currentSpec: shouldRefine ? editingSpec : nil,
+                contextRefs: stagedRefs
             )
             if res.ok, let spec = res.spec {
                 let modules = res.changedModules.compactMap(WorkerModuleID.init(rawValue:))
@@ -328,7 +363,6 @@ final class WorkersStore: ObservableObject {
                     baselineSpec = nil
                     isCreatingNew = true
                 }
-                dryRunSpecSnapshot = nil
                 editingRevision += 1
                 flashModules(modules.isEmpty ? WorkerModuleID.allCases : modules)
 
@@ -336,10 +370,10 @@ final class WorkersStore: ObservableObject {
                 if shouldRefine {
                     let labels = modules.map { "\($0.indexLabel) \($0.title)" }.joined(separator: "、")
                     summaryText = labels.isEmpty
-                        ? "已按你的指令同步到右侧规格书，可点击对应模块微调或直接试跑。"
-                        : "已为你更新 \(labels)，右侧活规格说明书已实时同步。"
+                        ? "已按你的指令更新代理配置，可在属性面板继续微调或直接试跑。"
+                        : "已为你更新 \(labels)，代理属性已实时同步。"
                 } else {
-                    summaryText = "已生成「\(spec.identity.name)」(\(spec.slug)) 的 6 模块规格草稿，可继续对话微调、点击右侧卡片编辑或立即隔离试跑。"
+                    summaryText = "已生成「\(spec.identity.name)」的配置草稿，尚未保存。可继续对话微调、展开属性面板或先隔离试跑。"
                 }
                 coBuildMessages.append(
                     WorkerCoBuildMessage(
@@ -372,12 +406,18 @@ final class WorkersStore: ObservableObject {
             }
             isDryRunning = true
             dryRunPrompt = enrichedPrompt
+            dryRunReport = nil
             dryRunSpecSnapshot = spec
             statusMessage = ""
             statusIsError = false
             defer { isDryRunning = false }
 
-            let res = await brainClient.dryRunWorker(slug: spec.slug, prompt: enrichedPrompt, spec: spec)
+            let res = await brainClient.dryRunWorker(
+                slug: spec.slug,
+                prompt: enrichedPrompt,
+                spec: spec,
+                contextRefs: stagedRefs
+            )
             dryRunReport = res.report
             if let report = res.report, report.ok {
                 let headline = report.verifierPassed
@@ -388,7 +428,8 @@ final class WorkersStore: ObservableObject {
                         role: .assistant,
                         mode: .dryRun,
                         text: headline,
-                        dryRunReport: report
+                        dryRunReport: report,
+                        specSnapshot: spec
                     )
                 )
             } else {
@@ -403,6 +444,7 @@ final class WorkersStore: ObservableObject {
                         mode: .dryRun,
                         text: err,
                         dryRunReport: res.report,
+                        specSnapshot: spec,
                         isError: true
                     )
                 )
@@ -434,17 +476,29 @@ final class WorkersStore: ObservableObject {
         if result.ok, let saved = result.item {
             editingSpec = saved.spec
             baselineSpec = saved.spec
-            dryRunSpecSnapshot = nil
             editingRevision += 1
             isCreatingNew = false
+            let alias = Self.callAlias(for: saved.spec)
+            let availability = saved.spec.identity.enabled
+                ? "\(alias) 已可呼出"
+                : "已停用，\(alias) 不会派发任务"
+            let git = result.commit.isEmpty ? "未生成 Git 提交" : "Git \(String(result.commit.prefix(7)))"
+            let message = "已保存「\(saved.spec.identity.name)」· \(availability) · \(git)"
+            saveResult = WorkerSaveResult(spec: saved.spec, alias: alias, commit: result.commit, message: message)
+            statusMessage = message
+            statusIsError = false
             coBuildMessages.append(
                 WorkerCoBuildMessage(
                     role: .assistant,
                     mode: .build,
-                    text: statusMessage
+                    text: message
                 )
             )
             await reload(brainClient: brainClient)
+            if let warning = unsupportedTriggerWarning {
+                statusMessage = warning
+                statusIsError = false
+            }
         }
     }
 
@@ -501,13 +555,43 @@ final class WorkersStore: ObservableObject {
         }
     }
 
+    func previewRegressionGate(
+        for proposal: WorkerProposal,
+        brainClient: BrainClient
+    ) async {
+        guard !gatingProposalIDs.contains(proposal.id) else { return }
+        gatingProposalIDs.insert(proposal.id)
+        proposalErrorByID[proposal.id] = nil
+        defer { gatingProposalIDs.remove(proposal.id) }
+        do {
+            let gate = try await brainClient.previewProposalRegressionGate(
+                slug: proposal.workerSlug,
+                proposalId: proposal.id
+            )
+            regressionGateByProposal[proposal.id] = gate
+        } catch {
+            proposalErrorByID[proposal.id] = error.localizedDescription
+            statusMessage = error.localizedDescription
+            statusIsError = true
+        }
+    }
+
     func performProposalAction(
         _ proposal: WorkerProposal,
         action: WorkerProposalAction,
         brainClient: BrainClient
     ) async -> WorkerProposal? {
         guard !mutatingProposalIDs.contains(proposal.id) else { return proposal }
+        let mutatesSpec = (action == .apply || action == .applyWithGate || action == .revert)
+        if mutatesSpec && hasUnsavedChanges {
+            let msg = "请先保存或放弃当前修改，再应用配置提案。"
+            proposalErrorByID[proposal.id] = msg
+            statusMessage = msg
+            statusIsError = true
+            return proposal
+        }
         mutatingProposalIDs.insert(proposal.id)
+        proposalErrorByID[proposal.id] = nil
         statusMessage = ""
         statusIsError = false
         defer { mutatingProposalIDs.remove(proposal.id) }
@@ -515,13 +599,26 @@ final class WorkersStore: ObservableObject {
             let result: (proposal: WorkerProposal?, message: String)
             switch action {
             case .apply:
-                result = try await brainClient.applyWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
+                result = try await brainClient.applyWorkerProposal(
+                    slug: proposal.workerSlug,
+                    proposalId: proposal.id,
+                    runRegressionGate: false
+                )
+            case .applyWithGate:
+                result = try await brainClient.applyWorkerProposal(
+                    slug: proposal.workerSlug,
+                    proposalId: proposal.id,
+                    runRegressionGate: true
+                )
             case .dismiss:
                 result = try await brainClient.dismissWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
             case .revert:
                 result = try await brainClient.revertWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
             }
             if let updated = result.proposal {
+                if let gate = updated.regressionGate {
+                    regressionGateByProposal[updated.id] = gate
+                }
                 var list = proposals(for: proposal.workerSlug)
                 if let index = list.firstIndex(where: { $0.id == updated.id }) {
                     list[index] = updated
@@ -531,8 +628,13 @@ final class WorkersStore: ObservableObject {
                 proposalsByWorker[proposal.workerSlug] = list.sorted { $0.createdAt > $1.createdAt }
             }
             statusMessage = result.message.isEmpty ? Self.proposalSuccessMessage(action) : result.message
+            if mutatesSpec {
+                await reload(brainClient: brainClient)
+                statusMessage = result.message.isEmpty ? Self.proposalSuccessMessage(action) : result.message
+            }
             return result.proposal
         } catch {
+            proposalErrorByID[proposal.id] = error.localizedDescription
             statusMessage = error.localizedDescription
             statusIsError = true
             return nil
@@ -541,7 +643,7 @@ final class WorkersStore: ObservableObject {
 
     private static func proposalSuccessMessage(_ action: WorkerProposalAction) -> String {
         switch action {
-        case .apply: return "优化提案已应用并提交 Git"
+        case .apply, .applyWithGate: return "优化提案已应用并提交 Git"
         case .dismiss: return "已忽略该优化提案"
         case .revert: return "已回滚该优化提案"
         }

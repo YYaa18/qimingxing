@@ -19,6 +19,7 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var sheetLoading = false
     @Published private(set) var sheetError = ""
     @Published private(set) var draftThreads: [WorkspaceThread] = []
+    @Published var pendingTaskOpenRequest: String? = nil
 
     private let brainClient: BrainClient?
     private let fileURL: URL?

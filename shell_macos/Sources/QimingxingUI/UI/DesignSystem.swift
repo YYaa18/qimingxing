@@ -220,6 +220,9 @@ enum QMXTheme {
     static let sidebarMaxWidth: CGFloat = 320
     static let listColumnWidth: CGFloat = 256
     static let topbarHeight: CGFloat = 44
+    /// Leading clearance on top-edge bars when the left sidebar is collapsed,
+    /// clearing the 3 traffic-light buttons plus the native toolbar sidebar toggle.
+    static let collapsedSidebarLeadingClearance: CGFloat = 122
     static let footerStripHeight: CGFloat = 36
     static let readingMaxWidth: CGFloat = 780
     static let readingMaxWidthCeiling: CGFloat = 800

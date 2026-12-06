@@ -55,11 +55,14 @@ python3 scripts/ui_catalog.py pages --strict
 
 - `PAGE-001`：真实挂载页面未登记。
 - `PAGE-002`：`reference` 页面缺少契约声明的共享框架。
+- `PAGE-003`：真实挂载缝存在无法解析的动态 factory、跨作用域 root、泛型 `AnyView` 或显式 Sheet content；这是覆盖警告，不阻断 strict。
 - `STYLE-FONT-001`：页面直接 `.font(.system(...))`。
 - `STYLE-RADIUS-001`：页面使用数值 `cornerRadius`。
 - `STYLE-CARD-001`：页面用 `QMXTheme.cardRadius` 手造卡片，且没有使用共享卡片。
 
 `migrating` 页面必须写原因和 `expiresAt`；`custom-shell` 必须写理由。基线按 `rule + path` 计数，不保存行号。当前数量低于基线时会提示更新基线；高于基线或新文件出现违规时，`pages --strict` 与 `check --strict-pages` 失败。
+
+`PAGE-003` 只写入 warning，不改变 `PageCheckResult.ok` 或 strict 退出码。输出包含 `reason`、`seam`、截断后的 `unresolved` 表达式和修复提示；同一诊断去重并排序。已解析页面、已解析内联 helper、原生布局、共享 `UI/Core`、通用 `content()`、Preview 和 opaque `Button/ForEach` 不产生该警告。可通过登记页面契约、改用具体 View 挂载或提供可静态解析的 ViewBuilder helper 消除警告。
 
 ## 登记粒度
 

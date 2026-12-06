@@ -31,6 +31,9 @@ final class SettingsViewStore: ObservableObject {
     @Published var criticFollowsWorker = true
     @Published var decisionSlot = SlotRouteViewModel(provider: "", model: "")
     @Published var decisionCustomModel = false
+    @Published var retryMaxAttempts: Int = 2
+    @Published var retryBaseDelaySec: Double = 0.8
+    @Published var retryMaxDelaySec: Double = 8.0
     @Published var decisionTimeout: Double = 8
     @Published var watchdogMinConfidence: Double = 0.70
     @Published var recallMinNoul: Double = 0.65
@@ -94,6 +97,23 @@ final class SettingsViewStore: ObservableObject {
         if let value = raw as? Int { return Double(value) }
         if let value = raw as? NSNumber { return value.doubleValue }
         return nil
+    }
+
+    private static func intValue(_ raw: Any?) -> Int? {
+        if let value = raw as? Int { return value }
+        if let value = raw as? Double { return Int(value.rounded()) }
+        if let value = raw as? NSNumber { return value.intValue }
+        return nil
+    }
+
+    private static func stringListValue(_ raw: Any?) -> [String] {
+        if let values = raw as? [String] {
+            return values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if let values = raw as? [Any] {
+            return values.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        return []
     }
 
     private static func parseModelCapabilities(
@@ -222,66 +242,116 @@ final class SettingsViewStore: ObservableObject {
             }), chatSlot.provider.isEmpty {
                 chatSlot = SlotRouteViewModel(provider: firstWithModels.name, model: "")
             }
-            if let mr = settings["model_routing"] as? [String: [String: Any]] {
-                if let c = mr["chat"] {
-                    chatSlot = SlotRouteViewModel(provider: (c["provider"] as? String) ?? "deepseek", model: (c["model"] as? String) ?? "")
+            if let mr = settings["model_routing"] as? [String: Any] {
+                if let c = mr["chat"] as? [String: Any] {
+                    chatSlot = SlotRouteViewModel(
+                        provider: (c["provider"] as? String) ?? "deepseek",
+                        model: (c["model"] as? String) ?? "",
+                        fallbackSlots: Self.stringListValue(c["fallback_slots"])
+                    )
                 }
-                if let v = mr["vision_ocr"] {
-                    visionSlot = SlotRouteViewModel(provider: (v["provider"] as? String) ?? "deepseek", model: (v["model"] as? String) ?? "")
+                if let v = mr["vision_ocr"] as? [String: Any] {
+                    visionSlot = SlotRouteViewModel(
+                        provider: (v["provider"] as? String) ?? "deepseek",
+                        model: (v["model"] as? String) ?? "",
+                        fallbackSlots: Self.stringListValue(v["fallback_slots"])
+                    )
                 }
-                if let f = mr["fast_utility"] {
-                    fastSlot = SlotRouteViewModel(provider: (f["provider"] as? String) ?? "deepseek", model: (f["model"] as? String) ?? "")
+                if let f = mr["fast_utility"] as? [String: Any] {
+                    fastSlot = SlotRouteViewModel(
+                        provider: (f["provider"] as? String) ?? "deepseek",
+                        model: (f["model"] as? String) ?? "",
+                        fallbackSlots: Self.stringListValue(f["fallback_slots"])
+                    )
                 }
-                if let w = mr["worker"],
+                if let w = mr["worker"] as? [String: Any],
                    let wp = w["provider"] as? String, !wp.isEmpty,
                    let wm = w["model"] as? String, !wm.isEmpty {
-                    workerSlot = SlotRouteViewModel(provider: wp, model: wm)
+                    workerSlot = SlotRouteViewModel(
+                        provider: wp,
+                        model: wm,
+                        fallbackSlots: Self.stringListValue(w["fallback_slots"])
+                    )
                     workerFollowsChat = false
                 } else {
                     workerSlot = SlotRouteViewModel(provider: "", model: "")
                     workerFollowsChat = true
                 }
-                if let p = mr["worker_planner"],
+                if let p = mr["worker_planner"] as? [String: Any],
                    let pp = p["provider"] as? String, !pp.isEmpty,
                    let pm = p["model"] as? String, !pm.isEmpty {
-                    plannerSlot = SlotRouteViewModel(provider: pp, model: pm)
+                    plannerSlot = SlotRouteViewModel(
+                        provider: pp,
+                        model: pm,
+                        fallbackSlots: Self.stringListValue(p["fallback_slots"])
+                    )
                     plannerFollowsWorker = false
                 } else {
                     plannerSlot = SlotRouteViewModel(provider: "", model: "")
                     plannerFollowsWorker = true
                 }
-                if let c = mr["worker_critic"],
+                if let c = mr["worker_critic"] as? [String: Any],
                    let cp = c["provider"] as? String, !cp.isEmpty,
                    let cm = c["model"] as? String, !cm.isEmpty {
-                    criticSlot = SlotRouteViewModel(provider: cp, model: cm)
+                    criticSlot = SlotRouteViewModel(
+                        provider: cp,
+                        model: cm,
+                        fallbackSlots: Self.stringListValue(c["fallback_slots"])
+                    )
                     criticFollowsWorker = false
                 } else {
                     criticSlot = SlotRouteViewModel(provider: "", model: "")
                     criticFollowsWorker = true
                 }
-                if let d = mr["decision"],
+                if let d = mr["decision"] as? [String: Any],
                    let dp = d["provider"] as? String, !dp.isEmpty,
                    let dm = d["model"] as? String, !dm.isEmpty {
-                    decisionSlot = SlotRouteViewModel(provider: dp, model: dm)
+                    decisionSlot = SlotRouteViewModel(
+                        provider: dp,
+                        model: dm,
+                        fallbackSlots: Self.stringListValue(d["fallback_slots"])
+                    )
                     decisionCustomModel = true
                 } else {
                     decisionSlot = SlotRouteViewModel(provider: "", model: "")
                     decisionCustomModel = false
                 }
-                if let ig = mr["image_gen"],
+                if let ig = mr["image_gen"] as? [String: Any],
                    let ip = ig["provider"] as? String, !ip.isEmpty,
                    let im = ig["model"] as? String, !im.isEmpty {
-                    imageGenSlot = SlotRouteViewModel(provider: ip, model: im)
+                    imageGenSlot = SlotRouteViewModel(
+                        provider: ip,
+                        model: im,
+                        fallbackSlots: Self.stringListValue(ig["fallback_slots"])
+                    )
                     imageGenAuto = false
                 } else {
                     imageGenSlot = SlotRouteViewModel(provider: "", model: "")
                     imageGenAuto = true
                 }
-                if let a = mr["asr"] {
-                    asrSlot = SlotRouteViewModel(provider: (a["provider"] as? String) ?? "deepseek", model: (a["model"] as? String) ?? "")
+                if let a = mr["asr"] as? [String: Any] {
+                    asrSlot = SlotRouteViewModel(
+                        provider: (a["provider"] as? String) ?? "deepseek",
+                        model: (a["model"] as? String) ?? "",
+                        fallbackSlots: Self.stringListValue(a["fallback_slots"])
+                    )
                 }
-                if let t = mr["tts"] {
-                    ttsSlot = SlotRouteViewModel(provider: (t["provider"] as? String) ?? "deepseek", model: (t["model"] as? String) ?? "", voice: (t["voice"] as? String) ?? "stella")
+                if let t = mr["tts"] as? [String: Any] {
+                    ttsSlot = SlotRouteViewModel(
+                        provider: (t["provider"] as? String) ?? "deepseek",
+                        model: (t["model"] as? String) ?? "",
+                        voice: (t["voice"] as? String) ?? "stella",
+                        fallbackSlots: Self.stringListValue(t["fallback_slots"])
+                    )
+                }
+                if let maxAttempts = Self.intValue(mr["retry_max_attempts"]) {
+                    retryMaxAttempts = min(5, max(0, maxAttempts))
+                }
+                if let baseDelay = Self.doubleValue(mr["retry_base_delay_sec"]) {
+                    retryBaseDelaySec = min(10.0, max(0.0, baseDelay))
+                }
+                if let maxDelay = Self.doubleValue(mr["retry_max_delay_sec"]) {
+                    retryMaxDelaySec = min(60.0, max(retryBaseDelaySec, maxDelay))
                 }
             }
             chatSlot = normalizedSlot(chatSlot, kind: .chat, providers: providers)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -48,6 +50,30 @@ class _Query:
     async def analytics(self, **kwargs: Any) -> Dict[str, Any]:
         self.analytics_calls.append(kwargs)
         return {"top_pitfalls": [{"pitfall_code": "LOOP_REPEAT", "count": 3}]}
+
+    async def analytics_between(self, **kwargs: Any) -> Dict[str, Any]:
+        return {"trace_count": 0}
+
+    async def worker_pitfall_trace_ids(self, **kwargs: Any) -> List[str]:
+        return []
+
+
+class _ProposalQuery(_Query):
+    def __init__(self, spans: List[TraceSpan], evidence: Dict[str, List[str]] | None = None) -> None:
+        super().__init__(spans)
+        self.evidence = evidence or {}
+        self.evidence_calls: List[Dict[str, Any]] = []
+        self.windows: List[Dict[str, Any]] = []
+        self.metrics_by_window: Dict[tuple[float, float], Dict[str, Any]] = {}
+
+    async def analytics_between(self, **kwargs: Any) -> Dict[str, Any]:
+        self.windows.append(kwargs)
+        key = (float(kwargs["start_at"]), float(kwargs["end_at"]))
+        return self.metrics_by_window.get(key, {"trace_count": 0})
+
+    async def worker_pitfall_trace_ids(self, **kwargs: Any) -> List[str]:
+        self.evidence_calls.append(kwargs)
+        return list(self.evidence.get(str(kwargs["pitfall_code"]), []))
 
 
 @pytest.mark.asyncio
@@ -216,5 +242,267 @@ async def test_proposal_generation_and_apply_are_human_confirmed(tmp_path: Path)
         await backend.close()
 
 
+async def _proposal_service(
+    tmp_path: Path,
+    query: _ProposalQuery,
+    *,
+    backend: SQLiteMemoryStore | None = None,
+) -> tuple[ProposalService, WorkerSpecStore, SQLiteMemoryStore]:
+    workspace = tmp_path / "workspace"
+    engine = GitEngine()
+    await engine.ensure_workspace_repo(workspace)
+    store = WorkerSpecStore(workspace / "workers", git_engine=engine, repo_root=workspace)
+    await store.save(
+        WorkerSpec(identity=WorkerIdentitySpec(slug="looper", name="Looper")),
+        create_only=True,
+    )
+    backend = backend or SQLiteMemoryStore(str(tmp_path / "memory.db"))
+    await backend.initialize()
+    return ProposalService(backend=backend, spec_store=store, query_service=query), store, backend
+
+
+def _pitfall_trace(trace_id: str = "trc_failed", *, outcome: str = "error") -> TraceSpan:
+    return TraceSpan(
+        trace_id=trace_id,
+        ticket_id="bg_1",
+        phase="execute",
+        component="tool:shell",
+        worker_slug="looper",
+        run_mode="prod",
+        outcome=outcome,
+        pitfall_code="LOOP_REPEAT",
+    )
+
+
+async def _wait_for_proposals(service: ProposalService, count: int) -> List[Dict[str, Any]]:
+    async def _poll() -> List[Dict[str, Any]]:
+        for _ in range(100):
+            proposals = await service.list_for_worker("looper")
+            if len(proposals) >= count:
+                return proposals
+            await asyncio.sleep(0.01)
+        return proposals
+
+    return await asyncio.wait_for(_poll(), timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_failed_trace_triggers_one_proposal_and_skips_clean_trace(tmp_path: Path) -> None:
+    query = _ProposalQuery([_pitfall_trace()], {"LOOP_REPEAT": ["trc_failed"]})
+    service, _, backend = await _proposal_service(tmp_path, query)
+    try:
+        await service.start()
+        await asyncio.gather(*[
+            service.enqueue_trace("trc_failed", "bg_1", "looper", "prod")
+            for _ in range(8)
+        ])
+        proposals = await _wait_for_proposals(service, 1)
+        assert len(proposals) == 1
+        assert proposals[0]["evidence_trace_ids_json"] == ["trc_failed"]
+        await service.enqueue_trace("trc_failed", "bg_1", "looper", "prod")
+        await service.enqueue_trace("missing", "bg_1", "looper", "prod")
+        await asyncio.sleep(0.35)
+        assert len(await service.list_for_worker("looper")) == 1
+
+        query.spans = [_pitfall_trace("trc_clean", outcome="ok")]
+        query.evidence["LOOP_REPEAT"] = ["trc_clean"]
+        await service.enqueue_trace("trc_clean", "bg_1", "looper", "prod")
+        await asyncio.sleep(0.1)
+        assert len(await service.list_for_worker("looper")) == 1
+    finally:
+        await service.stop()
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_successful_trace_with_pitfall_still_triggers_proposal(tmp_path: Path) -> None:
+    query = _ProposalQuery(
+        [_pitfall_trace("trc_recovered", outcome="ok")],
+        {"LOOP_REPEAT": ["trc_recovered"]},
+    )
+    service, _, backend = await _proposal_service(tmp_path, query)
+    try:
+        await service.start()
+        await service.enqueue_trace("trc_recovered", "bg_1", "looper", "prod")
+        proposals = await _wait_for_proposals(service, 1)
+        assert proposals[0]["evidence_trace_ids_json"] == ["trc_recovered"]
+    finally:
+        await service.stop()
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_generation_evidence_prioritizes_trigger_and_deduplicates_pending(tmp_path: Path) -> None:
+    evidence = [f"trc_{index}" for index in range(60)]
+    query = _ProposalQuery(
+        [_pitfall_trace()],
+        {
+            "LOOP_REPEAT": evidence,
+            "VERIFIER_REJECT": ["trc_verify", "trc_verify"],
+        },
+    )
+    query.analytics = AsyncMock(return_value={"top_pitfalls": [
+        {"pitfall_code": "LOOP_REPEAT", "count": 4},
+        {"pitfall_code": "VERIFIER_REJECT", "count": 3},
+        {"pitfall_code": "VERIFIER_REJECT", "count": 3},
+    ]})
+    service, _, backend = await _proposal_service(tmp_path, query)
+    try:
+        created = await service.generate_for_worker("looper", trigger_trace_id="trc_failed")
+        assert len(created) == 2
+        loop = next(item for item in created if item["pitfall_code"] == "LOOP_REPEAT")
+        ids = json.loads(loop["evidence_trace_ids_json"])
+        assert ids[0] == "trc_failed"
+        assert ids[1:] == evidence[:49]
+        assert len(ids) == 50
+        verify = next(item for item in created if item["pitfall_code"] == "VERIFIER_REJECT")
+        assert json.loads(verify["evidence_trace_ids_json"]) == ["trc_verify"]
+        assert await service.generate_for_worker("looper", trigger_trace_id="trc_other") == []
+        assert query.worker_pitfall_trace_ids
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_apply_freezes_before_and_present_dynamic_after_revert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1_800_000_000.0
+    query = _ProposalQuery([_pitfall_trace()], {"LOOP_REPEAT": ["trc_failed"]})
+    before = {"trace_count": 4, "success_rate": 0.5}
+    after = {"trace_count": 2, "success_rate": 1.0}
+    query.metrics_by_window[(now - 7 * 86400, now)] = before
+    query.metrics_by_window[(now, now + 2 * 86400)] = after
+    query.metrics_by_window[(now, now + 3 * 86400)] = after
+    service, _, backend = await _proposal_service(tmp_path, query)
+    persist = AsyncMock(wraps=backend.update_worker_proposal_metrics)
+    monkeypatch.setattr(backend, "update_worker_proposal_metrics", persist)
+    try:
+        created = await service.generate_for_worker("looper", trigger_trace_id="trc_failed")
+        proposal_id = created[0]["proposal_id"]
+        monkeypatch.setattr("brain.telemetry.proposals.time.time", lambda: now)
+        applied = await service.apply(proposal_id)
+        assert json.loads(applied["before_metrics_json"]) == before
+        assert json.loads(applied["after_metrics_json"]) == {}
+        assert applied["before_window_complete"] is True
+        assert applied["after_window_complete"] is False
+        assert applied["before_observed_until"] == now
+        assert applied["after_observed_until"] == now
+        assert query.windows[0] == {
+            "start_at": now - 7 * 86400, "end_at": now, "worker_slug": "looper",
+            "pitfall_code": "LOOP_REPEAT",
+        }
+
+        monkeypatch.setattr("brain.telemetry.proposals.time.time", lambda: now + 2 * 86400)
+        presented = (await service.list_for_worker("looper"))[0]
+        assert json.loads(presented["after_metrics_json"]) == after
+        assert presented["after_observed_until"] == now + 2 * 86400
+
+        monkeypatch.setattr("brain.telemetry.proposals.time.time", lambda: now + 3 * 86400)
+        reverted = await service.revert(proposal_id)
+        assert json.loads(reverted["before_metrics_json"]) == before
+        assert json.loads(reverted["after_metrics_json"]) == after
+        assert reverted["after_observed_until"] == now + 3 * 86400
+        assert reverted["after_window_complete"] is False
+        assert all(call["end_at"] == now + 3 * 86400 for call in query.windows[2:])
+        stored = await backend.get_worker_proposal(proposal_id)
+        assert stored["before_metrics_json"] == before
+        assert stored["after_metrics_json"] == after
+        assert persist.await_count >= 2
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_present_after_caps_at_seven_days_and_no_samples_are_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 1_800_000_000.0
+    query = _ProposalQuery([_pitfall_trace()], {"LOOP_REPEAT": ["trc_failed"]})
+    service, _, backend = await _proposal_service(tmp_path, query)
+    try:
+        created = await service.generate_for_worker("looper", trigger_trace_id="trc_failed")
+        proposal_id = created[0]["proposal_id"]
+        monkeypatch.setattr("brain.telemetry.proposals.time.time", lambda: now)
+        await service.apply(proposal_id)
+        monkeypatch.setattr("brain.telemetry.proposals.time.time", lambda: now + 9 * 86400)
+        proposals = await service.list_for_worker("looper")
+        assert json.loads(proposals[0]["before_metrics_json"]) == {}
+        assert json.loads(proposals[0]["after_metrics_json"]) == {}
+        assert proposals[0]["before_window_complete"] is True
+        assert proposals[0]["after_window_complete"] is True
+        assert proposals[0]["after_observed_until"] == now + 7 * 86400
+        assert query.windows[-1] == {
+            "start_at": now, "end_at": now + 7 * 86400, "worker_slug": "looper",
+            "pitfall_code": "LOOP_REPEAT",
+        }
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_generation_for_worker_creates_one_proposal(tmp_path: Path) -> None:
+    query = _ProposalQuery([_pitfall_trace()], {"LOOP_REPEAT": ["trc_failed"]})
+    service, _, backend = await _proposal_service(tmp_path, query)
+    try:
+        results = await asyncio.gather(*[
+            service.generate_for_worker("looper", trigger_trace_id=f"trc_{index}")
+            for index in range(8)
+        ])
+        assert sum(len(items) for items in results) == 1
+        assert len(await service.list_for_worker("looper")) == 1
+    finally:
+        await backend.close()
 async def _async_value(value: Any) -> Any:
     return value
+
+
+@pytest.mark.asyncio
+async def test_by_task_route_and_trace_inspect_with_real_query_service(tmp_path: Path) -> None:
+    backend = SQLiteMemoryStore(str(tmp_path / "memory.db"))
+    await backend.initialize()
+    try:
+        await backend.add_trace_spans([
+            TraceSpan(
+                trace_id="trc_real",
+                ticket_id="bg_real",
+                phase="execute",
+                component="tool:shell",
+                worker_slug="code_craftsman",
+                outcome="error",
+                pitfall_code="LOOP_REPEAT",
+                summary="repeated shell error",
+            )
+        ])
+        query = TraceQueryService(backend)
+        app = FastAPI()
+        app.state.trace_query_service = query
+        app.state.proposal_service = SimpleNamespace()
+        deps = RouteDeps(
+            hub=None, config=AppConfig(), model_store=None, mcp=None, oauth=None,
+            backend=backend, task_runner=None, loopback_hosts={"127.0.0.1", "testclient"},
+            settings_config_path=None, config_injected=True,
+            desktop_command_runner=None, probe_transport=None,
+        )
+        app.include_router(build_traces_router(deps=deps))
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            resp = await client.get("/api/traces/by-task/bg_real")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["trace_id"] == "trc_real"
+            assert len(body["trace"]["spans"]) == 1
+            assert body["trace"]["spans"][0]["trace_id"] == "trc_real"
+
+        tool = TraceInspectTool()
+        tool.set_query_service(query)
+        ctx = ToolExecutionContext(
+            turn_id="turn_real", session_id="s1", config=AppConfig(),
+            trace_id="trc_real", origin_turn_id="turn_real",
+        )
+        result = await tool.execute({"mode": "task_pitfalls", "task_id": "bg_real"}, ctx)
+        assert result.ok is True
+        assert "LOOP_REPEAT" in result.output
+    finally:
+        await backend.close()

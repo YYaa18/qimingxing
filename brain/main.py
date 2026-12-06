@@ -54,6 +54,7 @@ from brain.screen_router import DeepSeekOCRProvider, ScreenUnderstandingRouter
 from brain.task_runner import BackgroundTaskRunner
 from brain.telemetry.distiller import PitfallDistiller
 from brain.telemetry.emitter import NullEmitter, TraceEmitter
+from brain.telemetry.efficacy import SkillEfficacyService
 from brain.telemetry.proposals import ProposalService
 from brain.telemetry.query import TraceQueryService
 from brain.tools.desktop_io import CommandRunner
@@ -254,17 +255,23 @@ def create_app(
         spec_store=task_runner.worker_spec_store,
         query_service=trace_query_service,
     )
+    skill_efficacy_service = SkillEfficacyService(
+        backend=backend,
+        query_service=trace_query_service,
+    )
     trace_distiller = PitfallDistiller(
         backend=backend,
         query_service=trace_query_service,
         llm_router=router,
         config=cfg,
-        proposal_service=proposal_service,
     )
     hub.trace_emitter = trace_emitter
     hub.trace_query_service = trace_query_service
+    hub.proposal_service = proposal_service
     task_runner.trace_emitter = trace_emitter
     task_runner.trace_query_service = trace_query_service
+    task_runner.proposal_service = proposal_service
+    task_runner.skill_efficacy_service = skill_efficacy_service
     task_runner.trace_distiller = trace_distiller
     trace_inspect = next(
         (tool for tool in hub.tool_registry.list_tools() if tool.name == "trace_inspect"),
@@ -287,6 +294,14 @@ def create_app(
             await trace_emitter.start()
         except Exception:
             logger.warning("Trace emitter startup degraded", exc_info=True)
+        try:
+            await proposal_service.start()
+        except Exception:
+            logger.warning("Trace proposal startup degraded", exc_info=True)
+        try:
+            skill_efficacy_service.start()
+        except Exception:
+            logger.warning("Skill efficacy startup degraded", exc_info=True)
         try:
             trace_distiller.start()
         except Exception:
@@ -341,6 +356,14 @@ def create_app(
             yield
         finally:
             await task_runner.shutdown()
+            try:
+                await proposal_service.stop()
+            except Exception:
+                logger.debug("Trace proposal shutdown degraded", exc_info=True)
+            try:
+                await skill_efficacy_service.stop()
+            except Exception:
+                logger.debug("Skill efficacy shutdown degraded", exc_info=True)
             try:
                 await trace_distiller.stop()
             except Exception:
@@ -418,6 +441,7 @@ def create_app(
     app.state.trace_query_service = trace_query_service
     app.state.trace_emitter = trace_emitter
     app.state.proposal_service = proposal_service
+    app.state.skill_efficacy_service = skill_efficacy_service
     app.state.trace_distiller = trace_distiller
     app.state.mcp_manager = active_mcp
     app.state.oauth_coordinator = active_oauth

@@ -14,7 +14,7 @@
 | v2.0.0 | 2026-12-03 | Live Document + Smart Table 双 Surface | [发布说明](release-notes-v2.0.0.md) |
 | v2.0.1 | 2026-12-04 | 双主题、引导、Step Router、诊断 | [发布说明](release-notes-v2.0.1.md) |
 | v2.1.0 | 2026-12-05 | 思考流、网盘工作区、安全与性能 | [发布说明](release-notes-v2.1.0.md) |
-| main 未发布 | 2026-12-06 | Worker v2、Trace & Evolution、UI Catalog | 见[当前文档](../current) |
+| v2.2.0 | 2026-12-06 | Worker 执行与进化闭环、Stitch v3.0、分支对比 | [发布说明](release-notes-v2.2.0.md) |
 
 ## 使用规则
 

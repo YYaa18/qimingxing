@@ -71,8 +71,15 @@ class TraceSummary(BaseModel):
     prompt_tokens: int = 0
     cached_tokens: int = 0
     completion_tokens: int = 0
+    cache_hit_ratio: float = 0.0
     estimated_cost_cny: float = 0.0
     pitfall_count: int = 0
     unresolved_pitfall_count: int = 0
     abandoned_span_count: int = 0
     top_pitfalls: dict[str, int] = Field(default_factory=dict)
+
+    def model_post_init(self, __context: object) -> None:
+        if self.prompt_tokens > 0 and self.cache_hit_ratio == 0.0 and self.cached_tokens > 0:
+            self.cache_hit_ratio = round(
+                min(1.0, max(0.0, self.cached_tokens / self.prompt_tokens)), 4
+            )

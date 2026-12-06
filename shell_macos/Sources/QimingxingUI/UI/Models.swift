@@ -451,6 +451,7 @@ struct SlotRouteViewModel: Equatable, Sendable {
     var provider: String
     var model: String
     var voice: String = ""
+    var fallbackSlots: [String] = []
 }
 
 struct MCPServerViewModel: Identifiable, Equatable, Sendable {

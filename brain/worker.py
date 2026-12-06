@@ -218,6 +218,8 @@ _WRITE_PATH_KEYS = (
     "artifact_path",
     "target_path",
     "output_dir",
+    "sheet_path",
+    "doc_path",
 )
 _WRITE_TOOLS = {
     "shell_exec",
@@ -227,11 +229,41 @@ _WRITE_TOOLS = {
     "macos_reminders_create",
     "macos_mail_draft",
     "sheet_transform",
+    "sheet_script_save",
+    "sheet_run_script",
     "pdf_ops",
     "doc_generate",
     "doc_rename",
     "doc_match_rename",
+    "journal_append",
+    "wiki_compile",
+    "skill_install",
+    "skill_manage",
+    "browser_act",
 }
+_SURFACE_PROPOSAL_TOOLS = frozenset({"doc_propose_diff", "sheet_propose_diff"})
+_SURFACE_PERSISTENT_WRITE_TOOLS = _WRITE_TOOLS - {"shell_exec"}
+_NETWORK_TOOLS = frozenset(
+    {
+        "web_search",
+        "web_fetch",
+        "web_image_search",
+        "skill_discover",
+        "generate_image",
+        "browser_open",
+        "browser_snapshot",
+        "browser_act",
+        "browser_extract",
+        "browser_handoff",
+        "skill_install",
+        "skill_manage",
+    }
+)
+_NATIVE_NETWORK_TOOLS = frozenset(
+    {"deepseek_web_search", "deepseek_read_url", "googleSearch", "urlContext"}
+)
+_SHELL_POLICIES = frozenset({"deny", "safe_only", "confirm"})
+_SURFACE_WRITE_POLICIES = frozenset({"read_only", "propose_diff", "direct"})
 
 
 
@@ -354,7 +386,12 @@ class WorkerMandate:
     origin: str = "explicit_user"
     allowed_packs: List[str] = field(default_factory=list)
     writable_paths: List[str] = field(default_factory=list)
+    allow_network: bool = True
+    shell_policy: str = "confirm"
+    surface_write_policy: str = "direct"
     max_steps: int = 24
+    max_reworks: int = 2
+    max_cost_cny: float = 2.0
     max_prompt_tokens_total: int = 180_000
     max_wall_seconds: int = 600
     browser_mode: str = "isolated"
@@ -375,7 +412,20 @@ class WorkerMandate:
             origin=str(data.get("origin") or "explicit_user"),
             allowed_packs=_strs("allowed_packs"),
             writable_paths=_strs("writable_paths"),
+            allow_network=bool(data.get("allow_network", True)),
+            shell_policy=(
+                str(data.get("shell_policy") or "confirm")
+                if str(data.get("shell_policy") or "confirm") in _SHELL_POLICIES
+                else "confirm"
+            ),
+            surface_write_policy=(
+                str(data.get("surface_write_policy") or "direct")
+                if str(data.get("surface_write_policy") or "direct") in _SURFACE_WRITE_POLICIES
+                else "direct"
+            ),
             max_steps=max(1, min(64, int(data.get("max_steps") or 24))),
+            max_reworks=max(0, min(5, int(data.get("max_reworks", 2)))),
+            max_cost_cny=max(0.0, float(data.get("max_cost_cny", 2.0))),
             max_prompt_tokens_total=max(10_000, int(data.get("max_prompt_tokens_total") or 180_000)),
             max_wall_seconds=max(30, min(3600, int(data.get("max_wall_seconds") or 600))),
             browser_mode=(
@@ -398,7 +448,12 @@ class WorkerMandate:
             "origin": self.origin,
             "allowed_packs": list(self.allowed_packs),
             "writable_paths": list(self.writable_paths),
+            "allow_network": self.allow_network,
+            "shell_policy": self.shell_policy,
+            "surface_write_policy": self.surface_write_policy,
             "max_steps": self.max_steps,
+            "max_reworks": self.max_reworks,
+            "max_cost_cny": self.max_cost_cny,
             "max_prompt_tokens_total": self.max_prompt_tokens_total,
             "max_wall_seconds": self.max_wall_seconds,
             "browser_mode": self.browser_mode,
@@ -422,28 +477,88 @@ class WorkerMandate:
         return sorted(set(keys))
 
 
+def usage_cost_cny(usages: Iterable[Any]) -> float:
+    return sum(max(0.0, float(getattr(u, "estimated_cost_cny", 0.0) or 0.0)) for u in usages)
+
+
+def worker_budget_rejection(
+    mandate: WorkerMandate,
+    usages: Iterable[Any],
+    *,
+    profile: Any = None,
+) -> Optional[str]:
+    """Check the frozen budget before any potentially billable model call."""
+    limit = max(0.0, float(mandate.max_cost_cny))
+    spent = usage_cost_cny(usages)
+    if limit == 0.0 and profile is not None:
+        from brain.config import is_local_provider
+
+        provider = str(getattr(profile, "provider", "") or "")
+        provider_id = str(getattr(profile, "provider_id", "") or "")
+        base_url = str(getattr(profile, "base_url", "") or "")
+        protocol = str(getattr(profile, "protocol", "") or "")
+        if provider != "mock" and not is_local_provider(provider_id, base_url, protocol):
+            return "max_cost_cny=0 已禁止付费模型调用"
+    if spent >= limit and not (limit == 0.0 and spent == 0.0):
+        return (
+            f"模型预算已用尽（累计 ¥{spent:.4f} / 上限 ¥{limit:.4f}），"
+            "已禁止后续模型调用"
+        )
+    return None
+
+
 def validate_tool_allowed(
     *,
     tool_name: str,
     arguments: Dict[str, Any],
     mandate: WorkerMandate,
     allowed_tools: Optional[Set[str]] = None,
+    tool: Any = None,
 ) -> Optional[str]:
     """Return a hard-rejection reason, or None when the call is within mandate."""
     if allowed_tools is not None and tool_name not in allowed_tools:
         return f"工具 `{tool_name}` 不在当前 Worker Capability Pack 内"
-    if tool_name in _WRITE_TOOLS:
+    dynamic_or_mcp = (
+        tool_name.startswith("mcp__")
+        or "mcp" in tool_name.lower()
+        or bool(getattr(tool, "dynamic", False))
+        or bool(getattr(tool, "is_dynamic", False))
+    )
+    if not mandate.allow_network and (
+        tool_name in _NETWORK_TOOLS
+        or tool_name in _NATIVE_NETWORK_TOOLS
+        or dynamic_or_mcp
+    ):
+        return f"工具 `{tool_name}` 被 allow_network=false 硬阻断"
+    if tool_name == "shell_exec" and mandate.shell_policy == "deny":
+        return "shell_policy=deny 已硬阻断 shell_exec"
+    safe_shell = False
+    if tool_name == "shell_exec" and tool is not None:
+        try:
+            safe_shell = tool.classify_risk(arguments) == "safe"
+        except Exception:
+            safe_shell = False
+    persistent_write = (
+        tool_name in _SURFACE_PERSISTENT_WRITE_TOOLS
+        or (tool_name == "shell_exec" and not safe_shell)
+        or dynamic_or_mcp
+    )
+    proposal = tool_name in _SURFACE_PROPOSAL_TOOLS
+    if mandate.surface_write_policy == "read_only" and (persistent_write or proposal):
+        return f"surface_write_policy=read_only 已阻断写入/提案工具 `{tool_name}`"
+    if mandate.surface_write_policy == "propose_diff" and persistent_write:
+        return f"surface_write_policy=propose_diff 仅允许提案，已阻断持久写工具 `{tool_name}`"
+    if persistent_write or proposal:
         roots = mandate.writable_paths
-        if tool_name != "shell_exec":
-            supplied = [
-                str(arguments.get(key) or "").strip()
-                for key in _WRITE_PATH_KEYS
-                if str(arguments.get(key) or "").strip()
-            ]
-            if supplied and roots and any(not path_within(p, roots) for p in supplied):
-                return "写入路径超出 mandate.writable_paths"
-            if supplied and not roots:
-                return "当前任务没有写入授权"
+        supplied = [
+            str(arguments.get(key) or "").strip()
+            for key in _WRITE_PATH_KEYS
+            if str(arguments.get(key) or "").strip()
+        ]
+        if supplied and roots and any(not path_within(p, roots) for p in supplied):
+            return "写入路径超出 mandate.writable_paths"
+        if persistent_write and supplied and not roots:
+            return "当前任务没有写入授权"
     return None
 
 

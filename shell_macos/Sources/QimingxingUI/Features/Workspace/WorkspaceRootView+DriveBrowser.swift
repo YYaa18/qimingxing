@@ -655,17 +655,13 @@ extension WorkspaceRootView {
         let crumbs = folderStore.breadcrumbs(for: currentDriveFolderID)
         let subTabs = driveSubTabsForCurrentSpace
 
-        return HStack(spacing: 12) {
-            if isSidebarCollapsed {
-                sidebarRestoreButton
-                    .padding(.leading, currentSpaceTabs.isEmpty ? 64 : 0)
-            }
-
+        return QMXResponsiveBar(height: 52, leadingBase: 22, trailingPadding: 22) { widthClass in
+            HStack(spacing: widthClass == .compact ? 8 : 12) {
             // Left: Option 3 Precision Frosted Glow Capsule Switcher at root, or Glass Breadcrumbs inside folders
             if crumbs.isEmpty && !subTabs.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(subTabs, id: \.target.id) { item in
-                        driveFrostedSubTab(item.label, target: item.target)
+                        driveFrostedSubTab(item.label, target: item.target, showCount: widthClass == .wide)
                     }
                 }
                 .padding(3)
@@ -763,37 +759,48 @@ extension WorkspaceRootView {
                 )
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
+
+            // Compact search popover sits beside the sort/view island when width < 440pt
+            if widthClass == .compact {
+                QMXAdaptiveSearchControl(
+                    text: $driveSearch,
+                    placeholder: "搜索…",
+                    widthClass: .compact
+                )
+            }
 
             // Right: Option B Merged Frosted Glass Utility Island (Search | Sort | Grid & List Dual Toggle)
             HStack(spacing: 0) {
-                // Search
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                    TextField("搜索…", text: $driveSearch)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                    if !driveSearch.isEmpty {
-                        Button {
-                            driveSearch = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(QMXTheme.textTertiary)
+                if widthClass != .compact {
+                    // Search
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        TextField("搜索…", text: $driveSearch)
+                            .textFieldStyle(.plain)
+                            .font(QMXTypography.body)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        if !driveSearch.isEmpty {
+                            Button {
+                                driveSearch = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
-                }
-                .padding(.leading, 12)
-                .padding(.trailing, 8)
-                .frame(width: 164, height: 32)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
+                    .frame(width: widthClass == .wide ? 164 : 108, height: 32)
 
-                Rectangle()
-                    .fill(QMXTheme.driveGlassDivider)
-                    .frame(width: 0.75, height: 15)
+                    Rectangle()
+                        .fill(QMXTheme.driveGlassDivider)
+                        .frame(width: 0.75, height: 15)
+                }
 
                 // Sort menu
                 Menu {
@@ -884,21 +891,15 @@ extension WorkspaceRootView {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("新建文件夹")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(QMXTypography.label)
+                        if widthClass != .compact {
+                            Text("新建文件夹")
+                                .font(QMXTypography.label)
+                        }
                     }
                     .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 13)
-                    .frame(height: 32)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(QMXTheme.driveGlassTrack)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
-                    )
+                    .padding(.horizontal, widthClass == .compact ? 10 : 13)
+                    .qmxGlassCapsule(height: 32)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -958,24 +959,18 @@ extension WorkspaceRootView {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("新建")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(QMXTypography.label)
+                        if widthClass != .compact {
+                            Text("新建")
+                                .font(QMXTypography.label)
+                        }
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textSecondary)
                     }
                     .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 13)
-                    .frame(height: 32)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(QMXTheme.driveGlassTrack)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
-                    )
+                    .padding(.horizontal, widthClass == .compact ? 10 : 13)
+                    .qmxGlassCapsule(height: 32)
                     .contentShape(Capsule())
                 }
                 .menuStyle(.borderlessButton)
@@ -986,9 +981,8 @@ extension WorkspaceRootView {
                 }
                 .help("新建文件或文件夹")
             }
+            }
         }
-        .padding(.horizontal, 22)
-        .frame(height: 52)
         .background(Color.clear)
     }
 
@@ -1012,7 +1006,7 @@ extension WorkspaceRootView {
         )
     }
 
-    private func driveFrostedSubTab(_ label: String, target: WorkspaceFilter) -> some View {
+    private func driveFrostedSubTab(_ label: String, target: WorkspaceFilter, showCount: Bool = true) -> some View {
         let active = filter == target
         let accent = target.accentColor
         let count = countFor(target)
@@ -1039,7 +1033,7 @@ extension WorkspaceRootView {
                 Text(label)
                     .font(.system(size: 12.5, weight: active ? .semibold : .medium))
                     .foregroundStyle(active ? QMXTheme.textPrimary : (isHovered ? QMXTheme.textPrimary.opacity(0.88) : QMXTheme.textSecondary))
-                if active && count > 0 {
+                if showCount && active && count > 0 {
                     Text("\(count)")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(QMXTheme.textSecondary)

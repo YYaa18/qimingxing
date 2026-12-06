@@ -17,9 +17,6 @@ extension WorkspaceRootView {
     var sheetListColumn: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                if isSidebarCollapsed {
-                    sidebarRestoreButton
-                }
                 quietSearchField("搜索表格")
                 Button {
                     Task { @MainActor in await createSheetDirectly() }
@@ -211,8 +208,6 @@ extension WorkspaceRootView {
                 HStack(spacing: 8) {
                     if !filter.usesDriveBrowser && isListCollapsed {
                         sheetListExpandButton
-                    } else if detailNeedsTrafficLightClearance {
-                        sidebarRestoreButton
                     }
                     if let title = store.sheetPayload?["title"] as? String, !title.isEmpty {
                         Text(title)
@@ -398,9 +393,6 @@ extension WorkspaceRootView {
 
     var sheetListExpandButton: some View {
         HStack(spacing: 6) {
-            if isSidebarCollapsed {
-                sidebarRestoreButton
-            }
             Button {
                 isListCollapsed = false
             } label: {

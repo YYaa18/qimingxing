@@ -822,6 +822,23 @@
           "title": "Context Refs",
           "type": "array"
         },
+        "worker_slug": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Slug"
+        },
+        "allow_worker_mention_fallback": {
+          "default": true,
+          "title": "Allow Worker Mention Fallback",
+          "type": "boolean"
+        },
         "turn_mode": {
           "anyOf": [
             {
@@ -907,6 +924,23 @@
           },
           "title": "Context Refs",
           "type": "array"
+        },
+        "worker_slug": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Slug"
+        },
+        "allow_worker_mention_fallback": {
+          "default": true,
+          "title": "Allow Worker Mention Fallback",
+          "type": "boolean"
         },
         "turn_mode": {
           "anyOf": [
@@ -2280,6 +2314,11 @@
       "properties": {
         "task_id": {
           "title": "Task Id",
+          "type": "string"
+        },
+        "origin_turn_id": {
+          "default": "",
+          "title": "Origin Turn Id",
           "type": "string"
         },
         "title": {

@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
+import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from brain.tools.base import (
+    Tool,
+    ToolExecutionContext,
+    ToolResult,
+    current_tool_trace,
+    finish_trace_span,
+    trace_span_id,
+)
 from protocol.models import RiskLevel
+
+logger = logging.getLogger("qimingxing.tools.orchestration")
 
 
 def _runner(ctx: ToolExecutionContext):
@@ -345,3 +357,455 @@ class TaskCancelTool(Tool):
         ok, msg = await runner.cancel(str(arguments.get("task_id") or "").strip())
         return ToolResult(ok=ok, output=msg, summary="已取消" if ok else "取消失败",
                           status="ok" if ok else "error")
+
+
+MAX_SUBAGENT_DEPTH = 1
+MAX_SUBAGENT_CONCURRENCY = 3
+MAX_SUBAGENT_STEPS = 8
+DEFAULT_SUBAGENT_STEPS = 4
+
+_SUBAGENT_EXCLUDED_TOOLS = frozenset(
+    {
+        "subagent_explore",
+        "task_dispatch",
+        "task_followup",
+        "task_inspect",
+        "task_cancel",
+        "bg_task_submit",
+        "ask_user",
+        "plan_update",
+        "tool_expand",
+    }
+)
+
+_SUBAGENT_SYSTEM_PROMPT = (
+    "你是启明星后台 Worker 派出的轻量只读探索子代理（Read-Only Explorer Subagent）。"
+    "你拥有独立的上下文窗口，只能读取、检索、查证和归纳事实，严禁修改任何文件或外部状态。"
+    "请聚焦当前分配的子问题，高效调用只读工具获取一手依据，最后输出精炼、结构化的发现摘要"
+    "（包含关键文件路径、行号、数据或来源链接，不要寒暄或重复任务说明）。"
+)
+
+
+def build_readonly_subagent_mandate(
+    parent_mandate: Any,
+    *,
+    max_steps: int = DEFAULT_SUBAGENT_STEPS,
+) -> Any:
+    """Derive a strictly read-only WorkerMandate for an exploration subagent."""
+    from brain.worker import WorkerMandate
+
+    parent = (
+        parent_mandate
+        if isinstance(parent_mandate, WorkerMandate)
+        else WorkerMandate.from_dict(parent_mandate if isinstance(parent_mandate, dict) else {})
+    )
+    bounded_steps = max(1, min(MAX_SUBAGENT_STEPS, int(max_steps), int(parent.max_steps)))
+    shell_policy = "deny" if parent.shell_policy == "deny" else "safe_only"
+    return WorkerMandate(
+        origin=parent.origin,
+        allowed_packs=list(parent.allowed_packs),
+        writable_paths=[],
+        allow_network=bool(parent.allow_network),
+        shell_policy=shell_policy,
+        surface_write_policy="read_only",
+        max_steps=bounded_steps,
+        max_reworks=0,
+        max_cost_cny=float(parent.max_cost_cny),
+        max_prompt_tokens_total=int(parent.max_prompt_tokens_total),
+        max_wall_seconds=max(15, min(90, int(parent.max_wall_seconds))),
+        browser_mode="isolated",
+        allowed_domains=[],
+        allow_downloads=False,
+        allow_private_browser=False,
+        max_page_actions=min(10, int(parent.max_page_actions)),
+        profile_id=parent.profile_id,
+        require_approval_risks=["confirm", "high", "destructive"],
+    )
+
+
+def build_readonly_subagent_registry(
+    parent_registry: Any,
+    mandate: Any,
+) -> Any:
+    """Build a read-only subset of the parent's registry; never expands capabilities."""
+    from brain.tools.registry import ToolRegistry
+    from brain.worker import (
+        _NATIVE_NETWORK_TOOLS,
+        _NETWORK_TOOLS,
+        _SURFACE_PERSISTENT_WRITE_TOOLS,
+        _SURFACE_PROPOSAL_TOOLS,
+    )
+
+    sub = ToolRegistry()
+    if parent_registry is None:
+        return sub
+    blocked_names = (
+        _SUBAGENT_EXCLUDED_TOOLS
+        | _SURFACE_PERSISTENT_WRITE_TOOLS
+        | _SURFACE_PROPOSAL_TOOLS
+    )
+    for tool in parent_registry.list_tools():
+        name = tool.name
+        if name in blocked_names:
+            continue
+        if (
+            name.startswith("mcp__")
+            or "mcp" in name.lower()
+            or bool(getattr(tool, "dynamic", False))
+            or bool(getattr(tool, "is_dynamic", False))
+        ):
+            continue
+        if name == "shell_exec" and getattr(mandate, "shell_policy", "deny") == "deny":
+            continue
+        if not getattr(mandate, "allow_network", True) and (
+            name in _NETWORK_TOOLS or name in _NATIVE_NETWORK_TOOLS
+        ):
+            continue
+        if getattr(tool, "default_risk", "confirm") == "blocked":
+            continue
+        sub.register(tool, deferred=False)
+    return sub
+
+
+class SubagentExploreTool(Tool):
+    """Worker-only bounded read-only subagent fan-out tool (depth <= 1, concurrency <= 3)."""
+
+    name = "subagent_explore"
+    description = (
+        "在后台 Worker 内部并行派出 1–3 个轻量只读探索子代理（独立上下文窗口），"
+        "用于同时调研多个模块、代码路径、文档或外部资料并汇总发现。"
+        "硬约束：仅限只读探索（writable_paths 为空）、最大嵌套深度 1、单次最多 3 路并发、共享父任务预算。"
+    )
+    default_risk: RiskLevel = "safe"
+    concurrency_safe = False
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "tasks": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_SUBAGENT_CONCURRENCY,
+                "description": "要并行探索的子任务列表（1–3 项）",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {
+                            "type": "string",
+                            "description": "可选短标签，用于标识本路探索主题",
+                        },
+                        "goal": {
+                            "type": "string",
+                            "description": "该子代理需要查证或探索的具体目标（含路径、关键词或问题）",
+                        },
+                        "max_steps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": MAX_SUBAGENT_STEPS,
+                            "description": "可选最大探索步数（1–8，默认 4）",
+                        },
+                    },
+                    "required": ["goal"],
+                },
+            },
+        },
+        "required": ["tasks"],
+    }
+
+    def __init__(
+        self,
+        parent_registry: Any = None,
+        *,
+        profile_name: Optional[str] = None,
+    ) -> None:
+        self._parent_registry = parent_registry
+        self._profile_name = profile_name
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        tasks = arguments.get("tasks")
+        count = len(tasks) if isinstance(tasks, list) else 0
+        return f"正在并发派出 {count} 路只读探索子代理…" if count else "正在派出只读探索子代理…"
+
+    async def execute(
+        self,
+        arguments: Dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolResult:
+        if ctx.worker_mandate is None:
+            return ToolResult(
+                ok=False,
+                output="BLOCKED: subagent_explore 仅允许在后台 Worker 中调用，前台对话不可使用。",
+                summary="仅限后台 Worker",
+                status="blocked",
+            )
+        if int(getattr(ctx, "subagent_depth", 0)) >= MAX_SUBAGENT_DEPTH:
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"BLOCKED: 已达到子代理最大嵌套深度（max_depth={MAX_SUBAGENT_DEPTH}），"
+                    "禁止子代理再派生子代理。"
+                ),
+                summary="超出子代理最大深度",
+                status="blocked",
+            )
+        raw_tasks = arguments.get("tasks")
+        if not isinstance(raw_tasks, list) or not raw_tasks:
+            return ToolResult(
+                ok=False,
+                output="tasks 必须为非空数组（1–3 项）。",
+                summary="缺少探索子任务",
+                status="error",
+            )
+        if len(raw_tasks) > MAX_SUBAGENT_CONCURRENCY:
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"单次并发子代理数量超过上限（收到 {len(raw_tasks)} 个，最多 {MAX_SUBAGENT_CONCURRENCY} 个）。"
+                    "请合并或分批探索。"
+                ),
+                summary="超出并发上限",
+                status="error",
+            )
+        normalized_tasks: List[Dict[str, Any]] = []
+        for idx, item in enumerate(raw_tasks, start=1):
+            if not isinstance(item, dict):
+                return ToolResult(
+                    ok=False,
+                    output=f"tasks[{idx - 1}] 必须是对象。",
+                    summary="子任务格式无效",
+                    status="error",
+                )
+            goal = str(item.get("goal") or "").strip()
+            if not goal:
+                return ToolResult(
+                    ok=False,
+                    output=f"tasks[{idx - 1}].goal 不能为空。",
+                    summary="子任务缺少 goal",
+                    status="error",
+                )
+            label = str(item.get("label") or f"探索-{idx}").strip()[:60]
+            raw_steps = item.get("max_steps")
+            try:
+                steps = int(raw_steps) if raw_steps is not None else DEFAULT_SUBAGENT_STEPS
+            except (TypeError, ValueError):
+                steps = DEFAULT_SUBAGENT_STEPS
+            steps = max(1, min(MAX_SUBAGENT_STEPS, steps))
+            normalized_tasks.append({"index": idx, "label": label, "goal": goal, "max_steps": steps})
+
+        if ctx.llm_router is None:
+            return ToolResult(
+                ok=False,
+                output="LLM Router 未挂载，无法启动探索子代理。",
+                summary="Router 未就绪",
+                status="error",
+            )
+
+        from brain.tools.executor import ToolExecutor
+
+        parent_span = current_tool_trace().get("parent_span_id") or ctx.parent_span_id
+        semaphore = asyncio.Semaphore(MAX_SUBAGENT_CONCURRENCY)
+
+        async def _run_one(spec: Dict[str, Any]) -> Dict[str, Any]:
+            idx = spec["index"]
+            label = spec["label"]
+            goal = spec["goal"]
+            sub_mandate = build_readonly_subagent_mandate(
+                ctx.worker_mandate,
+                max_steps=spec["max_steps"],
+            )
+            sub_registry = build_readonly_subagent_registry(
+                self._parent_registry,
+                sub_mandate,
+            )
+            sub_handle = ctx.start_trace_span(
+                component="subagent:explore",
+                phase="execute",
+                parent_span_id=parent_span,
+                summary=f"只读子代理：{label}",
+                input_preview=goal,
+            )
+            sub_span_id = trace_span_id(sub_handle)
+            started = time.perf_counter()
+            async with semaphore:
+                if ctx.is_cancelled():
+                    finish_trace_span(
+                        ctx.config,
+                        sub_handle,
+                        outcome="error",
+                        summary=f"只读子代理已取消：{label}",
+                        metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
+                    )
+                    raise asyncio.CancelledError("Parent task cancelled during subagent_explore")
+                sub_ctx = ToolExecutionContext(
+                    turn_id=f"{ctx.turn_id}:sub{idx}",
+                    session_id=ctx.session_id,
+                    config=ctx.config,
+                    llm_router=ctx.llm_router,
+                    memory_backend=ctx.memory_backend,
+                    context_store=ctx.context_store,
+                    cancel_event=ctx.cancel_event,
+                    session_approved_tools=set(),
+                    on_status=None,
+                    on_approval=None,
+                    on_ask_user=None,
+                    on_ui_command=None,
+                    on_host_capability=ctx._on_host_capability,
+                    on_surface_action=None,
+                    usage_collector=ctx.usage_collector,
+                    task_runner=None,
+                    allowed_tools={t.name for t in sub_registry.list_tools()},
+                    worker_mandate=sub_mandate,
+                    worker_record=ctx.worker_record,
+                    tool_argument_narrowing=ctx.tool_argument_narrowing,
+                    trace_emitter=ctx.trace_emitter,
+                    trace_id=ctx.trace_id,
+                    origin_turn_id=ctx.origin_turn_id,
+                    ticket_id=ctx.ticket_id,
+                    branch=ctx.branch,
+                    run_mode=ctx.run_mode,
+                    injected_skill_ids=list(ctx.injected_skill_ids),
+                    parent_span_id=sub_span_id,
+                    subagent_depth=int(getattr(ctx, "subagent_depth", 0)) + 1,
+                )
+                sub_messages = [
+                    {"role": "system", "content": _SUBAGENT_SYSTEM_PROMPT},
+                    {"role": "user", "content": goal},
+                ]
+                sub_executor = ToolExecutor(ctx.llm_router)
+                try:
+                    loop_res = await asyncio.wait_for(
+                        sub_executor.run(
+                            messages=sub_messages,
+                            registry=sub_registry,
+                            ctx=sub_ctx,
+                            profile_name=self._profile_name,
+                            max_steps=sub_mandate.max_steps,
+                        ),
+                        timeout=float(sub_mandate.max_wall_seconds),
+                    )
+                except asyncio.CancelledError:
+                    finish_trace_span(
+                        ctx.config,
+                        sub_handle,
+                        outcome="error",
+                        summary=f"只读子代理已取消：{label}",
+                        metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
+                    )
+                    raise
+                except asyncio.TimeoutError:
+                    elapsed_ms = int((time.perf_counter() - started) * 1000)
+                    err = f"子代理超时（>{sub_mandate.max_wall_seconds}s）"
+                    finish_trace_span(
+                        ctx.config,
+                        sub_handle,
+                        outcome="error",
+                        summary=f"只读子代理超时：{label}",
+                        output_preview=err,
+                        metrics={"duration_ms": elapsed_ms},
+                    )
+                    return {
+                        "label": label,
+                        "ok": False,
+                        "steps": 0,
+                        "stopped_reason": "timeout",
+                        "span_id": sub_span_id,
+                        "output": err,
+                    }
+                except Exception as exc:
+                    elapsed_ms = int((time.perf_counter() - started) * 1000)
+                    safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                    logger.debug("Subagent %s failed: %s", label, safe_err, exc_info=True)
+                    finish_trace_span(
+                        ctx.config,
+                        sub_handle,
+                        outcome="error",
+                        summary=f"只读子代理异常：{label}",
+                        output_preview=safe_err,
+                        metrics={"duration_ms": elapsed_ms},
+                    )
+                    return {
+                        "label": label,
+                        "ok": False,
+                        "steps": 0,
+                        "stopped_reason": "error",
+                        "span_id": sub_span_id,
+                        "output": f"执行异常: {safe_err}",
+                    }
+
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+                ok = loop_res.stopped_reason not in ("budget_exceeded", "circuit_breaker")
+                prompt_tokens = sum(int(getattr(u, "prompt_tokens", 0) or 0) for u in loop_res.usages)
+                completion_tokens = sum(int(getattr(u, "completion_tokens", 0) or 0) for u in loop_res.usages)
+                cost_cny = sum(float(getattr(u, "estimated_cost_cny", 0.0) or 0.0) for u in loop_res.usages)
+                finish_trace_span(
+                    ctx.config,
+                    sub_handle,
+                    outcome="ok" if ok else "error",
+                    summary=f"只读子代理完成：{label}（{len(loop_res.trace_steps)} 步）",
+                    output_preview=loop_res.final_text,
+                    metrics={
+                        "duration_ms": elapsed_ms,
+                        "steps": len(loop_res.trace_steps),
+                        "stopped_reason": loop_res.stopped_reason,
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "estimated_cost_cny": cost_cny,
+                    },
+                )
+                return {
+                    "label": label,
+                    "ok": ok,
+                    "steps": len(loop_res.trace_steps),
+                    "stopped_reason": loop_res.stopped_reason,
+                    "span_id": sub_span_id,
+                    "output": (loop_res.final_text or "").strip() or "（子代理未返回文本结论）",
+                }
+
+        gathered = await asyncio.gather(
+            *(_run_one(spec) for spec in normalized_tasks),
+            return_exceptions=True,
+        )
+        results: List[Dict[str, Any]] = []
+        for spec, item in zip(normalized_tasks, gathered):
+            if isinstance(item, BaseException):
+                if isinstance(item, asyncio.CancelledError):
+                    raise item
+                safe_err = ctx.config.redact_secrets(f"{type(item).__name__}: {item}")
+                results.append(
+                    {
+                        "label": spec["label"],
+                        "ok": False,
+                        "steps": 0,
+                        "stopped_reason": "error",
+                        "span_id": "",
+                        "output": f"执行异常: {safe_err}",
+                    }
+                )
+            else:
+                results.append(item)
+
+        succeeded = sum(1 for r in results if r["ok"])
+        sections: List[str] = []
+        for r in results:
+            status_tag = "完成" if r["ok"] else f"失败/{r['stopped_reason']}"
+            sections.append(
+                f"### [{r['label']}] ({status_tag}, {r['steps']} 步)\n{r['output']}"
+            )
+        all_budget_exceeded = all(r["stopped_reason"] == "budget_exceeded" for r in results)
+        return ToolResult(
+            ok=succeeded > 0,
+            output="\n\n".join(sections),
+            summary=f"子代理探索完成（成功 {succeeded}/{len(results)}）",
+            status="ok" if succeeded > 0 else ("blocked" if all_budget_exceeded else "error"),
+            metadata={
+                "subagents": [
+                    {
+                        "label": r["label"],
+                        "ok": r["ok"],
+                        "steps": r["steps"],
+                        "stopped_reason": r["stopped_reason"],
+                        "span_id": r["span_id"],
+                    }
+                    for r in results
+                ]
+            },
+        )

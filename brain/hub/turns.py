@@ -208,6 +208,8 @@ class TurnStreamMixin:
         force_screen: bool,
         attachments: Optional[List[str]] = None,
         context_refs: Optional[List[WorkspaceContextRef]] = None,
+        worker_slug: Optional[str] = None,
+        allow_worker_mention_fallback: bool = True,
         turn_mode: str = "default",
         source_text: str = "",
         thinking_mode: Optional[str] = None,
@@ -222,6 +224,8 @@ class TurnStreamMixin:
                 force_screen=force_screen,
                 attachments=attachments,
                 context_refs=context_refs,
+                worker_slug=worker_slug,
+                allow_worker_mention_fallback=allow_worker_mention_fallback,
                 turn_mode=turn_mode,
                 source_text=source_text,
                 thinking_mode=thinking_mode,
@@ -340,6 +344,8 @@ class TurnStreamMixin:
         force_screen: bool = False,
         attachments: Optional[List[str]] = None,
         context_refs: Optional[List[WorkspaceContextRef]] = None,
+        worker_slug: Optional[str] = None,
+        allow_worker_mention_fallback: bool = True,
         turn_mode: str = "default",
         source_text: str = "",
         thinking_mode: Optional[str] = None,
@@ -560,6 +566,7 @@ class TurnStreamMixin:
             if (
                 self.task_runner is not None
                 and context_refs
+                and not worker_slug
                 and not force_screen
                 and not attachments
                 and hasattr(self.task_runner, "find_owner_ticket_for_refs")
@@ -591,20 +598,34 @@ class TurnStreamMixin:
                         )
                         return
 
-            # Explicit @Worker mention bypass: when the user directly invokes
-            # an enabled WorkerSpec via @slug or @alias, create a Ticket and
-            # dispatch immediately without wasting a Router inference turn.
+            # Explicit @Worker mention bypass: an explicit worker_slug wins over
+            # any @alias in the body. Older clients omit it and retain mention routing.
             if (
                 self.task_runner is not None
                 and turn_mode == "default"
-                and not force_screen
+                and (not force_screen or worker_slug)
                 and not attachments
                 and getattr(self.task_runner, "worker_spec_store", None) is not None
             ):
-                matched_worker = self.task_runner.worker_spec_store.find_by_mention(
-                    user_text
-                )
+                matched_worker = None
+                explicit_slug = str(worker_slug or "").strip().lower()
+                if explicit_slug:
+                    try:
+                        candidate = self.task_runner.worker_spec_store.get(explicit_slug)
+                        if candidate.identity.enabled:
+                            matched_worker = candidate
+                    except Exception:
+                        logger.debug("Explicit Worker lookup failed for %s", explicit_slug, exc_info=True)
+                if not explicit_slug and allow_worker_mention_fallback:
+                    matched_worker = self.task_runner.worker_spec_store.find_by_mention(
+                        user_text
+                    )
                 if matched_worker is not None:
+                    assembler = WorkspaceContextAssembler(self.config, self.memory_backend)
+                    frozen_refs = assembler.normalize_refs(context_refs)
+                    direct_context_text = (
+                        await assembler.build(frozen_refs) if frozen_refs else ""
+                    )
                     spec_mandate = matched_worker.to_worker_mandate(
                         origin="mention_worker"
                     )
@@ -620,6 +641,8 @@ class TurnStreamMixin:
                         mandate=spec_mandate.to_dict(),
                         origin="mention_worker",
                         worker_slug=matched_worker.slug,
+                        context_refs=[ref.model_dump(mode="json") for ref in frozen_refs],
+                        context_text=direct_context_text,
                         trace_id=trace_id,
                         origin_turn_id=turn_id,
                         parent_span_id=root_span_id,

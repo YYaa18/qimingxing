@@ -84,6 +84,28 @@ extension BrainClient {
         }.value
     }
 
+    func exportTraceEval(
+        traceId: String,
+        writeFile: Bool = true
+    ) async throws -> TraceEvalExportResult {
+        guard let encoded = traceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(apiBase)/api/traces/\(encoded)/export-eval")
+        else { throw TraceAPIError.invalidURL }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["write_file": writeFile])
+        let (data, response) = try await urlSession.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw TraceAPIError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            throw TraceAPIError.httpStatus(http.statusCode, Self.traceAPIErrorMessage(from: data))
+        }
+        return try await Task.detached(priority: .utility) {
+            try JSONDecoder().decode(TraceEvalExportResult.self, from: data)
+        }.value
+    }
+
     nonisolated static func traceAPIErrorMessage(from data: Data) -> String {
         guard let object = JSONHelper.dict(from: data) else { return "" }
         if let detail = object["detail"] as? String { return detail }

@@ -47,6 +47,11 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         return brainClient.activeProfile.isEmpty ? "默认模型" : brainClient.activeProfile
     }
 
+    private var compactModelName: String {
+        let name = activeModelName
+        return name.count > 10 ? String(name.prefix(9)) + "…" : name
+    }
+
     private var filteredCandidates: [QuickEntryContextCandidate] {
         let needle = refQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty else { return refCandidates }
@@ -161,12 +166,21 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     }
                 }
 
+                if let hint = contextHint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+
                 // Multiline Input
                 TextField(placeholder, text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14.5))
                     .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1...6)
+                    .lineLimit(1...7)
                     .padding(.horizontal, 16)
                     .padding(.top, 13)
                     .padding(.bottom, 10)
@@ -179,140 +193,9 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                         if canSend { onSubmit() }
                     }
 
-                // Unified Bottom Toolbar
-                HStack(spacing: 8) {
-                    Button {
-                        pickLocalAttachment()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(attachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                Circle()
-                                    .fill(attachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
-                            )
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("附带本地文件")
-
-                    Button {
-                        Task { await openRefPopover() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "at")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(contextRefs.isEmpty ? "引用" : "引用 \(contextRefs.count)")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(
-                            (showRefPopover || !contextRefs.isEmpty)
-                                ? QMXTheme.textPrimary
-                                : QMXTheme.textSecondary
-                        )
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(
-                                    (showRefPopover || !contextRefs.isEmpty)
-                                        ? QMXTheme.quickEntryPillFillActive
-                                        : QMXTheme.surfaceRaised.opacity(0.65)
-                                )
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showRefPopover, arrowEdge: .top) {
-                        refPopoverContent
-                    }
-                    .help("引用工作区智能表、活文档或主题（输入 @ 或 / 也可呼出）")
-
-                    leadingAccessory()
-
-                    if let hint = contextHint, !hint.isEmpty {
-                        Text(hint)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if !brainClient.profiles.isEmpty {
-                        Menu {
-                            ForEach(brainClient.profiles) { profile in
-                                Button {
-                                    brainClient.setActiveProfile(profile.name)
-                                } label: {
-                                    let label = profile.label.isEmpty ? profile.name : profile.label
-                                    if profile.name == brainClient.activeProfile {
-                                        Label(label, systemImage: "checkmark")
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(activeModelName)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    } else {
-                        Text(activeModelName)
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                    }
-
-                    Button {
-                        NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
-                    } label: {
-                        Image(systemName: "mic")
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("语音输入")
-
-                    if isBusy, let onCancel {
-                        Button(action: onCancel) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(QMXTheme.primaryText)
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(QMXTheme.primaryFill))
-                        }
-                        .buttonStyle(.plain)
-                        .help("停止生成")
-                    } else {
-                        Button(action: onSubmit) {
-                            Image(systemName: submitIcon)
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    Circle()
-                                        .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                        .help(submitHelp)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    toolbar(compact: false)
+                    toolbar(compact: true)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
@@ -326,6 +209,168 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(QMXTheme.cardBorderHover.opacity(0.75), lineWidth: 0.9)
             )
+        }
+    }
+
+    private func toolbar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 8) {
+            Button {
+                pickLocalAttachment()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(attachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Circle()
+                            .fill(attachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("附带本地文件")
+
+            Button {
+                Task { await openRefPopover() }
+            } label: {
+                if compact {
+                    Image(systemName: "at")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(
+                            (showRefPopover || !contextRefs.isEmpty)
+                                ? QMXTheme.textPrimary
+                                : QMXTheme.textSecondary
+                        )
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "at")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(contextRefs.isEmpty ? "引用" : "引用 \(contextRefs.count)")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(
+                        (showRefPopover || !contextRefs.isEmpty)
+                            ? QMXTheme.textPrimary
+                            : QMXTheme.textSecondary
+                    )
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                (showRefPopover || !contextRefs.isEmpty)
+                                    ? QMXTheme.quickEntryPillFillActive
+                                    : QMXTheme.surfaceRaised.opacity(0.65)
+                            )
+                    )
+                    .contentShape(Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showRefPopover, arrowEdge: .top) {
+                refPopoverContent
+            }
+            .help("引用工作区智能表、活文档或主题（输入 @ 或 / 也可呼出）")
+
+            leadingAccessory()
+
+            Spacer(minLength: compact ? 4 : 8)
+
+            if !brainClient.profiles.isEmpty {
+                Menu {
+                    ForEach(brainClient.profiles) { profile in
+                        Button {
+                            brainClient.setActiveProfile(profile.name)
+                        } label: {
+                            let label = profile.label.isEmpty ? profile.name : profile.label
+                            if profile.name == brainClient.activeProfile {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                } label: {
+                    if compact {
+                        HStack(spacing: 2) {
+                            Text(compactModelName)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .frame(maxWidth: 88, alignment: .trailing)
+                        .contentShape(Rectangle())
+                    } else {
+                        HStack(spacing: 4) {
+                            Text(activeModelName)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                        .contentShape(Rectangle())
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize(horizontal: compact, vertical: false)
+                .accessibilityLabel("选择模型：\(activeModelName)")
+            } else if compact {
+                Image(systemName: "cpu")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .frame(width: 28, height: 28)
+            } else {
+                Text(activeModelName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+
+            Button {
+                NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
+            } label: {
+                Image(systemName: "mic")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("语音输入")
+
+            if isBusy, let onCancel {
+                Button(action: onCancel) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(QMXTheme.primaryText)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(QMXTheme.primaryFill))
+                }
+                .buttonStyle(.plain)
+                .help("停止生成")
+            } else {
+                Button(action: onSubmit) {
+                    Image(systemName: submitIcon)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle()
+                                .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .help(submitHelp)
+            }
         }
     }
 

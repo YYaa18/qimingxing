@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 import json
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.context_builder import estimate_tokens
-from brain.llm_router import LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
+from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
 from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep, finish_trace_span, tool_trace_context, trace_metrics, trace_span_id
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
@@ -46,7 +47,7 @@ _READONLY_PARALLEL_LIMIT = 4
 
 # Zero-side-effect bookkeeping rounds must not eat the execution budget. A
 # small independent cap prevents a model from looping on plan_update forever.
-_META_TOOL_NAMES = frozenset({"plan_update"})
+_META_TOOL_NAMES = frozenset({"plan_update", "tool_expand"})
 _META_ROUND_EXEMPTION_LIMIT = 6
 
 
@@ -55,6 +56,85 @@ _META_ROUND_EXEMPTION_LIMIT = 6
 _DELEGATION_TOOL_NAMES = frozenset(
     {"task_dispatch", "task_followup", "task_inspect", "task_cancel", "bg_task_submit"}
 )
+
+
+def network_restricted_router(
+    router: LLMRouter,
+    mandate: Any,
+    profile_name: Optional[str],
+) -> LLMRouter:
+    """Return a per-call router view with provider-native search disabled.
+
+    Some Gemini requests enable server-side grounding independently of the
+    function schema. Cloning the lightweight router/config view keeps that
+    policy local to this Worker call without mutating shared configuration.
+    """
+    if (
+        mandate is None
+        or getattr(mandate, "allow_network", True)
+        or type(router) is not LLMRouter
+    ):
+        return router
+    from brain.gemini_native import gemini_search_enabled
+
+    try:
+        native_search = gemini_search_enabled(router.get_profile(profile_name), router._config)
+    except Exception:
+        native_search = False
+    if not native_search:
+        return router
+    restricted = copy.copy(router)
+    restricted_config = copy.copy(router._config)
+    restricted_config.gemini = replace(
+        restricted_config.gemini, google_search=False, url_context=False
+    )
+    restricted_config.deepseek = replace(
+        restricted_config.deepseek, native_web_tools=False
+    )
+    restricted._config = restricted_config
+    return restricted
+
+
+class _MandateBoundRouter:
+    """Router view used by tools for their internal Decision/Critic calls."""
+
+    def __init__(self, ctx: ToolExecutionContext, router: LLMRouter) -> None:
+        self.ctx = ctx
+        self.router = router
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.router, name)
+
+    async def complete_with_tools(self, *args: Any, **kwargs: Any) -> LLMCompletionResult:
+        from brain.worker import worker_budget_rejection
+
+        mandate = self.ctx.worker_mandate
+        profile_name = kwargs.get("profile_name")
+        profile = None
+        try:
+            profile = self.router.get_profile(profile_name)
+        except Exception:
+            pass
+        reason = worker_budget_rejection(
+            mandate, self.ctx.usage_collector, profile=profile
+        )
+        if reason:
+            raise LLMError("WORKER_BUDGET_EXCEEDED", reason)
+        result = await network_restricted_router(
+            self.router, mandate, profile_name
+        ).complete_with_tools(*args, **kwargs)
+        usage = getattr(result, "usage", None)
+        if usage is not None and all(usage is not item for item in self.ctx.usage_collector):
+            self.ctx.usage_collector.append(usage)
+        return result
+
+
+def mandate_bound_router(ctx: ToolExecutionContext, router: Optional[LLMRouter] = None) -> Any:
+    """Apply the active Worker budget/native-search policy to tool-owned calls."""
+    active = router or ctx.llm_router
+    if active is None or ctx.worker_mandate is None:
+        return active
+    return _MandateBoundRouter(ctx, active)
 
 
 @dataclass
@@ -90,9 +170,40 @@ class ToolExecutor:
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
         thinking_effort: Optional[str] = None,
         escalate_after_steps: Optional[int] = None,
+        start_step: int = 1,
+        on_checkpoint: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
-        schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
+
+        def _resolve_active_schema() -> List[Dict[str, Any]]:
+            raw_schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
+            if ctx.worker_mandate is None:
+                return raw_schema
+            from brain.worker import (
+                _NETWORK_TOOLS,
+                _NATIVE_NETWORK_TOOLS,
+                _SURFACE_PROPOSAL_TOOLS,
+                _SURFACE_PERSISTENT_WRITE_TOOLS,
+            )
+
+            return [
+                item for item in raw_schema
+                if not (
+                    (not ctx.worker_mandate.allow_network and (
+                        (item.get("function") or {}).get("name") in (_NETWORK_TOOLS | _NATIVE_NETWORK_TOOLS)
+                        or str((item.get("function") or {}).get("name") or "").startswith("mcp__")
+                        or item.get("type") in _NATIVE_NETWORK_TOOLS
+                    ))
+                    or (ctx.worker_mandate.shell_policy == "deny"
+                        and (item.get("function") or {}).get("name") == "shell_exec")
+                    or (ctx.worker_mandate.surface_write_policy == "read_only"
+                        and (item.get("function") or {}).get("name") in (_SURFACE_PERSISTENT_WRITE_TOOLS | _SURFACE_PROPOSAL_TOOLS))
+                    or (ctx.worker_mandate.surface_write_policy == "propose_diff"
+                        and (item.get("function") or {}).get("name") in _SURFACE_PERSISTENT_WRITE_TOOLS)
+                )
+            ]
+
+        schema = _resolve_active_schema()
         working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
 
         spoken_parts: List[str] = []
@@ -111,8 +222,42 @@ class ToolExecutor:
 
         stopped_reason = "completed"
         circuit_broken = False
-        step_idx = 1
+        step_idx = max(1, int(start_step))
         meta_exemptions = 0
+
+        def _budget_rejection(profile_name: Optional[str]) -> Optional[str]:
+            mandate = ctx.worker_mandate
+            if mandate is None:
+                return None
+            from brain.worker import worker_budget_rejection
+
+            profile = None
+            try:
+                profile = self.llm_router.get_profile(profile_name)
+            except Exception:
+                pass
+            # usage_collector also contains planner/context/critic costs. Do
+            # not count the same usage object twice when it is our local list.
+            recorded: List[Any] = []
+            seen: set[int] = set()
+            for usage in [*ctx.usage_collector, *usages]:
+                if id(usage) not in seen:
+                    seen.add(id(usage))
+                    recorded.append(usage)
+            return worker_budget_rejection(mandate, recorded, profile=profile)
+
+        def _budget_stop(reason: str) -> ToolLoopResult:
+            return ToolLoopResult(
+                final_text=f"模型预算限制：{reason}",
+                trace_steps=trace_steps,
+                usages=usages,
+                stopped_reason="budget_exceeded",
+                called_tools=called_tools,
+                sources=final_sources,
+            )
+
+        def _router_for_call(profile_name: Optional[str]) -> LLMRouter:
+            return network_restricted_router(self.llm_router, ctx.worker_mandate, profile_name)
 
         async def _complete_model(
             call_messages: List[Dict[str, Any]],
@@ -131,7 +276,7 @@ class ToolExecutor:
             started = time.perf_counter()
             model_span_id = trace_span_id(model_handle)
             try:
-                completion = await self.llm_router.complete_with_tools(
+                completion = await _router_for_call(kwargs.get("profile_name")).complete_with_tools(
                     call_messages, call_schema, **kwargs
                 )
             except BaseException as exc:
@@ -180,24 +325,52 @@ class ToolExecutor:
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
 
-            if max_context_tokens is not None:
-                if self._message_tokens(working_messages) > max_context_tokens:
-                    fold_handle = ctx.start_trace_span(
-                        component="context_fold",
-                        summary="模型上下文超出预算，折叠旧工具输出",
-                        pitfall_code="CONTEXT_OVERFLOW",
-                    )
+            if max_context_tokens is not None and self._message_tokens(working_messages) > max_context_tokens:
+                from brain.context_compactor import compact_messages
+
+                compact_handle = ctx.start_trace_span(
+                    component="context_compaction",
+                    summary="上下文超出预算，执行结构化压缩检查点",
+                )
+                compacted = await compact_messages(
+                    working_messages,
+                    max_context_tokens=max_context_tokens,
+                    llm_router=_router_for_call(profile_name),
+                    profile_name=profile_name,
+                    keep_recent_turns=2,
+                )
+                if compacted.compacted:
+                    working_messages = compacted.messages
                     finish_trace_span(
-                        ctx.config, fold_handle, outcome="wasted",
-                        summary="模型上下文超出预算，折叠旧工具输出",
+                        ctx.config,
+                        compact_handle,
+                        outcome="ok",
+                        summary=(
+                            f"已压缩 {compacted.dropped_messages} 条历史消息 "
+                            f"({compacted.before_tokens} -> {compacted.after_tokens} tokens)"
+                        ),
+                        metrics={
+                            "before_tokens": compacted.before_tokens,
+                            "after_tokens": compacted.after_tokens,
+                            "dropped_messages": compacted.dropped_messages,
+                            "used_llm": compacted.used_llm,
+                        },
+                    )
+                else:
+                    finish_trace_span(
+                        ctx.config,
+                        compact_handle,
+                        outcome="wasted",
+                        summary="无可压缩历史消息，降级折叠旧工具输出",
                         pitfall_code="CONTEXT_OVERFLOW",
                         metrics={"max_tokens": max_context_tokens},
                     )
-                working_messages = self._fold_old_tool_outputs(
-                    working_messages,
-                    max_tokens=max_context_tokens,
-                    keep_last=2,
-                )
+                if self._message_tokens(working_messages) > max_context_tokens:
+                    working_messages = self._fold_old_tool_outputs(
+                        working_messages,
+                        max_tokens=max_context_tokens,
+                        keep_last=2,
+                    )
             if ctx.on_step_start is not None:
                 await ctx.on_step_start(step_idx, working_messages)
 
@@ -206,6 +379,9 @@ class ToolExecutor:
                 if profile_name_resolver is not None
                 else profile_name
             )
+            budget_reason = _budget_rejection(step_profile)
+            if budget_reason:
+                return _budget_stop(budget_reason)
             completion_kwargs: Dict[str, Any] = {
                 "profile_name": step_profile,
                 "on_text_delta": _emit_delta,
@@ -436,6 +612,7 @@ class ToolExecutor:
                         arguments=args,
                         mandate=ctx.worker_mandate,
                         allowed_tools=ctx.allowed_tools,
+                        tool=tool,
                     ) if ctx.worker_mandate is not None else None
                 if mandate_reason:
                     trace_steps.append(
@@ -527,6 +704,38 @@ class ToolExecutor:
                     if consecutive_errors[tc.name] >= 2:
                         circuit_broken = True
                         stopped_reason = "circuit_breaker"
+                    continue
+
+                if (
+                    tc.name == "shell_exec"
+                    and ctx.worker_mandate is not None
+                    and ctx.worker_mandate.shell_policy == "safe_only"
+                    and risk != "safe"
+                ):
+                    blocked_out = (
+                        "BLOCKED: shell_policy=safe_only 仅允许免确认的只读安全命令，"
+                        "写入、执行和确认级命令已被硬阻断。"
+                    )
+                    trace_steps.append(
+                        ToolTraceStep(
+                            step=step_idx,
+                            tool_name=tc.name,
+                            arguments=args,
+                            risk_level="blocked",
+                            status="blocked",
+                            summary="shell safe_only 硬门控",
+                            output_preview=blocked_out,
+                        )
+                    )
+                    working_messages.append(
+                        {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
+                    )
+                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=blocked_out, summary="shell safe_only 硬门控", status="blocked"),
+                        pitfall_code="SAFETY_BLOCKED",
+                    )
                     continue
 
                 if (
@@ -679,6 +888,14 @@ class ToolExecutor:
                                     logger.debug("Failed releasing router app lock %s", key)
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
+                # Tools may run their own budgeted Critic/Decision calls. Fold
+                # those newly recorded usages into this loop's result so the
+                # Worker usage ledger persists them as well as enforcing budget.
+                known_usage_ids = {id(usage) for usage in usages}
+                usages.extend(
+                    usage for usage in ctx.usage_collector
+                    if id(usage) not in known_usage_ids
+                )
                 if result.ok:
                     consecutive_errors[tc.name] = 0
                 else:
@@ -748,6 +965,8 @@ class ToolExecutor:
                     if incoming_steers:
                         steered_messages.extend(incoming_steers)
 
+            if tools_schema is None and any(tc.name == "tool_expand" for tc in res.tool_calls):
+                schema = _resolve_active_schema()
             if steered_messages:
                 working_messages.append(
                     {
@@ -757,6 +976,8 @@ class ToolExecutor:
                 )
             if circuit_broken:
                 break
+            if on_checkpoint is not None and not ctx.is_cancelled():
+                await on_checkpoint(step_idx + 1, working_messages)
             if step_idx >= limit:
                 stopped_reason = "max_steps"
                 cap_handle = ctx.start_trace_span(
@@ -811,6 +1032,9 @@ class ToolExecutor:
                 "profile_name": profile_name,
                 "on_text_delta": _emit_delta,
             }
+            budget_reason = _budget_rejection(profile_name)
+            if budget_reason:
+                return _budget_stop(budget_reason)
             if self._supports_search_status():
                 wrap_kwargs["on_search_status"] = _on_search_status
             if on_server_tool_event is not None and self._supports_server_events():
@@ -841,6 +1065,9 @@ class ToolExecutor:
                     }
                 ]
                 spoken_parts.clear()
+                budget_reason = _budget_rejection(profile_name)
+                if budget_reason:
+                    return _budget_stop(budget_reason)
                 retry_res = await _complete_model(
                     retry_messages, [], wrap_kwargs,
                     summary="收尾模型重试", component="model_turn_wrapup",
@@ -897,6 +1124,7 @@ class ToolExecutor:
                 arguments=args,
                 mandate=ctx.worker_mandate,
                 allowed_tools=ctx.allowed_tools,
+                tool=tool,
             ):
                 return False
         if ctx.tool_argument_narrowing:

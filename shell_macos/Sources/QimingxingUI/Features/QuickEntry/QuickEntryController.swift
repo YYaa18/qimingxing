@@ -303,7 +303,31 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         }
     }
 
+    func showWorkerTest(prefillText: String, targetWorkerSlug: String) {
+        inputState.capturedSelection = nil
+        inputState.sourceContext = nil
+        inputState.activeTurnMode = nil
+        inputState.activeSourceText = nil
+        inputState.activeSourceAt = nil
+        inputState.linkedLiveDoc = nil
+        inputState.contextRefs = []
+        inputState.stagedAttachments = []
+        inputState.suppressNextSourceCaptureOnce = true
+        show(prefillText: prefillText)
+        inputState.suppressNextSourceCaptureOnce = false
+        inputState.targetWorkerSlug = targetWorkerSlug
+        inputState.insertedWorkerMention = prefillText.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        inputState.insertedWorkerMentionLength = inputState.insertedWorkerMention?.count
+        inputState.suppressWorkerMentionFallback = false
+        inputState.isWorkerTest = true
+    }
+
     func show(prefillText: String? = nil, linkedLiveDoc: LinkedLiveDocContext? = nil) {
+        inputState.isWorkerTest = false
+        inputState.targetWorkerSlug = nil
+        inputState.insertedWorkerMention = nil
+        inputState.insertedWorkerMentionLength = nil
+        inputState.suppressWorkerMentionFallback = false
         let wasVisible = isVisible
         if let linkedLiveDoc {
             inputState.linkedLiveDoc = linkedLiveDoc
@@ -317,6 +341,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             previousApp = front
         }
         if !wasVisible
+            && !inputState.suppressNextSourceCaptureOnce
             && inputState.linkedLiveDoc == nil
             && inputState.capturedSelection == nil
             && inputState.activeTurnMode == nil

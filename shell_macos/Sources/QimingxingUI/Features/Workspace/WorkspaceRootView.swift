@@ -120,7 +120,7 @@ struct WorkspaceRootView: View {
     @State var sidebarDragStartWidth: CGFloat? = nil
     @State var isHoveringSidebarResize = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @State var isSidebarCollapsed = false
+    @StateObject var sidebarState: WorkspaceSidebarState
     @State var isListCollapsed = false
     @State var showNeighborsDrawer = false
     @State var expandedTurnIDs: Set<String> = []
@@ -216,14 +216,22 @@ struct WorkspaceRootView: View {
         var id: String { path }
     }
 
+    var isSidebarCollapsed: Bool {
+        get { sidebarState.isCollapsed }
+        set { sidebarState.setCollapsed(newValue) }
+    }
+
     init(
         store: WorkspaceStore,
         brainClient: BrainClient,
-        initialFilter: WorkspaceFilter = .today
+        initialFilter: WorkspaceFilter = .today,
+        previewSidebarCollapsed: Bool = false,
+        sidebarState: WorkspaceSidebarState? = nil
     ) {
         self.store = store
         self.brainClient = brainClient
         _filter = State(initialValue: initialFilter)
+        _sidebarState = StateObject(wrappedValue: sidebarState ?? WorkspaceSidebarState(isCollapsed: previewSidebarCollapsed))
     }
 
     var body: some View {
@@ -231,7 +239,7 @@ struct WorkspaceRootView: View {
             if !isSidebarCollapsed {
                 filterSidebar
                     .padding(.leading, 8)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                     .padding(.bottom, 8)
                     .ignoresSafeArea(.container, edges: .top)
                     .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
@@ -240,21 +248,27 @@ struct WorkspaceRootView: View {
             }
             let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             let isShowingDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
+            let showsTimeline = !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers
+            let showsTabBar = !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser)
+            let collapsedClearance: CGFloat = isSidebarCollapsed ? QMXTheme.collapsedSidebarLeadingClearance : 0
             HStack(spacing: 0) {
-                if !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers {
+                if showsTimeline {
                     timelineColumn
+                        .environment(\.qmxTopLeadingClearance, collapsedClearance)
                         .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
                     Divider().opacity(0.6)
                 }
                 VStack(spacing: 0) {
-                    if !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser) {
+                    if showsTabBar {
                         workspaceTabBar
+                            .environment(\.qmxTopLeadingClearance, showsTimeline ? 0 : collapsedClearance)
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(2)
                             .zIndex(10)
                     }
                     ZStack {
                         detail
+                            .environment(\.qmxTopLeadingClearance, (showsTimeline || showsTabBar) ? 0 : collapsedClearance)
                             .id(activeTabContentTransitionKey)
                             .transition(tabContentTransition)
                     }
@@ -280,7 +294,7 @@ struct WorkspaceRootView: View {
             )
             .shadow(color: QMXTheme.cardShadow.opacity(0.55), radius: 8, y: 2)
             .padding(.leading, isSidebarCollapsed ? 8 : 6)
-            .padding(.top, 8)
+            .padding(.top, 4)
             .padding(.trailing, 8)
             .padding(.bottom, 8)
             .ignoresSafeArea(.container, edges: .top)
@@ -314,6 +328,7 @@ struct WorkspaceRootView: View {
         )
         .onAppear {
             installWorkspaceKeyMonitor()
+            consumePendingTaskOpenRequest()
             if let request = brainClient.liveSheetBridge.pendingOpenRequest {
                 handleSheetOpenRequest(request)
             }
@@ -406,6 +421,9 @@ struct WorkspaceRootView: View {
                     selectedID = filter.isPlaceholder ? nil : filteredEntries.first?.id
                 }
             }
+        }
+        .onChange(of: store.pendingTaskOpenRequest) { _ in
+            consumePendingTaskOpenRequest()
         }
         .onChange(of: search) { _ in
             if filter == .sheets {
@@ -879,7 +897,7 @@ struct WorkspaceRootView: View {
                 .onHover { inside in
                     hoveredTabID = inside ? "__library__" : (hoveredTabID == "__library__" ? nil : hoveredTabID)
                 }
-                .padding(.leading, isSidebarCollapsed ? 86 : 10)
+                .qmxTopBarLeadingClearance(base: 10)
                 .help("返回\(driveLibraryTabTitle)")
 
                 Rectangle()
@@ -1013,7 +1031,7 @@ struct WorkspaceRootView: View {
                     }
                 }
                 .frame(height: 40, alignment: .bottom)
-                .padding(.leading, (isSidebarCollapsed && !filter.usesDriveBrowser) ? 86 : 4)
+                .qmxTopBarLeadingClearance(base: 4, enabled: !filter.usesDriveBrowser)
                 .padding(.trailing, 8)
                 .background(HorizontalScrollLock())
             }
@@ -1078,6 +1096,14 @@ struct WorkspaceRootView: View {
                     .frame(height: 0.75)
             }
         }
+    }
+
+    func consumePendingTaskOpenRequest() {
+        guard let taskId = store.pendingTaskOpenRequest else { return }
+        let itemID = taskId.hasPrefix("task_") ? taskId : "task_\(taskId)"
+        search = ""
+        navigate(to: .tasks, selecting: itemID)
+        store.pendingTaskOpenRequest = nil
     }
 
     func navigate(to targetFilter: WorkspaceFilter, selecting id: String) {
@@ -1174,56 +1200,29 @@ struct WorkspaceRootView: View {
 
 
     var detailNeedsTrafficLightClearance: Bool {
-        isSidebarCollapsed && (isListCollapsed || filter.usesDriveBrowser || filter.isPlaceholder)
-    }
-
-    var sidebarRestoreButton: some View {
-        Button {
-            isSidebarCollapsed = false
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(QMXTheme.accent)
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .fill(QMXTheme.accentSoft)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut("s", modifiers: [.command, .option])
-        .help("展开左侧导航栏 (⌘⌥S)")
-        .accessibilityLabel("展开左侧导航栏")
+        isSidebarCollapsed && (isListCollapsed || filter.usesDriveBrowser || filter.isPlaceholder || filter == .workers)
     }
 
     @ViewBuilder
     var focusModeToggleButton: some View {
-        if detailNeedsTrafficLightClearance || (!filter.isPlaceholder && !filter.usesDriveBrowser) {
-            HStack(spacing: 6) {
-                if detailNeedsTrafficLightClearance {
-                    sidebarRestoreButton
-                }
-                if !filter.isPlaceholder && !filter.usesDriveBrowser {
-                    Button {
-                        isListCollapsed.toggle()
-                    } label: {
-                        Image(systemName: isListCollapsed ? "rectangle.lefthalf.inset.filled" : "sidebar.squares.left")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill(isListCollapsed ? QMXTheme.accentSoft : .clear)
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut("\\", modifiers: .command)
-                    .help(isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)")
-                    .accessibilityLabel(isListCollapsed ? "展开目录列表" : "专注模式")
-                }
+        if !filter.isPlaceholder && !filter.usesDriveBrowser {
+            Button {
+                isListCollapsed.toggle()
+            } label: {
+                Image(systemName: isListCollapsed ? "rectangle.lefthalf.inset.filled" : "sidebar.squares.left")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(isListCollapsed ? QMXTheme.accent : QMXTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(isListCollapsed ? QMXTheme.accentSoft : .clear)
+                    )
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .keyboardShortcut("\\", modifiers: .command)
+            .help(isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)")
+            .accessibilityLabel(isListCollapsed ? "展开目录列表" : "专注模式")
             .padding(.leading, 0)
         }
     }

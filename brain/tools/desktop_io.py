@@ -10,8 +10,10 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Sequence
 from brain.config import AppConfig
 from brain.platform.adapters import (
     FINDER_APPLESCRIPT as _FINDER_APPLESCRIPT,
+    build_desktop_action_command,
     build_macos_desktop_action_command,
 )
+from brain.platform.process import detached_popen_kwargs
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
@@ -302,7 +304,7 @@ def default_command_runner(
             argv,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **detached_popen_kwargs(),
         )
         return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
     return subprocess.run(argv, capture_output=True, text=True, timeout=8.0, check=True)
@@ -335,11 +337,11 @@ def execute_desktop_action(
     *,
     runner: Optional[CommandRunner] = None,
 ) -> Dict[str, Any]:
-    """Safely invoke macOS native delivery actions (Quick Look, Finder copy/reveal, external open)."""
+    """Safely invoke OS native delivery actions (Quick Look/open, copy_file, reveal, open_external)."""
     act, abs_str = validate_desktop_action(action, raw_path)
 
     exec_fn = runner or default_command_runner
-    argv, background = build_macos_desktop_action_command(act, abs_str)
+    argv, background = build_desktop_action_command(act, abs_str)
     exec_fn(argv, background=background)
 
     return {

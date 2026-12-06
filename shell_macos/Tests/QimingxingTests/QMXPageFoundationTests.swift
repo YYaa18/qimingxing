@@ -8,7 +8,6 @@ final class QMXPageFoundationTests: XCTestCase {
     func testPageHeaderFitsNarrowWorkbenchContentWidth() {
         let header = QMXPageHeader(
             title: "专职代理",
-            subtitle: "选择已有专职代理进入对话协作工作室，或随时新建一位专属代理。",
             statusText: "共 12 位 · 9 位在岗"
         ) {
             Button("刷新") {}.buttonStyle(.qmxIcon)
@@ -18,7 +17,7 @@ final class QMXPageFoundationTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
 
         XCTAssertLessThanOrEqual(host.fittingSize.width, 765)
-        XCTAssertLessThanOrEqual(host.fittingSize.height, 90)
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 45)
     }
 
     func testToolbarControlsShareOneCompactRow() {
@@ -35,6 +34,23 @@ final class QMXPageFoundationTests: XCTestCase {
 
         XCTAssertLessThanOrEqual(host.fittingSize.width, 765)
         XCTAssertLessThanOrEqual(host.fittingSize.height, 40)
+    }
+
+    func testToolbarSegmentedStyleFitsCompactRow() {
+        let toolbar = HStack(spacing: QMXSpacing.ms) {
+            QMXSegmentedControl(
+                options: [("all", "全部"), ("builtin", "内置"), ("custom", "自定义")],
+                selection: .constant("all"),
+                style: .toolbar
+            )
+            Spacer(minLength: QMXSpacing.sm)
+            QMXSearchField(text: .constant(""), placeholder: "搜索名称、能力包或 @别名…")
+        }
+        let host = NSHostingView(rootView: toolbar.frame(width: 764))
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 765)
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 32)
     }
 
     func testSheetScaffoldKeepsStableEditingSize() {

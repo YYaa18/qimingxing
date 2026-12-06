@@ -48,16 +48,21 @@ GIT_CONFLICT
 
 - `trace_inspect` 只读、脱敏、单任务最多 2 次，用于返工/排障。
 - Verifier 返工与 Watchdog nudge 最多注入 800 Token 前情简报。
-- Distiller 仅处理 prod 中“先踩坑、最终成功”的任务，严格 JSON、确定性去重。
-- 避坑技能记录注入与复发，用于疗效跟踪与降权。
+- Distiller 仅处理 prod 中“先踩坑、最终成功”的任务，严格 JSON、确定性去重；成功判定兼容 `verifier:*` 与 `deliver=ok`。
+- 技能疗效按 `recurred / avoided / not_exercised` 三态判定：同坑复发记 failure，成功且暴露于风险但未复发记 success，未暴露不计数。
+- 疗效 observation 以 `(task_id, skill_id)` 幂等；连续 3 次复发或失败率达到阈值时降级，成功清零连续失败。
 
 ## 4. 人工确认的进化
 
+- 所有非 Dry-Run、非取消的终态任务，只要命中 pitfall 都会检查提案阈值；失败任务不再被 Distiller 成功路径阻断。
+- 提案写入真实 `evidence_trace_ids_json`，触发 trace 优先，最多保留 50 条。
 - 系统只生成结构化 `worker_proposals`，不自动改写 Worker 配置。
 - 应用前校验 pending 状态、Worker slug、base commit 与目标 YAML。
 - 使用路径限定 Git 提交；Git 成功后才标记 applied。
+- 应用时冻结前 7 天基线；应用后按 `[applied_at, min(now, applied_at+7d, reverted_at)]` 动态汇总并物化 after metrics。
+- 后窗口无样本时返回空指标，不伪装成零效果；不足 7 天标记 `window_complete=false`。
 - 回滚冲突返回 409，并记录 revert commit 与时间。
-- 前后 7 天指标只统计 prod，不把 Dry-Run 混入健康统计。
+- 前后指标只统计 prod，不把 Dry-Run 混入健康统计。
 
 ## 5. 性能与降级
 

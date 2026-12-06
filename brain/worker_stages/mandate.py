@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from brain.tools.registry import ToolExpandTool, ToolRegistry
+from brain.worker import WorkerMandate
+from brain.workers.spec import WorkerSpec
+
+_SURFACE_POLICY_RANK = {"direct": 0, "propose_diff": 1, "read_only": 2}
+
+
+def narrow_mandate_for_worker_spec(
+    mandate: WorkerMandate,
+    worker_spec: WorkerSpec,
+) -> WorkerMandate:
+    """Strictly narrow a WorkerMandate using a frozen WorkerSpec (never expand)."""
+    mandate.max_steps = min(mandate.max_steps, worker_spec.model.max_steps)
+    mandate.max_reworks = min(mandate.max_reworks, worker_spec.model.max_reworks)
+    mandate.max_cost_cny = min(mandate.max_cost_cny, worker_spec.model.max_cost_cny)
+    mandate.max_wall_seconds = min(
+        mandate.max_wall_seconds, worker_spec.model.max_wall_seconds
+    )
+    mandate.allow_network = mandate.allow_network and worker_spec.mandate.allow_network
+
+    if worker_spec.mandate.shell_policy == "deny" or mandate.shell_policy == "deny":
+        mandate.shell_policy = "deny"
+    elif worker_spec.mandate.shell_policy == "safe_only" or mandate.shell_policy == "safe_only":
+        mandate.shell_policy = "safe_only"
+    else:
+        mandate.shell_policy = "confirm"
+
+    mandate.surface_write_policy = max(
+        (mandate.surface_write_policy, worker_spec.mandate.surface_write_policy),
+        key=lambda policy: _SURFACE_POLICY_RANK.get(policy, 0),
+    )
+    return mandate
+
+
+def mark_mcp_tools_deferred(
+    registry: ToolRegistry,
+    *,
+    threshold: int = 8,
+) -> bool:
+    """Defer MCP tools behind `tool_expand` when count reaches `threshold`."""
+    mcp_tools = [t.name for t in registry.list_tools() if t.name.startswith("mcp__")]
+    if len(mcp_tools) < max(1, int(threshold)):
+        return False
+    for name in mcp_tools:
+        registry.set_deferred(name, True)
+    if registry.get(ToolExpandTool.name) is None:
+        registry.register(ToolExpandTool(registry))
+    return True

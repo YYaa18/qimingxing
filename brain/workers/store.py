@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -18,6 +19,9 @@ logger = logging.getLogger("qimingxing.workers.store")
 
 _WORKER_FILENAME = "worker.yaml"
 _MAX_YAML_BYTES = 256 * 1024
+_MENTION_TOKEN_CHARS = (
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+)
 _REPO_LOCKS: Dict[str, asyncio.Lock] = {}
 
 
@@ -264,17 +268,40 @@ class WorkerSpecStore:
         return await self._maybe_git_commit(f"worker(delete): {clean}", path.parent)
 
     def find_by_mention(self, text: str) -> Optional[WorkerSpec]:
-        """Match an explicit `@slug` or `@alias` trigger in user text."""
+        """Match whole mention tokens, preferring the longest alias.
+
+        Slug aliases use ASCII token boundaries so ``@research`` does not match
+        ``@researcher`` or an email address. Chinese aliases may be attached to
+        ordinary prose (``请@调研员看一下``), while longer aliases still win.
+        """
         raw = str(text or "")
         if "@" not in raw:
             return None
-        workers, _ = self.list_workers()
-        for spec in workers:
+        matches: List[Tuple[int, int, int, WorkerSpec]] = []
+        for order, spec in enumerate(self.list_workers()[0]):
             if not spec.identity.enabled:
                 continue
             tokens = [f"@{spec.slug}"] + list(spec.identity.triggers.mentions)
             for token in tokens:
-                tok = token.strip()
-                if tok and tok.lower() in raw.lower():
-                    return spec
-        return None
+                mention = token.strip()
+                if not mention.startswith("@"):
+                    mention = f"@{mention}"
+                pattern = re.compile(
+                    re.escape(mention) + r"(?![A-Za-z0-9_])",
+                    re.IGNORECASE,
+                )
+                for match in pattern.finditer(raw):
+                    # A preceding word character only matters when the mention
+                    # itself starts with a token character (e.g. email locals).
+                    if (
+                        len(mention) > 1
+                        and mention[1] in _MENTION_TOKEN_CHARS
+                        and match.start() > 0
+                        and raw[match.start() - 1] in _MENTION_TOKEN_CHARS
+                    ):
+                        continue
+                    matches.append((-len(mention), match.start(), order, spec))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[:3])
+        return matches[0][3]

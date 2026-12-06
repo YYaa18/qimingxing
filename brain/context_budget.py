@@ -29,6 +29,7 @@ class ResolvedContextBudget:
     context_refs_cap: int
     desktop_cap: int
     tool_loop_max: int
+    compaction_trigger_tokens: int
     source: str
 
     def to_dict(self) -> Dict[str, Any]:
@@ -115,9 +116,10 @@ def resolve_context_budget(
     desktop_cap = min(cfg.l3_desktop_ocr_tokens, l3_total_cap)
 
     tool_loop_max = min(
-        32000,
+        96000,
         max(4096, window - reserved_output - total_input - tools_tokens),
     )
+    compaction_trigger_tokens = max(2048, int(tool_loop_max * 0.75))
 
     return ResolvedContextBudget(
         window=window,
@@ -138,6 +140,7 @@ def resolve_context_budget(
         context_refs_cap=context_refs_cap,
         desktop_cap=desktop_cap,
         tool_loop_max=tool_loop_max,
+        compaction_trigger_tokens=compaction_trigger_tokens,
         source=(
             caps.source
             if profile.capability_source in ("", "default")

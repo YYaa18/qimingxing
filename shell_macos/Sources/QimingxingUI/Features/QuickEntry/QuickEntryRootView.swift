@@ -156,6 +156,13 @@ struct QuickEntryRootView: View {
             if previewShowContextPicker && contextCandidates.isEmpty {
                 contextCandidates = [
                     QuickEntryContextCandidate(
+                        kind: "worker",
+                        ref: "doc_secretary",
+                        title: "办公文档秘书",
+                        subtitle: "专职代理 · @文档秘书",
+                        revision: nil
+                    ),
+                    QuickEntryContextCandidate(
                         kind: "live_sheet",
                         ref: "sheets/projects.qtable.json",
                         title: "Q4 渠道投放台账",
@@ -558,6 +565,31 @@ struct QuickEntryRootView: View {
 
     private var silentContextStrip: some View {
         HStack(spacing: 10) {
+            if let slug = inputState.targetWorkerSlug,
+               let worker = contextCandidates.first(where: { $0.kind == "worker" && $0.ref == slug }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.accent)
+                    Text("派给：\(worker.title)")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.accent)
+                        .lineLimit(1)
+                    Button {
+                        removeInsertedWorkerMention()
+                        inputState.targetWorkerSlug = nil
+                        inputState.suppressWorkerMentionFallback = true
+                        onDesiredHeightChange(chatHeight, true)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("取消派给此专职代理")
+                }
+            }
+
             if !inputState.contextRefs.isEmpty {
                 contextRefsChip
             }
@@ -767,7 +799,7 @@ struct QuickEntryRootView: View {
     private var contextPickerDrawer: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text("@ 工作区上下文")
+                Text("@ 派给代理或引用资料")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
@@ -797,7 +829,7 @@ struct QuickEntryRootView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索智能表、活文档或主题…", text: $contextPickerQuery)
+                TextField("搜索专职代理、智能表、活文档或主题…", text: $contextPickerQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -875,7 +907,9 @@ struct QuickEntryRootView: View {
     }
 
     private func contextCandidateRow(_ candidate: QuickEntryContextCandidate, isHighlighted: Bool) -> some View {
-        let selected = inputState.contextRefs.contains { $0.id == candidate.id }
+        let selected = candidate.kind == "worker"
+            ? inputState.targetWorkerSlug == candidate.ref
+            : inputState.contextRefs.contains { $0.id == candidate.id }
         let isHovered = hoveredContextCandidateId == candidate.id
         return Button {
             toggleContextCandidate(candidate)
@@ -959,6 +993,7 @@ struct QuickEntryRootView: View {
         case "journal": return "calendar"
         case "source": return "link"
         case "recipe": return "terminal"
+        case "worker": return "person.crop.circle.badge.checkmark"
         default: return "at"
         }
     }
@@ -970,6 +1005,7 @@ struct QuickEntryRootView: View {
         case "topic": return QMXTheme.spaceConversations
         case "journal": return QMXTheme.spaceToday
         case "source": return QMXTheme.spaceArtifacts
+        case "worker": return QMXTheme.accent
         default: return QMXTheme.textPrimary
         }
     }
@@ -1043,10 +1079,21 @@ struct QuickEntryRootView: View {
         async let sheets = brainClient.fetchSheetIndex()
         async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
-        let (sheetItems, docItems, topicItems) = await (sheets, docs, topics)
+        async let workers = brainClient.fetchWorkers()
+        let (sheetItems, docItems, topicItems, workerItems) = await (sheets, docs, topics, workers)
 
-        contextCandidates =
-            sheetItems.map { item in
+        contextCandidates = workerItems
+            .filter(\.spec.identity.enabled)
+            .map { item in
+                QuickEntryContextCandidate(
+                    kind: "worker",
+                    ref: item.slug,
+                    title: item.spec.identity.name,
+                    subtitle: "专职代理 · \(WorkersStore.callAlias(for: item.spec))",
+                    revision: nil
+                )
+            }
+            + sheetItems.map { item in
                 QuickEntryContextCandidate(
                     kind: "live_sheet",
                     ref: item.path,
@@ -1075,7 +1122,41 @@ struct QuickEntryRootView: View {
             }
     }
 
+    private func removeInsertedWorkerMention() {
+        guard let mention = inputState.insertedWorkerMention,
+              let length = inputState.insertedWorkerMentionLength,
+              inputState.text.hasPrefix(mention) else {
+            inputState.insertedWorkerMention = nil
+            inputState.insertedWorkerMentionLength = nil
+            return
+        }
+        let end = inputState.text.index(inputState.text.startIndex, offsetBy: length)
+        inputState.text.removeSubrange(inputState.text.startIndex..<end)
+        if inputState.text.hasPrefix(" ") {
+            inputState.text.removeFirst()
+        }
+        inputState.insertedWorkerMention = nil
+        inputState.insertedWorkerMentionLength = nil
+    }
+
     private func toggleContextCandidate(_ candidate: QuickEntryContextCandidate) {
+        if candidate.kind == "worker" {
+            removeInsertedWorkerMention()
+            inputState.targetWorkerSlug = candidate.ref
+            inputState.suppressWorkerMentionFallback = false
+            let alias = WorkersStore.callAlias(for: WorkerSpec.blankCustom(slug: candidate.ref))
+            let mention = candidate.subtitle.split(separator: "·").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? alias
+            inputState.insertedWorkerMention = mention
+            if !inputState.text.contains(mention) {
+                inputState.text = "\(mention) " + inputState.text
+                inputState.insertedWorkerMentionLength = mention.count
+            } else {
+                inputState.insertedWorkerMentionLength = nil
+            }
+            closeContextPicker()
+            onDesiredHeightChange(chatHeight, true)
+            return
+        }
         if let index = inputState.contextRefs.firstIndex(where: { $0.id == candidate.id }) {
             inputState.contextRefs.remove(at: index)
         } else if inputState.contextRefs.count < 8 {
@@ -2988,14 +3069,27 @@ struct QuickEntryRootView: View {
         inputState.linkedLiveDoc = nil
         inputState.contextRefs = []
         showContextPicker = false
-        brainClient.sendText(
+        let workerSlug = inputState.targetWorkerSlug
+        let isWorkerTest = inputState.isWorkerTest
+        let allowWorkerMentionFallback = !inputState.suppressWorkerMentionFallback
+        let turnId = brainClient.sendText(
             outgoingPrompt,
             attachments: attachments,
             includeScreen: withScreen,
             turnMode: effectiveMode,
             sourceText: effectiveSource,
-            contextRefs: contextRefsPayload
+            contextRefs: contextRefsPayload,
+            workerSlug: workerSlug,
+            allowWorkerMentionFallback: allowWorkerMentionFallback
         )
+        if isWorkerTest {
+            brainClient.armWorkerTestTurn(turnId)
+        }
+        inputState.targetWorkerSlug = nil
+        inputState.insertedWorkerMention = nil
+        inputState.insertedWorkerMentionLength = nil
+        inputState.suppressWorkerMentionFallback = false
+        inputState.isWorkerTest = false
         if selectionContext != nil || effectiveMode == .rewrite || effectiveMode == .insert {
             inputState.ghostWriteTurnId = brainClient.currentTurnId
         } else {

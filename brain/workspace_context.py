@@ -35,6 +35,20 @@ class WorkspaceContextAssembler:
             int(getattr(config.context_budget, "l3_context_refs_tokens", 2000) or 2000),
         )
 
+    def normalize_refs(
+        self, refs: Optional[Sequence[Any]]
+    ) -> List[WorkspaceContextRef]:
+        """Return a bounded, deterministic copy safe to freeze in a checkpoint."""
+        normalized: List[WorkspaceContextRef] = []
+        for ref in refs or []:
+            if isinstance(ref, WorkspaceContextRef):
+                normalized.append(ref.model_copy(deep=True))
+            elif isinstance(ref, dict):
+                normalized.append(WorkspaceContextRef.model_validate(ref))
+            else:
+                raise ValueError("context_refs 必须是 WorkspaceContextRef 对象")
+        return self._normalize(normalized)
+
     async def build(self, refs: Optional[Sequence[WorkspaceContextRef]]) -> str:
         normalized = self._normalize(refs)
         if not normalized:

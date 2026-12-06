@@ -138,7 +138,7 @@ def _dry_run_shell_approval(
         root = os.path.realpath(str(isolated_path))
         if cwd != root and not cwd.startswith(root + os.sep):
             return False, False
-        if shell_tool.classify_risk({"command": command, "cwd": cwd}) == "blocked":
+        if shell_tool.classify_risk({"command": command, "cwd": cwd}) != "safe":
             return False, False
         if shell_tool._paths_escape_root(command, root):
             return False, False

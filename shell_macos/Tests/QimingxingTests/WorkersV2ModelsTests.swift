@@ -147,4 +147,30 @@ final class WorkersV2ModelsTests: XCTestCase {
         store.closeWorkbench()
         XCTAssertFalse(store.hasUnsavedChanges)
     }
+
+    @MainActor
+    func testCallAliasNormalizesMentionsAndFallsBackToSlug() {
+        var spec = WorkerSpec.blankCustom(slug: "fallback_worker")
+        XCTAssertEqual(WorkersStore.callAlias(for: spec), "@fallback_worker")
+
+        spec.identity.triggers.mentions = ["文档秘书"]
+        XCTAssertEqual(WorkersStore.callAlias(for: spec), "@文档秘书")
+
+        spec.identity.triggers.mentions = ["@财务核对"]
+        XCTAssertEqual(WorkersStore.callAlias(for: spec), "@财务核对")
+    }
+
+    @MainActor
+    func testUnsupportedTriggersProduceHonestWarning() {
+        let store = WorkersStore(previewItems: [])
+        store.openBlankCustom()
+        XCTAssertNil(store.unsupportedTriggerWarning)
+
+        store.editingSpec?.identity.triggers.scheduleCron = "0 9 * * *"
+        XCTAssertTrue(store.unsupportedTriggerWarning?.contains("不支持定时触发") == true)
+
+        store.editingSpec?.identity.triggers.scheduleCron = ""
+        store.editingSpec?.identity.triggers.autoDispatchKeywords = ["整理周报"]
+        XCTAssertTrue(store.unsupportedTriggerWarning?.contains("不会自动触发") == true)
+    }
 }

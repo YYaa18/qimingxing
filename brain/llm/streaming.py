@@ -126,21 +126,94 @@ class OpenAIStreamMixin:
                 if note:
                     yield note
 
-    async def complete_with_tools(
+    @staticmethod
+    def _is_retryable_llm_error(exc: LLMError) -> bool:
+        return exc.code in {
+            "UPSTREAM_HTTP_408",
+            "UPSTREAM_HTTP_429",
+            "UPSTREAM_HTTP_500",
+            "UPSTREAM_HTTP_502",
+            "UPSTREAM_HTTP_503",
+            "UPSTREAM_HTTP_504",
+            "LLM_TIMEOUT",
+            "LLM_NETWORK_ERROR",
+        }
+
+    @classmethod
+    def _is_failover_llm_error(cls, exc: LLMError) -> bool:
+        return cls._is_retryable_llm_error(exc) or exc.code in {
+            "UPSTREAM_HTTP_401",
+            "UPSTREAM_HTTP_402",
+            "MISSING_API_KEY",
+        }
+
+    def _resolve_failover_candidates(
+        self,
+        profile_name: Optional[str],
+    ) -> List[ProfileConfig]:
+        """Build ordered deduplicated [primary, fallback1, ...] profile candidates."""
+        primary = self.get_profile(profile_name)
+        candidates: List[ProfileConfig] = [primary]
+        seen = {(primary.provider, primary.provider_id, primary.model, primary.base_url)}
+
+        routing = getattr(self._config, "model_routing", None)
+        raw_fallbacks: List[str] = []
+        if routing is not None:
+            if profile_name and profile_name.startswith("@slot:"):
+                slot = profile_name[6:].strip().lower()
+                route = getattr(routing, slot, None)
+                if route is not None:
+                    raw_fallbacks.extend(getattr(route, "fallback_slots", []) or [])
+                fb_map = getattr(routing, "fallback_routes", None) or {}
+                raw_fallbacks.extend(fb_map.get(slot, []) or [])
+                raw_fallbacks.extend(fb_map.get(profile_name, []) or [])
+            else:
+                fb_map = getattr(routing, "fallback_routes", None) or {}
+                key = profile_name or self.active_profile
+                raw_fallbacks.extend(fb_map.get(key, []) or [])
+                if getattr(primary, "slot", ""):
+                    route = getattr(routing, primary.slot, None)
+                    if route is not None:
+                        raw_fallbacks.extend(getattr(route, "fallback_slots", []) or [])
+                    raw_fallbacks.extend(fb_map.get(primary.slot, []) or [])
+
+        for item in raw_fallbacks:
+            target = str(item or "").strip()
+            if not target:
+                continue
+            lookup = target
+            if (
+                not target.startswith("@slot:")
+                and target not in self._config.profiles
+                and routing is not None
+                and hasattr(routing, target)
+            ):
+                lookup = f"@slot:{target}"
+            try:
+                cand = self.get_profile(lookup)
+            except Exception:
+                continue
+            if cand is None or not cand.model:
+                continue
+            sig = (cand.provider, cand.provider_id, cand.model, cand.base_url)
+            if sig in seen:
+                continue
+            seen.add(sig)
+            candidates.append(cand)
+        return candidates
+
+    async def _complete_with_tools_once(
         self,
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
+        profile: ProfileConfig,
         *,
-        profile_name: Optional[str] = None,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
     ) -> LLMCompletionResult:
-        """Execute a single chat completion round with native OpenAI tool calling support."""
-        profile = self.get_profile(profile_name)
-        started = time.perf_counter()
         try:
             if profile.provider == "mock":
                 chunks: List[str] = []
@@ -183,7 +256,18 @@ class OpenAIStreamMixin:
                 self.last_usage = res.usage
                 return res
 
-            # Fallback for non-OpenAI providers (e.g. Anthropic): stream text cleanly
+            if profile.provider == "anthropic":
+                res = await self._complete_anthropic_with_tools(
+                    messages,
+                    tools,
+                    profile,
+                    on_text_delta=on_text_delta,
+                    thinking_effort=thinking_effort,
+                )
+                self.last_usage = res.usage
+                return res
+
+            # Fallback for unknown providers: stream text cleanly
             chunks = []
             async for tok in self.stream_chat(messages, profile_name=profile.name):
                 chunks.append(tok)
@@ -209,10 +293,96 @@ class OpenAIStreamMixin:
         except Exception as exc:
             safe_msg = self._config.redact_secrets(f"上游模型调用异常 ({profile.model}): {exc}")
             raise LLMError("LLM_INTERNAL_ERROR", safe_msg) from exc
+
+    async def complete_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        *,
+        profile_name: Optional[str] = None,
+        on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
+        on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
+        thinking_effort: Optional[str] = None,
+    ) -> LLMCompletionResult:
+        """Execute a single chat completion round with retry backoff and slot failover."""
+        candidates = self._resolve_failover_candidates(profile_name)
+        routing = getattr(self._config, "model_routing", None)
+        max_retries = max(0, int(getattr(routing, "retry_max_attempts", 2) or 0))
+        base_delay = max(0.0, float(getattr(routing, "retry_base_delay_sec", 0.8) or 0.0))
+        max_delay = max(base_delay, float(getattr(routing, "retry_max_delay_sec", 8.0) or 8.0))
+
+        started = time.perf_counter()
+        last_error: Optional[LLMError] = None
+        used_profile = candidates[0]
+
+        try:
+            for cand_idx, profile in enumerate(candidates):
+                used_profile = profile
+                attempt = 0
+                while True:
+                    emitted_any_delta = False
+
+                    async def _guarded_delta(tok: str) -> None:
+                        nonlocal emitted_any_delta
+                        emitted_any_delta = True
+                        if on_text_delta is not None:
+                            await on_text_delta(tok)
+
+                    delta_cb = _guarded_delta if on_text_delta is not None else None
+                    try:
+                        return await self._complete_with_tools_once(
+                            messages,
+                            tools,
+                            profile,
+                            on_text_delta=delta_cb,
+                            on_reasoning_delta=on_reasoning_delta,
+                            on_server_tool_event=on_server_tool_event,
+                            on_search_status=on_search_status,
+                            thinking_effort=thinking_effort,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except LLMError as exc:
+                        last_error = exc
+                        # Never replay or fail over once partial tokens reached the caller.
+                        if emitted_any_delta:
+                            raise
+                        if self._is_retryable_llm_error(exc) and attempt < max_retries:
+                            delay = min(max_delay, base_delay * (2 ** attempt))
+                            attempt += 1
+                            logger.warning(
+                                "Retrying LLM call after %s (profile=%s model=%s attempt=%d/%d delay=%.2fs)",
+                                exc.code,
+                                profile.name,
+                                profile.model,
+                                attempt,
+                                max_retries,
+                                delay,
+                            )
+                            if delay > 0:
+                                await asyncio.sleep(delay)
+                            continue
+                        has_next = cand_idx + 1 < len(candidates)
+                        if has_next and self._is_failover_llm_error(exc):
+                            nxt = candidates[cand_idx + 1]
+                            logger.warning(
+                                "LLM failover: %s (%s) -> %s (%s) due to %s",
+                                profile.name,
+                                profile.model,
+                                nxt.name,
+                                nxt.model,
+                                exc.code,
+                            )
+                            break
+                        raise
+            assert last_error is not None
+            raise last_error
         finally:
             logger.debug(
                 "complete_with_tools profile=%s elapsed_ms=%d",
-                profile.name,
+                used_profile.name,
                 int((time.perf_counter() - started) * 1000),
             )
 

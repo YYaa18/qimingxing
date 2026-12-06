@@ -17,6 +17,8 @@ from brain.workers.draft import draft_worker_spec
 from brain.workers.dry_run import run_worker_dry_run
 from brain.workers.spec import WorkerSpec
 from brain.workers.store import WorkerSpecError, WorkerSpecStore
+from brain.workspace_context import WorkspaceContextAssembler
+from protocol.models import WorkspaceContextRef
 
 logger = logging.getLogger("qimingxing.routes.workers")
 
@@ -90,6 +92,20 @@ async def _json_body(request: Request) -> Dict[str, Any]:
     if not isinstance(value, dict):
         raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
     return value
+
+
+async def _render_request_context(body: Dict[str, Any], deps: RouteDeps) -> str:
+    raw_refs = body.get("context_refs") or body.get("refs") or []
+    if not isinstance(raw_refs, list):
+        raise HTTPException(status_code=422, detail="context_refs 必须是数组")
+    try:
+        context_refs = [WorkspaceContextRef.model_validate(item) for item in raw_refs]
+    except ValidationError as exc:
+        _raise_worker_error(exc, _config_for(deps))
+        raise AssertionError("unreachable")
+    return await WorkspaceContextAssembler(
+        _config_for(deps), getattr(deps, "backend", None)
+    ).build(context_refs)
 
 
 def _empty_stats() -> Dict[str, Any]:
@@ -296,9 +312,15 @@ def build_workers_router(
     async def draft_worker(request: Request) -> JSONResponse:
         _check_loopback(request)
         body = await _json_body(request)
-        prompt = str(body.get("prompt") or "").strip()
+        prompt = str(
+            body.get("override_prompt")
+            or body.get("overridePrompt")
+            or body.get("prompt")
+            or ""
+        ).strip()
         if not prompt:
             raise HTTPException(status_code=422, detail="请提供一句话需求描述 prompt")
+        context_text = await _render_request_context(body, deps)
         preferred_slug = str(body.get("slug") or "").strip()
         current_spec: Optional[WorkerSpec] = None
         if isinstance(body.get("current_spec"), dict):
@@ -313,6 +335,7 @@ def build_workers_router(
             llm_router=llm_router,
             preferred_slug=preferred_slug,
             current_spec=current_spec,
+            context_text=context_text,
         )
         changed_modules: List[str] = []
         if current_spec is not None:
@@ -441,6 +464,11 @@ def build_workers_router(
         test_prompt = str(body.get("prompt") or "").strip()
         if not test_prompt:
             raise HTTPException(status_code=422, detail="请提供试运行测试语句 prompt")
+        context_text = await _render_request_context(body, deps)
+        if context_text:
+            test_prompt = (
+                f"{test_prompt}\n\n【用户引用的工作区资料】\n{context_text}"
+            )
 
         store = _store_for(deps, workers_root=workers_root, repo_root=repo_root)
         try:

@@ -5,9 +5,12 @@ import SwiftUI
 // MARK: - Window
 
 @MainActor
-final class WorkspaceWindowController: NSObject, NSWindowDelegate {
+final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     static let windowIdentifier = NSUserInterfaceItemIdentifier("com.qimingxing.workspaceWindow")
+    static let sidebarToggleIdentifier = NSToolbarItem.Identifier("com.qimingxing.workspace.sidebarToggle")
+    let sidebarState = WorkspaceSidebarState()
     private var window: NSWindow?
+    var workspaceWindow: NSWindow? { window }
     private var windowLease: WindowLease?
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -40,6 +43,11 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func openTask(_ taskId: String) {
+        store.pendingTaskOpenRequest = taskId
+        show()
+    }
+
     func windowWillClose(_ notification: Notification) {
         if let lease = windowLease, let windowCoordinator {
             windowCoordinator.dismiss(lease)
@@ -67,7 +75,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let buttons = [closeBtn, miniBtn, zoomBtn]
         let startX: CGFloat = 20
         let spacing: CGFloat = 20
-        let topOffset: CGFloat = 21
+        let topOffset: CGFloat = 20
         let titlebarHeight = titlebarView.bounds.height
         for (idx, btn) in buttons.enumerated() {
             let btnHeight = btn.frame.height
@@ -161,9 +169,13 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         window.setFrame(frame, display: true)
     }
 
+    @objc private func toggleSidebar(_ sender: Any?) {
+        sidebarState.toggle()
+    }
+
     private func ensureWindow() {
         if window != nil { return }
-        let root = WorkspaceRootView(store: store, brainClient: brainClient)
+        let root = WorkspaceRootView(store: store, brainClient: brainClient, sidebarState: sidebarState)
         let hosting = NSHostingController(rootView: root)
         let win = NSWindow(contentViewController: hosting)
         win.identifier = Self.windowIdentifier
@@ -171,10 +183,11 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        // Unified empty toolbar expands the native titlebar hit-area to 52pt so traffic lights
-        // can sit comfortably lower inside the floating sidebar card (Gemini macOS style).
+        // The unified native titlebar hosts the sidebar toggle and gives traffic lights a 52pt hit-area.
         let spacerToolbar = NSToolbar(identifier: "com.qimingxing.workspace.spacerToolbar")
         spacerToolbar.showsBaselineSeparator = false
+        spacerToolbar.delegate = self
+        spacerToolbar.insertItem(withItemIdentifier: Self.sidebarToggleIdentifier, at: 0)
         win.toolbar = spacerToolbar
         win.toolbarStyle = .unified
         win.isOpaque = true
@@ -188,6 +201,44 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         win.delegate = self
         self.window = win
         positionTrafficLights()
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sidebarToggleIdentifier]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sidebarToggleIdentifier]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard identifier == Self.sidebarToggleIdentifier else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = "侧栏"
+        item.paletteLabel = "显示或隐藏左侧菜单"
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 32, height: 28))
+        button.setButtonType(.momentaryPushIn)
+        button.bezelStyle = .texturedRounded
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleProportionallyDown
+        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "显示或隐藏左侧菜单")
+        button.toolTip = "显示或隐藏左侧菜单 (⌘⌥S)"
+        button.keyEquivalent = "s"
+        button.keyEquivalentModifierMask = [.command, .option]
+        button.setAccessibilityLabel("显示或隐藏左侧菜单")
+        button.target = self
+        button.action = #selector(toggleSidebar(_:))
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 32),
+            button.heightAnchor.constraint(equalToConstant: 28)
+        ])
+        item.view = button
+        return item
     }
 
     /// Adaptive flagship window sizing from `design-tokens.json` v2.1.0:

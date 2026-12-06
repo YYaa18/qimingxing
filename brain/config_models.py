@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from protocol.models import PrivacyMode, ProfileInfo
 
+from brain.platform.paths import get_default_wiki_dir
 from brain.config_defaults import (
     DEFAULT_BLOCKED_APPS,
     DEFAULT_BLOCKED_SHELL_PATTERNS,
@@ -98,6 +99,10 @@ class SlotRouteConfig:
     provider: str = "deepseek"
     model: str = ""
     voice: str = ""
+    # Optional ordered failover targets (slot names like "chat" or "@slot:chat",
+    # or explicit profile names) tried when the primary route fails with a
+    # rate-limit/transient/auth error before any stream tokens are emitted.
+    fallback_slots: List[str] = field(default_factory=list)
     # Per-slot extras persisted in models.db: temperature, effort,
     # max_output_override, etc. Kept on the route rather than a profiles table.
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -141,6 +146,11 @@ class ModelRoutingConfig:
             provider="deepseek", model="deepseek-tts", voice="stella"
         )
     )
+    # Transient error exponential backoff & cross-slot/profile failover policy.
+    retry_max_attempts: int = 2
+    retry_base_delay_sec: float = 0.8
+    retry_max_delay_sec: float = 8.0
+    fallback_routes: Dict[str, List[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -450,7 +460,7 @@ class DecisionConfig:
 @dataclass
 class WikiConfig:
     enabled: bool = True
-    root_dir: str = "~/Library/Application Support/Qimingxing/wiki"
+    root_dir: str = field(default_factory=get_default_wiki_dir)
     auto_compile_enabled: bool = True
     read_min_noul: float = 0.70
     write_min_noul: float = 0.75

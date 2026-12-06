@@ -384,8 +384,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             switch route {
             case .quickEntry:
                 self.quickEntryController.show()
-            case .workspace:
-                self.showWorkspaceWindow()
+            case .workspace(let taskId):
+                self.showWorkspaceWindow(taskId: taskId)
             case .settings(let tab):
                 self.settingsController.show(tab: tab)
             case .systemURL(let urlString):
@@ -406,10 +406,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 let plainText = note.object as? String
                 Task { @MainActor [weak self] in
                     if let payload {
-                        self?.quickEntryController.show(
-                            prefillText: payload.prefillText,
-                            linkedLiveDoc: payload.linkedLiveDoc
-                        )
+                        if payload.workerTest, let slug = payload.targetWorkerSlug {
+                            self?.quickEntryController.showWorkerTest(
+                                prefillText: payload.prefillText,
+                                targetWorkerSlug: slug
+                            )
+                        } else {
+                            self?.quickEntryController.show(
+                                prefillText: payload.prefillText,
+                                linkedLiveDoc: payload.linkedLiveDoc
+                            )
+                        }
                     } else if let plainText, !plainText.isEmpty {
                         self?.quickEntryController.show(prefillText: plainText)
                     } else {
@@ -447,9 +454,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .qmxOpenWorkspace)
-            .sink { [weak self] _ in
+            .sink { [weak self] note in
+                let taskId = note.object as? String
                 Task { @MainActor [weak self] in
-                    self?.showWorkspaceWindow()
+                    if let taskId {
+                        self?.showWorkspaceWindow(taskId: taskId)
+                    } else {
+                        self?.showWorkspaceWindow()
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -523,13 +535,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingController.show()
     }
 
-    private func showWorkspaceWindow() {
-        workspaceController.show(
-            anchoredTo: quickEntryController.visiblePanelFrame,
-            movePanelBy: { [weak self] dx in
-                self?.quickEntryController.shiftHorizontally(by: dx)
-            }
-        )
+    private func showWorkspaceWindow(taskId: String? = nil) {
+        if let taskId {
+            workspaceController.openTask(taskId)
+        } else {
+            workspaceController.show(
+                anchoredTo: quickEntryController.visiblePanelFrame,
+                movePanelBy: { [weak self] dx in
+                    self?.quickEntryController.shiftHorizontally(by: dx)
+                }
+            )
+        }
     }
 
     private func registerHotkeys() {

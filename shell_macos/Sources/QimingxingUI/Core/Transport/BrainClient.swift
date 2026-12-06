@@ -61,6 +61,7 @@ final class BrainClient: ObservableObject {
     @Published var spatialLassoHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.spatialLassoDefaultsKey) ?? ""
     @Published var workspaceHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.workspaceDefaultsKey) ?? "option+w"
     private var terminalTaskStatuses: [String: String] = [:]
+    private var pendingWorkerTestTurnID: String?
 
     var onShortcutsSynced: ((String, String, String) -> Void)?
     var onPendingApprovalsUpdated: (([PendingApprovalItem]) -> Void)?
@@ -271,7 +272,9 @@ final class BrainClient: ObservableObject {
         turnMode: TurnMode? = nil,
         sourceText: String? = nil,
         contextRefs: [[String: Any]] = [],
-        thinkingMode overrideThinkingMode: String? = nil
+        thinkingMode overrideThinkingMode: String? = nil,
+        workerSlug: String? = nil,
+        allowWorkerMentionFallback: Bool = true
     ) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return nil }
@@ -302,6 +305,8 @@ final class BrainClient: ObservableObject {
             ]
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if let workerSlug { p["worker_slug"] = workerSlug }
+            if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
             if !contextRefs.isEmpty {
                 p["context_refs"] = contextRefs
             }
@@ -316,6 +321,8 @@ final class BrainClient: ObservableObject {
             }
             if let turnMode { p["turn_mode"] = turnMode.rawValue }
             if let sourceText { p["source_text"] = sourceText }
+            if let workerSlug { p["worker_slug"] = workerSlug }
+            if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
             if !contextRefs.isEmpty {
                 p["context_refs"] = contextRefs
             }
@@ -323,6 +330,10 @@ final class BrainClient: ObservableObject {
         }
         scheduleTurnAckWatchdog(turnId)
         return turnId
+    }
+
+    func armWorkerTestTurn(_ turnId: String?) {
+        pendingWorkerTestTurnID = turnId
     }
 
     /// If Brain never acknowledges a turn (e.g. it crashed before sending
@@ -538,6 +549,12 @@ final class BrainClient: ObservableObject {
                     sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false
                 )
                 upsertBackgroundTask(item)
+                if incomingStatus == "queued",
+                   let originTurnId = payload["origin_turn_id"] as? String,
+                   originTurnId == pendingWorkerTestTurnID {
+                    pendingWorkerTestTurnID = nil
+                    NotificationCenter.default.post(name: .qmxOpenWorkspace, object: taskId)
+                }
                 synthesizeTaskResultIfNeeded(taskId: taskId)
             }
 
@@ -590,7 +607,7 @@ final class BrainClient: ObservableObject {
                         route: .workspace(taskId: item.taskId),
                         mirrorToSystem: true
                     ) {
-                        NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+                        NotificationCenter.default.post(name: .qmxOpenWorkspace, object: item.taskId)
                     }
                 }
                 synthesizeTaskResultIfNeeded(taskId: taskId)

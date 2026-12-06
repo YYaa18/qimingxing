@@ -70,10 +70,13 @@ extension WorkspaceRootView {
 
     var wikiTimeline: some View {
         VStack(spacing: 0) {
+            if isSidebarCollapsed {
+                Color.clear
+                    .frame(height: QMXTheme.topbarHeight)
+                Divider().opacity(0.6)
+            }
+
             HStack(spacing: 6) {
-                if isSidebarCollapsed {
-                    sidebarRestoreButton
-                }
                 quietSearchField(wikiSearchPlaceholder)
                 Button {
                     Task {
@@ -102,11 +105,12 @@ extension WorkspaceRootView {
                 .buttonStyle(.qmxIcon)
                 .help("刷新列表与计数（外部编辑 .md 后使用）")
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 10)
-            .frame(height: QMXTheme.topbarHeight)
+            .padding(.horizontal, 10)
+            .frame(height: isSidebarCollapsed ? 40 : QMXTheme.topbarHeight)
 
-            Divider().opacity(0.6)
+            if !isSidebarCollapsed {
+                Divider().opacity(0.6)
+            }
 
             if filter == .docs || filter == .journal || filter == .topics {
                 docsSpaceSwitchTabs
@@ -379,10 +383,13 @@ extension WorkspaceRootView {
 
     var timeline: some View {
         VStack(spacing: 0) {
+            if isSidebarCollapsed {
+                Color.clear
+                    .frame(height: QMXTheme.topbarHeight)
+                Divider().opacity(0.6)
+            }
+
             HStack(spacing: 6) {
-                if isSidebarCollapsed {
-                    sidebarRestoreButton
-                }
                 quietSearchField(
                     {
                         switch filter {
@@ -395,11 +402,12 @@ extension WorkspaceRootView {
                     }()
                 )
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 10)
-            .frame(height: QMXTheme.topbarHeight)
+            .padding(.horizontal, 10)
+            .frame(height: isSidebarCollapsed ? 40 : QMXTheme.topbarHeight)
 
-            Divider().opacity(0.6)
+            if !isSidebarCollapsed {
+                Divider().opacity(0.6)
+            }
 
             if filter == .conversations || filter == .tasks {
                 conversationSpaceSwitchTabs
