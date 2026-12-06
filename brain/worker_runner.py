@@ -58,18 +58,25 @@ _LOCK_LEASE_SECONDS = 120.0
 
 from brain.worker_stages import (
     BG_TASK_SYSTEM_PROMPT as _BG_TASK_SYSTEM_PROMPT,
+    apply_worker_plan_update,
+    assemble_worker_registry,
     build_durable_checkpoint_snapshot,
     build_result_refs,
     build_rework_messages,
     build_watchdog_abort_report,
     build_worker_initial_messages,
     clean_result_narration,
+    compute_step_complete_state,
     compute_worker_progress_pct,
+    create_worker_plan,
     has_side_effect_step,
     mark_mcp_tools_deferred,
+    maybe_archive_wiki,
     narrow_mandate_for_worker_spec,
+    prepare_execution_messages,
     restore_durable_checkpoint,
     result_summary_preview,
+    run_verify_and_rework_stage,
     with_doc_key_facts,
 )
 
@@ -245,151 +252,19 @@ class WorkerRunMixin:
         *,
         verify_ok: bool,
     ) -> None:
-        mandate = WorkerMandate.from_dict(record.mandate)
-        if mandate.surface_write_policy != "direct":
-            # Archiving is a persistent Wiki write even though it is not a
-            # tool call. Read-only/proposal-only Workers must never trigger it.
-            return
-        store = getattr(self, "wiki_store", None)
-        if store is None or not self.config.wiki.enabled or not verify_ok:
-            return
-        if not self.config.wiki.auto_compile_enabled:
-            return
-        from brain.wiki.compiler import WikiCompiler
-
-        summary = (summary_text or "").strip()
-        if not summary:
-            return
-        urls = list(
-            dict.fromkeys(
-                re.findall(r"https?://[^\s)\]>]+", summary)
-            )
-        )[:5]
-        # No decision backend: be conservative and only archive substantial
-        # results or results with external sources.
-        worth = len(summary) >= 200 or bool(urls)
-        append_journal = True
-        target_topic = "__new_topic__"
-        decision_router = getattr(self, "decision_router", None)
-        if decision_router is not None and getattr(
-            decision_router, "available", False
-        ):
-            try:
-                topics = await store.list_pages(kind="topic", limit=30)
-                options = ["__new_topic__"] + [
-                    page["path"][len("topics/") : -3]
-                    for page in topics
-                    if page["path"].startswith("topics/")
-                    and page["path"].endswith(".md")
-                ][:20]
-                answers, decision_usage, backend = await decision_router.decide(
-                    state={
-                        "goal": record.goal_prompt[:1500],
-                        "summary": summary[:2500],
-                        "topics": [
-                            {
-                                "slug": page["path"][
-                                    len("topics/") : -3
-                                ],
-                                "title": page["title"],
-                                "summary": page["summary"],
-                            }
-                            for page in topics[:20]
-                        ],
-                    },
-                    questions={
-                        "worth_archiving": {
-                            "type": "noul",
-                            "question": (
-                                "Is this task result worth compiling into "
-                                "the long-term wiki?"
-                            ),
-                        },
-                        "target_topic": {
-                            "type": "choice",
-                            "question": (
-                                "Choose the most relevant existing topic, "
-                                "or __new_topic__ if none fits."
-                            ),
-                            "options": options,
-                        },
-                        "append_journal": {
-                            "type": "noul",
-                            "question": (
-                                "Should this task be appended to today's "
-                                "journal?"
-                            ),
-                        },
-                    },
-                    timeout_sec=min(2.0, self.config.decision.timeout_sec),
-                )
-                if decision_usage is not None and (
-                    int(decision_usage.prompt_tokens or 0)
-                    + int(decision_usage.completion_tokens or 0)
-                    > 0
-                    or float(decision_usage.estimated_cost_cny or 0.0) > 0.0
-                ):
-                    await self._record_bg_usage(
-                        record.source_session_id,
-                        record.task_id,
-                        [decision_usage],
-                        slot="decision",
-                    )
-                if backend != "fast_utility" and answers:
-                    worth_answer = answers.get("worth_archiving")
-                    worth = bool(
-                        worth_answer
-                        and (worth_answer.noul or 0.0)
-                        >= self.config.wiki.write_min_noul
-                    )
-                    journal_answer = answers.get("append_journal")
-                    append_journal = bool(
-                        journal_answer
-                        and (journal_answer.noul or 0.0)
-                        >= self.config.wiki.journal_min_noul
-                    )
-                    target_answer = answers.get("target_topic")
-                    if (
-                        target_answer is not None
-                        and target_answer.choice
-                    ):
-                        target_topic = target_answer.choice
-            except Exception:
-                logger.debug("Wiki write gate degraded", exc_info=True)
-        if not worth and not append_journal:
-            return
-        try:
-            if worth:
-                compiler = WikiCompiler(store, self.llm_router)
-                result = await compiler.compile_topic(
-                    goal=record.goal_prompt,
-                    summary=summary,
-                    task_id=record.task_id,
-                    source_urls=urls,
-                    target_topic=target_topic,
-                    trace_steps=trace_steps,
-                    append_journal=append_journal,
-                )
-                checkpoint = dict(record.checkpoint or {})
-                checkpoint["wiki_topic_path"] = result.get("topic_path", "")
-                checkpoint["wiki_topic_title"] = result.get("title", "")
-                record.checkpoint = checkpoint
-                updated = await self.backend.update_background_task(
-                    record.task_id,
-                    checkpoint=checkpoint,
-                    last_heartbeat_at=time.time(),
-                )
-                if updated is not None:
-                    await self._emit_status(updated)
-            elif append_journal:
-                await store.append_journal(
-                    date=time.strftime("%Y-%m-%d"),
-                    lines=[f"《{record.title[:80]}》：{summary[:220]}"],
-                )
-        except Exception:
-            logger.warning(
-                "Wiki auto-compile failed for %s", record.task_id, exc_info=True
-            )
+        await maybe_archive_wiki(
+            record=record,
+            summary_text=summary_text,
+            trace_steps=trace_steps,
+            verify_ok=verify_ok,
+            config=getattr(self, "config", None),
+            backend=getattr(self, "backend", None),
+            llm_router=getattr(self, "llm_router", None),
+            wiki_store=getattr(self, "wiki_store", None),
+            decision_router=getattr(self, "decision_router", None),
+            emit_status=getattr(self, "_emit_status", None),
+            record_bg_usage=getattr(self, "_record_bg_usage", None),
+        )
 
     def _worker_is_mock(self) -> bool:
         try:
@@ -406,41 +281,17 @@ class WorkerRunMixin:
         usages: Optional[List[LLMUsage]] = None,
         mandate: Optional[WorkerMandate] = None,
     ) -> tuple[Optional[WorkerPlan], Optional[LLMUsage]]:
-        if not self.config.background_tasks.plan_enabled:
-            return None, None
-        if max_steps < 6 or self._worker_is_mock():
-            return None, None
-        profile_name = self._resolve_worker_phase_profile("plan")
-        from brain.worker import worker_budget_rejection
-
-        budget_reason = worker_budget_rejection(
-            mandate or WorkerMandate.from_dict(record.mandate),
-            usages or [],
-            profile=self.llm_router.get_profile(profile_name),
+        return await create_worker_plan(
+            record=record,
+            context_text=context_text,
+            max_steps=max_steps,
+            plan_enabled=bool(self.config.background_tasks.plan_enabled),
+            is_mock=self._worker_is_mock(),
+            llm_router=self.llm_router,
+            profile_name=self._resolve_worker_phase_profile("plan"),
+            usages=usages,
+            mandate=mandate,
         )
-        if budget_reason:
-            logger.info("Worker planning skipped for %s: %s", record.task_id, budget_reason)
-            return None, None
-        try:
-            result = await asyncio.wait_for(
-                network_restricted_router(
-                    self.llm_router,
-                    mandate or WorkerMandate.from_dict(record.mandate),
-                    profile_name,
-                ).complete_with_tools(
-                    build_plan_messages(record.goal_prompt, context_text),
-                    [],
-                    profile_name=profile_name,
-                ),
-                timeout=45.0,
-            )
-        except Exception:
-            logger.warning("Worker planning call failed; continuing without a plan", exc_info=True)
-            return None, None
-        plan = parse_worker_plan(result.content or "", record.goal_prompt)
-        if plan is None:
-            logger.info("Worker planner returned no parseable plan; continuing without one")
-        return plan, result.usage
 
     async def apply_plan_update(
         self,
@@ -450,89 +301,12 @@ class WorkerRunMixin:
         record: Optional[BackgroundTaskRecord] = None,
     ) -> ToolResult:
         """Apply a `plan_update` tool call and surface milestone progress."""
-        latest = record
-        if latest is None:
-            latest = await self.backend.get_background_task(task_id)
-        if latest is None:
-            return ToolResult(
-                ok=False,
-                output="任务记录不存在，无法更新计划。",
-                summary="计划更新失败",
-                status="error",
-            )
-        checkpoint = dict(latest.checkpoint or {})
-        plan = WorkerPlan.from_dict(checkpoint.get("plan"))
-        if plan is None:
-            return ToolResult(
-                ok=False,
-                output="当前任务没有执行计划；请继续完成实际交付。",
-                summary="没有可更新的计划",
-                status="error",
-            )
-
-        action = str(arguments.get("action") or "").strip().lower()
-        changed = False
-        if action in ("milestone", "update_milestone"):
-            changed = plan.update_milestone(
-                str(arguments.get("milestone_id") or ""),
-                str(arguments.get("status") or ""),
-                note=str(arguments.get("note") or ""),
-            )
-        elif action in ("fact", "add_fact"):
-            changed = plan.add_fact(str(arguments.get("fact") or ""))
-        elif action == "note":
-            current = plan.current_milestone()
-            if current is not None:
-                current.note = str(arguments.get("note") or "")[:300]
-                changed = True
-        else:
-            return ToolResult(
-                ok=False,
-                output=f"未知的 plan_update action: {action or '空'}",
-                summary="计划更新参数无效",
-                status="error",
-            )
-
-        if not changed:
-            return ToolResult(
-                ok=True,
-                output=plan.reminder_text(),
-                summary="计划无需变更",
-                status="ok",
-            )
-
-        plan.revision += 1
-        checkpoint["plan"] = plan.to_dict()
-        latest.checkpoint = checkpoint
-        label = plan.progress_label() or "执行计划已更新"
-        mandate_limit = max(
-            1,
-            int((latest.mandate or {}).get("max_steps") or 24),
-        )
-        cp_step = int(checkpoint.get("step") or 0) or None
-        plan_pct = compute_worker_progress_pct(
-            prev_pct=int(latest.progress_pct or 0),
-            step=cp_step,
-            limit=mandate_limit,
-            plan=plan,
-        )
-        updated = await self.backend.update_background_task(
-            task_id,
-            status="running",
-            progress_pct=plan_pct,
-            current_step=label,
-            checkpoint=checkpoint,
-            last_heartbeat_at=time.time(),
-        )
-        if updated is not None:
-            latest.progress_pct = updated.progress_pct
-            await self._emit_status(updated)
-        return ToolResult(
-            ok=True,
-            output=plan.reminder_text(),
-            summary=label,
-            status="ok",
-            metadata={"plan_revision": plan.revision},
+        return await apply_worker_plan_update(
+            backend=self.backend,
+            emit_status=self._emit_status,
+            task_id=task_id,
+            arguments=arguments,
+            record=record,
         )
 
     async def _run_task(
@@ -856,60 +630,30 @@ class WorkerRunMixin:
                     record.progress_pct = started_rec.progress_pct
                     await self._emit_status(started_rec)
 
-                sub_registry = self._build_sub_registry(
-                    record,
-                    mandate=mandate,
-                    strict_packs=profile_projection is not None,
-                )
-                if self.config.background_tasks.plan_enabled:
-                    sub_registry.register(PlanUpdateTool())
-                if profile_projection is not None:
-                    apply_tool_policy(
-                        sub_registry, profile_projection, self.tool_registry
-                    )
-                if worker_spec is not None:
-                    # The submitted mandate/sub_registry is the authority. A frozen
-                    # WorkerSpec may narrow it, but must never add new capabilities.
-                    apply_worker_spec_tool_policy(
-                        sub_registry, worker_spec, sub_registry
-                    )
-                if worktree_handle is not None and sub_registry.get("shell_exec") is not None:
-                    sub_registry.register(
-                        ShellTool(
-                            replace(
-                                self.config.tools.shell,
-                                default_cwd=str(worktree_handle.worktree_path),
-                            )
-                        )
-                    )
-                mark_mcp_tools_deferred(sub_registry)
                 profile_name = (
                     worker_spec.model.profile_name
                     if worker_spec is not None and worker_spec.model.profile_name
                     else self._resolve_bg_profile_name()
                 )
-                subagent_disabled = bool(
-                    profile_projection is not None
-                    and "subagent_explore" in (profile_projection.disabled_tools or [])
+                sub_registry = assemble_worker_registry(
+                    sub_registry=self._build_sub_registry(
+                        record,
+                        mandate=mandate,
+                        strict_packs=profile_projection is not None,
+                    ),
+                    full_registry=self.tool_registry,
+                    mandate=mandate,
+                    config=self.config,
+                    profile_name=profile_name,
+                    plan_enabled=bool(self.config.background_tasks.plan_enabled),
+                    profile_projection=profile_projection,
+                    worker_spec=worker_spec,
+                    worktree_path=(
+                        str(worktree_handle.worktree_path)
+                        if worktree_handle is not None
+                        else None
+                    ),
                 )
-                if not subagent_disabled and sub_registry.get("subagent_explore") is None:
-                    from brain.tools.orchestration_tools import (
-                        SubagentExploreTool,
-                        build_readonly_subagent_mandate,
-                        build_readonly_subagent_registry,
-                    )
-
-                    probe_readonly = build_readonly_subagent_registry(
-                        sub_registry,
-                        build_readonly_subagent_mandate(mandate),
-                    )
-                    if len(probe_readonly) > 0:
-                        sub_registry.register(
-                            SubagentExploreTool(
-                                parent_registry=sub_registry,
-                                profile_name=profile_name,
-                            )
-                        )
 
                 def _profile_for_step(step_idx: int) -> Optional[str]:
                     if watchdog_replan_step["value"] == step_idx:
@@ -1138,7 +882,7 @@ class WorkerRunMixin:
                 async def _on_step_complete(step_idx: int, step: Any) -> None:
                     now = time.time()
                     latest = await self.backend.get_background_task(task_id)
-                    state = dict(
+                    base_state = (
                         latest.watchdog_state
                         if latest is not None and isinstance(latest.watchdog_state, dict)
                         else record.watchdog_state or {}
@@ -1146,56 +890,30 @@ class WorkerRunMixin:
                     base_cp = (
                         latest.checkpoint
                         if latest is not None and isinstance(latest.checkpoint, dict)
-                        else record.checkpoint
+                        else record.checkpoint or {}
                     )
-                    signature = hashlib.sha1(
-                        json.dumps(
-                            [step.tool_name, step.arguments],
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        ).encode("utf-8")
-                    ).hexdigest()
-                    if state.get("last_signature") == signature:
-                        state["repeat_count"] = int(state.get("repeat_count") or 0) + 1
-                        if state["repeat_count"] >= 2:
-                            repeat_handle = _start_span(
-                                phase="execute", component="watchdog:repeat",
-                                summary=f"工具同参数重复空转 {step.tool_name}",
-                                pitfall_code="LOOP_REPEAT",
-                            )
-                            finish_trace_span(
-                                self.config, repeat_handle, outcome="wasted",
-                                summary=f"工具同参数重复空转 {step.tool_name}",
-                                pitfall_code="LOOP_REPEAT", metrics={"repeat_count": state["repeat_count"]},
-                            )
-                    else:
-                        state["repeat_count"] = 1
-                        state["last_signature"] = signature
-                    if step.status == "ok":
-                        state["error_streak"] = 0
-                        state["last_progress_at"] = now
-                        state["last_progress_step"] = step_idx
-                    else:
-                        state["error_streak"] = int(state.get("error_streak") or 0) + 1
-                    state["last_tool"] = step.tool_name
-                    state["last_status"] = step.status
-                    state.pop("active_phase", None)
-                    state.pop("active_since", None)
+                    state, cp, repeat_loop = compute_step_complete_state(
+                        base_state=base_state,
+                        base_checkpoint=base_cp,
+                        step_idx=step_idx,
+                        tool_name=step.tool_name,
+                        arguments=step.arguments,
+                        status=step.status,
+                        now=now,
+                        prompt_tokens_total=sum(u.prompt_tokens for u in usages),
+                    )
+                    if repeat_loop:
+                        repeat_handle = _start_span(
+                            phase="execute", component="watchdog:repeat",
+                            summary=f"工具同参数重复空转 {step.tool_name}",
+                            pitfall_code="LOOP_REPEAT",
+                        )
+                        finish_trace_span(
+                            self.config, repeat_handle, outcome="wasted",
+                            summary=f"工具同参数重复空转 {step.tool_name}",
+                            pitfall_code="LOOP_REPEAT", metrics={"repeat_count": state["repeat_count"]},
+                        )
                     record.watchdog_state = state
-
-                    cp = {
-                        **base_cp,
-                        "step": step_idx,
-                        "last_tool": step.tool_name,
-                        "last_status": step.status,
-                        "has_side_effect": bool(
-                            base_cp.get("has_side_effect")
-                            or has_side_effect_step(step.tool_name, step.arguments)
-                        ),
-                        "prompt_tokens_total": sum(u.prompt_tokens for u in usages),
-                        "last_progress_at": state.get("last_progress_at"),
-                        "last_heartbeat_at": now,
-                    }
                     record.checkpoint = cp
                     for key in held_locks:
                         await self.backend.renew_resource_lock(key, task_id, lease_seconds=120.0)
@@ -1312,15 +1030,26 @@ class WorkerRunMixin:
                     parent_span_id=worker_span_id,
                 )
 
-                restored_cp = restore_durable_checkpoint(context_checkpoint)
-                start_step = 1
-                if restored_cp is not None:
-                    messages = restored_cp.working_messages
-                    start_step = restored_cp.next_step
-                    if restored_cp.usages:
-                        # Seed budget ledger with prior pre-restart spend without
-                        # double-booking it into exec_usages.
-                        usages.extend(restored_cp.usages)
+                exec_input = prepare_execution_messages(
+                    context_checkpoint=context_checkpoint,
+                    goal_prompt=record.goal_prompt,
+                    worktree_path=(
+                        str(worktree_handle.worktree_path)
+                        if worktree_handle is not None
+                        else None
+                    ),
+                    context_text=context_bundle.text,
+                    profile_projection=profile_projection,
+                    worker_spec=worker_spec,
+                    plan=plan,
+                    resumed_with_plan=resumed_with_plan,
+                    deferred_tools_prompt=sub_registry.deferred_catalog_prompt(),
+                )
+                messages = exec_input.messages
+                start_step = exec_input.start_step
+                if exec_input.resumed_from_checkpoint:
+                    if exec_input.restored_usages:
+                        usages.extend(exec_input.restored_usages)
                     resume_rec = await self.backend.update_background_task(
                         task_id,
                         status="running",
@@ -1329,35 +1058,6 @@ class WorkerRunMixin:
                     )
                     if resume_rec is not None:
                         await self._emit_status(resume_rec)
-                else:
-                    messages = build_worker_initial_messages(
-                        goal_prompt=record.goal_prompt,
-                        worktree_path=(
-                            str(worktree_handle.worktree_path)
-                            if worktree_handle is not None
-                            else None
-                        ),
-                        context_text=context_bundle.text,
-                        profile_id=(
-                            profile_projection.profile_id
-                            if profile_projection is not None
-                            else ""
-                        ),
-                        profile_instructions=(
-                            profile_projection.instructions
-                            if profile_projection is not None
-                            else ""
-                        ),
-                        worker_slug=worker_spec.slug if worker_spec is not None else "",
-                        worker_instructions=(
-                            worker_spec.output.system_instructions
-                            if worker_spec is not None
-                            else ""
-                        ),
-                        plan=plan,
-                        resumed_with_plan=resumed_with_plan,
-                        deferred_tools_prompt=sub_registry.deferred_catalog_prompt(),
-                    )
 
                 async def _on_checkpoint(
                     next_step: int,
@@ -1433,309 +1133,53 @@ class WorkerRunMixin:
                             logger.debug("Worktree artifact collection skipped", exc_info=True)
                     return list(dict.fromkeys(paths))
 
-                # Two-layer pre-delivery verification: deterministic structure
-                # first, then an independent semantic Critic. One bounded rework
-                # pass is allowed; we never silently claim a missing file.
-                artifact_paths = await _collect_artifact_paths()
-                pre_rework_state = artifact_state(artifact_paths)
-                verify_ok, verify_issues = verify_delivery(
-                    summary=summary_text,
-                    artifact_paths=artifact_paths,
+                verify_stage = await run_verify_and_rework_stage(
+                    record=record,
+                    messages=messages,
+                    summary_text=summary_text,
+                    trace_steps=trace_steps,
                     mandate=mandate,
+                    plan=plan,
+                    profile_projection=profile_projection,
+                    worker_spec=worker_spec,
+                    executor=executor,
+                    sub_registry=sub_registry,
+                    ctx=ctx,
+                    usages=usages,
+                    progress_state=progress_state,
+                    checkpoint=checkpoint,
+                    max_steps=max_steps,
+                    timeout_sec=timeout_sec,
+                    usage_slot=usage_slot,
+                    exec_usage_slot=exec_usage_slot,
+                    phase_routing_used=phase_routing_used,
+                    config=self.config,
+                    backend=self.backend,
+                    llm_router=self.llm_router,
+                    decision_router=getattr(self, "decision_router", None),
+                    ticket_store=ticket_store,
+                    trace_query_service=getattr(self, "trace_query_service", None),
+                    trace_id=trace_id,
+                    is_mock=self._worker_is_mock(),
+                    resolve_phase_profile=self._resolve_worker_phase_profile,
+                    collect_artifact_paths=_collect_artifact_paths,
+                    checkpoint_with=_checkpoint_with,
+                    emit_status=self._emit_status,
+                    record_bg_usage=self._record_bg_usage,
+                    start_span=_start_span,
+                    trace_context_fn=_trace_context,
+                    verify_delivery_fn=verify_delivery,
+                    verify_semantic_fn=verify_semantic,
                 )
-                acceptance_criteria = (
-                    list(plan.acceptance_criteria) if plan is not None else []
-                )
-                if profile_projection is not None:
-                    for criterion in profile_projection.verifier_criteria:
-                        if criterion not in acceptance_criteria:
-                            acceptance_criteria.append(criterion)
-                if worker_spec is not None:
-                    spec_ok, spec_issues = worker_spec.verify_output(summary_text)
-                    if not spec_ok:
-                        verify_ok = False
-                        verify_issues.extend(spec_issues)
-                    for criterion in worker_spec.effective_acceptance_criteria():
-                        if criterion not in acceptance_criteria:
-                            acceptance_criteria.append(criterion)
-
-                def _emit_verifier(passed: bool, issues: List[str], *, component: str = "verifier:deterministic", usage: Any = None) -> None:
-                    handle = _start_span(
-                        phase="verify", component=component,
-                        summary="交付验收通过" if passed else "交付验收未通过",
-                        output_preview="; ".join(issues[:5]),
-                    )
-                    finish_trace_span(
-                        self.config, handle,
-                        outcome="ok" if passed else "error",
-                        summary="交付验收通过" if passed else "交付验收未通过",
-                        output_preview="; ".join(issues[:5]),
-                        pitfall_code=None if passed else "VERIFIER_REJECT",
-                        metrics=trace_metrics(usage, rework_count=int(checkpoint.get("rework_count") or 0)),
-                    )
-
-                _emit_verifier(verify_ok, verify_issues)
-
-                async def _critic_pass(
-                    paths: List[str],
-                    *,
-                    step_count: int,
-                ) -> Optional[SemanticVerdict]:
-                    nonlocal phase_routing_used, exec_usage_slot
-                    if (
-                        not self.config.background_tasks.critic_enabled
-                        or self._worker_is_mock()
-                        or (step_count < 3 and not paths)
-                    ):
-                        return None
-                    from brain.worker import worker_budget_rejection
-
-                    budget_reason = worker_budget_rejection(
-                        mandate,
-                        usages,
-                        profile=self.llm_router.get_profile(
-                            self._resolve_worker_phase_profile("critic")
-                        ),
-                    )
-                    if budget_reason:
-                        logger.info("Semantic Critic skipped for %s: %s", task_id, budget_reason)
-                        return None
-                    verify_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 90)
-                    progress_state["pct"] = verify_pct
-                    record.progress_pct = verify_pct
-                    verifying_rec = await self.backend.update_background_task(
-                        task_id,
-                        status="verifying",
-                        progress_pct=verify_pct,
-                        current_step="正在进行独立语义验收…",
-                    )
-                    if verifying_rec is not None:
-                        await self._emit_status(verifying_rec)
-                    verdict = await verify_semantic(
-                        goal_prompt=record.goal_prompt,
-                        acceptance_criteria=acceptance_criteria,
-                        summary=summary_text,
-                        artifact_paths=paths,
-                        router=network_restricted_router(
-                            self.llm_router,
-                            mandate,
-                            self._resolve_worker_phase_profile("critic"),
-                        ),
-                        profile_name=self._resolve_worker_phase_profile("critic"),
-                        decision_router=getattr(self, "decision_router", None),
-                        fastpass_noul=self.config.decision.critic_fastpass_noul,
-                fastpass_score=self.config.decision.critic_fastpass_score,
-                trace_context=_trace_context(),
-            )
-                    if (
-                        int(verdict.usage.prompt_tokens or 0)
-                        + int(verdict.usage.completion_tokens or 0)
-                        > 0
-                    ):
-                        usages.append(verdict.usage)
-                        # Record only this call. Passing the aggregate bucket
-                        # would re-write the first Critic pass on rework.
-                        await self._record_bg_usage(
-                            record.source_session_id,
-                            task_id,
-                            [verdict.usage],
-                            slot=(
-                                "decision"
-                                if verdict.usage.slot == "decision"
-                                else "worker_critic"
-                            ),
-                        )
-                        phase_routing_used = True
-                        if usage_slot == "worker":
-                            exec_usage_slot = "worker_exec"
-                    if verdict.error:
-                        logger.info(
-                            "Semantic Critic degraded for %s: %s",
-                            task_id,
-                            verdict.error,
-                        )
-                    return verdict
-
-                semantic = await _critic_pass(
-                    artifact_paths, step_count=len(trace_steps)
-                )
-                if semantic is not None and not semantic.passed:
-                    verify_ok = False
-                    verify_issues.extend(
-                        semantic.issues or ["独立验收 Critic 未通过"]
-                    )
-                while not verify_ok:
-                    rework_checkpoint = await _checkpoint_with({})
-                    rework_count = int(rework_checkpoint.get("rework_count") or 0)
-                    max_reworks = max(0, min(5, int(mandate.max_reworks)))
-                    if rework_count >= max_reworks:
-                        break
-                    rework_count += 1
-                    rework_checkpoint["rework_count"] = rework_count
-                    checkpoint = dict(rework_checkpoint)
-                    if ticket_store is not None:
-                        ticket = ticket_store.get_ticket(task_id)
-                        if ticket is not None:
-                            ticket.rework_count = rework_count
-                            ticket_store.save_ticket(ticket)
-                        active_events = ticket_store.load_active_branch(task_id)
-                        healthy_parent = next(
-                            (
-                                ev.event_id
-                                for ev in reversed(active_events)
-                                if ev.kind in ("ticket_created", "checkpoint_commit")
-                                or (ev.kind == "tool_result" and ev.payload.get("status") == "ok")
-                            ),
-                            active_events[-1].event_id if active_events else "",
-                        )
-                        ticket_store.append_event(
-                            task_id,
-                            "verifier_result",
-                            {"ok": False, "issues": list(verify_issues[:5])},
-                            phase="verify", outcome="error", pitfall_code="VERIFIER_REJECT",
-                            metrics={"rework_count": rework_count},
-                        )
-                        if healthy_parent:
-                            new_branch = f"rework-{rework_count}"
-                            fork_handle = _start_span(
-                                phase="verify", component="ticket:fork",
-                                summary=f"Verifier 打回，切换到分支 {new_branch}",
-                                output_preview="; ".join(verify_issues[:2]),
-                            )
-                            ticket_store.fork_from(
-                                task_id,
-                                healthy_parent,
-                                branch=new_branch,
-                                reason="; ".join(verify_issues[:2]),
-                            )
-                            ctx.branch = new_branch
-                            rework_checkpoint["branch"] = new_branch
-                            finish_trace_span(
-                                self.config, fork_handle, outcome="retried",
-                                summary=f"Verifier 打回，切换到分支 {new_branch}",
-                                output_preview="; ".join(verify_issues[:2]),
-                                pitfall_code="DETOUR_WASTE",
-                                metrics={"rework_count": rework_count},
-                            )
-                    progress_state["in_rework"] = True
-                    rework_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 93)
-                    progress_state["pct"] = rework_pct
-                    record.progress_pct = rework_pct
-                    rework_rec = await self.backend.update_background_task(
-                        task_id,
-                        status="verifying",
-                        progress_pct=rework_pct,
-                        current_step=f"交付自检未通过，正在返工（{rework_count}/{max_reworks}）…",
-                        checkpoint=rework_checkpoint,
-                    )
-                    if rework_rec is not None:
-                        await self._emit_status(rework_rec)
-                    rework_instruction = (
-                        "交付验收发现以下问题，请仅修正它们并重新给出最终结论，"
-                        "不要编造或声称未真实生成的文件；上一版草稿中的过程叙述不要重复：\n- "
-                        + "\n- ".join(verify_issues[:5])
-                    )
-                    if semantic is not None and semantic.rework_hint:
-                        rework_instruction += (
-                            "\n定向返工提示：" + semantic.rework_hint[:300]
-                        )
-                    rework_instruction += (
-                        "\n\n" + describe_deliverable_disk_state(trace_steps)
-                    )
-                    rework_messages = build_rework_messages(
-                        messages, summary_text, rework_instruction
-                    )
-                    if trace_id:
-                        try:
-                            from brain.telemetry.digest import build_model_trace_digest
-
-                            query_service = getattr(self, "trace_query_service", None)
-                            if query_service is not None:
-                                trace = query_service.get_trace(trace_id, limit=200)
-                                if inspect.isawaitable(trace):
-                                    trace = await trace
-                                digest = build_model_trace_digest(
-                                    trace, budget_tokens=800, focus="pitfalls"
-                                )
-                                if digest:
-                                    rework_messages.append({
-                                        "role": "system",
-                                        "content": f"【刚发生的踩坑简报】\n{digest}",
-                                    })
-                        except Exception:
-                            logger.debug("Trace rework digest unavailable", exc_info=True)
-                    # Replan/rework is a cognition phase: use the planner route
-                    # and book its cost separately from normal execution.
-                    pre_rework_state = artifact_state(artifact_paths)
-                    rework_done = True
-                    replan_profile = self._resolve_worker_phase_profile("replan")
-                    rework = await asyncio.wait_for(
-                        executor.run(
-                            messages=rework_messages,
-                            registry=sub_registry,
-                            ctx=ctx,
-                            profile_name=replan_profile,
-                            max_steps=min(3, max_steps),
-                        ),
-                        timeout=min(120.0, float(timeout_sec)),
-                    )
-                    trace_steps.extend(rework.trace_steps)
-                    new_rework_usages = list(rework.usages)
-                    rework_usages.extend(new_rework_usages)
-                    if new_rework_usages:
-                        phase_routing_used = True
-                        if usage_slot == "worker":
-                            exec_usage_slot = "worker_exec"
-                        await self._record_bg_usage(
-                            record.source_session_id,
-                            record.task_id,
-                            new_rework_usages,
-                            slot="worker_plan",
-                        )
-                    if rework.stopped_reason == "budget_exceeded":
-                        summary_text = (rework.final_text or "").strip() or summary_text
-                        verify_ok = False
-                        verify_issues.append(rework.final_text or "模型预算已用尽，无法继续返工")
-                        break
-                    summary_text = (rework.final_text or "").strip() or summary_text
-                    artifact_paths = await _collect_artifact_paths()
-                    disk_ok, disk_issue = verify_rework_disk_change(
-                        pre_rework_state,
-                        artifact_paths,
-                        rework.final_text or "",
-                    )
-                    verify_ok, verify_issues = verify_delivery(
-                        summary=summary_text,
-                        artifact_paths=artifact_paths,
-                        mandate=mandate,
-                    )
-                    if worker_spec is not None:
-                        spec_ok, spec_issues = worker_spec.verify_output(summary_text)
-                        if not spec_ok:
-                            verify_ok = False
-                            verify_issues.extend(spec_issues)
-                    if not disk_ok:
-                        verify_ok = False
-                        verify_issues.append(disk_issue)
-                    semantic = await _critic_pass(
-                        artifact_paths, step_count=len(trace_steps)
-                    )
-                    if semantic is not None and not semantic.passed:
-                        verify_ok = False
-                        verify_issues.extend(
-                            semantic.issues or ["独立验收 Critic 未通过"]
-                        )
-
-                if not verify_ok:
-                    summary_text = (
-                        "⚠️ 交付自检未通过："
-                        + "；".join(verify_issues[:3])
-                        + "\n\n"
-                        + summary_text
-                    )
-
-
-                _emit_verifier(verify_ok, verify_issues, component="verifier:rework")
+                summary_text = verify_stage.summary_text
+                verify_ok = verify_stage.verify_ok
+                verify_issues = verify_stage.verify_issues
+                artifact_paths = verify_stage.artifact_paths
+                rework_done = verify_stage.rework_done
+                rework_usages.extend(verify_stage.rework_usages)
+                phase_routing_used = verify_stage.phase_routing_used
+                exec_usage_slot = verify_stage.exec_usage_slot
+                checkpoint = verify_stage.checkpoint
                 summary_text = clean_result_narration(summary_text)
                 summary_text = with_doc_key_facts(summary_text, trace_steps)
                 artifact_path = write_report_artifact(

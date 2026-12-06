@@ -84,6 +84,14 @@ struct WorkersCenterView: View {
             WorkerProposalDiffSheet(
                 proposal: proposal,
                 isMutating: store.mutatingProposalIDs.contains(proposal.id),
+                regressionGate: store.regressionGateByProposal[proposal.id],
+                isRunningGate: store.gatingProposalIDs.contains(proposal.id),
+                actionErrorMessage: store.proposalErrorByID[proposal.id] ?? "",
+                onRunRegressionGate: {
+                    Task {
+                        await store.previewRegressionGate(for: proposal, brainClient: brainClient)
+                    }
+                },
                 onClose: { selectedProposal = nil },
                 onAction: { action in
                     Task {

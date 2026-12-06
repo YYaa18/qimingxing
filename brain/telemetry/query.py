@@ -62,10 +62,19 @@ class QueryService:
             }
             - {""}
         )
+        summary_payload = _jsonable(summary)
+        if isinstance(summary_payload, dict):
+            prompt_tokens = int(summary_payload.get("prompt_tokens") or 0)
+            cached_tokens = int(summary_payload.get("cached_tokens") or 0)
+            summary_payload["cache_hit_ratio"] = (
+                round(min(1.0, max(0.0, cached_tokens / prompt_tokens)), 4)
+                if prompt_tokens > 0
+                else 0.0
+            )
         return {
             "trace_id": str(trace_id),
             "spans": [_jsonable(span) for span in spans],
-            "summary": _jsonable(summary),
+            "summary": summary_payload,
             "abandoned_branches": abandoned_branches,
             "next_cursor": list(next_cursor) if next_cursor is not None else None,
         }

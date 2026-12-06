@@ -7,6 +7,9 @@ final class TaskTraceViewModel: ObservableObject {
     @Published private(set) var treeIndex = TraceTreeIndex([])
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage = ""
+    @Published private(set) var isExportingEval = false
+    @Published private(set) var exportEvalNotice = ""
+    @Published private(set) var exportEvalIsError = false
     @Published var isExpanded: Bool
     @Published var pitfallsOnly: Bool
     @Published var includeAbandoned: Bool
@@ -90,6 +93,22 @@ final class TaskTraceViewModel: ObservableObject {
     var durationLabel: String {
         if durationMS < 1000 { return "\(durationMS)ms" }
         return String(format: "%.1fs", Double(durationMS) / 1000)
+    }
+
+    var cacheHitRatio: Double? {
+        response.summary.effectiveCacheHitRatio
+    }
+
+    var cacheHitLabel: String? {
+        guard let ratio = cacheHitRatio, (response.summary.promptTokens ?? 0) > 0 || response.summary.cacheHitRatio != nil else {
+            return nil
+        }
+        return String(format: "缓存命中 %.0f%%", ratio * 100)
+    }
+
+    var effectiveTraceID: String? {
+        if let id = response.traceID, !id.isEmpty { return id }
+        return spans.first(where: { !$0.traceID.isEmpty })?.traceID
     }
 
     var pitfallCount: Int {
@@ -315,6 +334,23 @@ final class TaskTraceViewModel: ObservableObject {
             collapsedSpanIDs.remove(spanId)
         } else {
             collapsedSpanIDs.insert(spanId)
+        }
+    }
+
+    func exportEvalCase() async {
+        guard let brainClient, let traceId = effectiveTraceID, !isExportingEval else { return }
+        isExportingEval = true
+        exportEvalNotice = ""
+        exportEvalIsError = false
+        defer { isExportingEval = false }
+        do {
+            let result = try await brainClient.exportTraceEval(traceId: traceId, writeFile: true)
+            exportEvalNotice = result.outputPath.isEmpty
+                ? "已生成脱敏回归用例 YAML"
+                : "已导出回归用例：\(result.outputPath)"
+        } catch {
+            exportEvalIsError = true
+            exportEvalNotice = error.localizedDescription
         }
     }
 

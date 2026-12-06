@@ -489,6 +489,60 @@ final class TraceModelsTests: XCTestCase {
         XCTAssertTrue(runningModel.branchComparisons[0].activeSucceeded)
     }
 
+    func testTraceSummaryCacheHitRatioAndProposalRegressionGateRoundTrip() throws {
+        // Explicit cache_hit_ratio from backend takes precedence.
+        let explicitSummary = try JSONDecoder().decode(
+            TraceSummary.self,
+            from: Data("""
+            {"prompt_tokens": 1000, "cached_tokens": 750, "cache_hit_ratio": 0.75}
+            """.utf8)
+        )
+        XCTAssertEqual(explicitSummary.effectiveCacheHitRatio ?? -1, 0.75, accuracy: 0.0001)
+
+        // Legacy payload without cache_hit_ratio falls back to cached_tokens / prompt_tokens.
+        let legacySummary = try JSONDecoder().decode(
+            TraceSummary.self,
+            from: Data("""
+            {"prompt_tokens": 500, "cached_tokens": 250}
+            """.utf8)
+        )
+        XCTAssertEqual(legacySummary.effectiveCacheHitRatio ?? -1, 0.5, accuracy: 0.0001)
+
+        // Zero prompt tokens safely returns nil (no divide-by-zero).
+        let zeroSummary = TraceSummary(promptTokens: 0, cachedTokens: 0)
+        XCTAssertNil(zeroSummary.effectiveCacheHitRatio)
+
+        // WorkerProposal decodes and round-trips optional regression_gate payload.
+        let gatedJSON = """
+        {
+          "proposal_id": "prp_gated",
+          "worker_slug": "code_craftsman",
+          "title": "降低路径越界",
+          "status": "applied",
+          "regression_gate": {
+            "passed": true,
+            "total_cases": 3,
+            "passed_cases": 3,
+            "pass_rate": 1.0,
+            "min_pass_rate": 0.8,
+            "skipped": false,
+            "reason": "回归通过 3/3",
+            "case_results": [
+              {"case_id": "pitfall_1", "title": "用例1", "passed": true, "issues": []}
+            ]
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(WorkerProposal.self, from: Data(gatedJSON.utf8))
+        XCTAssertEqual(decoded.regressionGate?.passed, true)
+        XCTAssertEqual(decoded.regressionGate?.passedCases, 3)
+        XCTAssertEqual(decoded.regressionGate?.caseResults.first?.caseID, "pitfall_1")
+
+        let encoded = try JSONEncoder().encode(decoded)
+        let roundTripped = try JSONDecoder().decode(WorkerProposal.self, from: encoded)
+        XCTAssertEqual(roundTripped.regressionGate, decoded.regressionGate)
+    }
+
     private var traceJSON: String {
         """
         {

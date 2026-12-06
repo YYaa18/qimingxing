@@ -202,13 +202,45 @@ func preferredDefaultModel(_ models: [String], kind: RouteSlotKind) -> String {
     return models[0]
 }
 
+enum FailoverSlotOption: String, CaseIterable, Identifiable {
+    case none = ""
+    case chat = "chat"
+    case fastUtility = "fast_utility"
+    case worker = "worker"
+    case workerPlanner = "worker_planner"
+    case workerCritic = "worker_critic"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "不启用"
+        case .chat: return "对话模型 (chat)"
+        case .fastUtility: return "后台快任务 (fast_utility)"
+        case .worker: return "后台执行 (worker)"
+        case .workerPlanner: return "规划模型 (worker_planner)"
+        case .workerCritic: return "复核模型 (worker_critic)"
+        }
+    }
+
+    static func choices(excluding selfSlot: String) -> [FailoverSlotOption] {
+        let excluded = selfSlot.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allCases.filter { $0 == .none || $0.rawValue != excluded }
+    }
+}
+
 func normalizedSlot(
     _ slot: SlotRouteViewModel,
     kind: RouteSlotKind,
     providers: [ProviderViewModel]
 ) -> SlotRouteViewModel {
     guard let provider = providers.first(where: { $0.name == slot.provider }) else {
-        return SlotRouteViewModel(provider: "", model: "", voice: slot.voice)
+        return SlotRouteViewModel(
+            provider: "",
+            model: "",
+            voice: slot.voice,
+            fallbackSlots: slot.fallbackSlots
+        )
     }
     let options = compatibleModels(provider.models, kind: kind)
     if options.contains(slot.model) {
@@ -217,6 +249,7 @@ func normalizedSlot(
     return SlotRouteViewModel(
         provider: provider.name,
         model: preferredDefaultModel(options, kind: kind),
-        voice: slot.voice
+        voice: slot.voice,
+        fallbackSlots: slot.fallbackSlots
     )
 }

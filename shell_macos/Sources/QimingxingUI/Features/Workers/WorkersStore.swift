@@ -3,6 +3,7 @@ import SwiftUI
 
 enum WorkerProposalAction: Equatable {
     case apply
+    case applyWithGate
     case dismiss
     case revert
 }
@@ -110,6 +111,9 @@ final class WorkersStore: ObservableObject {
     @Published private(set) var proposalsByWorker: [String: [WorkerProposal]] = [:]
     @Published private(set) var loadingProposalSlugs: Set<String> = []
     @Published private(set) var mutatingProposalIDs: Set<String> = []
+    @Published private(set) var gatingProposalIDs: Set<String> = []
+    @Published private(set) var regressionGateByProposal: [String: ProposalRegressionGateResult] = [:]
+    @Published private(set) var proposalErrorByID: [String: String] = [:]
 
     @Published var searchQuery = ""
     @Published var scopeFilter: ScopeFilter = .all
@@ -551,18 +555,43 @@ final class WorkersStore: ObservableObject {
         }
     }
 
+    func previewRegressionGate(
+        for proposal: WorkerProposal,
+        brainClient: BrainClient
+    ) async {
+        guard !gatingProposalIDs.contains(proposal.id) else { return }
+        gatingProposalIDs.insert(proposal.id)
+        proposalErrorByID[proposal.id] = nil
+        defer { gatingProposalIDs.remove(proposal.id) }
+        do {
+            let gate = try await brainClient.previewProposalRegressionGate(
+                slug: proposal.workerSlug,
+                proposalId: proposal.id
+            )
+            regressionGateByProposal[proposal.id] = gate
+        } catch {
+            proposalErrorByID[proposal.id] = error.localizedDescription
+            statusMessage = error.localizedDescription
+            statusIsError = true
+        }
+    }
+
     func performProposalAction(
         _ proposal: WorkerProposal,
         action: WorkerProposalAction,
         brainClient: BrainClient
     ) async -> WorkerProposal? {
         guard !mutatingProposalIDs.contains(proposal.id) else { return proposal }
-        if (action == .apply || action == .revert) && hasUnsavedChanges {
-            statusMessage = "请先保存或放弃当前修改，再应用配置提案。"
+        let mutatesSpec = (action == .apply || action == .applyWithGate || action == .revert)
+        if mutatesSpec && hasUnsavedChanges {
+            let msg = "请先保存或放弃当前修改，再应用配置提案。"
+            proposalErrorByID[proposal.id] = msg
+            statusMessage = msg
             statusIsError = true
             return proposal
         }
         mutatingProposalIDs.insert(proposal.id)
+        proposalErrorByID[proposal.id] = nil
         statusMessage = ""
         statusIsError = false
         defer { mutatingProposalIDs.remove(proposal.id) }
@@ -570,13 +599,26 @@ final class WorkersStore: ObservableObject {
             let result: (proposal: WorkerProposal?, message: String)
             switch action {
             case .apply:
-                result = try await brainClient.applyWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
+                result = try await brainClient.applyWorkerProposal(
+                    slug: proposal.workerSlug,
+                    proposalId: proposal.id,
+                    runRegressionGate: false
+                )
+            case .applyWithGate:
+                result = try await brainClient.applyWorkerProposal(
+                    slug: proposal.workerSlug,
+                    proposalId: proposal.id,
+                    runRegressionGate: true
+                )
             case .dismiss:
                 result = try await brainClient.dismissWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
             case .revert:
                 result = try await brainClient.revertWorkerProposal(slug: proposal.workerSlug, proposalId: proposal.id)
             }
             if let updated = result.proposal {
+                if let gate = updated.regressionGate {
+                    regressionGateByProposal[updated.id] = gate
+                }
                 var list = proposals(for: proposal.workerSlug)
                 if let index = list.firstIndex(where: { $0.id == updated.id }) {
                     list[index] = updated
@@ -586,12 +628,13 @@ final class WorkersStore: ObservableObject {
                 proposalsByWorker[proposal.workerSlug] = list.sorted { $0.createdAt > $1.createdAt }
             }
             statusMessage = result.message.isEmpty ? Self.proposalSuccessMessage(action) : result.message
-            if action == .apply || action == .revert {
+            if mutatesSpec {
                 await reload(brainClient: brainClient)
                 statusMessage = result.message.isEmpty ? Self.proposalSuccessMessage(action) : result.message
             }
             return result.proposal
         } catch {
+            proposalErrorByID[proposal.id] = error.localizedDescription
             statusMessage = error.localizedDescription
             statusIsError = true
             return nil
@@ -600,7 +643,7 @@ final class WorkersStore: ObservableObject {
 
     private static func proposalSuccessMessage(_ action: WorkerProposalAction) -> String {
         switch action {
-        case .apply: return "优化提案已应用并提交 Git"
+        case .apply, .applyWithGate: return "优化提案已应用并提交 Git"
         case .dismiss: return "已忽略该优化提案"
         case .revert: return "已回滚该优化提案"
         }

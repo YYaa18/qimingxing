@@ -92,6 +92,15 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 
+_ROUTING_RESILIENCE_META_KEY = "routing_resilience_policy"
+_RESILIENCE_POLICY_KEYS = {
+    "retry_max_attempts",
+    "retry_base_delay_sec",
+    "retry_max_delay_sec",
+    "fallback_routes",
+}
+
+
 def _now() -> float:
     return time.time()
 
@@ -106,6 +115,72 @@ def _parse_json_object(raw: Any) -> Dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _normalize_fallback_slots(raw: Any, *, self_slot: str = "") -> List[str]:
+    if isinstance(raw, str):
+        items: Iterable[Any] = [part for part in re.split(r"[,;\s]+", raw) if part]
+    elif isinstance(raw, (list, tuple)):
+        items = raw
+    else:
+        return []
+    self_clean = (self_slot or "").strip().lower()
+    out: List[str] = []
+    seen: set[str] = set()
+    for item in items:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        lower = token.lower()
+        if self_clean and (lower == self_clean or lower == f"@slot:{self_clean}"):
+            continue
+        if lower in seen:
+            continue
+        seen.add(lower)
+        out.append(token)
+        if len(out) >= 5:
+            break
+    return out
+
+
+def _normalize_fallback_routes(raw: Any) -> Dict[str, List[str]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: Dict[str, List[str]] = {}
+    for key, targets in raw.items():
+        k = str(key or "").strip()
+        if not k:
+            continue
+        self_slot = k[6:].strip().lower() if k.lower().startswith("@slot:") else k.lower()
+        normalized = _normalize_fallback_slots(targets, self_slot=self_slot)
+        if normalized:
+            out[k] = normalized
+    return out
+
+
+def _parse_resilience_policy(raw: Any) -> Dict[str, Any]:
+    data = _parse_json_object(raw)
+    try:
+        max_attempts = int(data.get("retry_max_attempts", 2))
+    except (TypeError, ValueError):
+        max_attempts = 2
+    max_attempts = max(0, min(5, max_attempts))
+    try:
+        base_delay = float(data.get("retry_base_delay_sec", 0.8))
+    except (TypeError, ValueError):
+        base_delay = 0.8
+    base_delay = round(max(0.0, min(10.0, base_delay)), 3)
+    try:
+        max_delay = float(data.get("retry_max_delay_sec", 8.0))
+    except (TypeError, ValueError):
+        max_delay = 8.0
+    max_delay = round(max(base_delay, min(60.0, max_delay)), 3)
+    return {
+        "retry_max_attempts": max_attempts,
+        "retry_base_delay_sec": base_delay,
+        "retry_max_delay_sec": max_delay,
+        "fallback_routes": _normalize_fallback_routes(data.get("fallback_routes")),
+    }
 
 
 def _chmod(path: Path) -> None:
@@ -413,11 +488,34 @@ class ModelConfigStore:
                 # Fresh installs without a key should go through onboarding.
                 continue
             self._ensure_model(conn, route.provider, route.model)
+            extra = dict(route.extra) if isinstance(route.extra, dict) else {}
+            fallbacks = _normalize_fallback_slots(getattr(route, "fallback_slots", []), self_slot=slot)
+            if fallbacks:
+                extra["fallback_slots"] = fallbacks
             conn.execute(
-                """INSERT OR REPLACE INTO model_routing(slot, provider_id, model_id, voice, updated_at)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (slot, route.provider, route.model, route.voice or "", now),
+                """INSERT OR REPLACE INTO model_routing(slot, provider_id, model_id, voice, extra_json, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    slot,
+                    route.provider,
+                    route.model,
+                    route.voice or "",
+                    json.dumps(extra, ensure_ascii=False),
+                    now,
+                ),
             )
+        resilience = _parse_resilience_policy(
+            {
+                "retry_max_attempts": getattr(cfg.model_routing, "retry_max_attempts", 2),
+                "retry_base_delay_sec": getattr(cfg.model_routing, "retry_base_delay_sec", 0.8),
+                "retry_max_delay_sec": getattr(cfg.model_routing, "retry_max_delay_sec", 8.0),
+                "fallback_routes": getattr(cfg.model_routing, "fallback_routes", {}),
+            }
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+            (_ROUTING_RESILIENCE_META_KEY, json.dumps(resilience, ensure_ascii=False)),
+        )
         conn.commit()
 
     # ------------------------------------------------------------------ models
@@ -537,6 +635,10 @@ class ModelConfigStore:
             route_rows = conn.execute(
                 "SELECT * FROM model_routing ORDER BY slot"
             ).fetchall()
+            resilience_row = conn.execute(
+                "SELECT value FROM meta WHERE key=?",
+                (_ROUTING_RESILIENCE_META_KEY,),
+            ).fetchone()
 
         providers: Dict[str, ProviderConfig] = {}
         caps_map: Dict[str, Dict[str, Any]] = {}
@@ -606,11 +708,24 @@ class ModelConfigStore:
             mid = str(row["model_id"])
             voice = str(row["voice"] or "")
             extra = _parse_json_object(row["extra_json"])
+            fallback_slots = _normalize_fallback_slots(extra.get("fallback_slots"), self_slot=slot)
             setattr(
                 cfg.model_routing,
                 slot,
-                SlotRouteConfig(provider=pid, model=mid, voice=voice, extra=extra),
+                SlotRouteConfig(
+                    provider=pid,
+                    model=mid,
+                    voice=voice,
+                    fallback_slots=fallback_slots,
+                    extra=extra,
+                ),
             )
+        if resilience_row is not None:
+            policy = _parse_resilience_policy(resilience_row["value"])
+            cfg.model_routing.retry_max_attempts = policy["retry_max_attempts"]
+            cfg.model_routing.retry_base_delay_sec = policy["retry_base_delay_sec"]
+            cfg.model_routing.retry_max_delay_sec = policy["retry_max_delay_sec"]
+            cfg.model_routing.fallback_routes = policy["fallback_routes"]
 
         chat = next((r for r in enabled_routes if str(r["slot"]) == "chat"), None)
         if chat is not None:
@@ -825,9 +940,53 @@ class ModelConfigStore:
             return
         with self._connect() as conn:
             now = _now()
+            if any(k in routing_patch for k in _RESILIENCE_POLICY_KEYS):
+                existing_meta = conn.execute(
+                    "SELECT value FROM meta WHERE key=?",
+                    (_ROUTING_RESILIENCE_META_KEY,),
+                ).fetchone()
+                policy = _parse_resilience_policy(
+                    existing_meta["value"] if existing_meta is not None else {}
+                )
+                if "retry_max_attempts" in routing_patch and routing_patch["retry_max_attempts"] is not None:
+                    try:
+                        policy["retry_max_attempts"] = max(0, min(5, int(routing_patch["retry_max_attempts"])))
+                    except (TypeError, ValueError) as exc:
+                        raise ModelStoreValidationError("retry_max_attempts 必须是整数") from exc
+                if "retry_base_delay_sec" in routing_patch and routing_patch["retry_base_delay_sec"] is not None:
+                    try:
+                        policy["retry_base_delay_sec"] = round(
+                            max(0.0, min(10.0, float(routing_patch["retry_base_delay_sec"]))), 3
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise ModelStoreValidationError("retry_base_delay_sec 必须是数字") from exc
+                if "retry_max_delay_sec" in routing_patch and routing_patch["retry_max_delay_sec"] is not None:
+                    try:
+                        policy["retry_max_delay_sec"] = round(
+                            max(
+                                policy["retry_base_delay_sec"],
+                                min(60.0, float(routing_patch["retry_max_delay_sec"])),
+                            ),
+                            3,
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise ModelStoreValidationError("retry_max_delay_sec 必须是数字") from exc
+                else:
+                    policy["retry_max_delay_sec"] = round(
+                        max(policy["retry_base_delay_sec"], policy["retry_max_delay_sec"]), 3
+                    )
+                if "fallback_routes" in routing_patch:
+                    policy["fallback_routes"] = _normalize_fallback_routes(
+                        routing_patch.get("fallback_routes")
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)",
+                    (_ROUTING_RESILIENCE_META_KEY, json.dumps(policy, ensure_ascii=False)),
+                )
+
             for slot, route in routing_patch.items():
                 slot = str(slot)
-                if not isinstance(route, dict):
+                if slot in _RESILIENCE_POLICY_KEYS or not isinstance(route, dict):
                     continue
                 pid = str(route.get("provider") or "").strip()
                 mid = str(route.get("model") or "").strip()
@@ -855,6 +1014,22 @@ class ModelConfigStore:
                         raw_extra = {}
                 new_extra = dict(raw_extra) if isinstance(raw_extra, dict) else {}
                 extra = {**old_extra, **new_extra}
+                if "fallback_slots" in route:
+                    fallbacks = _normalize_fallback_slots(
+                        route.get("fallback_slots"), self_slot=slot
+                    )
+                    if fallbacks:
+                        extra["fallback_slots"] = fallbacks
+                    else:
+                        extra.pop("fallback_slots", None)
+                elif "fallback_slots" in extra:
+                    fallbacks = _normalize_fallback_slots(
+                        extra.get("fallback_slots"), self_slot=slot
+                    )
+                    if fallbacks:
+                        extra["fallback_slots"] = fallbacks
+                    else:
+                        extra.pop("fallback_slots", None)
                 voice = str(
                     route.get("voice")
                     or extra.get("voice")
@@ -938,15 +1113,20 @@ class ModelConfigStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def routing(self) -> Dict[str, Dict[str, str]]:
+    def routing(self) -> Dict[str, Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute("SELECT * FROM model_routing").fetchall()
-        return {
-            str(row["slot"]): {
+        out: Dict[str, Dict[str, Any]] = {}
+        for row in rows:
+            slot = str(row["slot"])
+            extra = _parse_json_object(row["extra_json"])
+            out[slot] = {
                 "provider": str(row["provider_id"]),
                 "model": str(row["model_id"]),
                 "voice": str(row["voice"] or ""),
-                "extra": _parse_json_object(row["extra_json"]),
+                "fallback_slots": _normalize_fallback_slots(
+                    extra.get("fallback_slots"), self_slot=slot
+                ),
+                "extra": extra,
             }
-            for row in rows
-        }
+        return out

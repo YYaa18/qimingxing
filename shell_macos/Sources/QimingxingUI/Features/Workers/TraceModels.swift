@@ -408,6 +408,7 @@ struct TraceSummary: Codable, Equatable, Sendable {
     var cachedTokens: Int?
     var completionTokens: Int?
     var totalTokens: Int?
+    var cacheHitRatio: Double?
     var estimatedCostCNY: Double?
     var pitfallCount: Int?
     var resolvedPitfallCount: Int?
@@ -423,6 +424,7 @@ struct TraceSummary: Codable, Equatable, Sendable {
         case cachedTokens = "cached_tokens"
         case completionTokens = "completion_tokens"
         case totalTokens = "total_tokens"
+        case cacheHitRatio = "cache_hit_ratio"
         case estimatedCostCNY = "estimated_cost_cny"
         case pitfallCount = "pitfall_count"
         case resolvedPitfallCount = "resolved_pitfall_count"
@@ -439,6 +441,7 @@ struct TraceSummary: Codable, Equatable, Sendable {
         cachedTokens: Int? = nil,
         completionTokens: Int? = nil,
         totalTokens: Int? = nil,
+        cacheHitRatio: Double? = nil,
         estimatedCostCNY: Double? = nil,
         pitfallCount: Int? = nil,
         resolvedPitfallCount: Int? = nil,
@@ -453,6 +456,7 @@ struct TraceSummary: Codable, Equatable, Sendable {
         self.cachedTokens = cachedTokens
         self.completionTokens = completionTokens
         self.totalTokens = totalTokens
+        self.cacheHitRatio = cacheHitRatio
         self.estimatedCostCNY = estimatedCostCNY
         self.pitfallCount = pitfallCount
         self.resolvedPitfallCount = resolvedPitfallCount
@@ -470,6 +474,7 @@ struct TraceSummary: Codable, Equatable, Sendable {
         self.cachedTokens = try c.decodeIfPresent(Int.self, forKey: .cachedTokens)
         self.completionTokens = try c.decodeIfPresent(Int.self, forKey: .completionTokens)
         self.totalTokens = try c.decodeIfPresent(Int.self, forKey: .totalTokens)
+        self.cacheHitRatio = try c.decodeIfPresent(Double.self, forKey: .cacheHitRatio)
         self.estimatedCostCNY = try c.decodeIfPresent(Double.self, forKey: .estimatedCostCNY)
         self.pitfallCount = try c.decodeIfPresent(Int.self, forKey: .pitfallCount)
         self.resolvedPitfallCount = try c.decodeIfPresent(Int.self, forKey: .resolvedPitfallCount)
@@ -480,6 +485,124 @@ struct TraceSummary: Codable, Equatable, Sendable {
     var steps: Int? { totalSpans ?? spanCount }
 
     var elapsedMS: Int? { totalDurationMS ?? durationMS }
+
+    var effectiveCacheHitRatio: Double? {
+        if let ratio = cacheHitRatio {
+            return min(1.0, max(0.0, ratio))
+        }
+        guard let prompt = promptTokens, prompt > 0, let cached = cachedTokens else { return nil }
+        return min(1.0, max(0.0, Double(cached) / Double(prompt)))
+    }
+}
+
+struct TraceEvalExportResult: Codable, Equatable, Sendable {
+    var traceID: String
+    var yamlText: String
+    var outputPath: String
+
+    enum CodingKeys: String, CodingKey {
+        case traceID = "trace_id"
+        case yamlText = "yaml_text"
+        case outputPath = "output_path"
+    }
+
+    init(traceID: String = "", yamlText: String = "", outputPath: String = "") {
+        self.traceID = traceID
+        self.yamlText = yamlText
+        self.outputPath = outputPath
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.traceID = try c.decodeIfPresent(String.self, forKey: .traceID) ?? ""
+        self.yamlText = try c.decodeIfPresent(String.self, forKey: .yamlText) ?? ""
+        self.outputPath = try c.decodeIfPresent(String.self, forKey: .outputPath) ?? ""
+    }
+}
+
+struct ProposalRegressionGateCaseResult: Identifiable, Codable, Equatable, Sendable {
+    var caseID: String
+    var title: String
+    var passed: Bool
+    var issues: [String]
+
+    var id: String { caseID }
+
+    enum CodingKeys: String, CodingKey {
+        case caseID = "case_id"
+        case title
+        case passed
+        case issues
+    }
+
+    init(caseID: String, title: String = "", passed: Bool = false, issues: [String] = []) {
+        self.caseID = caseID
+        self.title = title
+        self.passed = passed
+        self.issues = issues
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.caseID = try c.decodeIfPresent(String.self, forKey: .caseID) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.passed = try c.decodeIfPresent(Bool.self, forKey: .passed) ?? false
+        self.issues = try c.decodeIfPresent([String].self, forKey: .issues) ?? []
+    }
+}
+
+struct ProposalRegressionGateResult: Codable, Equatable, Sendable {
+    var passed: Bool
+    var totalCases: Int
+    var passedCases: Int
+    var passRate: Double
+    var minPassRate: Double
+    var skipped: Bool
+    var reason: String
+    var caseResults: [ProposalRegressionGateCaseResult]
+
+    enum CodingKeys: String, CodingKey {
+        case passed
+        case totalCases = "total_cases"
+        case passedCases = "passed_cases"
+        case passRate = "pass_rate"
+        case minPassRate = "min_pass_rate"
+        case skipped
+        case reason
+        case caseResults = "case_results"
+    }
+
+    init(
+        passed: Bool,
+        totalCases: Int = 0,
+        passedCases: Int = 0,
+        passRate: Double = 0,
+        minPassRate: Double = 0.8,
+        skipped: Bool = false,
+        reason: String = "",
+        caseResults: [ProposalRegressionGateCaseResult] = []
+    ) {
+        self.passed = passed
+        self.totalCases = totalCases
+        self.passedCases = passedCases
+        self.passRate = passRate
+        self.minPassRate = minPassRate
+        self.skipped = skipped
+        self.reason = reason
+        self.caseResults = caseResults
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.passed = try c.decodeIfPresent(Bool.self, forKey: .passed) ?? false
+        self.totalCases = try c.decodeIfPresent(Int.self, forKey: .totalCases) ?? 0
+        self.passedCases = try c.decodeIfPresent(Int.self, forKey: .passedCases) ?? 0
+        self.passRate = try c.decodeIfPresent(Double.self, forKey: .passRate) ?? 0
+        self.minPassRate = try c.decodeIfPresent(Double.self, forKey: .minPassRate) ?? 0.8
+        self.skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped) ?? false
+        self.reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        self.caseResults = try c.decodeIfPresent([ProposalRegressionGateCaseResult].self, forKey: .caseResults) ?? []
+    }
 }
 
 struct TraceResponse: Codable, Equatable, Sendable {
@@ -770,6 +893,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
     var appliedGitCommit: String
     var revertedGitCommit: String
     var evidenceTraceIDs: [String]
+    var regressionGate: ProposalRegressionGateResult?
     var createdAt: Double
     var appliedAt: Double?
     var revertedAt: Double?
@@ -886,6 +1010,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         case appliedGitCommit = "applied_git_commit"
         case revertedGitCommit = "reverted_git_commit"
         case evidenceTraceIDs = "evidence_trace_ids"
+        case regressionGate = "regression_gate"
         case createdAt = "created_at"
         case appliedAt = "applied_at"
         case revertedAt = "reverted_at"
@@ -912,6 +1037,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         appliedGitCommit: String = "",
         revertedGitCommit: String = "",
         evidenceTraceIDs: [String] = [],
+        regressionGate: ProposalRegressionGateResult? = nil,
         createdAt: Double = 0,
         appliedAt: Double? = nil,
         revertedAt: Double? = nil,
@@ -936,6 +1062,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         self.appliedGitCommit = appliedGitCommit
         self.revertedGitCommit = revertedGitCommit
         self.evidenceTraceIDs = evidenceTraceIDs
+        self.regressionGate = regressionGate
         self.createdAt = createdAt
         self.appliedAt = appliedAt
         self.revertedAt = revertedAt
@@ -967,6 +1094,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         self.evidenceTraceIDs = try c.decodeIfPresent([String].self, forKey: .evidenceTraceIDs)
             ?? c.decodeIfPresent([String].self, forKey: .evidenceTraceIDsJSON)
             ?? Self.decodeStringArray(from: c, forKey: .evidenceTraceIDsJSON)
+        self.regressionGate = try c.decodeIfPresent(ProposalRegressionGateResult.self, forKey: .regressionGate)
         self.createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
         self.appliedAt = try c.decodeIfPresent(Double.self, forKey: .appliedAt)
         self.revertedAt = try c.decodeIfPresent(Double.self, forKey: .revertedAt)
@@ -994,6 +1122,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         try container.encode(appliedGitCommit, forKey: .appliedGitCommit)
         try container.encode(revertedGitCommit, forKey: .revertedGitCommit)
         try container.encode(evidenceTraceIDs, forKey: .evidenceTraceIDs)
+        try container.encodeIfPresent(regressionGate, forKey: .regressionGate)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encodeIfPresent(appliedAt, forKey: .appliedAt)
         try container.encodeIfPresent(revertedAt, forKey: .revertedAt)

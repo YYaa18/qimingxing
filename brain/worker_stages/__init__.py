@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from brain.worker_stages.archive import maybe_archive_wiki
 from brain.worker_stages.checkpoint import (
     CHECKPOINT_VERSION,
     DurableCheckpointState,
@@ -12,6 +13,12 @@ from brain.worker_stages.deliver import (
     build_result_refs,
     build_watchdog_abort_report,
     has_side_effect_step,
+)
+from brain.worker_stages.execute import (
+    PreparedExecutionInput,
+    assemble_worker_registry,
+    compute_step_complete_state,
+    prepare_execution_messages,
 )
 from brain.worker_stages.formatting import (
     BG_TASK_SYSTEM_PROMPT,
@@ -26,24 +33,41 @@ from brain.worker_stages.mandate import (
     mark_mcp_tools_deferred,
     narrow_mandate_for_worker_spec,
 )
+from brain.worker_stages.plan import (
+    apply_worker_plan_update,
+    create_worker_plan,
+)
+from brain.worker_stages.verify import (
+    VerifyStageResult,
+    run_verify_and_rework_stage,
+)
 
 __all__ = [
     "BG_TASK_SYSTEM_PROMPT",
     "CHECKPOINT_VERSION",
     "DurableCheckpointState",
+    "PreparedExecutionInput",
+    "VerifyStageResult",
+    "apply_worker_plan_update",
+    "assemble_worker_registry",
     "build_durable_checkpoint_snapshot",
     "build_result_refs",
     "build_rework_messages",
     "build_watchdog_abort_report",
     "build_worker_initial_messages",
     "clean_result_narration",
+    "compute_step_complete_state",
     "compute_worker_progress_pct",
+    "create_worker_plan",
     "deserialize_usage_ledger",
     "has_side_effect_step",
     "mark_mcp_tools_deferred",
+    "maybe_archive_wiki",
     "narrow_mandate_for_worker_spec",
+    "prepare_execution_messages",
     "restore_durable_checkpoint",
     "result_summary_preview",
+    "run_verify_and_rework_stage",
     "serialize_usage_ledger",
     "with_doc_key_facts",
 ]

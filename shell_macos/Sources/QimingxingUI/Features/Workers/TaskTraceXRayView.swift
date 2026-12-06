@@ -182,6 +182,9 @@ struct TaskTraceXRayView: View {
         if viewModel.spans.isEmpty && !viewModel.errorMessage.isEmpty { return "轨迹暂不可用" }
         guard viewModel.stepCount > 0 else { return "暂无执行轨迹" }
         var parts = ["\(viewModel.stepCount) 步", viewModel.durationLabel]
+        if let cacheLabel = viewModel.cacheHitLabel {
+            parts.append(cacheLabel)
+        }
         if viewModel.pitfallCount > 0 {
             if viewModel.unresolvedPitfallCount == 0 {
                 parts.append("\(viewModel.pitfallCount) 次踩坑已自愈")
@@ -195,6 +198,21 @@ struct TaskTraceXRayView: View {
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.ms) {
             filterToolbar
+
+            if !viewModel.exportEvalNotice.isEmpty {
+                HStack(spacing: QMXSpacing.sm) {
+                    StatusDot(color: viewModel.exportEvalIsError ? QMXTheme.danger : QMXTheme.success, size: 6)
+                    Text(viewModel.exportEvalNotice)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(viewModel.exportEvalIsError ? QMXTheme.danger : QMXTheme.textSecondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, QMXSpacing.ms)
+                .padding(.vertical, QMXSpacing.xs)
+                .qmxCard(radius: QMXTheme.controlRadius, fill: viewModel.exportEvalIsError ? QMXTheme.dangerSoft : QMXTheme.listSurface)
+            }
 
             if !viewModel.errorMessage.isEmpty {
                 HStack(spacing: QMXSpacing.sm) {
@@ -273,6 +291,10 @@ struct TaskTraceXRayView: View {
                     }
                 }
 
+                if viewModel.pitfallCount > 0, viewModel.effectiveTraceID != nil {
+                    exportEvalCapsule
+                }
+
                 Spacer(minLength: QMXSpacing.sm)
 
                 loadMoreButton
@@ -305,11 +327,29 @@ struct TaskTraceXRayView: View {
                     Spacer(minLength: 0)
                 }
 
-                if viewModel.hasMorePages {
-                    loadMoreButton
+                HStack(spacing: QMXSpacing.sm) {
+                    if viewModel.pitfallCount > 0, viewModel.effectiveTraceID != nil {
+                        exportEvalCapsule
+                    }
+                    if viewModel.hasMorePages {
+                        loadMoreButton
+                    }
                 }
             }
         }
+    }
+
+    private var exportEvalCapsule: some View {
+        filterCapsule(
+            title: viewModel.isExportingEval ? "导出中…" : "导出回归用例",
+            symbol: "square.and.arrow.up",
+            isActive: false,
+            activeTint: QMXTheme.accent,
+            activeFill: QMXTheme.accentSoft
+        ) {
+            Task { await viewModel.exportEvalCase() }
+        }
+        .disabled(viewModel.isExportingEval)
     }
 
     @ViewBuilder

@@ -6,8 +6,18 @@ import SwiftUI
 struct WorkerProposalDiffSheet: View {
     let proposal: WorkerProposal
     var isMutating = false
+    var regressionGate: ProposalRegressionGateResult? = nil
+    var isRunningGate = false
+    var actionErrorMessage: String = ""
+    var onRunRegressionGate: (() -> Void)? = nil
     let onClose: () -> Void
     let onAction: (WorkerProposalAction) -> Void
+
+    @State private var requireRegressionGateOnApply = false
+
+    private var effectiveGate: ProposalRegressionGateResult? {
+        regressionGate ?? proposal.regressionGate
+    }
 
     private var regressionMessage: String? {
         proposal.regressionAlertMessage
@@ -28,13 +38,13 @@ struct WorkerProposalDiffSheet: View {
                         onAction(.dismiss)
                     }
                     .buttonStyle(.qmxSecondary)
-                    .disabled(isMutating)
+                    .disabled(isMutating || isRunningGate)
 
-                    Button(isMutating ? "应用中…" : "确认应用") {
-                        onAction(.apply)
+                    Button(isMutating ? "应用中…" : (requireRegressionGateOnApply ? "门禁校验并应用" : "确认应用")) {
+                        onAction(requireRegressionGateOnApply ? .applyWithGate : .apply)
                     }
                     .buttonStyle(.qmxProminent)
-                    .disabled(isMutating)
+                    .disabled(isMutating || isRunningGate)
                 } else if proposal.status == .applied {
                     Button {
                         onAction(.revert)
@@ -61,6 +71,25 @@ struct WorkerProposalDiffSheet: View {
                             .font(QMXTypography.body)
                             .foregroundStyle(QMXTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !actionErrorMessage.isEmpty {
+                        HStack(alignment: .top, spacing: QMXSpacing.sm) {
+                            StatusDot(color: QMXTheme.danger, size: 7)
+                                .padding(.top, 5)
+                            Text(actionErrorMessage)
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, QMXSpacing.ms)
+                        .padding(.vertical, QMXSpacing.sm)
+                        .qmxCard(radius: QMXTheme.controlRadius, fill: QMXTheme.dangerSoft)
+                    }
+
+                    if proposal.status == .pending || effectiveGate != nil {
+                        regressionGateCard
                     }
 
                     if showObservationWindow {
@@ -116,6 +145,104 @@ struct WorkerProposalDiffSheet: View {
                 }
             }
         )
+    }
+
+    // MARK: - Dry-Run Regression Gate
+
+    private var regressionGateCard: some View {
+        let gate = effectiveGate
+        let tint: Color = {
+            guard let gate else { return QMXTheme.textTertiary }
+            if gate.skipped { return QMXTheme.textSecondary }
+            return gate.passed ? QMXTheme.success : QMXTheme.danger
+        }()
+        let statusText: String = {
+            if isRunningGate { return "正在回放近 30 天踩坑用例…" }
+            guard let gate else { return "尚未运行 Dry-Run 回归校验" }
+            if gate.skipped { return gate.reason.isEmpty ? "近 30 天无历史踩坑，已跳过" : gate.reason }
+            let pct = Int((gate.passRate * 100.0).rounded())
+            return gate.passed
+                ? "回归通过 \(gate.passedCases)/\(gate.totalCases)（\(pct)%）"
+                : "回归未通过 \(gate.passedCases)/\(gate.totalCases)（\(pct)%）"
+        }()
+
+        return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: QMXSpacing.sm) {
+                    StatusDot(color: tint, size: 7)
+                    Text("Dry-Run 回归门禁")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(statusText)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(tint)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: QMXSpacing.sm)
+                    if proposal.status == .pending, let onRunRegressionGate {
+                        Button(isRunningGate ? "校验中…" : "先跑回归门禁") {
+                            onRunRegressionGate()
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        .disabled(isRunningGate || isMutating)
+                    }
+                }
+                VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                    HStack(spacing: QMXSpacing.sm) {
+                        StatusDot(color: tint, size: 7)
+                        Text("Dry-Run 回归门禁")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Spacer(minLength: 0)
+                        if proposal.status == .pending, let onRunRegressionGate {
+                            Button(isRunningGate ? "校验中…" : "先跑回归门禁") {
+                                onRunRegressionGate()
+                            }
+                            .buttonStyle(.qmxSecondary)
+                            .disabled(isRunningGate || isMutating)
+                        }
+                    }
+                    Text(statusText)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(tint)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if proposal.status == .pending {
+                Toggle("应用前自动执行 Dry-Run 回归门禁（通过率不足时拦截）", isOn: $requireRegressionGateOnApply)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .toggleStyle(.checkbox)
+                    .disabled(isMutating || isRunningGate)
+            }
+
+            if let gate, !gate.caseResults.isEmpty {
+                VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                    ForEach(gate.caseResults.prefix(5)) { item in
+                        HStack(spacing: QMXSpacing.xs) {
+                            StatusDot(color: item.passed ? QMXTheme.success : QMXTheme.danger, size: 5)
+                            Text(item.title.isEmpty ? item.caseID : item.title)
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: QMXSpacing.xs)
+                            Text(item.passed ? "通过" : (item.issues.first ?? "未通过"))
+                                .font(QMXTypography.monoLabel)
+                                .foregroundStyle(item.passed ? QMXTheme.success : QMXTheme.danger)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(QMXSpacing.ms)
+        .qmxCard(radius: QMXTheme.cardRadius, fill: QMXTheme.listSurface)
     }
 
     // MARK: - 7-Day Observation Window Progress

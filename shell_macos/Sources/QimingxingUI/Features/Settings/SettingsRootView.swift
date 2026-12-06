@@ -146,8 +146,9 @@ struct SettingsRootView: View {
             "\(store.geminiThinkingLevel)|\(store.geminiGoogleSearch)|\(store.geminiURLContext)",
             store.stepfunReasoningEffort,
             "\(store.imageSearchEnabled)|\(store.imageSearchProvider)|\(store.imageSearchKey)",
-            "\(store.chatSlot.provider)/\(store.chatSlot.model)|\(store.visionSlot.provider)/\(store.visionSlot.model)|\(store.fastSlot.provider)/\(store.fastSlot.model)",
-            "\(store.workerFollowsChat)|\(store.workerSlot.provider)/\(store.workerSlot.model)|\(store.plannerFollowsWorker)|\(store.plannerSlot.provider)/\(store.plannerSlot.model)|\(store.criticFollowsWorker)|\(store.criticSlot.provider)/\(store.criticSlot.model)",
+            "\(store.chatSlot.provider)/\(store.chatSlot.model)/\(store.chatSlot.fallbackSlots.joined(separator: ","))|\(store.visionSlot.provider)/\(store.visionSlot.model)|\(store.fastSlot.provider)/\(store.fastSlot.model)/\(store.fastSlot.fallbackSlots.joined(separator: ","))",
+            "\(store.workerFollowsChat)|\(store.workerSlot.provider)/\(store.workerSlot.model)/\(store.workerSlot.fallbackSlots.joined(separator: ","))|\(store.plannerFollowsWorker)|\(store.plannerSlot.provider)/\(store.plannerSlot.model)|\(store.criticFollowsWorker)|\(store.criticSlot.provider)/\(store.criticSlot.model)",
+            "\(store.retryMaxAttempts)|\(store.retryBaseDelaySec)|\(store.retryMaxDelaySec)",
             "\(store.decisionCustomModel)|\(store.decisionSlot.provider)/\(store.decisionSlot.model)|\(store.decisionTimeout)|\(store.watchdogMinConfidence)|\(store.recallMinNoul)|\(store.criticFastpassNoul)|\(store.criticFastpassScore)",
             "\(store.imageGenAuto)|\(store.imageGenSlot.provider)/\(store.imageGenSlot.model)|\(store.asrSlot.provider)/\(store.asrSlot.model)|\(store.ttsSlot.provider)/\(store.ttsSlot.model)/\(store.ttsSlot.voice)",
             "\(store.autoResumeTasks)|\(store.planEnabled)|\(store.criticEnabled)|\(store.parallelReadonlyTools)|\(store.watchdogEnabled)",
@@ -1238,6 +1239,73 @@ struct SettingsRootView: View {
                             )
                         }
                         .padding(.top, 10)
+                        Divider().opacity(0.55)
+                            .padding(.top, 10)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("故障切换与指数退避重试")
+                                .font(QMXTypography.label)
+                                .foregroundStyle(QMXTheme.textPrimary)
+                            Text("上游发生 429 限流、5xx 或超时且尚未输出内容时，自动按指数退避重试并切换至备用槽位。")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            failoverSlotRow(
+                                "对话主槽位备用",
+                                selfSlot: "chat",
+                                slot: $store.chatSlot
+                            )
+                            if !store.workerFollowsChat {
+                                failoverSlotRow(
+                                    "后台执行备用",
+                                    selfSlot: "worker",
+                                    slot: $store.workerSlot
+                                )
+                            }
+                            HStack(spacing: 10) {
+                                Text("瞬时错误重试次数")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                    .frame(width: 150, alignment: .leading)
+                                Picker("", selection: $store.retryMaxAttempts) {
+                                    ForEach(0...5, id: \.self) { count in
+                                        Text(count == 0 ? "不重试 (0)" : "\(count) 次").tag(count)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 140)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 32)
+                            settingThresholdRow(
+                                "初始退避间隔",
+                                value: Binding(
+                                    get: { store.retryBaseDelaySec },
+                                    set: { newValue in
+                                        store.retryBaseDelaySec = newValue
+                                        if store.retryMaxDelaySec < newValue {
+                                            store.retryMaxDelaySec = newValue
+                                        }
+                                    }
+                                ),
+                                range: 0.2...5.0,
+                                step: 0.2,
+                                format: "%.1fs"
+                            )
+                            settingThresholdRow(
+                                "最大退避上限",
+                                value: Binding(
+                                    get: { max(store.retryBaseDelaySec, store.retryMaxDelaySec) },
+                                    set: { newValue in
+                                        store.retryMaxDelaySec = max(store.retryBaseDelaySec, newValue)
+                                    }
+                                ),
+                                range: 1.0...30.0,
+                                step: 1.0,
+                                format: "%.0fs"
+                            )
+                        }
+                        .padding(.top, 10)
                     }
                     .padding(.top, 6)
                 }
@@ -1915,6 +1983,42 @@ struct SettingsRootView: View {
         .frame(minHeight: 40)
     }
 
+    private func failoverSlotRow(
+        _ title: String,
+        selfSlot: String,
+        slot: Binding<SlotRouteViewModel>
+    ) -> some View {
+        let options = FailoverSlotOption.choices(excluding: selfSlot)
+        let selection = Binding<String>(
+            get: { slot.wrappedValue.fallbackSlots.first ?? "" },
+            set: { newTarget in
+                let cleaned = newTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleaned.isEmpty {
+                    slot.wrappedValue.fallbackSlots = []
+                } else {
+                    let tail = slot.wrappedValue.fallbackSlots.dropFirst().filter { $0 != cleaned }
+                    slot.wrappedValue.fallbackSlots = [cleaned] + tail
+                }
+            }
+        )
+        return HStack(spacing: 10) {
+            Text(title)
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .frame(width: 150, alignment: .leading)
+            Picker("", selection: selection) {
+                ForEach(options) { option in
+                    Text(option.label).tag(option.rawValue)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: 240, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 32)
+    }
+
     private func settingThresholdRow(
         _ title: String,
         value: Binding<Double>,
@@ -2212,26 +2316,61 @@ struct SettingsRootView: View {
             ],
             "providers": provPatch,
             "model_routing": [
-                "chat": ["provider": store.chatSlot.provider, "model": store.chatSlot.model],
-                "vision_ocr": ["provider": store.visionSlot.provider, "model": store.visionSlot.model],
-                "fast_utility": ["provider": store.fastSlot.provider, "model": store.fastSlot.model],
+                "chat": [
+                    "provider": store.chatSlot.provider,
+                    "model": store.chatSlot.model,
+                    "fallback_slots": store.chatSlot.fallbackSlots
+                ],
+                "vision_ocr": [
+                    "provider": store.visionSlot.provider,
+                    "model": store.visionSlot.model,
+                    "fallback_slots": store.visionSlot.fallbackSlots
+                ],
+                "fast_utility": [
+                    "provider": store.fastSlot.provider,
+                    "model": store.fastSlot.model,
+                    "fallback_slots": store.fastSlot.fallbackSlots
+                ],
                 "worker": store.workerFollowsChat
-                    ? ["provider": "", "model": ""]
-                    : ["provider": store.workerSlot.provider, "model": store.workerSlot.model],
+                    ? ["provider": "", "model": "", "fallback_slots": []]
+                    : [
+                        "provider": store.workerSlot.provider,
+                        "model": store.workerSlot.model,
+                        "fallback_slots": store.workerSlot.fallbackSlots
+                    ],
                 "worker_planner": store.plannerFollowsWorker
-                    ? ["provider": "", "model": ""]
-                    : ["provider": store.plannerSlot.provider, "model": store.plannerSlot.model],
+                    ? ["provider": "", "model": "", "fallback_slots": []]
+                    : [
+                        "provider": store.plannerSlot.provider,
+                        "model": store.plannerSlot.model,
+                        "fallback_slots": store.plannerSlot.fallbackSlots
+                    ],
                 "worker_critic": store.criticFollowsWorker
-                    ? ["provider": "", "model": ""]
-                    : ["provider": store.criticSlot.provider, "model": store.criticSlot.model],
+                    ? ["provider": "", "model": "", "fallback_slots": []]
+                    : [
+                        "provider": store.criticSlot.provider,
+                        "model": store.criticSlot.model,
+                        "fallback_slots": store.criticSlot.fallbackSlots
+                    ],
                 "decision": store.decisionCustomModel
-                    ? ["provider": store.decisionSlot.provider, "model": store.decisionSlot.model]
-                    : ["provider": "", "model": ""],
+                    ? [
+                        "provider": store.decisionSlot.provider,
+                        "model": store.decisionSlot.model,
+                        "fallback_slots": store.decisionSlot.fallbackSlots
+                    ]
+                    : ["provider": "", "model": "", "fallback_slots": []],
                 "image_gen": store.imageGenAuto
-                    ? ["provider": "", "model": ""]
-                    : ["provider": store.imageGenSlot.provider, "model": store.imageGenSlot.model],
+                    ? ["provider": "", "model": "", "fallback_slots": []]
+                    : [
+                        "provider": store.imageGenSlot.provider,
+                        "model": store.imageGenSlot.model,
+                        "fallback_slots": store.imageGenSlot.fallbackSlots
+                    ],
                 "asr": ["provider": store.asrSlot.provider, "model": store.asrSlot.model],
-                "tts": ["provider": store.ttsSlot.provider, "model": store.ttsSlot.model, "voice": store.ttsSlot.voice]
+                "tts": ["provider": store.ttsSlot.provider, "model": store.ttsSlot.model, "voice": store.ttsSlot.voice],
+                "retry_max_attempts": store.retryMaxAttempts,
+                "retry_base_delay_sec": store.retryBaseDelaySec,
+                "retry_max_delay_sec": max(store.retryBaseDelaySec, store.retryMaxDelaySec)
             ],
             "background_tasks": [
                 "auto_resume_on_restart": store.autoResumeTasks,

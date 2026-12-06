@@ -693,6 +693,31 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         step_effort = ""
     stepfun = StepFunConfig(reasoning_effort=step_effort)
 
+    def _norm_fallbacks(raw_fb: Any, *, self_slot: str = "") -> List[str]:
+        if isinstance(raw_fb, str):
+            items = [part for part in re.split(r"[,;\s]+", raw_fb) if part]
+        elif isinstance(raw_fb, (list, tuple)):
+            items = list(raw_fb)
+        else:
+            return []
+        self_clean = (self_slot or "").strip().lower()
+        out: List[str] = []
+        seen: set[str] = set()
+        for item in items:
+            token = str(item or "").strip()
+            if not token:
+                continue
+            lower = token.lower()
+            if self_clean and (lower == self_clean or lower == f"@slot:{self_clean}"):
+                continue
+            if lower in seen:
+                continue
+            seen.add(lower)
+            out.append(token)
+            if len(out) >= 5:
+                break
+        return out
+
     def _parse_slot(slot_key: str, def_prov: str, def_model: str, def_voice: str = "") -> SlotRouteConfig:
         sraw = raw_routing.get(slot_key) if isinstance(raw_routing, dict) else None
         if not isinstance(sraw, dict):
@@ -702,9 +727,44 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         voice_id = str(sraw.get("voice") or def_voice).strip()
         raw_extra = sraw.get("extra")
         extra = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+        raw_fb = sraw.get("fallback_slots") if "fallback_slots" in sraw else extra.get("fallback_slots")
+        fallback_slots = _norm_fallbacks(raw_fb, self_slot=slot_key)
         if prov_id in providers and model_id and model_id not in providers[prov_id].models:
             providers[prov_id].models.append(model_id)
-        return SlotRouteConfig(provider=prov_id, model=model_id, voice=voice_id, extra=extra)
+        return SlotRouteConfig(
+            provider=prov_id,
+            model=model_id,
+            voice=voice_id,
+            fallback_slots=fallback_slots,
+            extra=extra,
+        )
+
+    raw_retry_max = raw_routing.get("retry_max_attempts", 2) if isinstance(raw_routing, dict) else 2
+    raw_retry_base = raw_routing.get("retry_base_delay_sec", 0.8) if isinstance(raw_routing, dict) else 0.8
+    raw_retry_cap = raw_routing.get("retry_max_delay_sec", 8.0) if isinstance(raw_routing, dict) else 8.0
+    try:
+        retry_max_attempts = max(0, min(5, int(raw_retry_max)))
+    except (TypeError, ValueError):
+        retry_max_attempts = 2
+    try:
+        retry_base_delay_sec = round(max(0.0, min(10.0, float(raw_retry_base))), 3)
+    except (TypeError, ValueError):
+        retry_base_delay_sec = 0.8
+    try:
+        retry_max_delay_sec = round(max(retry_base_delay_sec, min(60.0, float(raw_retry_cap))), 3)
+    except (TypeError, ValueError):
+        retry_max_delay_sec = max(retry_base_delay_sec, 8.0)
+    raw_fb_routes = raw_routing.get("fallback_routes") if isinstance(raw_routing, dict) else None
+    fallback_routes: Dict[str, List[str]] = {}
+    if isinstance(raw_fb_routes, dict):
+        for k, v in raw_fb_routes.items():
+            k_clean = str(k or "").strip()
+            if not k_clean:
+                continue
+            s_slot = k_clean[6:].strip().lower() if k_clean.lower().startswith("@slot:") else k_clean.lower()
+            norm = _norm_fallbacks(v, self_slot=s_slot)
+            if norm:
+                fallback_routes[k_clean] = norm
 
     model_routing = ModelRoutingConfig(
         chat=_parse_slot("chat", "deepseek", "deepseek-chat"),
@@ -717,6 +777,10 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         image_gen=_parse_slot("image_gen", "", ""),
         asr=_parse_slot("asr", str(audio.asr.provider or "deepseek"), str(audio.asr.model or "deepseek-asr")),
         tts=_parse_slot("tts", str(audio.tts.provider or "deepseek"), str(audio.tts.model or "deepseek-tts"), str(audio.tts.voice or "stella")),
+        retry_max_attempts=retry_max_attempts,
+        retry_base_delay_sec=retry_base_delay_sec,
+        retry_max_delay_sec=retry_max_delay_sec,
+        fallback_routes=fallback_routes,
     )
 
     if has_explicit_routing:
@@ -1101,53 +1165,69 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "chat": {
                 "provider": cfg.model_routing.chat.provider,
                 "model": cfg.model_routing.chat.model,
+                "fallback_slots": list(cfg.model_routing.chat.fallback_slots),
                 "extra": cfg.model_routing.chat.extra,
             },
             "vision_ocr": {
                 "provider": cfg.model_routing.vision_ocr.provider,
                 "model": cfg.model_routing.vision_ocr.model,
+                "fallback_slots": list(cfg.model_routing.vision_ocr.fallback_slots),
                 "extra": cfg.model_routing.vision_ocr.extra,
             },
             "fast_utility": {
                 "provider": cfg.model_routing.fast_utility.provider,
                 "model": cfg.model_routing.fast_utility.model,
+                "fallback_slots": list(cfg.model_routing.fast_utility.fallback_slots),
                 "extra": cfg.model_routing.fast_utility.extra,
             },
             "worker": {
                 "provider": cfg.model_routing.worker.provider,
                 "model": cfg.model_routing.worker.model,
+                "fallback_slots": list(cfg.model_routing.worker.fallback_slots),
                 "extra": cfg.model_routing.worker.extra,
             },
             "worker_planner": {
                 "provider": cfg.model_routing.worker_planner.provider,
                 "model": cfg.model_routing.worker_planner.model,
+                "fallback_slots": list(cfg.model_routing.worker_planner.fallback_slots),
                 "extra": cfg.model_routing.worker_planner.extra,
             },
             "worker_critic": {
                 "provider": cfg.model_routing.worker_critic.provider,
                 "model": cfg.model_routing.worker_critic.model,
+                "fallback_slots": list(cfg.model_routing.worker_critic.fallback_slots),
                 "extra": cfg.model_routing.worker_critic.extra,
             },
             "decision": {
                 "provider": cfg.model_routing.decision.provider,
                 "model": cfg.model_routing.decision.model,
+                "fallback_slots": list(cfg.model_routing.decision.fallback_slots),
                 "extra": cfg.model_routing.decision.extra,
             },
             "image_gen": {
                 "provider": cfg.model_routing.image_gen.provider,
                 "model": cfg.model_routing.image_gen.model,
+                "fallback_slots": list(cfg.model_routing.image_gen.fallback_slots),
                 "extra": cfg.model_routing.image_gen.extra,
             },
             "asr": {
                 "provider": cfg.model_routing.asr.provider,
                 "model": cfg.model_routing.asr.model,
+                "fallback_slots": list(cfg.model_routing.asr.fallback_slots),
                 "extra": cfg.model_routing.asr.extra,
             },
             "tts": {
                 "provider": cfg.model_routing.tts.provider,
                 "model": cfg.model_routing.tts.model,
                 "voice": cfg.model_routing.tts.voice,
+                "fallback_slots": list(cfg.model_routing.tts.fallback_slots),
                 "extra": cfg.model_routing.tts.extra,
+            },
+            "retry_max_attempts": cfg.model_routing.retry_max_attempts,
+            "retry_base_delay_sec": cfg.model_routing.retry_base_delay_sec,
+            "retry_max_delay_sec": cfg.model_routing.retry_max_delay_sec,
+            "fallback_routes": {
+                k: list(v) for k, v in (cfg.model_routing.fallback_routes or {}).items()
             },
         },
     }
@@ -1884,6 +1964,16 @@ def save_settings_to_yaml(
                     entry["voice"] = voice_val
                 elif isinstance(mr_raw.get("tts"), dict) and mr_raw["tts"].get("voice"):
                     entry["voice"] = str(mr_raw["tts"]["voice"])
+            if "fallback_slots" in su and isinstance(su.get("fallback_slots"), list):
+                fb_clean = [
+                    str(x).strip()
+                    for x in su["fallback_slots"]
+                    if str(x).strip() and str(x).strip().lower() not in (slot_k, f"@slot:{slot_k}")
+                ][:5]
+                if fb_clean:
+                    entry["fallback_slots"] = fb_clean
+            elif isinstance(mr_raw.get(slot_k), dict) and isinstance(mr_raw[slot_k].get("fallback_slots"), list):
+                entry["fallback_slots"] = list(mr_raw[slot_k]["fallback_slots"])
             mr_raw[slot_k] = entry
 
             # Record custom model ID onto the target provider's preset list for convenience
@@ -1891,6 +1981,27 @@ def save_settings_to_yaml(
                 m_list = provs_raw[p_id].setdefault("models", [])
                 if isinstance(m_list, list) and m_id not in m_list:
                     m_list.append(m_id)
+
+        if "retry_max_attempts" in routing_up and routing_up["retry_max_attempts"] is not None:
+            mr_raw["retry_max_attempts"] = max(0, min(5, int(routing_up["retry_max_attempts"])))
+        if "retry_base_delay_sec" in routing_up and routing_up["retry_base_delay_sec"] is not None:
+            mr_raw["retry_base_delay_sec"] = round(
+                max(0.0, min(10.0, float(routing_up["retry_base_delay_sec"]))), 3
+            )
+        if "retry_max_delay_sec" in routing_up and routing_up["retry_max_delay_sec"] is not None:
+            base_d = float(mr_raw.get("retry_base_delay_sec", 0.8))
+            mr_raw["retry_max_delay_sec"] = round(
+                max(base_d, min(60.0, float(routing_up["retry_max_delay_sec"]))), 3
+            )
+        if isinstance(routing_up.get("fallback_routes"), dict):
+            cleaned_routes: Dict[str, List[str]] = {}
+            for fk, fv in routing_up["fallback_routes"].items():
+                fk_s = str(fk or "").strip()
+                if fk_s and isinstance(fv, list):
+                    vals = [str(x).strip() for x in fv if str(x).strip()][:5]
+                    if vals:
+                        cleaned_routes[fk_s] = vals
+            mr_raw["fallback_routes"] = cleaned_routes
 
         # Synchronize audio & chat routed_chat profile from saved slots
         audio_sec = raw.setdefault("audio", {})
