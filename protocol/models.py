@@ -241,6 +241,8 @@ class InputTextPayload(ProtocolModel):
     text: str
     attachments: List[str] = Field(default_factory=list)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
+    worker_slug: Optional[str] = None
+    allow_worker_mention_fallback: bool = True
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
     thinking_mode: Optional[ThinkingMode] = None
@@ -251,6 +253,8 @@ class InputActionPayload(ProtocolModel):
     card_id: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
+    worker_slug: Optional[str] = None
+    allow_worker_mention_fallback: bool = True
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
     thinking_mode: Optional[ThinkingMode] = None
@@ -504,6 +508,7 @@ class AvatarStatePayload(ProtocolModel):
 
 class TaskStatusPayload(ProtocolModel):
     task_id: str
+    origin_turn_id: str = ""
     title: str = ""
     status: str
     progress_pct: int = 0

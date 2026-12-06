@@ -38,6 +38,7 @@ from brain.tools.base import ToolExecutionContext, current_tool_trace, finish_tr
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
 from brain.watchdog import SemanticWatchdog, WatchdogDecision
+from brain.workspace_context import WorkspaceContextAssembler
 from brain.worker import (
     WorkerMandate,
     artifact_ref,
@@ -291,6 +292,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         mandate: Optional[Dict[str, Any]] = None,
         origin: str = "explicit_user",
         worker_slug: str = "general",
+        context_refs: Optional[List[Any]] = None,
+        context_text: str = "",
         subscriptions: Optional[List[SubscriptionRef]] = None,
         repo_root: Optional[Path] = None,
         trace_id: str = "",
@@ -308,6 +311,22 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         trace_emitter = trace_emitter or inherited.get("trace_emitter") or resolve_trace_emitter(self)
         now = time.time()
         clean_title = (title or "后台分析任务").strip()[:120]
+        clean_goal = goal_prompt.strip()
+        frozen_refs = WorkspaceContextAssembler(self.config, self.backend).normalize_refs(
+            context_refs
+        )
+        rendered_context = str(context_text or "").strip()
+        if frozen_refs and not rendered_context:
+            rendered_context = await WorkspaceContextAssembler(
+                self.config, self.backend
+            ).build(frozen_refs)
+        if rendered_context:
+            # worker_runner already plans and executes from goal_prompt. Keeping
+            # the bounded snapshot here makes it consumable without changing the
+            # runner entrypoint, while checkpoint retains the typed provenance.
+            clean_goal = (
+                f"{clean_goal}\n\n【用户引用的工作区资料】\n{rendered_context}"
+            )
         raw_mandate = dict(mandate or {})
         if packs is not None:
             raw_mandate["allowed_packs"] = list(packs)
@@ -316,7 +335,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         ticket_mandate = TicketMandate.from_worker_mandate(
             mandate_obj,
             worker_slug=worker_slug or "general",
-            goal=goal_prompt.strip(),
+            goal=clean_goal,
         )
         ticket_subs = list(subscriptions or [])
         if not any(s.kind == "task_card" and s.ref == task_id for s in ticket_subs):
@@ -345,6 +364,12 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             "run_mode": run_mode,
             "parent_span_id": parent_span_id,
         }
+        if frozen_refs:
+            checkpoint["context_refs"] = [
+                ref.model_dump(mode="json") for ref in frozen_refs
+            ]
+        if rendered_context:
+            checkpoint["context_text"] = rendered_context
         dispatch_handle = start_trace_span(
             trace_emitter, self.config,
             trace_id=trace_id, parent_span_id=parent_span_id, ticket_id=task_id,
@@ -372,7 +397,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         record = BackgroundTaskRecord(
             task_id=task_id,
             title=clean_title,
-            goal_prompt=goal_prompt.strip(),
+            goal_prompt=clean_goal,
             source_session_id=source_session_id,
             status="queued",
             progress_pct=0,
@@ -707,6 +732,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         if self.on_task_status is not None:
             payload = TaskStatusPayload(
                 task_id=rec.task_id,
+                origin_turn_id=str(checkpoint.get("origin_turn_id") or ""),
                 title=rec.title,
                 status=rec.status,
                 progress_pct=rec.progress_pct,

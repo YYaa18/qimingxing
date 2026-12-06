@@ -23,8 +23,8 @@ TicketStatus = Literal[
 
 TERMINAL_TICKET_STATUSES = frozenset({"merged", "failed", "cancelled"})
 
-ShellPolicy = Literal["deny", "confirm", "allow_worktree"]
-SurfaceWritePolicy = Literal["proposal_only", "auto_apply"]
+ShellPolicy = Literal["deny", "confirm", "allow_worktree", "safe_only"]
+SurfaceWritePolicy = Literal["read_only", "proposal_only", "auto_apply", "propose_diff", "direct"]
 ThinkingEffort = Literal["off", "low", "medium", "high"]
 
 SubscriptionKind = Literal["task_card", "live_doc", "live_sheet", "external_dir"]
@@ -98,7 +98,25 @@ class TicketMandate(BaseModel):
             origin=self.origin,
             allowed_packs=list(self.allowed_packs),
             writable_paths=paths,
+            allow_network=self.allow_network,
+            # Legacy Ticket names are accepted on read, but runtime mandate
+            # always uses the WorkerSpec vocabulary.
+            shell_policy={
+                "allow_worktree": "safe_only",
+                "safe_only": "safe_only",
+                "confirm": "confirm",
+                "deny": "deny",
+            }[self.shell_policy],
+            surface_write_policy={
+                "proposal_only": "propose_diff",
+                "auto_apply": "direct",
+                "read_only": "read_only",
+                "propose_diff": "propose_diff",
+                "direct": "direct",
+            }[self.surface_write_policy],
             max_steps=self.max_steps,
+            max_reworks=self.max_reworks,
+            max_cost_cny=self.max_cost_cny,
             require_approval_risks=risks,
         )
 
@@ -117,7 +135,12 @@ class TicketMandate(BaseModel):
             goal=goal,
             allowed_packs=list(wm.allowed_packs),
             allowed_paths=list(wm.writable_paths),
+            allow_network=wm.allow_network,
+            shell_policy=wm.shell_policy,
+            surface_write_policy=wm.surface_write_policy,
             max_steps=wm.max_steps,
+            max_reworks=wm.max_reworks,
+            max_cost_cny=wm.max_cost_cny,
             thinking_effort=thinking_effort,
         )
 

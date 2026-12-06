@@ -5,25 +5,50 @@ extension WorkspaceRootView {
     func itemDetail(_ item: WorkspaceItem) -> some View {
         let dirTarget = (item.bundlePath?.isEmpty == false) ? (item.bundlePath ?? "") : item.path
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                focusModeToggleButton
-                Text("\(item.kind == .task ? "后台任务" : item.kind.label) · \(dateLabel(item.updatedAt))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-                if item.kind == .artifact {
-                    originBadge(item.originLabel, isAI: item.isAIOrigin)
-                }
-                Spacer()
-                if (item.kind == .task || item.kind == .artifact), !dirTarget.isEmpty {
-                    Button("打开产物目录") {
-                        _ = DesktopActions().revealPath(dirTarget)
+            QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+                HStack(spacing: QMXSpacing.sm) {
+                    focusModeToggleButton
+                    Text("\(item.kind == .task ? "后台任务" : item.kind.label) · \(dateLabel(item.updatedAt))")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if item.kind == .artifact && widthClass != .compact {
+                        originBadge(item.originLabel, isAI: item.isAIOrigin)
+                            .fixedSize()
                     }
-                    .buttonStyle(.qmxSecondary)
+                    Spacer(minLength: QMXSpacing.sm)
+                    if (item.kind == .task || item.kind == .artifact), !dirTarget.isEmpty {
+                        if widthClass == .compact {
+                            Button {
+                                _ = DesktopActions().revealPath(dirTarget)
+                            } label: {
+                                Image(systemName: "folder")
+                            }
+                            .buttonStyle(.qmxIcon)
+                            .help("打开产物目录")
+                            .accessibilityLabel("打开产物目录")
+                        } else {
+                            Button {
+                                _ = DesktopActions().revealPath(dirTarget)
+                            } label: {
+                                HStack(spacing: QMXSpacing.xs) {
+                                    Image(systemName: "folder")
+                                        .font(QMXTypography.caption)
+                                    Text("打开产物目录")
+                                        .font(QMXTypography.label)
+                                }
+                                .foregroundStyle(QMXTheme.textPrimary)
+                                .padding(.horizontal, QMXSpacing.ms)
+                                .qmxGlassCapsule(height: 30)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, 20)
-            .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
 
@@ -264,26 +289,46 @@ extension WorkspaceRootView {
                             .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textSecondary)
                             .frame(width: 40, alignment: .leading)
-                        HStack(spacing: 8) {
-                            if !item.path.isEmpty {
-                                Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(QMXTheme.accent)
-                                Button("复制") { _ = DesktopActions().copyFile(item.path) }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12))
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: QMXSpacing.sm) {
+                                if !item.path.isEmpty {
+                                    Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
+                                        .buttonStyle(.plain)
+                                        .font(QMXTypography.label)
+                                        .foregroundStyle(QMXTheme.accent)
+                                    Button("复制") { _ = DesktopActions().copyFile(item.path) }
+                                        .buttonStyle(.plain)
+                                        .font(QMXTypography.caption)
+                                        .foregroundStyle(QMXTheme.textSecondary)
+                                }
+                                Button("在访达中显示") {
+                                    _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
+                                }
+                                .buttonStyle(.plain)
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            }
+                            .fixedSize()
+
+                            Menu {
+                                if !item.path.isEmpty {
+                                    Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
+                                    Button("复制文件") { _ = DesktopActions().copyFile(item.path) }
+                                }
+                                Button("在访达中显示") {
+                                    _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(QMXTypography.label)
                                     .foregroundStyle(QMXTheme.textSecondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
                             }
-                            Button("在访达中显示") {
-                                _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textSecondary)
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .frame(width: 28, height: 28)
                         }
-                        .fixedSize()
-                        .frame(width: 148, alignment: .trailing)
                     }
                     .padding(.vertical, 10)
                     Divider().opacity(0.55)

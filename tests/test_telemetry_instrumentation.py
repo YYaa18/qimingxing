@@ -4,6 +4,7 @@ import asyncio
 import json
 import secrets
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -13,6 +14,8 @@ from brain.git_engine import GitEngine
 from brain.llm_router import LLMCompletionResult, LLMRouter, LLMUsage, ToolCallRequest
 from brain.memory.sqlite_store import SQLiteMemoryStore
 from brain.task_runner import BackgroundTaskRunner
+from brain.telemetry.distiller import PitfallDistiller
+from brain.telemetry.models import TraceSpan
 from brain.tickets import TicketMandate, TicketStore
 from brain.tools.base import (
     Tool,
@@ -383,11 +386,17 @@ async def test_submit_persists_trace_and_worker_verifier_failure_is_not_complete
         def enqueue(self, trace_id: str, ticket_id: str) -> None:
             enqueued.append((trace_id, ticket_id))
     runner.trace_distiller = Distiller()
+    consumer_calls: List[tuple[str, str, str, str]] = []
+    def enqueue_proposal(trace_id: str, task_id: str, worker_slug: str, run_mode: str) -> None:
+        assert emitter.by_component("worker")[-1]["outcome"] == "error"
+        consumer_calls.append((trace_id, task_id, worker_slug, run_mode))
+    runner.proposal_service = SimpleNamespace(enqueue_trace=enqueue_proposal)
+    runner.skill_efficacy_service = SimpleNamespace(enqueue_trace=lambda *args: consumer_calls.append(args))
     monkeypatch.setattr("brain.worker_runner.verify_delivery", lambda **kwargs: (False, ["missing required output"]))
     try:
         rec = await runner.submit(
             title="trace", goal_prompt="goal", trace_id="trc_worker",
-            origin_turn_id="turn_origin", run_mode="prod",
+            origin_turn_id="turn_origin", run_mode="prod", worker_slug="coder",
         )
         task = runner._tasks[rec.task_id]
         await asyncio.wait_for(task, timeout=10)
@@ -399,6 +408,64 @@ async def test_submit_persists_trace_and_worker_verifier_failure_is_not_complete
         assert "VERIFIER_REJECT" in emitter.pitfalls()
         assert emitter.by_component("worker")[-1]["outcome"] == "error"
         assert enqueued == []
+        assert consumer_calls == [
+            ("trc_worker", rec.task_id, "coder", "prod"),
+            ("trc_worker", rec.task_id, "coder", False, "prod"),
+        ]
+    finally:
+        await runner.shutdown()
+        await backend.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", ["timeout", "exception", "cancel"])
+async def test_worker_timeout_exception_and_cancel_consumer_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: str,
+) -> None:
+    cfg = config(tmp_path)
+    backend = SQLiteMemoryStore(cfg.memory.sqlite_path)
+    await backend.initialize()
+    runner = BackgroundTaskRunner(
+        backend=backend, llm_router=ScriptRouter(cfg, []), config=cfg,
+        tool_registry=ToolRegistry(), artifact_dir=tmp_path / "artifacts",
+    )
+    proposals: List[tuple[Any, ...]] = []
+    observations: List[tuple[Any, ...]] = []
+
+    async def enqueue_proposal(*args: Any) -> None:
+        proposals.append(args)
+
+    runner.proposal_service = SimpleNamespace(enqueue_trace=enqueue_proposal)
+    runner.skill_efficacy_service = SimpleNamespace(enqueue_trace=lambda *args: observations.append(args))
+
+    async def stop_executor(*args: Any, **kwargs: Any) -> Any:
+        if terminal == "timeout":
+            raise asyncio.TimeoutError()
+        if terminal == "exception":
+            raise RuntimeError("unexpected worker failure")
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr("brain.worker_runner.ToolExecutor.run", stop_executor)
+    try:
+        rec = await runner.submit(
+            title="terminal", goal_prompt="goal", trace_id="trc_terminal",
+            run_mode="prod", worker_slug="coder",
+        )
+        task = runner._tasks[rec.task_id]
+        if terminal == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=10)
+        else:
+            await asyncio.wait_for(task, timeout=10)
+        latest = await backend.get_background_task(rec.task_id)
+        assert latest is not None
+        assert latest.status == ("cancelled" if terminal == "cancel" else "failed")
+        if terminal == "cancel":
+            assert proposals == []
+            assert observations == []
+        else:
+            assert proposals == [("trc_terminal", rec.task_id, "coder", "prod")]
+            assert observations == [("trc_terminal", rec.task_id, "coder", False, "prod")]
     finally:
         await runner.shutdown()
         await backend.close()
@@ -515,3 +582,149 @@ async def test_real_emitter_contract_and_span_handle_ids(tmp_path: Path) -> None
     assert model.parent_span_id == "spn_root"
     assert tool_span.parent_span_id == model.span_id
     assert model.prompt_tokens == 11
+
+
+class _DistillBackend:
+    def __init__(self) -> None:
+        self.distilled: List[tuple[str, str]] = []
+        self.skills: List[Dict[str, Any]] = []
+
+    async def is_trace_distilled(self, trace_id: str) -> bool:
+        return False
+
+    async def mark_trace_distilled(self, trace_id: str, ticket_id: str, status: str) -> None:
+        self.distilled.append((trace_id, status))
+
+    async def upsert_pitfall_skill(self, **kwargs: Any) -> None:
+        self.skills.append(kwargs)
+
+
+class _DistillQuery:
+    def __init__(self, spans: List[TraceSpan]) -> None:
+        self.spans = spans
+
+    async def get_trace(self, trace_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return {"spans": [item.model_dump(mode="json") for item in self.spans]}
+
+
+class _DistillRouter:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def stream_chat(self, *args: Any, **kwargs: Any):
+        self.calls += 1
+        yield json.dumps({
+            "trigger_pattern": "重复调用失败工具",
+            "pitfall_code": "LOOP_REPEAT",
+            "wrong_action": "重复相同调用",
+            "correct_action": "检查错误并更换方案",
+            "confidence": 0.9,
+        })
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "success_span",
+    [
+        TraceSpan(trace_id="trc_d", phase="verify", component="verifier:semantic", outcome="ok"),
+        TraceSpan(trace_id="trc_d", phase="deliver", component="delivery", outcome="ok"),
+    ],
+)
+async def test_distiller_accepts_verifier_prefix_and_deliver_ok(success_span: TraceSpan) -> None:
+    backend = _DistillBackend()
+    router = _DistillRouter()
+    query = _DistillQuery([
+        TraceSpan(
+            trace_id="trc_d", phase="execute", component="tool:shell_exec",
+            worker_slug="coder", outcome="error", pitfall_code="LOOP_REPEAT",
+        ),
+        success_span,
+    ])
+    distiller = PitfallDistiller(
+        backend=backend, query_service=query, llm_router=router, config=AppConfig(),
+    )
+    await distiller.distill("trc_d", "task-d")
+    assert router.calls == 1
+    assert backend.distilled == [("trc_d", "distilled")]
+
+
+@pytest.mark.asyncio
+async def test_distiller_rejects_failed_deliver() -> None:
+    backend = _DistillBackend()
+    router = _DistillRouter()
+    query = _DistillQuery([
+        TraceSpan(
+            trace_id="trc_d", phase="execute", component="tool:shell_exec",
+            outcome="error", pitfall_code="LOOP_REPEAT",
+        ),
+        TraceSpan(trace_id="trc_d", phase="deliver", component="delivery", outcome="error"),
+    ])
+    distiller = PitfallDistiller(
+        backend=backend, query_service=query, llm_router=router, config=AppConfig(),
+    )
+    await distiller.distill("trc_d", "task-d")
+    assert router.calls == 0
+    assert backend.distilled == [("trc_d", "skipped")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,run_mode,worker_slug,proposal_count,efficacy_count",
+    [
+        ("completed", "prod", "coder", 1, 1),
+        ("failed", "prod", "coder", 1, 1),
+        ("cancelled", "prod", "coder", 0, 0),
+        ("completed", "dry_run", "coder", 0, 0),
+        ("completed", "prod", "general", 0, 0),
+    ],
+)
+async def test_worker_trace_consumer_enqueue_policy(
+    status: str, run_mode: str, worker_slug: str,
+    proposal_count: int, efficacy_count: int,
+) -> None:
+    runner = BackgroundTaskRunner.__new__(BackgroundTaskRunner)
+    proposals: List[tuple[Any, ...]] = []
+    observations: List[tuple[Any, ...]] = []
+
+    async def enqueue_proposal(*args: Any) -> None:
+        proposals.append(args)
+
+    runner.proposal_service = SimpleNamespace(enqueue_trace=enqueue_proposal)
+    runner.skill_efficacy_service = SimpleNamespace(enqueue_trace=lambda *args: observations.append(args))
+    await runner._enqueue_trace_consumers(
+        trace_id="trc_policy", task_id="task-policy", worker_slug=worker_slug,
+        run_mode=run_mode, terminal_status=status,
+    )
+    assert proposals == (
+        [("trc_policy", "task-policy", "coder", "prod")] if proposal_count else []
+    )
+    assert observations == (
+        [("trc_policy", "task-policy", "coder", status == "completed", "prod")]
+        if efficacy_count else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_worker_consumer_errors_are_silent_and_isolated() -> None:
+    runner = BackgroundTaskRunner.__new__(BackgroundTaskRunner)
+    observations: List[tuple[Any, ...]] = []
+
+    async def broken_proposal(*args: Any) -> None:
+        raise RuntimeError("proposal unavailable")
+
+    def broken_efficacy(*args: Any) -> None:
+        raise RuntimeError("efficacy unavailable")
+
+    runner.proposal_service = SimpleNamespace(enqueue_trace=broken_proposal)
+    runner.skill_efficacy_service = SimpleNamespace(enqueue_trace=broken_efficacy)
+    await runner._enqueue_trace_consumers(
+        trace_id="trc_policy", task_id="task-policy", worker_slug="coder",
+        run_mode="prod", terminal_status="failed",
+    )
+    runner.proposal_service = SimpleNamespace(enqueue_trace=broken_proposal)
+    runner.skill_efficacy_service = SimpleNamespace(enqueue_trace=lambda *args: observations.append(args))
+    await runner._enqueue_trace_consumers(
+        trace_id="trc_policy", task_id="task-policy", worker_slug="coder",
+        run_mode="prod", terminal_status="failed",
+    )
+    assert len(observations) == 1

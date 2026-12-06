@@ -15,6 +15,11 @@ _MANDATE_EXEMPT = {
     "allowed_packs",  # projected by packs_and_tools
     "writable_paths",  # only an explicit user dispatch may grant writes
     "profile_id",  # selection input, not a boundary value
+    "allow_network",  # frozen WorkerSpec/user boundary
+    "shell_policy",  # executor hard gate, not a profile capability
+    "surface_write_policy",  # frozen surface authority
+    "max_reworks",  # frozen model budget
+    "max_cost_cny",  # frozen model budget
 }
 
 # Router surface is a static KV prefix contract. Adding a tool here is a

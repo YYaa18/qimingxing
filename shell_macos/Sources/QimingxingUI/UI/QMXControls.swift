@@ -1,5 +1,105 @@
 import SwiftUI
 
+/// Frosted glass capsule chrome aligned with Docs/Sheets browse toolbars.
+extension View {
+    func qmxGlassCapsule(height: CGFloat = 32) -> some View {
+        self
+            .frame(height: height)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(QMXTheme.driveGlassTrack)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
+            )
+    }
+}
+
+/// Adaptive frosted-glass search field aligned with Docs/Sheets toolbars:
+/// wide/medium show an inline capsule input; compact collapses into a popover button.
+struct QMXAdaptiveSearchControl: View {
+    @Binding var text: String
+    let placeholder: String
+    let widthClass: QMXWidthClass
+    var wideWidth: CGFloat = 196
+    var mediumWidth: CGFloat = 128
+    @State private var showPopover = false
+
+    var body: some View {
+        if widthClass == .compact {
+            Button {
+                showPopover.toggle()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "magnifyingglass")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(text.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
+                        .frame(width: 32, height: 32)
+                    if !text.isEmpty {
+                        Circle()
+                            .fill(QMXTheme.accent)
+                            .frame(width: 5, height: 5)
+                            .offset(x: -5, y: 6)
+                    }
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .qmxGlassCapsule(height: 32)
+            .help(placeholder)
+            .accessibilityLabel(placeholder)
+            .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+                HStack(spacing: QMXSpacing.sm) {
+                    Image(systemName: "magnifyingglass")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    TextField(placeholder, text: $text)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    if !text.isEmpty {
+                        Button {
+                            text = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, QMXSpacing.ms)
+                .frame(width: 240, height: 36)
+            }
+        } else {
+            let targetWidth = widthClass == .wide ? wideWidth : mediumWidth
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                TextField(placeholder, text: $text)
+                    .textFieldStyle(.plain)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(width: targetWidth)
+            .qmxGlassCapsule(height: 32)
+        }
+    }
+}
+
 /// Standard compact search field for workbench toolbars.
 struct QMXSearchField: View {
     @Binding var text: String
@@ -42,30 +142,34 @@ struct QMXSearchField: View {
 
 /// Standard compact segmented picker. Values remain the caller's domain type.
 struct QMXSegmentedControl<Value: Hashable>: View {
+    enum Style {
+        case segmented
+        case toolbar
+    }
+
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
+    var style: Style = .segmented
+
+    init(options: [(value: Value, title: String)], selection: Binding<Value>, style: Style = .segmented) {
+        self.options = options
+        self._selection = selection
+        self.style = style
+    }
 
     var body: some View {
+        switch style {
+        case .segmented:
+            segmentedBody
+        case .toolbar:
+            toolbarBody
+        }
+    }
+
+    private var segmentedBody: some View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                let active = selection == option.value
-                Button {
-                    withAnimation(.qmxSnap) {
-                        selection = option.value
-                    }
-                } label: {
-                    Text(option.title)
-                        .font(QMXTypography.label)
-                        .foregroundStyle(active ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(active ? QMXTheme.driveGlassControlActive : .clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                optionButton(option, activeStyle: .segmented)
             }
         }
         .padding(3)
@@ -77,6 +181,49 @@ struct QMXSegmentedControl<Value: Hashable>: View {
             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
+    }
+
+    private var toolbarBody: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                optionButton(option, activeStyle: .toolbar)
+            }
+        }
+        .padding(3)
+        .qmxGlassCapsule(height: 32)
+    }
+
+    private func optionButton(_ option: (value: Value, title: String), activeStyle: Style) -> some View {
+        let active = selection == option.value
+        return Button {
+            withAnimation(.qmxSnap) {
+                selection = option.value
+            }
+        } label: {
+            Text(option.title)
+                .font(QMXTypography.label)
+                .foregroundStyle(active ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                .padding(.horizontal, active ? 11 : 10)
+                .frame(height: 26)
+                .background {
+                    if active && activeStyle == .toolbar {
+                        Capsule(style: .continuous)
+                            .fill(QMXTheme.driveGlassControlActive)
+                            .overlay(Capsule().fill(QMXTheme.accent.opacity(0.11)))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(QMXTheme.accent.opacity(0.52), lineWidth: 0.9)
+                            )
+                            .shadow(color: QMXTheme.accent.opacity(0.22), radius: 6, y: 1)
+                    } else if active {
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.driveGlassControlActive)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -167,6 +314,7 @@ struct QMXStepperRow: View {
 
 /// Right-aligned user message surface for native co-builder conversations.
 struct QMXUserMessageBubble: View {
+    let modeIcon: String
     let modeLabel: String
     let text: String
 
@@ -174,9 +322,14 @@ struct QMXUserMessageBubble: View {
         HStack {
             Spacer(minLength: 36)
             VStack(alignment: .trailing, spacing: QMXSpacing.xs) {
-                Text(modeLabel)
-                    .font(QMXTypography.monoLabel)
-                    .foregroundStyle(QMXTheme.textTertiary)
+                HStack(spacing: QMXSpacing.xs) {
+                    Image(systemName: modeIcon)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text(modeLabel)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
                 Text(text)
                     .font(QMXTypography.body)
                     .foregroundStyle(QMXTheme.textPrimary)

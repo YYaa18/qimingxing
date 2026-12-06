@@ -65,7 +65,15 @@ class TraceInspectTool(Tool):
             trace_id = str(arguments.get("trace_id") or "").strip()
             task_id = str(arguments.get("task_id") or "").strip()
             if not trace_id and task_id:
-                trace_id = await self._query_service.get_by_task(task_id)
+                resolver = getattr(self._query_service, "resolve_trace_id_by_task", None)
+                if callable(resolver):
+                    trace_id = str(await resolver(task_id) or "").strip()
+                else:
+                    resolved = await self._query_service.get_by_task(task_id)
+                    if isinstance(resolved, dict):
+                        trace_id = str(resolved.get("trace_id") or "").strip()
+                    else:
+                        trace_id = str(resolved or "").strip()
             if not trace_id:
                 return ToolResult(ok=False, output="缺少 trace_id 或有效 task_id", summary="参数不足", status="error")
             trace = await self._query_service.get_trace(trace_id, include_abandoned=True, limit=200)

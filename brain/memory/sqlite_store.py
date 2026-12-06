@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from brain.memory.rows import (
     _snapshot_rich,
     _row_to_session,
     _parse_json_list,
+    _parse_string_list,
     _row_to_message,
     _row_to_fact,
     _row_to_skill,
@@ -93,6 +95,10 @@ def _enum_value(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
 
+def _metrics_json_value(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def _trace_span_values(span: TraceSpan) -> Tuple[Any, ...]:
     started_at = float(_field_value(span, "started_at"))
     return (
@@ -156,7 +162,7 @@ def _row_to_trace_span(row: sqlite3.Row) -> TraceSpan:
         input_preview=str(row["input_preview"] or ""),
         output_preview=str(row["output_preview"] or ""),
         artifact_ref=str(row["artifact_ref"] or ""),
-        injected_skill_ids=_parse_json_list(row["injected_skill_ids_json"]),
+        injected_skill_ids=_parse_string_list(row["injected_skill_ids_json"]),
         resolved=bool(row["resolved"]),
         recovery_span_id=str(row["recovery_span_id"] or ""),
         is_abandoned=bool(row["is_abandoned"]),
@@ -291,6 +297,7 @@ class SQLiteMemoryStore(
                 "pitfall_code": "TEXT NOT NULL DEFAULT ''",
                 "evidence_count": "INTEGER NOT NULL DEFAULT 0",
                 "last_injected_at": "REAL NOT NULL DEFAULT 0",
+                "consecutive_failures": "INTEGER NOT NULL DEFAULT 0",
             }
             for col, decl in skill_additions.items():
                 if col not in skill_cols:
@@ -573,81 +580,117 @@ class SQLiteMemoryStore(
         )
 
     async def get_trace_analytics(
-        self, *, window_days: int = 7, worker_slug: Optional[str] = None
+        self,
+        *,
+        window_days: Optional[int] = 7,
+        start_at: Optional[float] = None,
+        end_at: Optional[float] = None,
+        pitfall_code: Optional[str] = None,
+        worker_slug: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Aggregate prod traces in SQL; dry-run and abandoned branches are excluded."""
-        window_days = max(1, int(window_days))
-        since = time.time() - window_days * 86400
+        """Aggregate prod runs; explicit bounds use [start_at, end_at)."""
+        days = max(1, int(window_days or 7))
+        now = time.time()
+        since = float(start_at) if start_at is not None else now - days * 86400
         filters = ["run_mode = 'prod'", "is_abandoned = 0", "created_at >= ?"]
         params: List[Any] = [since]
+        if end_at is not None:
+            filters.append("created_at < ?")
+            params.append(float(end_at))
         if worker_slug is not None:
             filters.append("worker_slug = ?")
             params.append(str(worker_slug))
         where = " AND ".join(filters)
+        verifier_component = "(component = 'verifier' OR component LIKE 'verifier:%')"
         async with self._lock:
             conn = self._ensure_conn()
             metrics = conn.execute(
                 f"""
-                WITH trace_rollup AS (
-                    SELECT trace_id,
-                           SUM(CASE WHEN component LIKE 'tool:%' THEN 1 ELSE 0 END) AS steps,
-                           SUM(prompt_tokens + completion_tokens) AS tokens,
-                           (MAX(started_at + duration_ms / 1000.0) - MIN(started_at)) * 1000.0 AS duration_ms,
-                           MAX(CASE WHEN component = 'verifier' THEN started_at + duration_ms / 1000.0 END) AS last_verifier_at,
-                           SUM(CASE WHEN component = 'verifier' AND outcome = 'ok' THEN 1 ELSE 0 END) AS verifier_ok,
-                           SUM(CASE WHEN component = 'verifier' AND outcome = 'ok' AND
-                                     (started_at + duration_ms / 1000.0) = (
-                                         SELECT MAX(v.started_at + v.duration_ms / 1000.0)
-                                         FROM trace_spans v
-                                         WHERE v.trace_id = trace_spans.trace_id
-                                           AND v.run_mode = 'prod' AND v.is_abandoned = 0
-                                           AND v.component = 'verifier'
-                                     ) THEN 1 ELSE 0 END) AS verifier_last_ok,
-                           SUM(CASE WHEN component = 'deliver' AND outcome = 'ok' THEN 1 ELSE 0 END) AS deliver_ok,
-                           SUM(CASE WHEN phase = 'deliver' THEN 1 ELSE 0 END) AS deliver_count,
-                           SUM(CASE WHEN component LIKE 'tool:%' THEN 1 ELSE 0 END) AS tool_calls,
-                           SUM(CASE WHEN component LIKE 'tool:%' AND outcome != 'ok' THEN 1 ELSE 0 END) AS tool_failures
-                    FROM trace_spans
+                WITH latest_verifier AS (
+                    SELECT trace_id, outcome FROM (
+                        SELECT trace_id, outcome,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY trace_id
+                                   ORDER BY started_at + duration_ms / 1000.0 DESC, span_id DESC
+                               ) AS position
+                        FROM trace_spans
+                        WHERE {where} AND {verifier_component}
+                    ) WHERE position = 1
+                ), trace_rollup AS (
+                    SELECT s.trace_id,
+                           SUM(CASE WHEN s.component LIKE 'tool:%' THEN 1 ELSE 0 END) AS steps,
+                           SUM(s.prompt_tokens + s.completion_tokens) AS tokens,
+                           SUM(s.estimated_cost_cny) AS cost_cny,
+                           (MAX(s.started_at + s.duration_ms / 1000.0) - MIN(s.started_at)) * 1000.0 AS duration_ms,
+                           SUM(CASE WHEN s.component = 'deliver' AND s.outcome = 'ok' THEN 1 ELSE 0 END) AS deliver_ok,
+                           SUM(CASE WHEN s.phase = 'deliver' THEN 1 ELSE 0 END) AS deliver_count,
+                           SUM(CASE WHEN s.component LIKE 'tool:%' THEN 1 ELSE 0 END) AS tool_calls,
+                           SUM(CASE WHEN s.component LIKE 'tool:%' AND s.outcome != 'ok' THEN 1 ELSE 0 END) AS tool_failures,
+                           MAX(CASE WHEN lv.outcome IS NOT NULL THEN 1 ELSE 0 END) AS has_verifier,
+                           MAX(CASE WHEN lv.outcome = 'ok' THEN 1 ELSE 0 END) AS verifier_ok
+                    FROM trace_spans s
+                    LEFT JOIN latest_verifier lv ON lv.trace_id = s.trace_id
                     WHERE {where}
-                    GROUP BY trace_id
+                    GROUP BY s.trace_id
                 )
                 SELECT COUNT(*) AS trace_count,
                        COALESCE(SUM(CASE
-                           WHEN verifier_ok > 0 THEN verifier_last_ok
+                           WHEN has_verifier = 1 THEN verifier_ok
                            WHEN deliver_count > 0 THEN deliver_ok
                            ELSE 0 END), 0) AS success_count,
                        COALESCE(AVG(steps), 0) AS average_steps,
                        COALESCE(AVG(duration_ms), 0) AS average_duration_ms,
                        COALESCE(AVG(tokens), 0) AS average_tokens,
+                       COALESCE(AVG(cost_cny), 0) AS average_cost_cny,
                        COALESCE(SUM(tool_calls), 0) AS tool_calls,
                        COALESCE(SUM(tool_failures), 0) AS tool_failures
                 FROM trace_rollup
                 """,
-                params,
+                (*params, *params),
             ).fetchone()
+            pitfall_filters = [where, "pitfall_code != ''"]
+            pitfall_params = list(params)
+            if pitfall_code is not None:
+                pitfall_filters.append("pitfall_code = ?")
+                pitfall_params.append(_enum_value(pitfall_code))
+            pitfall_where = " AND ".join(pitfall_filters)
             pitfalls = conn.execute(
                 f"""
-                SELECT pitfall_code, COUNT(*) AS count
+                SELECT pitfall_code, COUNT(DISTINCT trace_id) AS count
                 FROM trace_spans
-                WHERE {where} AND pitfall_code != ''
+                WHERE {pitfall_where}
                 GROUP BY pitfall_code
                 ORDER BY count DESC, pitfall_code ASC LIMIT 10
                 """,
-                params,
+                pitfall_params,
             ).fetchall()
+            pitfall_runs = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT trace_id) AS count FROM trace_spans
+                WHERE {pitfall_where}
+                """,
+                pitfall_params,
+            ).fetchone()
         trace_count = int(metrics["trace_count"] or 0)
         success_count = int(metrics["success_count"] or 0)
         tool_calls = int(metrics["tool_calls"] or 0)
         tool_failures = int(metrics["tool_failures"] or 0)
+        pitfall_count = int(pitfall_runs["count"] or 0)
         return {
-            "window_days": window_days,
+            "window_days": days,
+            "start_at": since,
+            "end_at": float(end_at) if end_at is not None else None,
+            "pitfall_code": _enum_value(pitfall_code) if pitfall_code is not None else None,
             "worker_slug": worker_slug,
             "trace_count": trace_count,
+            "runs": trace_count,
             "success_count": success_count,
             "success_rate": success_count / trace_count if trace_count else 0.0,
             "average_steps": float(metrics["average_steps"] or 0.0),
             "average_duration_ms": float(metrics["average_duration_ms"] or 0.0),
             "average_tokens": float(metrics["average_tokens"] or 0.0),
+            "average_cost_cny": float(metrics["average_cost_cny"] or 0.0),
+            "pitfall_rate": pitfall_count / trace_count if trace_count else 0.0,
             "top_pitfalls": [
                 {"pitfall_code": str(row["pitfall_code"]), "count": int(row["count"])}
                 for row in pitfalls
@@ -656,6 +699,38 @@ class SQLiteMemoryStore(
             "tool_failures": tool_failures,
             "tool_failure_rate": tool_failures / tool_calls if tool_calls else 0.0,
         }
+
+    async def list_worker_pitfall_trace_ids(
+        self,
+        worker_slug: str,
+        pitfall_code: str,
+        start_at: float,
+        end_at: float,
+        limit: int = 50,
+    ) -> List[str]:
+        """Return recent distinct prod traces containing the worker pitfall."""
+        params: List[Any] = [
+            str(worker_slug),
+            _enum_value(pitfall_code),
+            float(start_at),
+            float(end_at),
+            max(1, min(200, int(limit))),
+        ]
+        async with self._lock:
+            conn = self._ensure_conn()
+            rows = conn.execute(
+                """
+                SELECT trace_id, MAX(created_at) AS latest_at
+                FROM trace_spans
+                WHERE run_mode = 'prod' AND is_abandoned = 0
+                  AND worker_slug = ? AND pitfall_code = ?
+                  AND created_at >= ? AND created_at < ?
+                GROUP BY trace_id
+                ORDER BY latest_at DESC, trace_id DESC LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        return [str(row["trace_id"]) for row in rows]
 
     async def get_worker_top_pitfalls(
         self, *, window_days: int = 7, limit: int = 3
@@ -788,25 +863,24 @@ class SQLiteMemoryStore(
     ) -> bool:
         """Compare-and-swap status so repeated apply/dismiss/revert clicks lose."""
         now = time.time()
-        applied_git_commit = str(fields.get("applied_git_commit") or "")
-        reverted_git_commit = str(fields.get("reverted_git_commit") or "")
         applied_at = fields.get("applied_at", now if new_status == "applied" else None)
         reverted_at = fields.get("reverted_at", now if new_status == "reverted" else None)
         updated_at = float(fields.get("updated_at", now) or now)
         assignments = [
-            "status = ?", "applied_git_commit = ?", "reverted_git_commit = ?",
+            "status = ?",
             "applied_at = COALESCE(?, applied_at)",
-            "reverted_at = COALESCE(?, reverted_at)", "updated_at = ?",
+            "reverted_at = COALESCE(?, reverted_at)",
+            "updated_at = ?",
         ]
-        values: List[Any] = [
-            str(new_status), applied_git_commit, reverted_git_commit,
-            applied_at, reverted_at, updated_at,
-        ]
+        values: List[Any] = [str(new_status), applied_at, reverted_at, updated_at]
+        for column in ("applied_git_commit", "reverted_git_commit"):
+            if column in fields:
+                assignments.append(f"{column} = ?")
+                values.append(str(fields[column] or ""))
         for column in ("before_metrics_json", "after_metrics_json"):
             if column in fields:
-                raw = fields[column]
                 assignments.append(f"{column} = ?")
-                values.append(raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False))
+                values.append(_metrics_json_value(fields[column]))
         async with self._lock:
             conn = self._ensure_conn()
             try:
@@ -822,6 +896,33 @@ class SQLiteMemoryStore(
                 conn.rollback()
                 raise
         return int(cursor.rowcount or 0) == 1
+
+    async def update_worker_proposal_metrics(
+        self,
+        proposal_id: str,
+        *,
+        before_metrics_json: Any = None,
+        after_metrics_json: Any = None,
+    ) -> None:
+        """Update supplied measurement snapshots without changing proposal state."""
+        assignments = ["updated_at = ?"]
+        values: List[Any] = [time.time()]
+        for column, value in (
+            ("before_metrics_json", before_metrics_json),
+            ("after_metrics_json", after_metrics_json),
+        ):
+            if value is not None:
+                assignments.append(f"{column} = ?")
+                values.append(_metrics_json_value(value))
+        if len(assignments) == 1:
+            return
+        async with self._lock:
+            conn = self._ensure_conn()
+            with conn:
+                conn.execute(
+                    f"UPDATE worker_proposals SET {', '.join(assignments)} WHERE proposal_id = ?",
+                    (*values, str(proposal_id)),
+                )
 
     # --- Distillation idempotency and deterministic pitfall skills ---
 
@@ -929,35 +1030,105 @@ class SQLiteMemoryStore(
                 raise
         return skill_id
 
-    async def record_pitfall_observation(self, skill_id: str, *, success: bool) -> None:
-        """Track recurrence after injection and deprecate persistently failing advice."""
+    async def record_skill_observation(
+        self,
+        *,
+        observation_id: str,
+        task_id: str,
+        trace_id: str,
+        skill_id: str,
+        outcome: str,
+        pitfall_code: str = "",
+        recovered: bool = False,
+        run_mode: str = "prod",
+    ) -> bool:
+        """Atomically deduplicate an observation and update its skill evidence."""
+        if str(run_mode) != "prod":
+            return False
+        now = time.time()
+        succeeded = str(outcome).lower() in {"success", "succeeded", "ok"}
         async with self._lock:
             conn = self._ensure_conn()
             try:
-                with conn:
-                    row = conn.execute(
-                        "SELECT success_count, failure_count FROM memory_skills WHERE skill_id = ?",
-                        (str(skill_id),),
-                    ).fetchone()
-                    if row is None:
-                        return
-                    successes = int(row["success_count"] or 0) + int(bool(success))
-                    failures = int(row["failure_count"] or 0) + int(not success)
+                conn.execute("BEGIN IMMEDIATE")
+                cursor = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO skill_observation_events (
+                        observation_id, task_id, trace_id, skill_id, outcome,
+                        pitfall_code, recovered, run_mode, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'prod', ?)
+                    """,
+                    (
+                        str(observation_id),
+                        str(task_id),
+                        str(trace_id),
+                        str(skill_id),
+                        str(outcome),
+                        _enum_value(pitfall_code),
+                        int(bool(recovered)),
+                        now,
+                    ),
+                )
+                if int(cursor.rowcount or 0) != 1:
+                    conn.rollback()
+                    return False
+                row = conn.execute(
+                    "SELECT * FROM memory_skills WHERE skill_id = ?",
+                    (str(skill_id),),
+                ).fetchone()
+                if row is not None:
+                    successes = int(row["success_count"] or 0) + int(succeeded)
+                    failures = int(row["failure_count"] or 0) + int(not succeeded)
+                    consecutive = 0 if succeeded else int(row["consecutive_failures"] or 0) + 1
                     observations = successes + failures
                     status = (
                         "deprecated"
-                        if observations >= 3 and failures / observations >= 0.6
+                        if consecutive >= 3
+                        or (observations >= 3 and failures / observations >= 0.6)
                         else "active"
                     )
+                    updated_at = time.time()
                     conn.execute(
                         """
                         UPDATE memory_skills
                         SET success_count = ?, failure_count = ?,
-                            evidence_count = evidence_count + 1, status = ?, updated_at = ?
+                            consecutive_failures = ?, evidence_count = evidence_count + 1,
+                            status = ?, updated_at = ?
                         WHERE skill_id = ?
                         """,
-                        (successes, failures, status, time.time(), str(skill_id)),
+                        (
+                            successes,
+                            failures,
+                            consecutive,
+                            status,
+                            updated_at,
+                            str(skill_id),
+                        ),
                     )
+                    if status == "active":
+                        fts_text = self._skill_fts_text(
+                            str(row["name"]),
+                            str(row["trigger_intent"]),
+                            str(row["prerequisites"] or ""),
+                            str(row["steps_json"] or "[]"),
+                            str(row["anti_patterns_json"] or "[]"),
+                            str(row["pack_tags_json"] or "[]"),
+                        )
+                    else:
+                        fts_text = None
+                    self._sync_fts_entry(conn, str(skill_id), "skill", fts_text)
+                conn.commit()
+                return True
             except Exception:
                 conn.rollback()
                 raise
+
+    async def record_pitfall_observation(self, skill_id: str, *, success: bool) -> None:
+        """Compatibility wrapper for callers without task/observation identity."""
+        await self.record_skill_observation(
+            observation_id=f"obs_{uuid.uuid4().hex}",
+            task_id=f"legacy_{uuid.uuid4().hex}",
+            trace_id="",
+            skill_id=skill_id,
+            outcome="success" if success else "failure",
+        )

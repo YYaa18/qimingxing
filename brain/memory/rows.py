@@ -44,6 +44,14 @@ def _parse_json_list(raw: Any) -> List[Dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
+def _parse_string_list(raw: Any) -> List[str]:
+    try:
+        parsed = json.loads(str(raw or "[]"))
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return [str(item) for item in parsed if str(item)] if isinstance(parsed, list) else []
+
+
 def _row_to_message(row: Any) -> MessageRecord:
     return MessageRecord(
         msg_id=int(row["msg_id"]),
@@ -78,6 +86,7 @@ def _row_to_fact(row: Any) -> MemoryFact:
 
 
 def _row_to_skill(row: Any) -> MemorySkill:
+    keys = set(row.keys())
     return MemorySkill(
         skill_id=str(row["skill_id"]),
         name=str(row["name"]),
@@ -94,8 +103,19 @@ def _row_to_skill(row: Any) -> MemorySkill:
         pack_tags_json=str(row["pack_tags_json"] or "[]"),
         last_used_at=(
             float(row["last_used_at"] or 0)
-            if "last_used_at" in row.keys()
+            if "last_used_at" in keys
             else 0.0
+        ),
+        dedup_key=str(row["dedup_key"] or "") if "dedup_key" in keys else "",
+        worker_slug=str(row["worker_slug"] or "") if "worker_slug" in keys else "",
+        tool_name=str(row["tool_name"] or "") if "tool_name" in keys else "",
+        pitfall_code=str(row["pitfall_code"] or "") if "pitfall_code" in keys else "",
+        evidence_count=int(row["evidence_count"] or 0) if "evidence_count" in keys else 0,
+        last_injected_at=(
+            float(row["last_injected_at"] or 0) if "last_injected_at" in keys else 0.0
+        ),
+        consecutive_failures=(
+            int(row["consecutive_failures"] or 0) if "consecutive_failures" in keys else 0
         ),
     )
 

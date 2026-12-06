@@ -720,6 +720,11 @@ enum UIPreviewDumper {
             size: CGSize(width: 920, height: 680),
             to: outputDir.appendingPathComponent("workspace_workers.png")
         )
+        render(
+            WorkersCenterView(brainClient: client, previewItems: demoWorkerItems),
+            size: CGSize(width: 545, height: 680),
+            to: outputDir.appendingPathComponent("workers_overview_545.png")
+        )
 
         let emptyWorkers = WorkersStore(previewItems: [])
         render(
@@ -757,7 +762,7 @@ enum UIPreviewDumper {
             ),
             WorkerCoBuildMessage(
                 role: .assistant,
-                text: "已更新能力包与确定性验收要求。右侧六个模块现在可以直接微调。",
+                text: "已更新能力包与确定性验收要求。可以在属性面板继续微调，或直接隔离试跑。",
                 changedModules: [.tools, .verifier]
             ),
         ]
@@ -770,6 +775,107 @@ enum UIPreviewDumper {
             WorkersCenterView(brainClient: client, previewStore: studioWorkers),
             size: CGSize(width: 820, height: 540),
             to: outputDir.appendingPathComponent("workers_studio_narrow.png")
+        )
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers
+            ),
+            size: CGSize(width: 545, height: 680),
+            to: outputDir.appendingPathComponent("workers_conversation_545.png")
+        )
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers
+            ),
+            size: CGSize(width: 925, height: 780),
+            to: outputDir.appendingPathComponent("workers_conversation_925.png")
+        )
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers
+            ),
+            size: CGSize(width: 1085, height: 780),
+            to: outputDir.appendingPathComponent("workers_conversation_1085.png")
+        )
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers,
+                previewExpandedModule: .model
+            ),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workers_studio_inspector_expanded.png")
+        )
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers,
+                previewInspectorVisible: false
+            ),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workers_studio_inspector_collapsed.png")
+        )
+
+        let savedWorkers = WorkersStore(previewItems: demoWorkerItems)
+        savedWorkers.openWorkbench(for: demoWorkerItems[0])
+        savedWorkers.saveResult = WorkersStore.WorkerSaveResult(
+            spec: demoWorkerItems[0].spec,
+            alias: WorkersStore.callAlias(for: demoWorkerItems[0].spec),
+            commit: "abc1234",
+            message: "已保存"
+        )
+        render(
+            WorkersCenterView(brainClient: client, previewStore: savedWorkers),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workers_save_success.png")
+        )
+
+        let originalProfiles = client.profiles
+        let originalProfile = client.activeProfile
+        client.profiles.append(ProfileMeta(
+            name: "very_long_model_profile",
+            label: "非常长的模型名称用于验证工具栏自适应",
+            provider: "openai_compatible",
+            model: "very-long-model-name",
+            supportsVision: true
+        ))
+        client.activeProfile = "very_long_model_profile"
+        studioWorkers.composerText = "第一行\n第二行\n第三行\n第四行\n第五行\n第六行"
+        studioWorkers.isDrafting = true
+        render(
+            WorkersCenterView(
+                brainClient: client,
+                previewStore: studioWorkers
+            ),
+            size: CGSize(width: 545, height: 680),
+            to: outputDir.appendingPathComponent("workers_conversation_stress_545.png")
+        )
+        studioWorkers.isDrafting = false
+        studioWorkers.composerText = ""
+        client.profiles = originalProfiles
+        client.activeProfile = originalProfile
+
+        render(
+            WorkspaceRootView(
+                store: workspaceStore,
+                brainClient: client,
+                initialFilter: .workers,
+                previewSidebarCollapsed: true
+            ),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workspace_workers_sidebar_collapsed.png")
+        )
+        render(
+            WorkspaceRootView(
+                store: workspaceStore,
+                brainClient: client,
+                initialFilter: .workers
+            ),
+            size: CGSize(width: 1200, height: 780),
+            to: outputDir.appendingPathComponent("workspace_workers_integrated.png")
         )
 
         render(
@@ -1661,7 +1767,6 @@ enum UIPreviewDumper {
         QMXPageScaffold {
             QMXPageHeader(
                 title: "框架基础组件",
-                subtitle: "页面骨架、状态、反馈与紧凑控件的统一样板。",
                 statusText: "Quiet Native v3"
             ) {
                 Button("主要操作") {}

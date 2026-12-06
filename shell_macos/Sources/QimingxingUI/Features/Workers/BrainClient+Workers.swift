@@ -142,9 +142,13 @@ extension BrainClient {
 
     func draftWorker(
         prompt: String,
-        currentSpec: WorkerSpec? = nil
+        currentSpec: WorkerSpec? = nil,
+        contextRefs: [QuickEntryContextRef] = []
     ) async -> (ok: Bool, spec: WorkerSpec?, source: String, changedModules: [String], message: String) {
         var payload: [String: Any] = ["prompt": prompt]
+        if !contextRefs.isEmpty {
+            payload["context_refs"] = contextRefs.map(\.payload)
+        }
         if let currentSpec {
             payload["current_spec"] = currentSpec.toDict()
             payload["slug"] = currentSpec.slug
@@ -163,7 +167,7 @@ extension BrainClient {
             if (200..<300).contains(code),
                let spec = WorkerSpec.parse(obj["spec"]) {
                 let changed = (obj["changed_modules"] as? [String]) ?? []
-                return (true, spec, (obj["source"] as? String) ?? "deterministic", changed, "已更新 6 模块规格")
+                return (true, spec, (obj["source"] as? String) ?? "deterministic", changed, "已更新代理配置")
             }
             return (false, nil, "", [], (obj["detail"] as? String) ?? "生成草稿失败")
         } catch {
@@ -174,12 +178,16 @@ extension BrainClient {
     func dryRunWorker(
         slug: String,
         prompt: String,
-        spec: WorkerSpec? = nil
+        spec: WorkerSpec? = nil,
+        contextRefs: [QuickEntryContextRef] = []
     ) async -> (ok: Bool, report: WorkerDryRunReport?, message: String) {
         guard let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "\(apiBase)/api/workers/\(encoded)/dry-run")
         else { return (false, nil, "地址无效") }
         var payload: [String: Any] = ["prompt": prompt, "max_steps": 6]
+        if !contextRefs.isEmpty {
+            payload["context_refs"] = contextRefs.map(\.payload)
+        }
         if let spec {
             payload["spec"] = spec.toDict()
         }

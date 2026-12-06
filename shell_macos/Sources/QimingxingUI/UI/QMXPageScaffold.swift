@@ -1,5 +1,90 @@
 import SwiftUI
 
+private struct QMXTopLeadingClearanceKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Leading inset injected by the window shell for whichever top bar sits in
+    /// the top-left corner while the left sidebar is collapsed.
+    var qmxTopLeadingClearance: CGFloat {
+        get { self[QMXTopLeadingClearanceKey.self] }
+        set { self[QMXTopLeadingClearanceKey.self] = newValue }
+    }
+}
+
+private struct QMXTopBarLeadingClearanceModifier: ViewModifier {
+    let base: CGFloat
+    let enabled: Bool
+    @Environment(\.qmxTopLeadingClearance) private var clearance
+
+    func body(content: Content) -> some View {
+        content.padding(.leading, enabled ? max(base, clearance) : base)
+    }
+}
+
+extension View {
+    /// Applies standard leading padding that automatically expands to clear the
+    /// window traffic lights and native sidebar toggle when the sidebar is collapsed.
+    func qmxTopBarLeadingClearance(base: CGFloat = 0, enabled: Bool = true) -> some View {
+        modifier(QMXTopBarLeadingClearanceModifier(base: base, enabled: enabled))
+    }
+}
+
+/// Canonical responsive width classes for workbench top bars and filter rows.
+enum QMXWidthClass: Equatable {
+    case wide     // >= 620pt usable width
+    case medium   // 440..<620pt (typical 820pt minimum window with sidebar open)
+    case compact  // < 440pt (narrow split pane or focus view)
+
+    init(width: CGFloat) {
+        if width >= 620 {
+            self = .wide
+        } else if width >= 440 {
+            self = .medium
+        } else {
+            self = .compact
+        }
+    }
+}
+
+/// Fixed-height responsive bar container that measures usable width (after
+/// collapsed-sidebar clearance) and provides a `QMXWidthClass` to its content.
+struct QMXResponsiveBar<Content: View>: View {
+    let height: CGFloat
+    let leadingBase: CGFloat
+    let trailingPadding: CGFloat
+    let appliesClearance: Bool
+    private let content: (QMXWidthClass) -> Content
+    @Environment(\.qmxTopLeadingClearance) private var clearance
+
+    init(
+        height: CGFloat = QMXTheme.topbarHeight,
+        leadingBase: CGFloat = 20,
+        trailingPadding: CGFloat = 20,
+        appliesClearance: Bool = true,
+        @ViewBuilder content: @escaping (QMXWidthClass) -> Content
+    ) {
+        self.height = height
+        self.leadingBase = leadingBase
+        self.trailingPadding = trailingPadding
+        self.appliesClearance = appliesClearance
+        self.content = content
+    }
+
+    var body: some View {
+        let leading = appliesClearance ? max(leadingBase, clearance) : leadingBase
+        GeometryReader { proxy in
+            let usable = max(0, proxy.size.width - leading - trailingPadding)
+            content(QMXWidthClass(width: usable))
+                .padding(.leading, leading)
+                .padding(.trailing, trailingPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: height)
+    }
+}
+
 /// Shared page shell for native workbench surfaces. The window shell owns traffic-light insets.
 struct QMXPageScaffold<Header: View, Content: View>: View {
     private let header: Header
@@ -12,7 +97,7 @@ struct QMXPageScaffold<Header: View, Content: View>: View {
 
     var body: some View {
         ZStack {
-            DriveBlueprintBackdrop(accentColor: QMXTheme.accent)
+            QMXTheme.surface
             VStack(spacing: 0) {
                 header
                 content
@@ -25,61 +110,51 @@ struct QMXPageScaffold<Header: View, Content: View>: View {
 /// Standard workbench page header: one title, optional status, and page-level actions.
 struct QMXPageHeader<Trailing: View>: View {
     let title: String
-    let subtitle: String?
     let statusText: String?
     let statusIsError: Bool
     private let trailing: Trailing
 
     init(
         title: String,
-        subtitle: String? = nil,
         statusText: String? = nil,
         statusIsError: Bool = false,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
-        self.subtitle = subtitle
         self.statusText = statusText
         self.statusIsError = statusIsError
         self.trailing = trailing()
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: QMXSpacing.ms) {
-            VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+        QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+            HStack(alignment: .center, spacing: QMXSpacing.ms) {
                 HStack(spacing: QMXSpacing.sm) {
                     Text(title)
                         .font(QMXTypography.pageTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
-                    if let statusText {
+                        .lineLimit(1)
+                    if let statusText, widthClass != .compact {
                         HStack(spacing: QMXSpacing.xs) {
                             Circle()
                                 .fill(statusIsError ? QMXTheme.danger : QMXTheme.success)
-                                .frame(width: 6, height: 6)
+                                .frame(width: 5, height: 5)
                             Text(statusText)
-                                .font(QMXTypography.monoLabel)
-                                .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.success)
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.textSecondary)
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, QMXSpacing.sm)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(statusIsError ? QMXTheme.dangerSoft : QMXTheme.successSoft)
-                        )
                     }
                 }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textSecondary)
-                }
-            }
 
-            Spacer(minLength: QMXSpacing.ms)
-            trailing
+                Spacer(minLength: QMXSpacing.sm)
+                trailing
+            }
         }
-        .padding(.horizontal, QMXSpacing.pageInset)
-        .padding(.top, 22)
-        .padding(.bottom, QMXSpacing.md)
+        .background(QMXTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+        }
     }
 }
 

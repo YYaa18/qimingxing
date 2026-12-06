@@ -73,28 +73,33 @@ extension WorkspaceRootView {
 
     var filterSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top Brand Header (aligned with traffic light clearance)
-            HStack(spacing: 7) {
-                MorningStarMark(size: 20, color: QMXTheme.textPrimary)
-                Text("启明星")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(1)
+            // Top Brand Header aligned on the exact same 44pt baseline as traffic lights & sidebar toggle
+            HStack(spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        MorningStarMark(size: 18, color: QMXTheme.textPrimary)
+                        Text("启明星")
+                            .font(QMXTypography.cardTitle)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                    }
+                    MorningStarMark(size: 18, color: QMXTheme.textPrimary)
+                }
                 Spacer(minLength: 4)
                 Button {
                     Task { await openQuickJump() }
                 } label: {
                     Text("⌘K")
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .frame(height: 22)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
                                 .fill(QMXTheme.surfaceRaised)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
                                 .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                         )
                         .contentShape(Rectangle())
@@ -102,23 +107,13 @@ extension WorkspaceRootView {
                 .buttonStyle(.plain)
                 .keyboardShortcut("k", modifiers: .command)
                 .help("全局命令面板与跳转 (⌘K)")
-
-                Button {
-                    isSidebarCollapsed.toggle()
-                } label: {
-                    Image(systemName: "chevron.left.to.line")
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .help("收起左侧导航栏 (⌘⌥S)")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 46)
-            .padding(.bottom, 10)
+            .padding(.leading, QMXTheme.collapsedSidebarLeadingClearance - 8)
+            .padding(.trailing, 10)
+            .frame(height: QMXTheme.topbarHeight)
+
+            Divider()
+                .opacity(0.45)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -127,7 +122,7 @@ extension WorkspaceRootView {
                         .tracking(0.9)
                         .foregroundStyle(QMXTheme.textTertiary)
                         .padding(.horizontal, 14)
-                        .padding(.top, 4)
+                        .padding(.top, 12)
                         .padding(.bottom, 6)
 
                     // 5 Orthogonal Primary Spaces (⌘1 – ⌘5)
@@ -581,6 +576,11 @@ extension WorkspaceRootView {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             guard let chars = event.charactersIgnoringModifiers?.lowercased() else {
                 return event
+            }
+
+            if flags == [.command, .option], chars == "s" {
+                sidebarState.toggle()
+                return nil
             }
 
             if flags == [.command, .shift], chars == "w" {

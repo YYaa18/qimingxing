@@ -3,14 +3,20 @@
   "counts": {
     "STYLE-FONT-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 11,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 10,
       "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 74,
       "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 104,
       "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 30,
       "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 46,
-      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 10,
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 7,
-      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 16
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 16,
+      "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift": 17,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift": 15,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 15,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 3,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 3
     },
     "STYLE-RADIUS-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
@@ -19,9 +25,15 @@
       "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 3,
       "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 10,
       "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 3,
-      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 4,
+      "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 2,
-      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 1
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 1,
+      "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift": 4,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift": 13,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 8,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 3,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0
     },
     "STYLE-CARD-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
@@ -32,7 +44,13 @@
       "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 0
+      "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0
     }
   }
 }

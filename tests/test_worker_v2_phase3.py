@@ -289,6 +289,7 @@ async def test_dry_run_sandbox_git_worktree_isolation_and_cleanup(tmp_path: Path
 
     spec = WorkerSpec(
         identity=WorkerIdentitySpec(slug="doc_tester", name="文档试跑员"),
+        mandate=WorkerMandateSpec(surface_write_policy="direct"),
         tools=WorkerToolsSpec(allowed_packs=["doc_office"]),
         verifier=WorkerVerifierSpec(require_source_urls=True),
     )

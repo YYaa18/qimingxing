@@ -15,51 +15,77 @@ struct WorkerProposalBanner: View {
         proposals.filter { $0.status == .pending }.count
     }
 
+    private func badgeText(for proposal: WorkerProposal, now: Double) -> String? {
+        if proposal.status == .pending {
+            return pendingCount > 1 ? "\(pendingCount) 项待确认" : nil
+        }
+        if proposal.status == .applied, (proposal.appliedAt ?? 0) > 0 {
+            return proposal.isWindowComplete(now: now)
+                ? "7 天完整对照"
+                : "观察中 第 \(proposal.observedDays(now: now))/7 天"
+        }
+        return nil
+    }
+
     var body: some View {
         if let featured {
-            HStack(spacing: 10) {
-                Image(systemName: featured.status == .pending ? "sparkles" : "checkmark.seal.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(featured.status == .pending ? QMXTheme.accent : QMXTheme.success)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(featured.status == .pending ? "配置进化提案" : "已应用配置优化")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                        if pendingCount > 1 {
-                            Text("\(pendingCount) 项待确认")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(QMXTheme.accent)
-                        }
-                    }
-                    Text(featured.title)
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .lineLimit(1)
+            if featured.status == .applied && !featured.isAfterWindowComplete && (featured.appliedAt ?? 0) > 0 {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    bannerBody(for: featured, now: context.date.timeIntervalSince1970)
                 }
-
-                Spacer(minLength: 8)
-
-                if isLoading {
-                    QMXRingSpinner(size: 11, lineWidth: 1.5, color: QMXTheme.textTertiary)
-                }
-
-                Button(featured.status == .pending ? "查看 Diff" : "查看对照") {
-                    onSelect(featured)
-                }
-                .buttonStyle(.qmxSecondary)
+            } else {
+                bannerBody(for: featured, now: Date().timeIntervalSince1970)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(featured.status == .pending ? QMXTheme.accentSoft.opacity(0.7) : QMXTheme.successSoft.opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(featured.status == .pending ? QMXTheme.accent.opacity(0.25) : QMXTheme.success.opacity(0.22), lineWidth: 0.7)
-            )
         }
+    }
+
+    private func bannerBody(for featured: WorkerProposal, now: Double) -> some View {
+        let isPending = featured.status == .pending
+        let accentColor = isPending ? QMXTheme.accent : QMXTheme.success
+
+        return HStack(spacing: QMXSpacing.ms) {
+            Image(systemName: isPending ? "sparkles" : "checkmark.seal.fill")
+                .font(QMXTypography.cardTitle)
+                .foregroundStyle(accentColor)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: QMXSpacing.sm) {
+                    Text(isPending ? "配置进化提案" : "已应用配置优化")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    if let badge = badgeText(for: featured, now: now) {
+                        Text(badge)
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(accentColor)
+                            .monospacedDigit()
+                    }
+                }
+                Text(featured.title)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: QMXSpacing.sm)
+
+            if isLoading {
+                QMXRingSpinner(size: 11, lineWidth: 1.5, color: QMXTheme.textTertiary)
+            }
+
+            Button(isPending ? "查看 Diff" : "查看对照") {
+                onSelect(featured)
+            }
+            .buttonStyle(.qmxSecondary)
+        }
+        .padding(.horizontal, QMXSpacing.md)
+        .padding(.vertical, QMXSpacing.sm)
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                .fill(isPending ? QMXTheme.accentSoft.opacity(0.7) : QMXTheme.successSoft.opacity(0.6))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                .strokeBorder(accentColor.opacity(0.24), lineWidth: 0.75)
+        )
     }
 }

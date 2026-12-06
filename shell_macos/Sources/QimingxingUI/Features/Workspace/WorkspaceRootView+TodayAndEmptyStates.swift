@@ -13,47 +13,81 @@ extension WorkspaceRootView {
         let latestDoc = recentDocs.first
 
         return VStack(spacing: 0) {
-            // Quiet 44pt Single Top Toolbar
-            HStack(spacing: 10) {
-                focusModeToggleButton
-                Text(todayFullDateLabel)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-                Spacer()
-                Button {
-                    filter = .sheets
-                    Task { @MainActor in await createSheetDirectly() }
-                } label: {
-                    Text("新建表格")
-                        .font(.system(size: 12.5, weight: .medium))
-                }
-                .buttonStyle(.qmxSecondary)
+            // Quiet 44pt Adaptive Top Toolbar (aligned with Docs & Sheets)
+            QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+                HStack(spacing: QMXSpacing.sm) {
+                    focusModeToggleButton
+                    Text(todayFullDateLabel)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: QMXSpacing.sm)
 
-                Button {
-                    filter = .docs
-                    Task { await createNewWikiDocument() }
-                } label: {
-                    Text("新建文档")
-                        .font(.system(size: 12.5, weight: .medium))
-                }
-                .buttonStyle(.qmxSecondary)
-
-                Button {
-                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("快速提问")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Text("⌥Space")
-                            .font(.system(size: 11, design: .monospaced))
-                            .opacity(0.72)
+                    Menu {
+                        Button {
+                            filter = .docs
+                            Task { await createNewWikiDocument() }
+                        } label: {
+                            Label("新建文档", systemImage: "doc.badge.plus")
+                        }
+                        Button {
+                            filter = .sheets
+                            Task { @MainActor in await createSheetDirectly() }
+                        } label: {
+                            Label("新建表格", systemImage: "tablecells")
+                        }
+                        Divider()
+                        Button {
+                            Task { await createOrOpenTodayJournal() }
+                        } label: {
+                            Label("今日日记", systemImage: "calendar")
+                        }
+                    } label: {
+                        HStack(spacing: QMXSpacing.xs) {
+                            Image(systemName: "plus")
+                                .font(QMXTypography.label)
+                            if widthClass != .compact {
+                                Text("新建")
+                                    .font(QMXTypography.label)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textSecondary)
+                        }
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .padding(.horizontal, widthClass == .compact ? QMXSpacing.sm : QMXSpacing.ms)
+                        .qmxGlassCapsule(height: 30)
+                        .contentShape(Capsule())
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("新建文档、表格或今日日记")
+
+                    Button {
+                        NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if widthClass == .compact {
+                                Image(systemName: "sparkles")
+                                    .font(QMXTypography.label)
+                            } else {
+                                Text("快速提问")
+                                    .font(QMXTypography.label)
+                                if widthClass == .wide {
+                                    Text("⌥Space")
+                                        .font(QMXTypography.monoLabel)
+                                        .opacity(0.72)
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(.qmxProminent)
+                    .help("打开快速提问 (⌥Space)")
                 }
-                .buttonStyle(.qmxProminent)
             }
-            .padding(.horizontal, 20)
-            .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
 
@@ -496,23 +530,26 @@ extension WorkspaceRootView {
 
     var artifactsEmptyView: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                focusModeToggleButton
-                Text("产物库 · 全部 \(countFor(.artifacts)) 项")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                Spacer()
-                Button {
-                    filter = .sources
-                } label: {
-                    Text("切换至来源库 →")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.accent)
+            QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+                HStack(spacing: QMXSpacing.sm) {
+                    focusModeToggleButton
+                    Text("产物库 · 全部 \(countFor(.artifacts)) 项")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: QMXSpacing.sm)
+                    Button {
+                        filter = .sources
+                    } label: {
+                        Text(widthClass == .compact ? "来源库 →" : "切换至来源库 →")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 20)
-            .frame(height: QMXTheme.topbarHeight)
 
             Divider().opacity(0.6)
 

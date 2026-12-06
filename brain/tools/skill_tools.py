@@ -8,6 +8,8 @@ from brain.skills.discovery import discover_external_skills
 from brain.skills.external_store import ExternalSkillError, ExternalSkillStore
 from brain.skills.security_scanner import scan_package
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from brain.tools.executor import mandate_bound_router
+from brain.worker import worker_budget_rejection
 from protocol.models import RiskLevel
 
 
@@ -52,6 +54,14 @@ class SkillDiscoverTool(Tool):
         arguments: Dict[str, Any],
         ctx: ToolExecutionContext,
     ) -> ToolResult:
+        mandate = ctx.worker_mandate
+        if mandate is not None and not mandate.allow_network:
+            return ToolResult(
+                ok=False,
+                output="BLOCKED: skill_discover 被 allow_network=false 硬阻断，未访问可信来源。",
+                summary="外部技能发现被网络策略阻断",
+                status="blocked",
+            )
         query = str(arguments.get("query") or "").strip()
         if not query:
             return ToolResult(
@@ -210,6 +220,24 @@ class SkillInstallTool(Tool):
                 summary="外部技能未启用",
                 status="blocked",
             )
+        mandate = ctx.worker_mandate
+        if mandate is not None and ctx.config.tools.external_skills.security_critic_enabled:
+            profile = None
+            if ctx.llm_router is not None:
+                try:
+                    profile = ctx.llm_router.get_profile("@slot:worker_critic")
+                except Exception:
+                    profile = None
+            budget_reason = worker_budget_rejection(
+                mandate, ctx.usage_collector, profile=profile
+            )
+            if budget_reason:
+                return ToolResult(
+                    ok=False,
+                    output=f"BLOCKED: 外部技能安装预算检查未通过：{budget_reason}",
+                    summary="外部技能安装被预算限制",
+                    status="blocked",
+                )
         try:
             staged = await store.prepare(
                 str(arguments.get("source") or ""),
@@ -233,13 +261,17 @@ class SkillInstallTool(Tool):
 
         decision: Optional[DecisionRouter] = None
         try:
-            decision = DecisionRouter(ctx.config, ctx.llm_router)
+            # DecisionRouter's protocol-specific backends bypass llm_router and
+            # therefore cannot be budget-accounted. Worker-bound installs use
+            # only the budgeted/native-search-restricted Critic path below.
+            if mandate is None:
+                decision = DecisionRouter(ctx.config, ctx.llm_router)
             scan = await scan_package(
                 staged.root,
                 config=ctx.config.tools.external_skills,
                 tier=staged.tier,
                 decision_router=decision,
-                llm_router=ctx.llm_router,
+                llm_router=mandate_bound_router(ctx, ctx.llm_router),
             )
         except Exception as exc:
             store.discard(staged)

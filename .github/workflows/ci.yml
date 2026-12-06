@@ -113,7 +113,7 @@ jobs:
         run: |
           mkdir -p /tmp/qmx-ui
           ./shell_macos/.build/debug/Qimingxing --dump-ui /tmp/qmx-ui --no-panel-lifecycle
-          test "$(ls /tmp/qmx-ui/*.png | wc -l | tr -d ' ')" = "62"
+          test "$(ls /tmp/qmx-ui/*.png | wc -l | tr -d ' ')" = "72"
       - uses: actions/upload-artifact@v4
         with:
           name: ui-snapshots

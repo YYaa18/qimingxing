@@ -27,7 +27,7 @@ from brain.skills.profile_merge import (
 )
 from brain.skills.profile_store import WorkerProfileStore
 from brain.tools.base import ToolExecutionContext, ToolResult, finish_trace_span, resolve_trace_emitter, start_trace_span, trace_metrics, trace_span_id
-from brain.tools.executor import ToolExecutor
+from brain.tools.executor import ToolExecutor, network_restricted_router
 from brain.tools.shell_tool import ShellTool
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
 from brain.worker_bundle import (
@@ -303,6 +303,43 @@ class WorkerRunMixin:
             if str(pack).strip()
         ]
 
+    async def _enqueue_trace_consumers(
+        self,
+        *,
+        trace_id: str,
+        task_id: str,
+        worker_slug: str,
+        run_mode: str,
+        terminal_status: str,
+    ) -> None:
+        """Fan out a finished Worker trace without affecting task completion."""
+        worker_slug = str(worker_slug or "").strip().lower()
+        if (
+            not trace_id
+            or run_mode != "prod"
+            or not worker_slug
+            or worker_slug == "general"
+            or terminal_status == "cancelled"
+        ):
+            return
+        proposal_service = getattr(self, "proposal_service", None)
+        if proposal_service is not None:
+            try:
+                enqueued = proposal_service.enqueue_trace(trace_id, task_id, worker_slug, run_mode)
+                if inspect.isawaitable(enqueued):
+                    await enqueued
+            except Exception:
+                logger.debug("Trace proposal enqueue failed", exc_info=True)
+        efficacy_service = getattr(self, "skill_efficacy_service", None)
+        if efficacy_service is not None and terminal_status in ("completed", "failed"):
+            try:
+                efficacy_service.enqueue_trace(
+                    trace_id, task_id, worker_slug,
+                    terminal_status == "completed", run_mode,
+                )
+            except Exception:
+                logger.debug("Skill efficacy enqueue failed", exc_info=True)
+
     def _schedule_skill_learning(
         self,
         record: BackgroundTaskRecord,
@@ -351,6 +388,11 @@ class WorkerRunMixin:
         *,
         verify_ok: bool,
     ) -> None:
+        mandate = WorkerMandate.from_dict(record.mandate)
+        if mandate.surface_write_policy != "direct":
+            # Archiving is a persistent Wiki write even though it is not a
+            # tool call. Read-only/proposal-only Workers must never trigger it.
+            return
         store = getattr(self, "wiki_store", None)
         if store is None or not self.config.wiki.enabled or not verify_ok:
             return
@@ -504,15 +546,31 @@ class WorkerRunMixin:
         context_text: str,
         *,
         max_steps: int,
+        usages: Optional[List[LLMUsage]] = None,
+        mandate: Optional[WorkerMandate] = None,
     ) -> tuple[Optional[WorkerPlan], Optional[LLMUsage]]:
         if not self.config.background_tasks.plan_enabled:
             return None, None
         if max_steps < 6 or self._worker_is_mock():
             return None, None
         profile_name = self._resolve_worker_phase_profile("plan")
+        from brain.worker import worker_budget_rejection
+
+        budget_reason = worker_budget_rejection(
+            mandate or WorkerMandate.from_dict(record.mandate),
+            usages or [],
+            profile=self.llm_router.get_profile(profile_name),
+        )
+        if budget_reason:
+            logger.info("Worker planning skipped for %s: %s", record.task_id, budget_reason)
+            return None, None
         try:
             result = await asyncio.wait_for(
-                self.llm_router.complete_with_tools(
+                network_restricted_router(
+                    self.llm_router,
+                    mandate or WorkerMandate.from_dict(record.mandate),
+                    profile_name,
+                ).complete_with_tools(
                     build_plan_messages(record.goal_prompt, context_text),
                     [],
                     profile_name=profile_name,
@@ -663,9 +721,26 @@ class WorkerRunMixin:
                 logger.debug("Frozen WorkerSpec snapshot invalid for %s", cp_slug, exc_info=True)
             if worker_spec is not None:
                 mandate.max_steps = min(mandate.max_steps, worker_spec.model.max_steps)
+                mandate.max_reworks = min(mandate.max_reworks, worker_spec.model.max_reworks)
+                mandate.max_cost_cny = min(mandate.max_cost_cny, worker_spec.model.max_cost_cny)
                 mandate.max_wall_seconds = min(
                     mandate.max_wall_seconds, worker_spec.model.max_wall_seconds
                 )
+                mandate.allow_network = mandate.allow_network and worker_spec.mandate.allow_network
+                if worker_spec.mandate.shell_policy == "deny" or mandate.shell_policy == "deny":
+                    mandate.shell_policy = "deny"
+                elif worker_spec.mandate.shell_policy == "safe_only" or mandate.shell_policy == "safe_only":
+                    mandate.shell_policy = "safe_only"
+                else:
+                    mandate.shell_policy = "confirm"
+                surface_rank = {"direct": 0, "propose_diff": 1, "read_only": 2}
+                mandate.surface_write_policy = max(
+                    (mandate.surface_write_policy, worker_spec.mandate.surface_write_policy),
+                    key=lambda policy: surface_rank.get(policy, 0),
+                )
+                # Persist the effective (never expanded) boundary for auxiliary
+                # phases such as automatic Wiki archiving and failure handling.
+                record.mandate = mandate.to_dict()
         max_steps = max(
             1, min(int(self.config.background_tasks.max_steps), mandate.max_steps)
         )
@@ -863,6 +938,7 @@ class WorkerRunMixin:
                         injected_external_ids
                     )
                 record.checkpoint = context_checkpoint
+                checkpoint = dict(context_checkpoint)
 
                 async def _checkpoint_with(patch: Dict[str, Any]) -> Dict[str, Any]:
                     """Merge checkpoint telemetry against the latest DB row.
@@ -902,6 +978,8 @@ class WorkerRunMixin:
                         record,
                         context_bundle.text,
                         max_steps=max_steps,
+                        usages=usages,
+                        mandate=mandate,
                     )
                     if plan is not None:
                         context_checkpoint["plan"] = plan.to_dict()
@@ -1524,6 +1602,18 @@ class WorkerRunMixin:
                         or (step_count < 3 and not paths)
                     ):
                         return None
+                    from brain.worker import worker_budget_rejection
+
+                    budget_reason = worker_budget_rejection(
+                        mandate,
+                        usages,
+                        profile=self.llm_router.get_profile(
+                            self._resolve_worker_phase_profile("critic")
+                        ),
+                    )
+                    if budget_reason:
+                        logger.info("Semantic Critic skipped for %s: %s", task_id, budget_reason)
+                        return None
                     verify_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 90)
                     progress_state["pct"] = verify_pct
                     record.progress_pct = verify_pct
@@ -1540,7 +1630,11 @@ class WorkerRunMixin:
                         acceptance_criteria=acceptance_criteria,
                         summary=summary_text,
                         artifact_paths=paths,
-                        router=self.llm_router,
+                        router=network_restricted_router(
+                            self.llm_router,
+                            mandate,
+                            self._resolve_worker_phase_profile("critic"),
+                        ),
                         profile_name=self._resolve_worker_phase_profile("critic"),
                         decision_router=getattr(self, "decision_router", None),
                         fastpass_noul=self.config.decision.critic_fastpass_noul,
@@ -1584,12 +1678,20 @@ class WorkerRunMixin:
                     verify_issues.extend(
                         semantic.issues or ["独立验收 Critic 未通过"]
                     )
-                if not verify_ok:
+                while not verify_ok:
                     rework_checkpoint = await _checkpoint_with({})
-                    rework_checkpoint["rework_count"] = (
-                        int(rework_checkpoint.get("rework_count") or 0) + 1
-                    )
-                    if ticket_store is not None and ticket_store.get_ticket(task_id) is not None:
+                    rework_count = int(rework_checkpoint.get("rework_count") or 0)
+                    max_reworks = max(0, min(5, int(mandate.max_reworks)))
+                    if rework_count >= max_reworks:
+                        break
+                    rework_count += 1
+                    rework_checkpoint["rework_count"] = rework_count
+                    checkpoint = dict(rework_checkpoint)
+                    if ticket_store is not None:
+                        ticket = ticket_store.get_ticket(task_id)
+                        if ticket is not None:
+                            ticket.rework_count = rework_count
+                            ticket_store.save_ticket(ticket)
                         active_events = ticket_store.load_active_branch(task_id)
                         healthy_parent = next(
                             (
@@ -1605,10 +1707,10 @@ class WorkerRunMixin:
                             "verifier_result",
                             {"ok": False, "issues": list(verify_issues[:5])},
                             phase="verify", outcome="error", pitfall_code="VERIFIER_REJECT",
-                            metrics={"rework_count": rework_checkpoint["rework_count"]},
+                            metrics={"rework_count": rework_count},
                         )
                         if healthy_parent:
-                            new_branch = f"rework-{rework_checkpoint['rework_count']}"
+                            new_branch = f"rework-{rework_count}"
                             fork_handle = _start_span(
                                 phase="verify", component="ticket:fork",
                                 summary=f"Verifier 打回，切换到分支 {new_branch}",
@@ -1627,7 +1729,7 @@ class WorkerRunMixin:
                                 summary=f"Verifier 打回，切换到分支 {new_branch}",
                                 output_preview="; ".join(verify_issues[:2]),
                                 pitfall_code="DETOUR_WASTE",
-                                metrics={"rework_count": rework_checkpoint["rework_count"]},
+                                metrics={"rework_count": rework_count},
                             )
                     progress_state["in_rework"] = True
                     rework_pct = max(int(progress_state["pct"]), int(record.progress_pct or 0), 93)
@@ -1637,7 +1739,7 @@ class WorkerRunMixin:
                         task_id,
                         status="verifying",
                         progress_pct=rework_pct,
-                        current_step="交付自检未通过，正在局部返工…",
+                        current_step=f"交付自检未通过，正在返工（{rework_count}/{max_reworks}）…",
                         checkpoint=rework_checkpoint,
                     )
                     if rework_rec is not None:
@@ -1678,6 +1780,7 @@ class WorkerRunMixin:
                             logger.debug("Trace rework digest unavailable", exc_info=True)
                     # Replan/rework is a cognition phase: use the planner route
                     # and book its cost separately from normal execution.
+                    pre_rework_state = artifact_state(artifact_paths)
                     rework_done = True
                     replan_profile = self._resolve_worker_phase_profile("replan")
                     rework = await asyncio.wait_for(
@@ -1691,19 +1794,24 @@ class WorkerRunMixin:
                         timeout=min(120.0, float(timeout_sec)),
                     )
                     trace_steps.extend(rework.trace_steps)
-                    rework_usages.extend(rework.usages)
-                    # ctx.usage_collector already appended these usages.
-                    summary_text = (rework.final_text or "").strip() or summary_text
-                    if rework_usages:
+                    new_rework_usages = list(rework.usages)
+                    rework_usages.extend(new_rework_usages)
+                    if new_rework_usages:
                         phase_routing_used = True
                         if usage_slot == "worker":
                             exec_usage_slot = "worker_exec"
                         await self._record_bg_usage(
                             record.source_session_id,
-                            task_id,
-                            rework_usages,
+                            record.task_id,
+                            new_rework_usages,
                             slot="worker_plan",
                         )
+                    if rework.stopped_reason == "budget_exceeded":
+                        summary_text = (rework.final_text or "").strip() or summary_text
+                        verify_ok = False
+                        verify_issues.append(rework.final_text or "模型预算已用尽，无法继续返工")
+                        break
+                    summary_text = (rework.final_text or "").strip() or summary_text
                     artifact_paths = await _collect_artifact_paths()
                     disk_ok, disk_issue = verify_rework_disk_change(
                         pre_rework_state,
@@ -1715,6 +1823,11 @@ class WorkerRunMixin:
                         artifact_paths=artifact_paths,
                         mandate=mandate,
                     )
+                    if worker_spec is not None:
+                        spec_ok, spec_issues = worker_spec.verify_output(summary_text)
+                        if not spec_ok:
+                            verify_ok = False
+                            verify_issues.extend(spec_issues)
                     if not disk_ok:
                         verify_ok = False
                         verify_issues.append(disk_issue)
@@ -1726,13 +1839,15 @@ class WorkerRunMixin:
                         verify_issues.extend(
                             semantic.issues or ["独立验收 Critic 未通过"]
                         )
-                    if not verify_ok:
-                        summary_text = (
-                            "⚠️ 交付自检未通过："
-                            + "；".join(verify_issues[:3])
-                            + "\n\n"
-                            + summary_text
-                        )
+
+                if not verify_ok:
+                    summary_text = (
+                        "⚠️ 交付自检未通过："
+                        + "；".join(verify_issues[:3])
+                        + "\n\n"
+                        + summary_text
+                    )
+
 
                 _emit_verifier(verify_ok, verify_issues, component="verifier:rework")
                 summary_text = clean_result_narration(summary_text)
@@ -1981,6 +2096,21 @@ class WorkerRunMixin:
                     "rework_count": int(checkpoint.get("rework_count") or 0),
                 },
             )
+            try:
+                latest = await self.backend.get_background_task(task_id)
+                terminal_status = str(latest.status) if latest is not None else ""
+            except Exception:
+                terminal_status = ""
+            try:
+                await self._enqueue_trace_consumers(
+                    trace_id=trace_id,
+                    task_id=task_id,
+                    worker_slug=str(checkpoint.get("worker_slug") or ""),
+                    run_mode=run_mode,
+                    terminal_status=terminal_status,
+                )
+            except Exception:
+                logger.debug("Trace consumer enqueue failed", exc_info=True)
             if worktree_handle is not None and git_engine is not None and ticket_store is not None:
                 ticket = ticket_store.get_ticket(task_id)
                 if ticket is None or ticket.status != "ready_for_review":

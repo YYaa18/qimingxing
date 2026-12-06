@@ -365,3 +365,324 @@ def test_load_manifest_rejects_unknown_top_level_fields(tmp_path, monkeypatch) -
     monkeypatch.setattr(ui_catalog, "MANIFEST", path)
     with pytest.raises(ui_catalog.CatalogError, match="unknown fields"):
         ui_catalog.load_manifest()
+
+
+def _indirect_fixture(tmp_path, workspace_source: str, extra_sources: dict[str, str] | None = None):
+    _, page_path = _write_page_fixture(
+        tmp_path,
+        "struct ReportsPageView: View { var body: some View { Text(\"Reports\") } }\n",
+        register=False,
+    )
+    workspace = tmp_path / "shell_macos/Sources/QimingxingUI/Features/Workspace"
+    (workspace / "WorkspaceRootView.swift").write_text(workspace_source, encoding="utf-8")
+    for relative, source in (extra_sources or {}).items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    return ui_catalog.ui_page_check.discover_mounted_pages(
+        tmp_path, ui_catalog.ui_page_check.swift_symbol_index(tmp_path)
+    )
+
+
+def test_indirect_private_property_in_extension_is_discovered_with_chain(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { reportsPage } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Reports.swift": (
+                "extension WorkspaceRootView {\n"
+                "  private var reportsPage: some View { ReportsPageView() }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert "ReportsPageView" in mounted
+    chain = next(iter(mounted["ReportsPageView"]))
+    assert "WorkspaceRootView.detail" in chain
+    assert "reportsPage" in chain
+    assert "ReportsPageView.swift:1:ReportsPageView" in chain
+
+
+def test_viewbuilder_helper_branches_and_recursion_are_bounded(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { reportsPage() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Reports.swift": (
+                "extension WorkspaceRootView {\n"
+                "  @ViewBuilder private func reportsPage() -> some View {\n"
+                "    if flag { ReportsPageView() } else { reportsPage() }\n"
+                "  }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert len(mounted.get("ReportsPageView", set())) == 1
+
+
+def test_root_local_binding_and_conditional_assignments_are_discovered(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/ReportsPageView.swift": (
+                "struct ReportsPageView: View { var body: some View { Text(\"Reports\") } }\n"
+                "struct ArchivePageView: View { var body: some View { Text(\"Archive\") } }\n"
+            ),
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() {\n"
+                "    var rootView = EmptyView()\n"
+                "    if flag { rootView = ReportsPageView() } else { rootView = ArchivePageView() }\n"
+                "    let hosting = NSHostingController(rootView: rootView)\n"
+                "  }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert "ReportsPageView" in mounted
+    assert "ArchivePageView" in mounted
+    assert any("local rootView" in chain for chain in mounted["ReportsPageView"])
+
+
+def test_sheet_private_helper_is_discovered(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": (
+                "struct WorkersCenterView: View {\n"
+                "  var body: some View { EmptyView().sheet { moduleEditorSheet() } }\n"
+                "  private func moduleEditorSheet() -> some View { ReportsPageView() }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert "ReportsPageView" in mounted
+    assert any(":sheet" in chain and "moduleEditorSheet" in chain for chain in mounted["ReportsPageView"])
+
+
+def test_actions_callbacks_and_rows_do_not_create_false_pages(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { reportsPage } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Reports.swift": (
+                "extension WorkspaceRootView {\n"
+                "  var reportsPage: some View {\n"
+                "    VStack {\n"
+                "      Button { NotMountedPageView() } label: { Text(\"Go\") }\n"
+                "      ForEach(items) { _ in NotMountedPageView() }\n"
+                "      Text(\"x\").onAppear { NotMountedPageView() }\n"
+                "      ReportsPageView()\n"
+                "    }\n"
+                "  }\n"
+                "}\n"
+            ),
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/ReportsPageView.swift": (
+                "struct ReportsPageView: View { var body: some View { Text(\"Reports\") } }\n"
+                "struct NotMountedPageView: View { var body: some View { Text(\"No\") } }\n"
+            ),
+        },
+    )
+    assert "ReportsPageView" in mounted
+    assert "NotMountedPageView" not in mounted
+
+
+def test_group_anyview_and_page_constructor_children_are_handled(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { Group { AnyView(ReportsPageView { ChildPageView() }) } } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/ReportsPageView.swift": (
+                "struct ReportsPageView: View { var body: some View { Text(\"Reports\") } }\n"
+                "struct ChildPageView: View { var body: some View { Text(\"Child\") } }\n"
+            ),
+        },
+    )
+    assert "ReportsPageView" in mounted
+    assert "ChildPageView" not in mounted
+
+
+def test_non_view_project_type_is_not_a_page(tmp_path) -> None:
+    mounted = _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { ReportsStore() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/ReportsPageView.swift": (
+                "struct ReportsPageView: View { var body: some View { Text(\"Reports\") } }\n"
+                "struct ReportsStore { init() {} }\n"
+            ),
+        },
+    )
+    assert mounted == {}
+
+
+def test_unregistered_indirect_page_reports_full_mount_chain(tmp_path) -> None:
+    _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { reportsPage } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Reports.swift": (
+                "extension WorkspaceRootView {\n"
+                "  private var reportsPage: some View { ReportsPageView() }\n"
+                "}\n"
+            ),
+        },
+    )
+    result = ui_catalog.ui_page_check.check_pages(
+        {"pages": []}, _empty_baseline(), tmp_path
+    )
+    drift = next(item for item in result.drifts if "PAGE-001" in item)
+    assert "WorkspaceRootView.detail" in drift
+    assert "reportsPage" in drift
+    assert "ReportsPageView.swift:1:ReportsPageView" in drift
+
+
+def _mount_diagnostics(tmp_path, workspace_source: str, extra_sources: dict[str, str]):
+    _indirect_fixture(tmp_path, workspace_source, extra_sources)
+    return ui_catalog.ui_page_check.discover_mount_diagnostics(
+        tmp_path, ui_catalog.ui_page_check.swift_symbol_index(tmp_path)
+    )
+
+
+def test_dynamic_root_factory_emits_page_003_warning(tmp_path) -> None:
+    mounted, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() { let hosting = NSHostingController(rootView: factory()) }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert mounted == {}
+    assert len(warnings) == 1
+    assert "PAGE-003" in warnings[0]
+    assert "reason=dynamic-factory" in warnings[0]
+    assert "seam=" in warnings[0] and "rootView" in warnings[0]
+    assert "unresolved=factory()" in warnings[0]
+
+
+def test_cross_scope_root_emits_page_003_warning(tmp_path) -> None:
+    _, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() { let hosting = NSHostingController(rootView: root) }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert any("reason=cross-scope-root" in warning for warning in warnings)
+
+
+def test_generic_anyview_emits_page_003_warning(tmp_path) -> None:
+    mounted, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() { let hosting = NSHostingController(rootView: AnyView<ReportsPageView>(erasing: ReportsPageView.self)) }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert mounted == {}
+    assert any("reason=anyview-generic" in warning for warning in warnings)
+
+
+def test_explicit_sheet_content_is_resolved_without_warning(tmp_path) -> None:
+    mounted, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View {\n"
+        "  var detail: some View { EmptyView() }\n"
+        "  var body: some View { EmptyView().sheet(isPresented: $show, content: { ReportsPageView() }) }\n"
+        "}\n",
+        {},
+    )
+    assert "ReportsPageView" in mounted
+    assert warnings == []
+
+
+def test_unresolved_explicit_sheet_content_emits_warning(tmp_path) -> None:
+    _, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View {\n"
+        "  var detail: some View { EmptyView() }\n"
+        "  var body: some View { EmptyView().sheet(content: dynamicSheet) }\n"
+        "}\n",
+        {},
+    )
+    assert any("reason=sheet-explicit-content" in warning for warning in warnings)
+
+
+def test_shared_content_builder_and_native_root_do_not_warn(tmp_path) -> None:
+    _, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Core/Transport/QMXNativeAnswerScrollView.swift": (
+                "struct QMXNativeAnswerScrollView: View {\n"
+                "  var body: some View { NSHostingView(rootView: content()) }\n"
+                "}\n"
+            ),
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() { let hosting = NSHostingController(rootView: EmptyView()) }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert warnings == []
+
+
+def test_page_003_warnings_are_truncated_deduplicated_and_sorted(tmp_path) -> None:
+    long_factory = "veryLongFactoryName" + "x" * 180
+    _, warnings = _mount_diagnostics(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                f"  func build() {{ let a = NSHostingController(rootView: {long_factory}()); let b = NSHostingController(rootView: {long_factory}()) }}\n"
+                "  func other() { let hosting = NSHostingController(rootView: anotherFactory()) }\n"
+                "}\n"
+            ),
+        },
+    )
+    assert warnings == sorted(warnings)
+    assert len(warnings) == 2
+    for warning in warnings:
+        expression = warning.split(" unresolved=", 1)[1].split(" hint=", 1)[0]
+        assert len(expression) <= 160
+    assert any("…" in warning for warning in warnings)
+
+
+def test_page_003_warning_does_not_fail_strict_cli(tmp_path, monkeypatch, capsys) -> None:
+    _indirect_fixture(
+        tmp_path,
+        "struct WorkspaceRootView: View { var detail: some View { EmptyView() } }\n",
+        {
+            "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceWindowController.swift": (
+                "final class WorkspaceWindowController {\n"
+                "  func build() { let hosting = NSHostingController(rootView: factory()) }\n"
+                "}\n"
+            ),
+        },
+    )
+    baseline_path = tmp_path / "page-baseline.json"
+    baseline_path.write_text(json.dumps(_empty_baseline()), encoding="utf-8")
+    monkeypatch.setattr(ui_catalog, "ROOT", tmp_path)
+    monkeypatch.setattr(ui_catalog, "load_manifest", lambda: {"pages": []})
+    monkeypatch.setattr(ui_catalog, "PAGE_BASELINE", baseline_path)
+
+    assert ui_catalog.main(["pages"]) == 0
+    assert "WARN  PAGE-003" in capsys.readouterr().out
+    assert ui_catalog.main(["pages", "--strict"]) == 0
+    assert "WARN  PAGE-003" in capsys.readouterr().out

@@ -19,8 +19,6 @@
       "requiredFrameworks": [
         "QMXPageScaffold",
         "QMXPageHeader",
-        "QMXPaneHeader",
-        "QMXSheetScaffold",
         "QMXCardContainer",
         "QMXPageStateView"
       ]
@@ -136,6 +134,84 @@
       ],
       "reason": "Worker Profile 编辑器仍使用原生 grouped Form，待迁移到共享编辑骨架。",
       "expiresAt": "2027-03-31"
+    },
+    {
+      "id": "page.approval-queue",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift",
+        "symbol": "ApprovalQueueView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift",
+        "symbol": "ApprovalSheetController"
+      },
+      "status": "custom-shell",
+      "reason": "审批队列是高风险操作专用模态，拥有独立键盘、长按和队列生命周期。"
+    },
+    {
+      "id": "page.edge-shelf-root",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift",
+        "symbol": "EdgeShelfRootView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift",
+        "symbol": "DropPocketController"
+      },
+      "status": "custom-shell",
+      "reason": "拖放边缘架是屏幕边缘临时浮层，不使用工作区页面骨架。"
+    },
+    {
+      "id": "page.lasso-popover",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift",
+        "symbol": "LassoPopoverView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift",
+        "symbol": "SpatialLassoController"
+      },
+      "status": "custom-shell",
+      "reason": "圈选结果是轻量浮层，由 SpatialLassoController 管理定位与生命周期。"
+    },
+    {
+      "id": "page.walkie-talkie-capsule",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift",
+        "symbol": "WalkieTalkieCapsuleView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift",
+        "symbol": "WalkieTalkieVoiceController"
+      },
+      "status": "custom-shell",
+      "reason": "语音胶囊是持续显示的悬浮控制面，不属于工作区内容页。"
+    },
+    {
+      "id": "page.live-doc-editor",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift",
+        "symbol": "LiveDocEditorView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift",
+        "symbol": "WorkspaceRootView"
+      },
+      "status": "custom-shell",
+      "reason": "Live Doc 是 Wiki 详情中的 WebView 编辑表面，由文档路由与 bridge 管理。"
+    },
+    {
+      "id": "page.workspace-smart-table-pane",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift",
+        "symbol": "WorkspaceSmartTablePane"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift",
+        "symbol": "WorkspaceRootView"
+      },
+      "status": "custom-shell",
+      "reason": "智能表是工作区详情中的可编辑 WebView Pane，由表格路由与 bridge 管理。"
     }
   ],
   "entries": [
@@ -245,8 +321,7 @@
         "SwiftUI",
         "QMXTheme",
         "QMXTypography",
-        "QMXSpacing",
-        "DriveBlueprintBackdrop"
+        "QMXSpacing"
       ],
       "accessibility": [
         "保留页面标题与操作的语义层级",
@@ -267,14 +342,74 @@
           "fidelity": "headless"
         },
         {
+          "path": "ui-catalog/previews/swift-workers-overview-545.png",
+          "label": "545pt 真实详情宽度下的 Workers 单列总览",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
           "path": "ui-catalog/previews/swift-workers-studio.png",
-          "label": "Workers 宽窗口双栏工作室与六模块规格网格",
+          "label": "Workers 对话主区与可收起属性检查器",
           "appearance": "dark",
           "fidelity": "headless"
         },
         {
           "path": "ui-catalog/previews/swift-workers-studio-narrow.png",
-          "label": "Workers 820pt 窄宽对话/规格切换与单列规格网格",
+          "label": "Workers 窄宽对话全宽主区",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-conversation-545.png",
+          "label": "真实 820pt Workspace 详情宽度下的对话页与 Composer",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-conversation-925.png",
+          "label": "真实 1200pt Workspace 详情宽度下的窄宽对话页",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-conversation-1085.png",
+          "label": "真实 1360pt Workspace 详情宽度下的宽栏工作室",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-conversation-stress-545.png",
+          "label": "545pt 详情宽度、长模型名、六行输入与 busy 状态压力测试",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-sidebar-collapsed.png",
+          "label": "Workers 侧栏收起后的内容区；恢复入口位于原生窗口工具栏",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-integrated.png",
+          "label": "真实 Workspace 外壳中的 Workers 总览",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-save-success.png",
+          "label": "保存成功后的 @别名、快速试用与配置入口",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-inspector-expanded.png",
+          "label": "属性检查器展开模型参数编辑",
+          "appearance": "dark",
+          "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-workers-inspector-collapsed.png",
+          "label": "属性检查器收起为 48pt 图标轨",
           "appearance": "dark",
           "fidelity": "headless"
         }
@@ -289,10 +424,139 @@
         "swift.compact-controls"
       ],
       "notes": [
-        "Workers 中心页是首个完整接入样板。",
+        "Workers 中心页是对话主区 + 属性检查器的首个完整样板。",
+        "保存成功、@代理选择与资料引用已形成使用闭环。",
+        "QMXPageHeader 已内建 qmxTopBarLeadingClearance，折叠侧栏时自动避让红绿灯与原生折叠按钮。",
         "离屏渲染不验证真实窗口中的红绿灯避让与键盘焦点。"
       ],
-      "verifiedAt": "2026-12-05"
+      "verifiedAt": "2026-12-06"
+    },
+    {
+      "id": "swift.responsive-toolbar",
+      "title": "响应式顶栏与折叠避让原语",
+      "category": "foundation",
+      "kind": "component",
+      "status": "stable",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/UI/QMXPageScaffold.swift",
+        "symbol": "QMXResponsiveBar / QMXWidthClass / View.qmxTopBarLeadingClearance"
+      },
+      "usage": {
+        "when": "构建 44pt 详情顶栏或 52pt 浏览工具栏，需要在 820pt 最小窗体下按 wide/medium/compact 三档降级并自动避让折叠态红绿灯。",
+        "notWhen": "不处于窗口顶边的局部操作条或模态 Sheet 标题栏（Sheet 使用 QMXSheetScaffold）。",
+        "example": "QMXResponsiveBar(height: QMXTheme.topbarHeight) { widthClass in toolbarContent(widthClass) }"
+      },
+      "tokens": [
+        "semantic.light.surface.canvas",
+        "semantic.dark.surface.canvas",
+        "semantic.light.border.hairline",
+        "semantic.dark.border.hairline",
+        "primitive.space.sm",
+        "primitive.space.md"
+      ],
+      "variants": [
+        "detail-44pt",
+        "browse-52pt",
+        "collapsed-sidebar-clearance"
+      ],
+      "states": [
+        "wide",
+        "medium",
+        "compact",
+        "sidebar-collapsed"
+      ],
+      "dependencies": [
+        "SwiftUI",
+        "QMXTheme",
+        "QMXSpacing"
+      ],
+      "accessibility": [
+        "降级折叠为图标按钮或菜单后仍保留可读 label 与 help 提示",
+        "所有顶栏控件统一对齐 y = 26pt 基线"
+      ],
+      "previews": [
+        {
+          "path": "ui-catalog/previews/swift-workers-sidebar-collapsed.png",
+          "label": "侧栏折叠后的顶部避让与响应式顶栏",
+          "appearance": "dark",
+          "fidelity": "headless"
+        }
+      ],
+      "related": [
+        "swift.page-scaffold",
+        "swift.glass-toolbar-controls"
+      ],
+      "notes": [
+        "断点阈值：wide >= 620pt，medium 440..<620pt，compact < 440pt（按扣除 122pt 折叠避让后的可用宽度计算）。",
+        "WorkspaceRootView 仅向当前处于窗口左上角的活动槽位注入 qmxTopLeadingClearance。"
+      ],
+      "verifiedAt": "2026-12-06"
+    },
+    {
+      "id": "swift.glass-toolbar-controls",
+      "title": "磨砂玻璃胶囊与自适应搜索控件",
+      "category": "foundation",
+      "kind": "component",
+      "status": "stable",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/UI/QMXControls.swift",
+        "symbol": "QMXAdaptiveSearchControl / View.qmxGlassCapsule"
+      },
+      "usage": {
+        "when": "按文档/表格基准构建浏览栏磨砂玻璃胶囊按钮/分段轨，或在 compact 窄宽下将行内搜索自动收起为 32×32 放大镜弹窗按钮。",
+        "notWhen": "主操作 CTA（主按钮应使用圆角矩形 QMXButtonStyle(variant: .prominent)）或表单多行输入。",
+        "example": "QMXAdaptiveSearchControl(text: $query, placeholder: \"搜索…\", widthClass: widthClass)"
+      },
+      "tokens": [
+        "semantic.light.surface.elevated",
+        "semantic.dark.surface.elevated",
+        "semantic.light.border.hairline",
+        "semantic.dark.border.hairline",
+        "primitive.radius.full",
+        "primitive.space.sm",
+        "primitive.space.ms"
+      ],
+      "variants": [
+        "glass-capsule-30pt",
+        "glass-capsule-32pt",
+        "inline-search",
+        "compact-popover-search"
+      ],
+      "states": [
+        "default",
+        "wide",
+        "medium",
+        "compact-popover",
+        "active-query"
+      ],
+      "dependencies": [
+        "SwiftUI",
+        "QMXTheme",
+        "QMXTypography",
+        "QMXWidthClass"
+      ],
+      "accessibility": [
+        "compact 放大镜按钮提供明确搜索标签与清空操作",
+        "磨砂胶囊与主 CTA 通过圆角形状（胶囊 vs 矩形）清晰区分层级"
+      ],
+      "previews": [
+        {
+          "path": "ui-catalog/previews/swift-page-foundation.png",
+          "label": "磨砂胶囊控件与紧凑工具栏基础样板",
+          "appearance": "dark",
+          "fidelity": "headless"
+        }
+      ],
+      "related": [
+        "swift.compact-controls",
+        "swift.responsive-toolbar"
+      ],
+      "notes": [
+        "QMXSegmentedControl(style: .toolbar) 已统一包裹 qmxGlassCapsule(height: 32)。"
+      ],
+      "verifiedAt": "2026-12-06"
     },
     {
       "id": "swift.feedback",
@@ -413,6 +677,7 @@
       "variants": [
         "search",
         "segmented",
+        "toolbar-segmented",
         "labeled-input",
         "bounded-stepper",
         "user-message",
@@ -530,6 +795,12 @@
           "label": "QuickEntry 真实场景：文档与表格上下文引用",
           "appearance": "dark",
           "fidelity": "headless"
+        },
+        {
+          "path": "ui-catalog/previews/swift-context-picker-workers.png",
+          "label": "QuickEntry @ 选择器：专职代理与工作区资料分组",
+          "appearance": "dark",
+          "fidelity": "headless"
         }
       ],
       "fixture": {
@@ -541,7 +812,8 @@
         "swift.source-chips"
       ],
       "notes": [
-        "输入上限 6 行，上下文引用上限 8 个，候选最多展示 20 个。",
+        "输入上限 7 行，上下文引用上限 8 个，候选最多展示 20 个。",
+        "@ 选择器区分专职代理目标与工作区资料引用。",
         "服务耦合较强；独立组件测试需要 mock BrainClient。"
       ],
       "verifiedAt": "2026-12-05"
@@ -1885,6 +2157,7 @@
         "failed-auto-expanded",
         "pitfalls-only",
         "abandoned-branches",
+        "branch-comparison-cards",
         "pagination"
       ],
       "states": [
@@ -1894,12 +2167,15 @@
         "failed-expanded",
         "unresolved-pitfall",
         "resolved-pitfall",
+        "active-branch-running",
+        "active-branch-failed",
         "filtered",
         "load-more",
         "error-retry"
       ],
       "dependencies": [
         "TaskTraceViewModel",
+        "TraceBranchComparison",
         "TraceTreeIndex",
         "TraceSpanBatchAccumulator",
         "BrainClient",
@@ -1948,11 +2224,12 @@
       ],
       "notes": [
         "REST/JSON 在 utility 线程解码；WS 以 span_id 去重并按 75ms 批量刷新。",
+        "分支对比按单分支打分选定唯一 adopted branch 并以墙钟耗时去重，执行中不提前标记已通过。",
         "LazyVStack 仅在末尾触发下一页，页大小固定为 100。",
         "重连后按已加载页数 resync，以恢复 compact WS 缺失的 resolved/recovery/is_abandoned 字段。",
         "headless fixture 不请求网络，不能据此验证真实分页与重连。"
       ],
-      "verifiedAt": "2026-12-05"
+      "verifiedAt": "2026-12-06"
     },
     {
       "id": "swift.worker-proposal-banner",
@@ -2094,11 +2371,13 @@
         "swift.worker-proposal-banner"
       ],
       "notes": [
-        "unified_diff 由后端提供，Swift 不合成 patch。",
+        "unified_diff 由后端提供，Swift 不合成 patch，按 +/-/@@ 逐行高亮展示。",
+        "已应用提案顶部通过 TimelineView 实时推进 7 天观察窗口进度，提前回滚严格冻结于 reverted_at。",
+        "前后对照使用 4 格自适应网格与三类指标劣化提醒；窄窗通过 ViewThatFits 防止状态截断。",
         "回滚依赖 applied_git_commit；base/applied/reverted commit 均在详情中展示。",
         "headless fixture 不执行真实 Git 操作。"
       ],
-      "verifiedAt": "2026-12-05"
+      "verifiedAt": "2026-12-06"
     },
     {
       "id": "swift.worker-health-pitfall-tags",

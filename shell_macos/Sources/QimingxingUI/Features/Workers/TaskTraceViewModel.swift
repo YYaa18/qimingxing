@@ -105,7 +105,103 @@ final class TaskTraceViewModel: ObservableObject {
     }
 
     var abandonedBranches: [String] {
-        response.abandonedBranches
+        var merged = Set(response.abandonedBranches.filter { !$0.isEmpty })
+        for span in spans where span.isAbandoned && !span.branch.isEmpty {
+            merged.insert(span.branch)
+        }
+        return merged.sorted()
+    }
+
+    var branchComparisons: [TraceBranchComparison] {
+        let activeAll = spans.filter { !$0.isAbandoned }
+        var activeByBranch: [String: [TraceSpan]] = [:]
+        for span in activeAll {
+            let key = span.branch.isEmpty ? "main" : span.branch
+            activeByBranch[key, default: []].append(span)
+        }
+        let isCompleted = taskStatus == "completed"
+        let hasMore = hasMorePages
+
+        return abandonedBranches.compactMap { branchName in
+            let abandonedSpans = spans.filter { $0.isAbandoned && $0.branch == branchName }
+            guard !abandonedSpans.isEmpty else { return nil }
+            let forkParents = Set(abandonedSpans.map(\.parentSpanID).filter { !$0.isEmpty })
+            let abandonedStart = abandonedSpans.map(\.startedAt).min() ?? 0
+
+            let selectedBranch = activeByBranch.keys.max { lhs, rhs in
+                let lhsSpans = activeByBranch[lhs] ?? []
+                let rhsSpans = activeByBranch[rhs] ?? []
+                return Self.branchRank(
+                    name: lhs,
+                    spans: lhsSpans,
+                    forkParents: forkParents,
+                    abandonedStart: abandonedStart
+                ) < Self.branchRank(
+                    name: rhs,
+                    spans: rhsSpans,
+                    forkParents: forkParents,
+                    abandonedStart: abandonedStart
+                )
+            }
+
+            let adoptedSpans: [TraceSpan]
+            if let selectedBranch, let candidate = activeByBranch[selectedBranch] {
+                let subtree = Self.subtreeFromForkParents(forkParents, within: candidate)
+                adoptedSpans = subtree.isEmpty ? candidate : subtree
+            } else {
+                adoptedSpans = []
+            }
+
+            return TraceBranchComparison(
+                abandonedBranch: branchName,
+                abandonedSpans: abandonedSpans,
+                activeBranchName: selectedBranch ?? "main",
+                activeSpans: adoptedSpans,
+                isTaskCompleted: isCompleted,
+                hasMorePages: hasMore
+            )
+        }
+    }
+
+    private static func branchRank(
+        name: String,
+        spans: [TraceSpan],
+        forkParents: Set<String>,
+        abandonedStart: Double
+    ) -> (Int, Int, Int, Double, String) {
+        let sharesFork = (!forkParents.isEmpty && spans.contains { forkParents.contains($0.parentSpanID) }) ? 1 : 0
+        let branchStart = spans.map(\.startedAt).min() ?? 0
+        let startsAfter = (branchStart >= abandonedStart) ? 1 : 0
+        let isMain = (name == "main") ? 1 : 0
+        let latestEnd = spans.map { $0.startedAt + Double(max(0, $0.durationMS)) / 1000.0 }.max() ?? 0
+        return (sharesFork, startsAfter, isMain, latestEnd, name)
+    }
+
+    private static func subtreeFromForkParents(
+        _ forkParents: Set<String>,
+        within branchSpans: [TraceSpan]
+    ) -> [TraceSpan] {
+        guard !forkParents.isEmpty else { return [] }
+        let direct = branchSpans.filter { forkParents.contains($0.parentSpanID) }
+        guard !direct.isEmpty else { return [] }
+        var childrenByParent: [String: [TraceSpan]] = [:]
+        for span in branchSpans where !span.parentSpanID.isEmpty {
+            childrenByParent[span.parentSpanID, default: []].append(span)
+        }
+        var result: [TraceSpan] = []
+        var visited = Set<String>()
+        var stack = direct
+        while let current = stack.popLast() {
+            guard visited.insert(current.spanID).inserted else { continue }
+            result.append(current)
+            if let children = childrenByParent[current.spanID] {
+                stack.append(contentsOf: children)
+            }
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.startedAt == rhs.startedAt { return lhs.spanID < rhs.spanID }
+            return lhs.startedAt < rhs.startedAt
+        }
     }
 
     var hasMorePages: Bool {

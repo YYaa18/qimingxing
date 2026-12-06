@@ -351,6 +351,13 @@ class MemorySkill:
     anti_patterns_json: str = "[]"
     pack_tags_json: str = "[]"
     last_used_at: float = 0.0
+    dedup_key: str = ""
+    worker_slug: str = ""
+    tool_name: str = ""
+    pitfall_code: str = ""
+    evidence_count: int = 0
+    last_injected_at: float = 0.0
+    consecutive_failures: int = 0
 
     @property
     def anti_patterns(self) -> List[str]:

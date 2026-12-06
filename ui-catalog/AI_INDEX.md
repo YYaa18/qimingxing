@@ -18,6 +18,8 @@
 | --- | --- | --- | --- | --- |
 | `swift.design-system` | 原生设计系统（QMXTheme / 按钮 / 卡片） | swiftui | stable | 搭建任何原生界面时，统一获取颜色、圆角、间距、动效、按钮与卡片表面。 |
 | `swift.page-scaffold` | 原生页面与分栏骨架 | swiftui | stable | 搭建原生工作区页面、双栏工作室的 pane header，或固定尺寸的模块编辑 Sheet。 |
+| `swift.responsive-toolbar` | 响应式顶栏与折叠避让原语 | swiftui | stable | 构建 44pt 详情顶栏或 52pt 浏览工具栏，需要在 820pt 最小窗体下按 wide/medium/compact 三档降级并自动避让折叠态红绿灯。 |
+| `swift.glass-toolbar-controls` | 磨砂玻璃胶囊与自适应搜索控件 | swiftui | stable | 按文档/表格基准构建浏览栏磨砂玻璃胶囊按钮/分段轨，或在 compact 窄宽下将行内搜索自动收起为 32×32 放大镜弹窗按钮。 |
 | `swift.feedback` | 页面状态与行内反馈 | swiftui | stable | 页面需要 loading、empty、error、no-results，或操作后需要可关闭的成功/失败反馈。 |
 | `swift.compact-controls` | 工作区紧凑控件与卡片容器 | swiftui | stable | 工作区工具栏需要搜索与分段筛选，紧凑表单需要输入与步进，或页面需要统一的静态/可点击卡片表面。 |
 | `swift.chat-composer` | 统一聊天输入器 | swiftui | stable | 主会话、Worker 共创等需要模型、附件、工作区引用和发送/停止能力的多行输入区。 |
@@ -79,14 +81,57 @@ content.qmxCard()
 - Tokens: `semantic.light.surface.canvas`, `semantic.dark.surface.canvas`, `semantic.light.surface.list`, `semantic.dark.surface.list`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.space.md`, `primitive.space.lg`, `primitive.radius.card`
 - States: default, with-status, with-actions, scrolling-content
 - Variants: page, split-pane-header, editing-sheet
-- Dependencies: SwiftUI, QMXTheme, QMXTypography, QMXSpacing, DriveBlueprintBackdrop
+- Dependencies: SwiftUI, QMXTheme, QMXTypography, QMXSpacing
 - Accessibility: 保留页面标题与操作的语义层级; Pane header 不创建额外导航容器; Sheet 内容可滚动且操作固定在标题栏
 - Preview (headless): `ui-catalog/previews/swift-page-foundation.png` — 框架基础组件真实离屏渲染：页头、卡片、状态与紧凑控件
 - Preview (headless): `ui-catalog/previews/swift-workers-overview.png` — Workers 总览：统一页头、工具栏、卡片与新建入口
-- Preview (headless): `ui-catalog/previews/swift-workers-studio.png` — Workers 宽窗口双栏工作室与六模块规格网格
-- Preview (headless): `ui-catalog/previews/swift-workers-studio-narrow.png` — Workers 820pt 窄宽对话/规格切换与单列规格网格
-- Note: Workers 中心页是首个完整接入样板。
+- Preview (headless): `ui-catalog/previews/swift-workers-overview-545.png` — 545pt 真实详情宽度下的 Workers 单列总览
+- Preview (headless): `ui-catalog/previews/swift-workers-studio.png` — Workers 对话主区与可收起属性检查器
+- Preview (headless): `ui-catalog/previews/swift-workers-studio-narrow.png` — Workers 窄宽对话全宽主区
+- Preview (headless): `ui-catalog/previews/swift-workers-conversation-545.png` — 真实 820pt Workspace 详情宽度下的对话页与 Composer
+- Preview (headless): `ui-catalog/previews/swift-workers-conversation-925.png` — 真实 1200pt Workspace 详情宽度下的窄宽对话页
+- Preview (headless): `ui-catalog/previews/swift-workers-conversation-1085.png` — 真实 1360pt Workspace 详情宽度下的宽栏工作室
+- Preview (headless): `ui-catalog/previews/swift-workers-conversation-stress-545.png` — 545pt 详情宽度、长模型名、六行输入与 busy 状态压力测试
+- Preview (headless): `ui-catalog/previews/swift-workers-sidebar-collapsed.png` — Workers 侧栏收起后的内容区；恢复入口位于原生窗口工具栏
+- Preview (headless): `ui-catalog/previews/swift-workers-integrated.png` — 真实 Workspace 外壳中的 Workers 总览
+- Preview (headless): `ui-catalog/previews/swift-workers-save-success.png` — 保存成功后的 @别名、快速试用与配置入口
+- Preview (headless): `ui-catalog/previews/swift-workers-inspector-expanded.png` — 属性检查器展开模型参数编辑
+- Preview (headless): `ui-catalog/previews/swift-workers-inspector-collapsed.png` — 属性检查器收起为 48pt 图标轨
+- Note: Workers 中心页是对话主区 + 属性检查器的首个完整样板。
+- Note: 保存成功、@代理选择与资料引用已形成使用闭环。
+- Note: QMXPageHeader 已内建 qmxTopBarLeadingClearance，折叠侧栏时自动避让红绿灯与原生折叠按钮。
 - Note: 离屏渲染不验证真实窗口中的红绿灯避让与键盘焦点。
+
+## swift.responsive-toolbar — 响应式顶栏与折叠避让原语
+
+- Category: `foundation` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/UI/QMXPageScaffold.swift:QMXResponsiveBar / QMXWidthClass / View.qmxTopBarLeadingClearance`
+- Use when: 构建 44pt 详情顶栏或 52pt 浏览工具栏，需要在 820pt 最小窗体下按 wide/medium/compact 三档降级并自动避让折叠态红绿灯。
+- Do not use when: 不处于窗口顶边的局部操作条或模态 Sheet 标题栏（Sheet 使用 QMXSheetScaffold）。
+- Example: `QMXResponsiveBar(height: QMXTheme.topbarHeight) { widthClass in toolbarContent(widthClass) }`
+- Tokens: `semantic.light.surface.canvas`, `semantic.dark.surface.canvas`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.space.sm`, `primitive.space.md`
+- States: wide, medium, compact, sidebar-collapsed
+- Variants: detail-44pt, browse-52pt, collapsed-sidebar-clearance
+- Dependencies: SwiftUI, QMXTheme, QMXSpacing
+- Accessibility: 降级折叠为图标按钮或菜单后仍保留可读 label 与 help 提示; 所有顶栏控件统一对齐 y = 26pt 基线
+- Preview (headless): `ui-catalog/previews/swift-workers-sidebar-collapsed.png` — 侧栏折叠后的顶部避让与响应式顶栏
+- Note: 断点阈值：wide >= 620pt，medium 440..<620pt，compact < 440pt（按扣除 122pt 折叠避让后的可用宽度计算）。
+- Note: WorkspaceRootView 仅向当前处于窗口左上角的活动槽位注入 qmxTopLeadingClearance。
+
+## swift.glass-toolbar-controls — 磨砂玻璃胶囊与自适应搜索控件
+
+- Category: `foundation` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/UI/QMXControls.swift:QMXAdaptiveSearchControl / View.qmxGlassCapsule`
+- Use when: 按文档/表格基准构建浏览栏磨砂玻璃胶囊按钮/分段轨，或在 compact 窄宽下将行内搜索自动收起为 32×32 放大镜弹窗按钮。
+- Do not use when: 主操作 CTA（主按钮应使用圆角矩形 QMXButtonStyle(variant: .prominent)）或表单多行输入。
+- Example: `QMXAdaptiveSearchControl(text: $query, placeholder: "搜索…", widthClass: widthClass)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.radius.full`, `primitive.space.sm`, `primitive.space.ms`
+- States: default, wide, medium, compact-popover, active-query
+- Variants: glass-capsule-30pt, glass-capsule-32pt, inline-search, compact-popover-search
+- Dependencies: SwiftUI, QMXTheme, QMXTypography, QMXWidthClass
+- Accessibility: compact 放大镜按钮提供明确搜索标签与清空操作; 磨砂胶囊与主 CTA 通过圆角形状（胶囊 vs 矩形）清晰区分层级
+- Preview (headless): `ui-catalog/previews/swift-page-foundation.png` — 磨砂胶囊控件与紧凑工具栏基础样板
+- Note: QMXSegmentedControl(style: .toolbar) 已统一包裹 qmxGlassCapsule(height: 32)。
 
 ## swift.feedback — 页面状态与行内反馈
 
@@ -114,7 +159,7 @@ content.qmxCard()
 - Example: `QMXCardContainer(isUpdated: true, action: openEditor) { moduleContent }`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `primitive.radius.control`, `primitive.radius.card`, `primitive.space.ms`
 - States: default, hover, pressed, selected, updated, error, disabled, cleared-search
-- Variants: search, segmented, labeled-input, bounded-stepper, user-message, static-card, action-card, card-with-accessory, dashed-card, updated-card, error-card
+- Variants: search, segmented, toolbar-segmented, labeled-input, bounded-stepper, user-message, static-card, action-card, card-with-accessory, dashed-card, updated-card, error-card
 - Dependencies: SwiftUI, QMXTheme, QMXTypography, QMXSpacing, QMXButtonStyle
 - Accessibility: 搜索清空、分段选中与步进按钮有明确标签; 可点击卡片保留 Button 语义; 卡片更新和错误不只依赖颜色，并保留内容文本
 - Preview (headless): `ui-catalog/previews/swift-page-foundation.png` — 紧凑控件与静态/可点击卡片真实离屏渲染
@@ -135,7 +180,9 @@ content.qmxCard()
 - Accessibility: 输入框与发送/停止按钮需要明确 label; busy 状态同时使用文字与图标; 附件和引用支持删除
 - Preview (headless): `ui-catalog/previews/swift-chat-composer.png` — QuickEntry 真实场景：回答、引用、附件与输入器
 - Preview (headless): `ui-catalog/previews/swift-context-refs.png` — QuickEntry 真实场景：文档与表格上下文引用
-- Note: 输入上限 6 行，上下文引用上限 8 个，候选最多展示 20 个。
+- Preview (headless): `ui-catalog/previews/swift-context-picker-workers.png` — QuickEntry @ 选择器：专职代理与工作区资料分组
+- Note: 输入上限 7 行，上下文引用上限 8 个，候选最多展示 20 个。
+- Note: @ 选择器区分专职代理目标与工作区资料引用。
 - Note: 服务耦合较强；独立组件测试需要 mock BrainClient。
 
 ## swift.output-card — 协议结果卡片
@@ -466,15 +513,16 @@ content.qmxCard()
 - Do not use when: 独立全链路分析平台、超大规模日志浏览器，或没有 task_id / trace 上下文的通用时间线。
 - Example: `TaskTraceXRayView(taskId: item.id, taskStatus: item.status, brainClient: brainClient)`
 - Tokens: `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.radius.control`, `primitive.space.md`
-- States: loading, empty, healthy-collapsed, failed-expanded, unresolved-pitfall, resolved-pitfall, filtered, load-more, error-retry
-- Variants: collapsed-capsule, failed-auto-expanded, pitfalls-only, abandoned-branches, pagination
-- Dependencies: TaskTraceViewModel, TraceTreeIndex, TraceSpanBatchAccumulator, BrainClient, TraceCacheStore, QMXTheme
+- States: loading, empty, healthy-collapsed, failed-expanded, unresolved-pitfall, resolved-pitfall, active-branch-running, active-branch-failed, filtered, load-more, error-retry
+- Variants: collapsed-capsule, failed-auto-expanded, pitfalls-only, abandoned-branches, branch-comparison-cards, pagination
+- Dependencies: TaskTraceViewModel, TraceBranchComparison, TraceTreeIndex, TraceSpanBatchAccumulator, BrainClient, TraceCacheStore, QMXTheme
 - Accessibility: 胶囊提供展开/收起 accessibility hint; 踩坑同时用颜色、图标与文字表达; 树节点提供子节点展开/收起标签; 筛选与加载更多使用原生按钮
 - Preview (headless): `ui-catalog/previews/swift-trace-xray-collapsed.png` — 健康任务默认折叠胶囊
 - Preview (headless): `ui-catalog/previews/swift-trace-xray-failed-expanded.png` — 失败任务自动展开
 - Preview (headless): `ui-catalog/previews/swift-trace-xray-pitfalls-only.png` — 仅看踩坑
 - Preview (headless): `ui-catalog/previews/swift-trace-xray-branches.png` — 展开已放弃分支
 - Note: REST/JSON 在 utility 线程解码；WS 以 span_id 去重并按 75ms 批量刷新。
+- Note: 分支对比按单分支打分选定唯一 adopted branch 并以墙钟耗时去重，执行中不提前标记已通过。
 - Note: LazyVStack 仅在末尾触发下一页，页大小固定为 100。
 - Note: 重连后按已加载页数 resync，以恢复 compact WS 缺失的 resolved/recovery/is_abandoned 字段。
 - Note: headless fixture 不请求网络，不能据此验证真实分页与重连。
@@ -508,7 +556,9 @@ content.qmxCard()
 - Dependencies: WorkerProposal, WorkerProposalMetrics, WorkerProposalAction, QMXSheetScaffold, QMXTheme
 - Accessibility: 应用、忽略、回滚在请求期间禁用; 指标劣化同时用警告色、图标和文字表达; Diff 与 YAML 支持文本选择
 - Preview (headless): `ui-catalog/previews/swift-worker-proposal-diff.png` — pending 提案 Diff 与 7 天指标对照
-- Note: unified_diff 由后端提供，Swift 不合成 patch。
+- Note: unified_diff 由后端提供，Swift 不合成 patch，按 +/-/@@ 逐行高亮展示。
+- Note: 已应用提案顶部通过 TimelineView 实时推进 7 天观察窗口进度，提前回滚严格冻结于 reverted_at。
+- Note: 前后对照使用 4 格自适应网格与三类指标劣化提醒；窄窗通过 ViewThatFits 防止状态截断。
 - Note: 回滚依赖 applied_git_commit；base/applied/reverted commit 均在详情中展示。
 - Note: headless fixture 不执行真实 Git 操作。
 

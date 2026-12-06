@@ -1,12 +1,30 @@
-# 启明星（Qimingxing）— v2.1.0
+# 启明星（Qimingxing）— v2.2.0
 
-> 当前 main@f61a51d 在 v2.1.0 基础上包含尚未发布的 Worker v2、Trace & Evolution 与 UI Catalog。文档入口见 [docs/README.md](docs/README.md)。
+> 当前版本：**v2.2.0**。本版交付 Worker 执行与进化闭环、Stitch v3.0 统一外壳、7 天提案对照、执行透视镜分支对比与 UI Catalog 原语归档。文档入口见 [docs/README.md](docs/README.md)。
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
 ---
 
-## 核心特性（v2.1.0）
+## 核心特性
+
+- **Stitch v3.0 统一外壳与响应式工具栏**
+  - 今天、文档、表格、对话、产物与专职代理统一为双浮层工作台，侧栏、窗口按钮和顶栏对齐同一基线。
+  - 浏览栏与详情栏统一为 52pt／44pt 两档，并按宽、中、窄三档自动收缩；窄窗下搜索收起为放大镜弹窗，次要按钮转入菜单。
+
+- **Workers 对话式工作台与执行闭环**
+  - 专职代理改为“对话共创主区 + 可收起属性检查器”，支持自然语言新建或修改配置、引用工作区资料和隔离 Worktree 试跑。
+  - Worker 权限与成本预算覆盖普通工具、动态工具和模型原生联网；验收失败可按上限自动返工。
+
+- **7 天进化提案前后对照**
+  - 配置优化提案支持完整 Diff、应用后实时 7 天观察进度，以及成功率、平均步数、单次成本和踩坑复发率对照。
+  - 指标劣化会明确提醒，支持查看 YAML 与 Git 提交记录并一键回滚。
+
+- **执行透视镜分支对比**
+  - 健康任务默认折叠，失败或存在未自愈踩坑时自动展开；可并列比较已放弃分支与当前采用分支的步数、墙钟耗时、踩坑次数和结果。
+
+- **UI Catalog 共享原语与预览基线**
+  - 新增响应式顶栏、磨砂玻璃工具栏控件等稳定原语，并登记 Workers 工作台、窄宽压力测试、侧栏折叠及检查器状态预览。
 
 - **契约式思考控制与独立思考流**
   - QuickEntry 支持「思考（auto） / 极速（off） / 深度（deep）」三档切换，并通过 Protocol v1.0 可选字段向后兼容透传。
@@ -147,6 +165,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
+- **v2.2.0**：Worker 执行与进化闭环、Stitch v3.0 统一外壳、响应式工具栏、7 天进化提案对照、执行透视镜分支对比与 UI Catalog 原语归档。详见 [docs/releases/release-notes-v2.2.0.md](docs/releases/release-notes-v2.2.0.md)。
 - **v2.1.0**：契约式思考强度与独立思考流、虚拟文件夹网盘、Keychain/回收站/ZIP 备份、StepFun 与 DeepSeek 额度查询，以及 Router/上下文/尾端响应性能优化。详见 [docs/releases/release-notes-v2.1.0.md](docs/releases/release-notes-v2.1.0.md)。
 - **v2.0.1**：双主题精修、首次使用引导、Step Router V1、快捷键速查、诊断脱敏与智能表绘制修复。详见 [docs/releases/release-notes-v2.0.1.md](docs/releases/release-notes-v2.0.1.md)。
 - **v2.0.0**：AI Smart Table 智能表格完整三期落地（`live_sheet` 双 Surface 协同、5 视图与拖拽、13 类字段/公式/跨表关联/AI 列、Seatbelt 沙箱脚本与配方、QuickEntry 跨表沉淀）及 `WorkspaceRootView` 模块化拆分。详见 [docs/releases/release-notes-v2.0.0.md](docs/releases/release-notes-v2.0.0.md)。

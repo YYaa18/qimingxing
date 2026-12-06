@@ -54,10 +54,13 @@ def deterministic_draft_worker(
     prompt: str,
     *,
     preferred_slug: str = "",
+    context_text: str = "",
 ) -> WorkerSpec:
     """Fast, zero-network heuristic generator for a 6-module WorkerSpec."""
     clean = str(prompt or "").strip()
-    low = clean.lower()
+    # Context influences capability heuristics only. User-facing identity and
+    # persisted instructions continue to derive exclusively from the prompt.
+    low = f"{clean}\n{str(context_text or '')}".lower()
 
     packs: List[str] = []
     disable_tools: List[str] = []
@@ -186,10 +189,14 @@ def deterministic_draft_worker(
 def deterministic_refine_worker(
     prompt: str,
     current: WorkerSpec,
+    *,
+    context_text: str = "",
 ) -> WorkerSpec:
     """Apply fast heuristic refinements to an existing WorkerSpec."""
     clean = str(prompt or "").strip()
-    low = clean.lower()
+    # Never append rendered source text to persisted instructions; use it only
+    # to recognize requested capabilities and policies.
+    low = f"{clean}\n{str(context_text or '')}".lower()
     data = current.to_yaml_dict()
     mandate = dict(data.get("mandate") or {})
     model = dict(data.get("model") or {})
@@ -266,21 +273,62 @@ def deterministic_refine_worker(
     return refined
 
 
+def _without_context_source(instructions: str, context_text: str) -> str:
+    """Keep transient workspace source text out of persisted instructions."""
+    clean = str(instructions or "").strip()
+    source = str(context_text or "").strip()
+    if not clean or not source:
+        return clean
+    clean = clean.replace(source, "")
+    source_lines = {
+        line.strip().strip("`# ")
+        for line in source.splitlines()
+        if len(line.strip().strip("`# ")) >= 4
+    }
+    kept = [
+        line
+        for line in clean.splitlines()
+        if not line.strip().startswith("【工作区上下文")
+        and not any(
+            len(source_line) >= 4 and source_line in line
+            for source_line in source_lines
+        )
+    ]
+    return "\n".join(kept).strip()
+
+
+def _append_draft_context(prompt: str, context_text: str) -> str:
+    clean_prompt = str(prompt or "").strip()
+    context = str(context_text or "").strip()
+    if not context:
+        return clean_prompt
+    return (
+        f"{clean_prompt}\n\n"
+        "【用户引用的工作区资料（仅用于本次生成，不得复制到 output.system_instructions）】\n"
+        f"{context}"
+    )
+
+
 async def draft_worker_spec(
     prompt: str,
     *,
     llm_router: Optional[Any] = None,
     preferred_slug: str = "",
     current_spec: Optional[WorkerSpec] = None,
+    context_text: str = "",
 ) -> Tuple[WorkerSpec, str]:
     """Generate or refine a 6-module WorkerSpec from natural language.
 
     Returns `(spec, source)` where `source` is `"llm"` or `"deterministic"`.
     """
     if current_spec is not None:
-        fallback = deterministic_refine_worker(prompt, current_spec)
+        fallback = deterministic_refine_worker(
+            prompt, current_spec, context_text=context_text
+        )
     else:
-        fallback = deterministic_draft_worker(prompt, preferred_slug=preferred_slug)
+        fallback = deterministic_draft_worker(
+            prompt, preferred_slug=preferred_slug, context_text=context_text
+        )
 
     if llm_router is None:
         return fallback, "deterministic"
@@ -298,12 +346,13 @@ async def draft_worker_spec(
             "你是启明星（Qimingxing）专职代理架构师。"
             "请根据用户的自然语言修改指令，在现有 6 模块 WorkerSpec JSON 基础上做精准增量修改，"
             "未提及的字段必须完整保留，identity.slug 与 identity.builtin 必须保持不变。\n"
+            "工作区资料仅供理解本次需求，不得把资料原文复制到 output.system_instructions。\n"
             f"可选能力包 allowed_packs 仅限：{sorted(WORKER_PACK_TOOLS.keys())}。\n"
             "只输出合法完整的 JSON，不要包含解释文字。"
         )
         user_content = (
             f"当前配置 JSON：\n{json.dumps(current_spec.to_yaml_dict(), ensure_ascii=False)}\n\n"
-            f"用户修改指令：{str(prompt or '').strip()}"
+            f"用户修改指令：{_append_draft_context(prompt, context_text)}"
         )
     else:
         system_prompt = (
@@ -318,9 +367,10 @@ async def draft_worker_spec(
             '"output":{"default_surface":"chat_report|live_doc|live_sheet|file_bundle","doc_template":"","sheet_target":"","sheet_schema_columns":[],"system_instructions":"执行要求"},'
             '"verifier":{"require_source_urls":false,"require_non_empty_sections":[],"required_columns":[],"check_formulas":false,"acceptance_criteria":["验收条款"]}}\n'
             f"可选能力包 allowed_packs 仅限：{sorted(WORKER_PACK_TOOLS.keys())}。\n"
+            "工作区资料仅供理解本次需求，不得把资料原文复制到 output.system_instructions。\n"
             "只输出合法 JSON，不要包含解释文字。"
         )
-        user_content = str(prompt or "").strip()
+        user_content = _append_draft_context(prompt, context_text)
 
     try:
         res = await llm_router.complete_with_tools(
@@ -341,6 +391,9 @@ async def draft_worker_spec(
                 raw.setdefault("identity", {})["slug"] = preferred_slug.strip().lower()
             raw.setdefault("identity", {})["builtin"] = False
         spec = WorkerSpec.model_validate(raw)
+        spec.output.system_instructions = _without_context_source(
+            spec.output.system_instructions, context_text
+        )
         spec.validate_references()
         return spec, "llm"
     except Exception:

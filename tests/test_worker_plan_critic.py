@@ -618,6 +618,7 @@ async def test_worker_runs_plan_execute_critic_and_bounded_rework(
                 "origin": "explicit_user",
                 "writable_paths": [str(tmp_path)],
                 "max_steps": 10,
+                "max_reworks": 1,
                 "max_wall_seconds": 120,
             },
         )

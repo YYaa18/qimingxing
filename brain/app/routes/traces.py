@@ -41,6 +41,16 @@ def _wire_trace(result: Dict[str, Any]) -> Dict[str, Any]:
     return payload
 
 
+async def _resolve_task_trace_id(service: Any, task_id: str) -> str:
+    resolver = getattr(service, "resolve_trace_id_by_task", None)
+    if callable(resolver):
+        return str(await resolver(task_id) or "").strip()
+    resolved = await service.get_by_task(task_id)
+    if isinstance(resolved, dict):
+        return str(resolved.get("trace_id") or "").strip()
+    return str(resolved or "").strip()
+
+
 def _wire_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
     payload = dict(proposal)
     patch = payload.get("patch_json") or "{}"
@@ -80,7 +90,7 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
         if limit < 50 or limit > 200:
             raise HTTPException(status_code=422, detail="limit must be between 50 and 200")
         service = _service(request, "trace_query_service")
-        trace_id = await service.get_by_task(task_id)
+        trace_id = await _resolve_task_trace_id(service, task_id)
         if not trace_id:
             raise HTTPException(status_code=404, detail="trace not found")
         trace = await service.get_trace(

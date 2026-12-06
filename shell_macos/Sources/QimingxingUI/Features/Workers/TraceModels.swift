@@ -703,6 +703,7 @@ struct WorkerProposalMetrics: Codable, Equatable, Sendable {
         case averageDurationMS = "avg_duration_ms"
         case averageDurationMSAlias = "average_duration_ms"
         case averageCostCNY = "avg_cost_cny"
+        case averageCostCNYAlias = "average_cost_cny"
         case pitfallRate = "pitfall_rate"
         case runs
         case runsAlias = "trace_count"
@@ -732,6 +733,7 @@ struct WorkerProposalMetrics: Codable, Equatable, Sendable {
         self.averageDurationMS = try c.decodeIfPresent(Double.self, forKey: .averageDurationMS)
             ?? c.decodeIfPresent(Double.self, forKey: .averageDurationMSAlias)
         self.averageCostCNY = try c.decodeIfPresent(Double.self, forKey: .averageCostCNY)
+            ?? c.decodeIfPresent(Double.self, forKey: .averageCostCNYAlias)
         self.pitfallRate = try c.decodeIfPresent(Double.self, forKey: .pitfallRate)
         self.runs = try c.decodeIfPresent(Int.self, forKey: .runs)
             ?? c.decodeIfPresent(Int.self, forKey: .runsAlias)
@@ -760,6 +762,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
     var unifiedDiff: String
     var beforeMetrics: WorkerProposalMetrics
     var afterMetrics: WorkerProposalMetrics
+    var beforeWindowComplete: Bool?
+    var beforeObservedUntil: Double?
+    var afterWindowComplete: Bool?
+    var afterObservedUntil: Double?
     var baseGitCommit: String
     var appliedGitCommit: String
     var revertedGitCommit: String
@@ -770,6 +776,91 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
     var updatedAt: Double
 
     var id: String { proposalID }
+
+    var isAfterWindowComplete: Bool {
+        afterWindowComplete ?? false
+    }
+
+    func isWindowComplete(now: Double = Date().timeIntervalSince1970) -> Bool {
+        guard let appliedAt, appliedAt > 0 else { return false }
+        if isAfterWindowComplete { return true }
+        guard status == .applied else { return false }
+        let end = max(now, afterObservedUntil ?? appliedAt)
+        return (end - appliedAt) >= 7.0 * 86_400.0
+    }
+
+    var observedDays: Int {
+        observedDays(now: Date().timeIntervalSince1970)
+    }
+
+    func observedDays(now: Double) -> Int {
+        guard let appliedAt, appliedAt > 0 else { return 0 }
+        if status == .applied, isWindowComplete(now: now) {
+            return 7
+        }
+        let end: Double
+        if status == .reverted {
+            end = min(appliedAt + 7.0 * 86_400.0, revertedAt ?? afterObservedUntil ?? appliedAt)
+        } else {
+            end = min(appliedAt + 7.0 * 86_400.0, max(now, afterObservedUntil ?? appliedAt))
+        }
+        let elapsed = max(0, end - appliedAt)
+        let days = Int(ceil(elapsed / 86_400.0))
+        return min(7, max(1, days))
+    }
+
+    var observationProgress: Double {
+        observationProgress(now: Date().timeIntervalSince1970)
+    }
+
+    func observationProgress(now: Double) -> Double {
+        guard let appliedAt, appliedAt > 0 else { return 0 }
+        if status == .applied, isWindowComplete(now: now) {
+            return 1.0
+        }
+        let end: Double
+        if status == .reverted {
+            end = min(appliedAt + 7.0 * 86_400.0, revertedAt ?? afterObservedUntil ?? appliedAt)
+        } else {
+            end = min(appliedAt + 7.0 * 86_400.0, max(now, afterObservedUntil ?? appliedAt))
+        }
+        let elapsed = max(0, end - appliedAt)
+        return min(1.0, max(0.05, elapsed / (7.0 * 86_400.0)))
+    }
+
+    var regressionAlertMessage: String? {
+        if let before = beforeMetrics.pitfallRate,
+           let after = afterMetrics.pitfallRate,
+           after > before {
+            return String(
+                format: "指标劣化提醒：同类踩坑复发率由 %.1f%% 升至 %.1f%%，建议一键 Git 回滚并重新评估。",
+                before * 100,
+                after * 100
+            )
+        }
+        if let before = beforeMetrics.successRate,
+           let after = afterMetrics.successRate,
+           after < before {
+            return String(
+                format: "指标劣化提醒：成功率由 %.1f%% 降至 %.1f%%，若持续恶化可随时一键 Git 回滚。",
+                before * 100,
+                after * 100
+            )
+        }
+        if let before = beforeMetrics.averageDurationMS,
+           let after = afterMetrics.averageDurationMS,
+           before > 0,
+           (after - before) / before > 0.10 {
+            let pct = ((after - before) / before) * 100
+            return String(
+                format: "指标劣化提醒：单次平均耗时由 %.1fs 升至 %.1fs (+%.1f%%)，若持续恶化可随时一键 Git 回滚。",
+                before / 1000.0,
+                after / 1000.0,
+                pct
+            )
+        }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case proposalID = "proposal_id"
@@ -785,6 +876,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         case afterMetrics = "after_metrics"
         case beforeMetricsJSON = "before_metrics_json"
         case afterMetricsJSON = "after_metrics_json"
+        case beforeWindowComplete = "before_window_complete"
+        case beforeObservedUntil = "before_observed_until"
+        case afterWindowComplete = "after_window_complete"
+        case afterObservedUntil = "after_observed_until"
         case patchJSON = "patch_json"
         case evidenceTraceIDsJSON = "evidence_trace_ids_json"
         case baseGitCommit = "base_git_commit"
@@ -809,6 +904,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         unifiedDiff: String = "",
         beforeMetrics: WorkerProposalMetrics = WorkerProposalMetrics(),
         afterMetrics: WorkerProposalMetrics = WorkerProposalMetrics(),
+        beforeWindowComplete: Bool? = nil,
+        beforeObservedUntil: Double? = nil,
+        afterWindowComplete: Bool? = nil,
+        afterObservedUntil: Double? = nil,
         baseGitCommit: String = "",
         appliedGitCommit: String = "",
         revertedGitCommit: String = "",
@@ -829,6 +928,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         self.unifiedDiff = unifiedDiff
         self.beforeMetrics = beforeMetrics
         self.afterMetrics = afterMetrics
+        self.beforeWindowComplete = beforeWindowComplete
+        self.beforeObservedUntil = beforeObservedUntil
+        self.afterWindowComplete = afterWindowComplete
+        self.afterObservedUntil = afterObservedUntil
         self.baseGitCommit = baseGitCommit
         self.appliedGitCommit = appliedGitCommit
         self.revertedGitCommit = revertedGitCommit
@@ -854,6 +957,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         self.unifiedDiff = try c.decodeIfPresent(String.self, forKey: .unifiedDiff) ?? patch["unified_diff"] ?? ""
         self.beforeMetrics = Self.decodeMetrics(from: c, directKey: .beforeMetrics, jsonKey: .beforeMetricsJSON)
         self.afterMetrics = Self.decodeMetrics(from: c, directKey: .afterMetrics, jsonKey: .afterMetricsJSON)
+        self.beforeWindowComplete = try c.decodeIfPresent(Bool.self, forKey: .beforeWindowComplete)
+        self.beforeObservedUntil = try c.decodeIfPresent(Double.self, forKey: .beforeObservedUntil)
+        self.afterWindowComplete = try c.decodeIfPresent(Bool.self, forKey: .afterWindowComplete)
+        self.afterObservedUntil = try c.decodeIfPresent(Double.self, forKey: .afterObservedUntil)
         self.baseGitCommit = try c.decodeIfPresent(String.self, forKey: .baseGitCommit) ?? ""
         self.appliedGitCommit = try c.decodeIfPresent(String.self, forKey: .appliedGitCommit) ?? ""
         self.revertedGitCommit = try c.decodeIfPresent(String.self, forKey: .revertedGitCommit) ?? ""
@@ -879,6 +986,10 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
         try container.encode(unifiedDiff, forKey: .unifiedDiff)
         try container.encode(beforeMetrics, forKey: .beforeMetrics)
         try container.encode(afterMetrics, forKey: .afterMetrics)
+        try container.encodeIfPresent(beforeWindowComplete, forKey: .beforeWindowComplete)
+        try container.encodeIfPresent(beforeObservedUntil, forKey: .beforeObservedUntil)
+        try container.encodeIfPresent(afterWindowComplete, forKey: .afterWindowComplete)
+        try container.encodeIfPresent(afterObservedUntil, forKey: .afterObservedUntil)
         try container.encode(baseGitCommit, forKey: .baseGitCommit)
         try container.encode(appliedGitCommit, forKey: .appliedGitCommit)
         try container.encode(revertedGitCommit, forKey: .revertedGitCommit)

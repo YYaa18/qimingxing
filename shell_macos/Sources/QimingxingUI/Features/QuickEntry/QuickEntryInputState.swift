@@ -92,10 +92,19 @@ struct QuickEntryContextCandidate: Identifiable, Equatable, Sendable {
 struct QuickEntryLaunchPayload: Sendable {
     let prefillText: String
     let linkedLiveDoc: LinkedLiveDocContext?
+    let workerTest: Bool
+    let targetWorkerSlug: String?
 
-    init(prefillText: String, linkedLiveDoc: LinkedLiveDocContext? = nil) {
+    init(
+        prefillText: String,
+        linkedLiveDoc: LinkedLiveDocContext? = nil,
+        workerTest: Bool = false,
+        targetWorkerSlug: String? = nil
+    ) {
         self.prefillText = prefillText
         self.linkedLiveDoc = linkedLiveDoc
+        self.workerTest = workerTest
+        self.targetWorkerSlug = targetWorkerSlug
     }
 }
 
@@ -108,6 +117,12 @@ final class QuickEntryInputState: ObservableObject {
     @Published var capturedSelection: CapturedSelectionContext? = nil
     @Published var linkedLiveDoc: LinkedLiveDocContext? = nil
     @Published var contextRefs: [QuickEntryContextRef] = []
+    @Published var targetWorkerSlug: String? = nil
+    @Published var insertedWorkerMention: String? = nil
+    @Published var insertedWorkerMentionLength: Int? = nil
+    @Published var suppressWorkerMentionFallback = false
+    @Published var isWorkerTest = false
+    @Published var suppressNextSourceCaptureOnce = false
     @Published var sourceContext: TurnSourceContext? = nil
     @Published var ghostWriteTurnId: String? = nil
     @Published var activeTurnMode: TurnMode? = nil

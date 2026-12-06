@@ -94,7 +94,7 @@ class _ShellRouter:
                     ToolCallRequest(
                         id="shell_read",
                         name="shell_exec",
-                        arguments_json=json.dumps({"command": "cat result.txt"}),
+                        arguments_json=json.dumps({"command": "pwd"}),
                     )
                 ]
             )
@@ -260,7 +260,7 @@ async def test_dry_run_shell_uses_sandbox_cwd_and_safe_only_approval(tmp_path: P
         {"command": "printf ok > /tmp/outside.txt", "cwd": str(isolated)},
         1.0,
     )
-    assert allowed == (True, False)
+    assert allowed == (False, False)
     assert denied == (False, False)
 
     spec = WorkerSpec(
@@ -277,7 +277,7 @@ async def test_dry_run_shell_uses_sandbox_cwd_and_safe_only_approval(tmp_path: P
         max_steps=4,
     )
     assert report.ok is True
-    assert [step["status"] for step in report.tool_trace] == ["ok", "ok"]
+    assert [step["status"] for step in report.tool_trace] == ["blocked", "ok"]
 
 
 def test_worker_http_errors_are_redacted() -> None:
