@@ -1,6 +1,29 @@
 from __future__ import annotations
 
+import datetime as _dt
+from typing import Optional
+
 from brain.context_store import ContextStore
+
+
+def current_local_time_anchor(now: Optional[_dt.datetime] = None) -> str:
+    """Return an authoritative local date/time anchor for prompts.
+
+    Place this in the dynamic tail (L3) for multi-turn chat or in the
+    immutable initial prompt for a single Worker/Planner/Subagent run so
+    prefix KV caches stay intact across steps.
+    """
+    dt = (
+        now
+        if (now is not None and now.tzinfo is not None)
+        else (now.astimezone() if now is not None else _dt.datetime.now().astimezone())
+    )
+    weekday = "一二三四五六日"[dt.weekday()]
+    return (
+        f"【当前本地时间】{dt:%Y-%m-%d %H:%M}（星期{weekday}，本地时区）。"
+        "涉及“今天/明天/现在/近期/最新”等相对时间时，必须以此时间为唯一基准；"
+        "召回的记忆、历史任务、Wiki 或检索到的旧网页日期均为历史记录，严禁覆盖当前日期。"
+    )
 
 EXECUTION_RHYTHM_GUIDELINES = """
 8. 执行节奏准则（同步直出 vs 后台派单；与底层模型无关）：
@@ -37,6 +60,7 @@ BASE_SYSTEM_PROMPT = """你是「启明星（Qimingxing）」，坐在用户桌�
    - “打开工作区 / 打开设置 / 唤起输入框”指的是启明星应用内的组件，必须调用 `open_qimingxing_ui`。
    - 工作区不是文件目录：禁止用 shell、Finder 或文件搜索去查找 `~/.zcode`、`~/.code` 之类路径，也不要为此反复请求审批。
 7. 后台任务：`goal` 只写业务目标；派发后 1–2 句业务结论，禁止复述工具/路径/参数/内部过程。浏览器自动化用 `task_dispatch` + `browser_auto`（默认 isolated；需已登录主浏览器才 live+allowed_domains），不要用 `web_fetch` 冒充，也不要因隐私窗口拒绝。
+8. 历史记忆按需拉取：过往对话记忆、历史任务与 Wiki 默认不预注入上下文；仅当用户提及过往记录或确实缺个人背景时按需调用 `memory_search` / `work_history_inspect` / `wiki_search`，查询实时天气、新闻、股价等外部信息严禁翻旧记录。
 """ + EXECUTION_RHYTHM_GUIDELINES
 
 

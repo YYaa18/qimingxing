@@ -164,3 +164,56 @@ def test_worker_stages_helpers_and_backward_compat_exports() -> None:
     assert compute_worker_progress_pct(prev_pct=10, step=2, limit=10) >= 10
     assert clean_result_narration("我先查看目录。\n最终结果：已完成")
     assert result_summary_preview("短摘要") == "短摘要"
+
+
+def test_temporal_anchor_injected_into_planner_worker_and_context_builder() -> None:
+    import datetime as _dt
+
+    from brain.context_builder import ContextBuilder
+    from brain.context_store import ContextStore
+    from brain.worker_plan import build_plan_messages
+
+    fixed_now = _dt.datetime(2026, 12, 6, 18, 40, tzinfo=_dt.timezone(_dt.timedelta(hours=8)))
+    stale_context = "【后台任务上下文】\n- 过去任务《北京下雪》：12月3日降雪预计明天停止"
+
+    plan_msgs = build_plan_messages(
+        "查一下今天北京的雪什么时候会停",
+        stale_context,
+        now=fixed_now,
+    )
+    assert len(plan_msgs) == 2
+    assert "【当前本地时间】2026-12-06 18:40（星期日，本地时区）" in plan_msgs[1]["content"]
+    assert "严禁覆盖当前日期" in plan_msgs[1]["content"]
+
+    worker_msgs = build_worker_initial_messages(
+        goal_prompt="查一下今天北京的雪什么时候会停",
+        context_text=stale_context,
+        now=fixed_now,
+    )
+    assert worker_msgs[-1] == {"role": "user", "content": "查一下今天北京的雪什么时候会停"}
+    assert "【当前本地时间】2026-12-06 18:40" in str(worker_msgs[0]["content"])
+    assert any(stale_context in str(m["content"]) for m in worker_msgs)
+
+    # Foreground ContextBuilder keeps static prefix unchanged while injecting time into L3 tail.
+    cb = ContextBuilder()
+    b1 = cb.build(
+        user_text="今天北京的雪什么时候停",
+        user_content="今天北京的雪什么时候停",
+        core_facts=[],
+        rolling_summary="",
+        recent_messages=[],
+        recalled_memories=[],
+        context_store=ContextStore(),
+    )
+    b2 = cb.build(
+        user_text="明天呢",
+        user_content="明天呢",
+        core_facts=[],
+        rolling_summary="",
+        recent_messages=[],
+        recalled_memories=[],
+        context_store=ContextStore(),
+    )
+    assert b1.stats.static_prefix_hash == b2.stats.static_prefix_hash
+    assert "【当前本地时间】" in str(b1.messages[-1]["content"])
+    assert "【当前本地时间】" not in str(b1.messages[0]["content"])

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import datetime as _dt
 import re
 from typing import Any, Dict, List, Optional
 
 from brain.llm_router import parse_dsml_tool_calls
+from brain.prompts import current_local_time_anchor
 from brain.worker_plan import WorkerPlan
 
 BG_TASK_SYSTEM_PROMPT = (
@@ -17,6 +19,7 @@ BG_TASK_SYSTEM_PROMPT = (
     "办公文件的表格键值匹配重命名（如按序号/票号改名 PDF）优先用 doc_match_rename 一步完成，"
     "它已产出副本与核对报告，不要拆成 sheet_transform + doc_rename 多步；"
     "除非任务目标明确要求配图、找图或下载照片，禁止调用 web_image_search 或附带无关图片；"
+    "历史记忆与过往任务默认不预注入上下文，仅当确实需要个人背景时按需调用 memory_search / work_history_inspect / wiki_search，查询实时外部信息严禁翻旧记录；"
     "禁止复述工具调用步骤、内心独白、‘我将/我会先…’等过程性叙述。"
 )
 
@@ -163,10 +166,14 @@ def build_worker_initial_messages(
     plan: Optional[WorkerPlan] = None,
     resumed_with_plan: bool = False,
     deferred_tools_prompt: str = "",
+    now: Optional[_dt.datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Assemble the deterministic initial message prefix for a Worker run."""
     messages: List[Dict[str, Any]] = [
-        {"role": "system", "content": BG_TASK_SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": f"{BG_TASK_SYSTEM_PROMPT}\n\n{current_local_time_anchor(now)}",
+        },
     ]
     if worktree_path:
         messages.append(

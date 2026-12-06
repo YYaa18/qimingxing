@@ -11,7 +11,7 @@
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Settings/CustomProviderSheet.swift": 7,
       "shell_macos/Sources/QimingxingUI/Features/WorkerProfiles/WorkerProfileEditorSheet.swift": 16,
-      "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift": 17,
+      "shell_macos/Sources/QimingxingUI/Features/Approval/ApprovalSheetController.swift": 15,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/DropPocketController.swift": 15,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 15,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 3,

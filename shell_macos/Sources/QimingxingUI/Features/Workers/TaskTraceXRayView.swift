@@ -48,14 +48,14 @@ struct TraceBranchComparison: Identifiable, Equatable, Sendable {
         if let summary = abandonedSpans.last(where: { !$0.summary.isEmpty })?.summary {
             return summary
         }
-        return abandonedSpans.last?.component ?? "分支已中断"
+        return abandonedSpans.last?.component ?? "本次尝试已中断"
     }
 
     var activeHeadline: String {
         if let summary = activeSpans.last(where: { !$0.summary.isEmpty })?.summary {
             return summary
         }
-        return activeSpans.last?.component ?? "当前采用主分支"
+        return activeSpans.last?.component ?? "最终采用方案"
     }
 
     /// Wall-clock span duration avoiding parent-child double counting.
@@ -135,7 +135,7 @@ struct TaskTraceXRayView: View {
                     size: 7
                 )
 
-                Text("执行透视镜")
+                Text("执行过程")
                     .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
                     .fixedSize(horizontal: true, vertical: false)
@@ -173,23 +173,23 @@ struct TaskTraceXRayView: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("执行透视镜，\(capsuleSummary)")
-        .accessibilityHint(viewModel.isExpanded ? "收起执行时间线" : "展开执行时间线")
+        .accessibilityLabel("执行过程，\(capsuleSummary)")
+        .accessibilityHint(viewModel.isExpanded ? "收起执行步骤" : "展开执行步骤")
     }
 
     private var capsuleSummary: String {
-        if viewModel.isLoading && viewModel.spans.isEmpty { return "正在读取执行轨迹…" }
-        if viewModel.spans.isEmpty && !viewModel.errorMessage.isEmpty { return "轨迹暂不可用" }
-        guard viewModel.stepCount > 0 else { return "暂无执行轨迹" }
+        if viewModel.isLoading && viewModel.spans.isEmpty { return "正在读取步骤…" }
+        if viewModel.spans.isEmpty && !viewModel.errorMessage.isEmpty { return "步骤记录暂不可用" }
+        guard viewModel.stepCount > 0 else { return "暂无步骤记录" }
         var parts = ["\(viewModel.stepCount) 步", viewModel.durationLabel]
         if let cacheLabel = viewModel.cacheHitLabel {
             parts.append(cacheLabel)
         }
         if viewModel.pitfallCount > 0 {
             if viewModel.unresolvedPitfallCount == 0 {
-                parts.append("\(viewModel.pitfallCount) 次踩坑已自愈")
+                parts.append("\(viewModel.pitfallCount) 处异常已自动处理")
             } else {
-                parts.append("\(viewModel.pitfallCount) 次踩坑 · \(viewModel.unresolvedPitfallCount) 次未自愈")
+                parts.append("\(viewModel.pitfallCount) 处异常 · \(viewModel.unresolvedPitfallCount) 处待处理")
             }
         }
         return parts.joined(separator: " · ")
@@ -235,7 +235,7 @@ struct TaskTraceXRayView: View {
             }
 
             if viewModel.visibleNodes.isEmpty {
-                Text(viewModel.pitfallsOnly ? "这次执行没有踩坑。" : "暂无可展示的执行节点。")
+                Text(viewModel.pitfallsOnly ? "这次执行没有异常。" : "暂无可展示的执行步骤。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,11 +261,11 @@ struct TaskTraceXRayView: View {
 
     private var filterToolbar: some View {
         let pitfallTitle = viewModel.pitfallCount > 0
-            ? "仅看踩坑 (\(viewModel.pitfallCount))"
-            : "仅看踩坑"
+            ? "仅看异常 (\(viewModel.pitfallCount))"
+            : "仅看异常"
         let branchTitle = viewModel.abandonedBranches.count > 1
-            ? "对比已放弃分支 (\(viewModel.abandonedBranches.count))"
-            : "对比已放弃分支"
+            ? "查看备选尝试 (\(viewModel.abandonedBranches.count))"
+            : "查看备选尝试"
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: QMXSpacing.sm) {
@@ -314,7 +314,7 @@ struct TaskTraceXRayView: View {
 
                     if !viewModel.abandonedBranches.isEmpty {
                         filterCapsule(
-                            title: "已放弃分支",
+                            title: "备选尝试",
                             symbol: "arrow.triangle.branch",
                             isActive: viewModel.includeAbandoned,
                             activeTint: QMXTheme.accent,
@@ -341,7 +341,7 @@ struct TaskTraceXRayView: View {
 
     private var exportEvalCapsule: some View {
         filterCapsule(
-            title: viewModel.isExportingEval ? "导出中…" : "导出回归用例",
+            title: viewModel.isExportingEval ? "导出中…" : "导出问题样本",
             symbol: "square.and.arrow.up",
             isActive: false,
             activeTint: QMXTheme.accent,
@@ -415,7 +415,7 @@ struct TaskTraceXRayView: View {
             ForEach(viewModel.branchComparisons) { comparison in
                 LazyVGrid(columns: columns, alignment: .leading, spacing: QMXSpacing.sm) {
                     branchSummaryCard(
-                        tag: "已放弃分支 · \(comparison.abandonedBranch)",
+                        tag: "已替换的尝试",
                         headline: comparison.abandonedHeadline,
                         steps: comparison.abandonedSpans.count,
                         durationMS: comparison.abandonedDurationMS,
@@ -427,7 +427,7 @@ struct TaskTraceXRayView: View {
                     )
 
                     branchSummaryCard(
-                        tag: "当前采用分支 · \(comparison.activeBranchName)",
+                        tag: "最终采用方案",
                         headline: comparison.activeHeadline,
                         steps: comparison.activeSpans.count,
                         durationMS: comparison.activeDurationMS,
@@ -479,7 +479,7 @@ struct TaskTraceXRayView: View {
                     .foregroundStyle(QMXTheme.textTertiary)
                     .monospacedDigit()
                 if pitfallCount > 0 {
-                    Text("\(pitfallCount) 次踩坑")
+                    Text("\(pitfallCount) 处异常")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.warning)
                         .monospacedDigit()
@@ -583,19 +583,14 @@ struct TaskTraceXRayView: View {
                         Label(pitfall.label, systemImage: pitfall.symbol)
                             .font(QMXTypography.label)
                             .foregroundStyle(QMXTheme.warning)
-                        Text(span.resolved ? "已自愈" : "未自愈")
+                        Text(span.resolved ? "已自动处理" : "待处理")
                             .font(QMXTypography.monoLabel)
                             .foregroundStyle(span.resolved ? QMXTheme.success : QMXTheme.danger)
-                        if !span.recoverySpanID.isEmpty {
-                            Text("→ \(String(span.recoverySpanID.prefix(12)))")
-                                .font(QMXTypography.monoLabel)
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
                     }
                 }
 
                 if span.isAbandoned {
-                    Text("已放弃分支")
+                    Text("已替换的尝试")
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.warning)
                 }

@@ -19,6 +19,7 @@
 | 修改协议或宿主桥接 | [Host Capabilities](current/protocol-host-capabilities.md)、[Surface](current/protocol-surface.md)、[Smart Table](current/protocol-sheet.md)、相关 ADR |
 | 修改模型或 Provider | [DeepSeek](current/deepseek-api-adaptation.md)、[Gemini](current/gemini-api-adaptation.md) |
 | 修改 Worker、Trace、Evolution | [当前行为摘要](current/workers-and-trace.md)、[完整规格](current/trace-observability-evolution-spec.md)、[Agent 指南](agents/trace-observability.md) |
+| 设计或评审能力测试 | [Agent harness 测试方法研究](current/agent-harness-testing-research.md) |
 | 修改 UI | [UI Catalog AI Index](../ui-catalog/AI_INDEX.md)、[UI 维护规范](agents/ui-catalog.md) |
 | 理解产品设计思想 | [设计演化史](design-history/README.md) |
 | 查询版本变化 | [版本时间线](releases/README.md) |

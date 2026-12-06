@@ -83,6 +83,7 @@ struct WorkersCenterView: View {
         .sheet(item: $selectedProposal) { proposal in
             WorkerProposalDiffSheet(
                 proposal: proposal,
+                workerDisplayName: store.editingSpec?.identity.name,
                 isMutating: store.mutatingProposalIDs.contains(proposal.id),
                 regressionGate: store.regressionGateByProposal[proposal.id],
                 isRunningGate: store.gatingProposalIDs.contains(proposal.id),
@@ -125,15 +126,15 @@ struct WorkersCenterView: View {
                 pendingSwitchTarget = nil
             }
         } message: {
-            Text("当前专职代理有尚未提交到 Git 的配置修改，离开后将会丢弃。")
+            Text("当前专职助手有尚未保存的修改，离开后将会丢弃。")
         }
-        .alert("删除该专职代理？", isPresented: $showDeleteConfirm) {
+        .alert("删除该专职助手？", isPresented: $showDeleteConfirm) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
                 Task { await store.deleteEditing(brainClient: brainClient) }
             }
         } message: {
-            Text("删除操作会自动记录到工作区 Git 历史，内置代理不可删除。")
+            Text("删除后可从历史记录恢复，内置助手不可删除。")
         }
     }
 
@@ -143,8 +144,8 @@ struct WorkersCenterView: View {
         let enabledCount = store.items.filter(\.spec.identity.enabled).count
         return QMXPageScaffold {
             QMXPageHeader(
-                title: "专职代理",
-                statusText: "共 \(store.items.count) 位 · \(enabledCount) 位在岗"
+                title: "专职助手",
+                statusText: "共 \(store.items.count) 位 · \(enabledCount) 位启用中"
             ) {
                 HStack(spacing: QMXSpacing.sm) {
                     Button {
@@ -153,8 +154,8 @@ struct WorkersCenterView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.qmxIcon)
-                    .accessibilityLabel("刷新专职代理列表与统计")
-                    .help("刷新专职代理列表与 7 天统计")
+                    .accessibilityLabel("刷新专职助手列表与统计")
+                    .help("刷新专职助手列表与 7 天统计")
 
                     Button {
                         store.openBlankCustom()
@@ -163,7 +164,7 @@ struct WorkersCenterView: View {
                             HStack(spacing: QMXSpacing.xs) {
                                 Image(systemName: "plus")
                                     .font(QMXTypography.label)
-                                Text("新建代理")
+                                Text("新建助手")
                                     .font(QMXTypography.label)
                             }
                             .foregroundStyle(QMXTheme.textPrimary)
@@ -179,8 +180,8 @@ struct WorkersCenterView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("新建专职代理")
-                    .help("新建专职代理")
+                    .accessibilityLabel("新建专职助手")
+                    .help("新建专职助手")
                 }
             }
         } content: {
@@ -228,8 +229,8 @@ struct WorkersCenterView: View {
                 } else if store.filteredItems.isEmpty {
                     QMXPageStateView(
                         style: .noResults,
-                        title: "没有匹配的专职代理",
-                        message: "试试清空筛选词，或点击右上角「新建专职代理」。"
+                        title: "没有匹配的专职助手",
+                        message: "试试清空筛选词，或点击右上角「新建助手」。"
                     )
                 } else {
                     ScrollView {
@@ -391,7 +392,7 @@ struct WorkersCenterView: View {
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(QMXTheme.accentSoft))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("新建专职代理")
+                    Text("新建专职助手")
                         .font(QMXTypography.cardTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
                     Text("用一句话描述职责")
@@ -500,7 +501,7 @@ struct WorkersCenterView: View {
                         if store.isDrafting || store.isDryRunning {
                             HStack(spacing: 8) {
                                 QMXRingSpinner(size: 12, lineWidth: 1.75, color: QMXTheme.accent)
-                                Text(store.isDryRunning ? "正在隔离试跑…" : "正在更新代理配置…")
+                                Text(store.isDryRunning ? "正在安全试运行…" : "正在更新助手配置…")
                                     .font(QMXTypography.caption)
                                     .foregroundStyle(QMXTheme.textSecondary)
                             }
@@ -532,11 +533,11 @@ struct WorkersCenterView: View {
                 attachments: $store.composerAttachments,
                 contextRefs: $store.composerContextRefs,
                 placeholder: store.composerMode == .build
-                    ? "用一句话新建或修改代理配置，输入 @ / 引用文档或表格…"
-                    : "输入测试语句，或 @ 引用工作区表格在临时 Worktree 试跑…",
+                    ? "用一句话新建或修改助手配置，输入 @ / 引用文档或表格…"
+                    : "输入测试需求，或 @ 引用文件进行安全试运行（不改原文件）…",
                 isBusy: store.isDrafting || store.isDryRunning,
                 submitIcon: store.composerMode == .build ? "arrow.up" : "play.fill",
-                submitHelp: store.composerMode == .build ? "发送构建指令 (↵)" : "在临时 Worktree 试跑 (↵)",
+                submitHelp: store.composerMode == .build ? "发送修改指令 (↵)" : "安全试运行 (↵)",
                 onSubmit: { submitComposer() }
             ) {
                 Button {
@@ -547,7 +548,7 @@ struct WorkersCenterView: View {
                     HStack(spacing: 4) {
                         Image(systemName: store.composerMode == .build ? "wand.and.stars" : "flask")
                             .font(QMXTypography.label)
-                        Text(store.composerMode == .build ? "构建" : "试跑")
+                        Text(store.composerMode == .build ? "配置" : "试运行")
                             .font(QMXTypography.label)
                     }
                     .foregroundStyle(store.composerMode == .dryRun ? QMXTheme.success : QMXTheme.accent)
@@ -559,7 +560,7 @@ struct WorkersCenterView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help("点击切换「构建与修改」与「隔离 Worktree 试跑」模式")
+                .help("点击切换「修改配置」与「安全试运行」模式")
             }
             .padding(.horizontal, 12)
             .padding(.top, 6)
@@ -583,8 +584,8 @@ struct WorkersCenterView: View {
                         .textSelection(.enabled)
                 }
                 Text(result.spec.identity.enabled
-                    ? "现在可以在任意对话中输入 \(result.alias)，把任务派给它。"
-                    : "这个代理当前已停用，启用后 \(result.alias) 才会派发任务。")
+                    ? "现在可以在任意对话中输入 \(result.alias)，把任务交给它。"
+                    : "这个专职助手当前已停用，启用后 \(result.alias) 才会响应任务。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
 
@@ -608,7 +609,7 @@ struct WorkersCenterView: View {
                         Button {
                             Task { await store.toggle(slug: result.spec.slug, enabled: true, brainClient: brainClient) }
                         } label: {
-                            Label("启用代理", systemImage: "play.fill")
+                            Label("启用助手", systemImage: "play.fill")
                         }
                         .buttonStyle(.qmxProminent)
                     }
@@ -631,7 +632,7 @@ struct WorkersCenterView: View {
                             showInspectorSheet = true
                         }
                     } label: {
-                        Text("查看配置")
+                        Text("查看设置")
                     }
                     .buttonStyle(.qmxSecondary)
                 }
@@ -641,14 +642,14 @@ struct WorkersCenterView: View {
     }
 
     private var coBuilderWelcomeCard: some View {
-        let workerName = store.editingSpec?.identity.name ?? "专职代理"
+        let workerName = store.editingSpec?.identity.name ?? "专职助手"
         return QMXCardContainer {
             VStack(alignment: .leading, spacing: QMXSpacing.ms) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(store.isCreatingNew ? "描述你想打造的专职代理" : "正在协作调整「\(workerName)」")
+                Text(store.isCreatingNew ? "描述你想打造的专职助手" : "正在调整「\(workerName)」")
                     .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("直接说需求即可更新代理配置；需要验证时切换到「隔离试跑」，不会修改真实资料。")
+                Text("直接说需求即可更新助手设置；需要验证时切换到「安全试运行」，不会修改原文件。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .lineSpacing(3)
@@ -656,17 +657,17 @@ struct WorkersCenterView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 starterPromptChip(
-                    title: "禁止 Shell 并改为仅提议 Diff",
+                    title: "禁止运行终端命令，修改文件前先让我确认",
                     icon: "shield.lefthalf.filled",
                     mode: .build
                 )
                 starterPromptChip(
-                    title: "开启表格公式报错巡检并切为深度思考",
+                    title: "开启表格公式报错检查并切为深度思考",
                     icon: "checkmark.seal",
                     mode: .build
                 )
                 starterPromptChip(
-                    title: "用当前配置试跑一次简单核对任务",
+                    title: "用当前设置安全试运行一次简单核对任务",
                     icon: "flask",
                     mode: .dryRun
                 )
@@ -716,7 +717,7 @@ struct WorkersCenterView: View {
         if msg.role == .user {
             QMXUserMessageBubble(
                 modeIcon: msg.mode == .dryRun ? "flask" : "wand.and.stars",
-                modeLabel: msg.mode == .dryRun ? "隔离试跑" : "构建指令",
+                modeLabel: msg.mode == .dryRun ? "安全试运行" : "修改指令",
                 text: msg.text
             )
         } else {
@@ -781,7 +782,7 @@ struct WorkersCenterView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.badge.exclamationmark")
                         .foregroundStyle(QMXTheme.warning)
-                    Text("试跑结果已过期：配置已变更，请重新试跑")
+                    Text("试运行结果已过期：配置已变更，请重新试运行")
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.warning)
                     Spacer()
@@ -797,7 +798,7 @@ struct WorkersCenterView: View {
                     Image(systemName: report.verifierPassed ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .font(QMXTypography.caption)
                         .foregroundStyle(report.verifierPassed ? QMXTheme.success : QMXTheme.warning)
-                    Text(report.verifierPassed ? "隔离试跑通过，尚未保存" : "隔离试跑未通过")
+                    Text(report.verifierPassed ? "安全试运行通过，尚未保存" : "安全试运行未通过")
                         .font(QMXTypography.cardTitle)
                         .foregroundStyle(report.verifierPassed ? QMXTheme.success : QMXTheme.warning)
                     Spacer()
@@ -825,7 +826,7 @@ struct WorkersCenterView: View {
 
             if !report.toolTrace.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("工具轨迹（\(report.toolTrace.count) 步）")
+                    Text("执行步骤（\(report.toolTrace.count) 步）")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
                     ForEach(report.toolTrace) { step in
@@ -855,7 +856,7 @@ struct WorkersCenterView: View {
             if let diff = report.gitDiff, diff.hasChanges {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("隔离 Git Diff")
+                        Text("文件改动预览")
                             .font(QMXTypography.monoLabel)
                             .foregroundStyle(QMXTheme.textTertiary)
                         Spacer()
@@ -924,14 +925,14 @@ struct WorkersCenterView: View {
                 } else {
                     HStack(spacing: QMXSpacing.xs) {
                         Image(systemName: "chevron.left")
-                        Text("全部代理")
+                        Text("全部助手")
                     }
                 }
             }
             .font(QMXTypography.label)
             .foregroundStyle(QMXTheme.textSecondary)
             .buttonStyle(.plain)
-            .help("返回已有专职代理总览")
+            .help("返回专职助手总览")
 
             workerSwitcherMenu
                 .frame(maxWidth: compact ? 132 : 220)
@@ -959,7 +960,7 @@ struct WorkersCenterView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("启用或停用此专职代理")
+                    .help("启用或停用此专职助手")
                 }
 
                 if !store.isCreatingNew && !(store.editingSpec?.identity.builtin ?? true) {
@@ -969,7 +970,7 @@ struct WorkersCenterView: View {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(.qmxDestructive)
-                    .help("删除此专职代理")
+                    .help("删除此专职助手")
                 }
             }
 
@@ -977,13 +978,13 @@ struct WorkersCenterView: View {
                 Menu {
                     if let slug = store.editingSpec?.slug {
                         let enabled = store.editingSpec?.identity.enabled ?? true
-                        Button(enabled ? "停用此代理" : "启用此代理") {
+                        Button(enabled ? "停用此助手" : "启用此助手") {
                             Task { await store.toggle(slug: slug, enabled: !enabled, brainClient: brainClient) }
                         }
                     }
                     if !(store.editingSpec?.identity.builtin ?? true) {
                         Divider()
-                        Button("删除此专职代理", role: .destructive) {
+                        Button("删除此专职助手", role: .destructive) {
                             showDeleteConfirm = true
                         }
                     }
@@ -997,7 +998,7 @@ struct WorkersCenterView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(width: 28, height: 28)
-                .help("更多代理操作")
+                .help("更多助手操作")
             }
 
             Button {
@@ -1010,13 +1011,13 @@ struct WorkersCenterView: View {
                 Image(systemName: "slider.horizontal.3")
             }
             .buttonStyle(.qmxIcon)
-            .accessibilityLabel(studioIsWide ? "收起或展开代理属性" : "打开代理属性")
-            .help("代理属性")
+            .accessibilityLabel(studioIsWide ? "收起或展开助手设置" : "打开助手设置")
+            .help("助手设置")
 
             Button {
                 Task { await store.saveEditing(brainClient: brainClient) }
             } label: {
-                Text(compact ? "保存" : "保存代理")
+                Text(compact ? "保存" : "保存助手")
             }
             .buttonStyle(.qmxProminent)
             .disabled(store.isSaving || !store.hasUnsavedChanges)
@@ -1027,7 +1028,7 @@ struct WorkersCenterView: View {
     private var workerSwitcherMenu: some View {
         Menu {
             if !store.items.isEmpty {
-                Section("已配置的专职代理") {
+                Section("已配置的专职助手") {
                     ForEach(store.items) { item in
                         Button {
                             requestSwitch(.existing(item))
@@ -1043,7 +1044,7 @@ struct WorkersCenterView: View {
             Button {
                 requestSwitch(.newBlank)
             } label: {
-                Label("新建专职代理", systemImage: "plus")
+                Label("新建专职助手", systemImage: "plus")
             }
         } label: {
             HStack(spacing: 6) {
@@ -1079,7 +1080,7 @@ struct WorkersCenterView: View {
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
-            .help("展开代理属性")
+            .help("展开助手设置")
             Divider().padding(.vertical, 4)
             ForEach(WorkerModuleID.allCases) { module in
                 Button {
@@ -1106,7 +1107,7 @@ struct WorkersCenterView: View {
     private var specInspector: some View {
         VStack(spacing: 0) {
             HStack(spacing: QMXSpacing.sm) {
-                Text("代理属性")
+                Text("助手设置")
                     .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
                 Text("按需展开修改")
@@ -1120,7 +1121,7 @@ struct WorkersCenterView: View {
                         Image(systemName: "xmark")
                     }
                     .buttonStyle(.qmxIcon)
-                    .help("收起代理属性")
+                    .help("收起助手设置")
                 } else {
                     Button("完成") {
                         showInspectorSheet = false
@@ -1217,11 +1218,11 @@ struct WorkersCenterView: View {
         case .mandate:
             return "\(spec.mandate.allowNetwork ? "允许联网" : "禁止联网") · \(shellLabel(spec.mandate.shellPolicy)) · \(writePolicyLabel(spec.mandate.surfaceWritePolicy))"
         case .tools:
-            return spec.tools.allowedPacks.isEmpty ? "未装配能力包" : spec.tools.allowedPacks.prefix(3).map(WorkerOptions.packLabel).joined(separator: "、")
+            return spec.tools.allowedPacks.isEmpty ? "未启用能力" : spec.tools.allowedPacks.prefix(3).map(WorkerOptions.packLabel).joined(separator: "、")
         case .output:
-            return "\(surfaceLabel(spec.output.defaultSurface)) · \(spec.output.systemInstructions.isEmpty ? "暂无专属指令" : "已设置执行指令")"
+            return "\(surfaceLabel(spec.output.defaultSurface)) · \(spec.output.systemInstructions.isEmpty ? "暂无专属要求" : "已设置执行要求")"
         case .verifier:
-            return "\(spec.verifier.acceptanceCriteria.count) 条验收标准 · \(spec.verifier.requireSourceURLs ? "要求来源" : "来源可选")"
+            return "\(spec.verifier.acceptanceCriteria.count) 条检查项 · \(spec.verifier.requireSourceURLs ? "要求来源" : "来源可选")"
         }
     }
 
@@ -1285,9 +1286,9 @@ struct WorkersCenterView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 qmxInputField("显示名称", placeholder: "例如：财务发票核对员", text: spec.identity.name)
-                qmxInputField("唯一标识 (slug)", placeholder: "lowercase_slug", text: spec.identity.slug, mono: true, disabled: !store.isCreatingNew)
+                qmxInputField("英文代号", placeholder: "例如：invoice_checker", text: spec.identity.slug, mono: true, disabled: !store.isCreatingNew)
             }
-            qmxInputField("职责简介", placeholder: "一句话描述该专职代理擅长的工作", text: spec.identity.description)
+            qmxInputField("职责简介", placeholder: "一句话描述该专职助手擅长的工作", text: spec.identity.description)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("图标").font(QMXTypography.label).foregroundStyle(QMXTheme.textSecondary)
@@ -1312,7 +1313,7 @@ struct WorkersCenterView: View {
             }
 
             qmxInputField(
-                "@ 触发别名（逗号分隔）",
+                "@ 唤起别名（逗号分隔）",
                 placeholder: "@发票核对, @invoice",
                 text: csvBinding(spec.identity.triggers.mentions, key: "identity.mentions"),
                 mono: true
@@ -1323,12 +1324,12 @@ struct WorkersCenterView: View {
     private func editorModel(_ spec: Binding<WorkerSpec>) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             qmxSegmentedRow(
-                label: "思考强度",
+                label: "思考深度",
                 options: [("off", "关闭"), ("low", "低"), ("medium", "中"), ("high", "高")],
                 selection: spec.model.thinkingEffort
             )
             qmxStepperRow("最大执行步数", value: spec.model.maxSteps, range: 2...64, step: 2)
-            qmxStepperRow("验收不通过最大返工次数", value: spec.model.maxReworks, range: 0...3, step: 1)
+            qmxStepperRow("检查未通过最大自动修正次数", value: spec.model.maxReworks, range: 0...3, step: 1)
         }
     }
 
@@ -1337,19 +1338,19 @@ struct WorkersCenterView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("允许联网访问").font(QMXTypography.label).foregroundStyle(QMXTheme.textPrimary)
-                    Text("关闭后底层代码将完全阻断外网请求").font(QMXTypography.caption).foregroundStyle(QMXTheme.textTertiary)
+                    Text("关闭后将完全禁止该助手访问外网").font(QMXTypography.caption).foregroundStyle(QMXTheme.textTertiary)
                 }
                 Spacer()
                 Toggle("", isOn: spec.mandate.allowNetwork).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
             qmxSegmentedRow(
-                label: "终端 Shell 策略",
-                options: [("deny", "禁止"), ("safe_only", "仅安全命令"), ("confirm", "需审批")],
+                label: "命令行权限",
+                options: [("deny", "禁止使用"), ("safe_only", "仅安全命令"), ("confirm", "每次需确认")],
                 selection: spec.mandate.shellPolicy
             )
             qmxSegmentedRow(
-                label: "工作区写入策略",
-                options: [("read_only", "只读"), ("propose_diff", "提议 Diff"), ("direct", "直接写入")],
+                label: "文件修改权限",
+                options: [("read_only", "仅查看"), ("propose_diff", "修改前先确认"), ("direct", "直接保存")],
                 selection: spec.mandate.surfaceWritePolicy
             )
         }
@@ -1357,7 +1358,8 @@ struct WorkersCenterView: View {
 
     private func editorTools(_ spec: Binding<WorkerSpec>) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("装配能力包（固定字典序以保护 KV Cache）")
+            // Tool packs are kept in sorted order internally to preserve prompt KV cache.
+            Text("可用能力")
                 .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textSecondary)
 
@@ -1398,8 +1400,8 @@ struct WorkersCenterView: View {
             }
 
             qmxInputField(
-                "显式禁用工具（逗号分隔）",
-                placeholder: "shell_exec, web_image_search",
+                "禁用的具体功能（高级）",
+                placeholder: "例如：shell_exec, web_image_search",
                 text: csvBinding(spec.tools.disableTools, key: "tools.disabled"),
                 mono: true
             )
@@ -1409,18 +1411,18 @@ struct WorkersCenterView: View {
     private func editorOutput(_ spec: Binding<WorkerSpec>) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             qmxSegmentedRow(
-                label: "默认产出面",
+                label: "默认输出形式",
                 options: [
-                    ("chat_report", "对话报告"),
-                    ("live_doc", "活文档"),
-                    ("live_sheet", "智能表"),
-                    ("file_bundle", "产物包"),
+                    ("chat_report", "对话回复"),
+                    ("live_doc", "文档"),
+                    ("live_sheet", "表格"),
+                    ("file_bundle", "文件包"),
                 ],
                 selection: spec.output.defaultSurface
             )
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("专职执行指令")
+                Text("专属执行要求")
                     .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textSecondary)
                 TextEditor(text: spec.output.systemInstructions)
@@ -1443,7 +1445,7 @@ struct WorkersCenterView: View {
     private func editorVerifier(_ spec: Binding<WorkerSpec>) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("强制包含真实来源 URL").font(QMXTypography.body).foregroundStyle(QMXTheme.textPrimary)
+                Text("必须附带信息来源链接").font(QMXTypography.body).foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
                 Toggle("", isOn: spec.verifier.requireSourceURLs).labelsHidden().toggleStyle(.switch).controlSize(.small)
             }
@@ -1503,13 +1505,13 @@ struct WorkersCenterView: View {
     // MARK: - Loading & Empty States
 
     private var loadingState: some View {
-        QMXPageStateView(style: .loading, title: "正在加载专职代理工作室…")
+        QMXPageStateView(style: .loading, title: "正在加载专职助手…")
     }
 
     private var emptyOnboardingState: some View {
         QMXPageStateView(
             style: store.statusIsError ? .error : .empty,
-            title: store.statusIsError ? "专职代理加载失败" : "打造你的第一位专职代理",
+            title: store.statusIsError ? "专职助手加载失败" : "打造你的第一位专职助手",
             message: store.statusMessage.isEmpty ? nil : store.statusMessage,
             actionTitle: store.statusIsError ? "重新加载" : "立即对话新建",
             action: {
@@ -1566,26 +1568,26 @@ struct WorkersCenterView: View {
 
     private func shellLabel(_ policy: String) -> String {
         switch policy {
-        case "safe_only": return "Shell 仅安全命令"
-        case "confirm": return "Shell 需审批"
-        default: return "禁 Shell"
+        case "safe_only": return "仅安全命令"
+        case "confirm": return "命令需确认"
+        default: return "禁用命令"
         }
     }
 
     private func writePolicyLabel(_ policy: String) -> String {
         switch policy {
-        case "read_only": return "只读"
-        case "direct": return "直接写入"
-        default: return "提议 Diff"
+        case "read_only": return "仅查看"
+        case "direct": return "直接保存"
+        default: return "修改前确认"
         }
     }
 
     private func surfaceLabel(_ surface: String) -> String {
         switch surface {
-        case "live_doc": return "活文档"
-        case "live_sheet": return "智能表"
-        case "file_bundle": return "产物包"
-        default: return "对话报告"
+        case "live_doc": return "文档"
+        case "live_sheet": return "表格"
+        case "file_bundle": return "文件包"
+        default: return "对话回复"
         }
     }
 

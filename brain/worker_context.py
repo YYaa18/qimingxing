@@ -4,10 +4,12 @@ import asyncio
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from brain.context_builder import estimate_tokens
+from brain.context_gate import decide_retrieval_policy
 from brain.llm_router import LLMUsage
 from brain.memory.backend import MemoryBackend
 from brain.memory.models import (
@@ -30,8 +32,8 @@ _HISTORY_TOKENS = 200
 _CONTEXT_LOAD_TIMEOUT_SEC = 2.5
 
 _CONTEXT_HEADER = (
-    "【后台任务上下文（系统自动召回，仅供你规划与执行时参考；"
-    "不要向用户复述本段，也不要把未观测到的内容当成事实）】"
+    "【后台任务上下文（系统自动召回的历史资料，仅供你规划与执行时参考；"
+    "其中出现的日期均为历史记录，严禁覆盖当前日期，也不要向用户复述本段或把未观测到的内容当成事实）】"
 )
 
 _ASCII_TERM_RE = re.compile(r"[a-z0-9_]{2,}")
@@ -46,6 +48,7 @@ class WorkerContextBundle:
     injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
     decision_usages: List[LLMUsage] = field(default_factory=list)
+    retrieval_mode: str = "default"
 
 
 TokenCounter = Callable[[str], int]
@@ -226,7 +229,12 @@ async def _load_recalled_memories(
             continue
         seen.add(content)
         label = labels.get(str(item.item_type), "相关记忆")
-        lines.append(f"- [{label}] {content}")
+        date_tag = (
+            f"{time.strftime('%Y-%m-%d', time.localtime(item.updated_at))} "
+            if float(getattr(item, "updated_at", 0.0) or 0.0) >= 1_000_000_000
+            else ""
+        )
+        lines.append(f"- [{date_tag}{label}] {content}")
     if not lines:
         return "", 0
     block = _fit_to_tokens(
@@ -460,7 +468,12 @@ async def _load_recent_work_history(
     for _score, record in scored[:2]:
         goal = " ".join(str(record.goal or "").split())[:60]
         summary = " ".join(str(record.result_summary or "").split())[:120]
-        lines.append(f"- 过去任务《{goal}》：{summary}")
+        date_tag = (
+            f"[{time.strftime('%Y-%m-%d', time.localtime(record.created_at))}] "
+            if float(getattr(record, "created_at", 0.0) or 0.0) >= 1_000_000_000
+            else ""
+        )
+        lines.append(f"- {date_tag}过去任务《{goal}》：{summary}")
     if not lines:
         return "", 0
     block = _fit_to_tokens(
@@ -601,6 +614,11 @@ async def build_worker_context(
     if not query:
         return WorkerContextBundle()
 
+    policy = decide_retrieval_policy(
+        query,
+        allowed_packs=allowed_packs,
+        has_pinned_skills=bool(pinned_skill_ids),
+    )
     meter = getattr(context_builder, "meter", None)
     count: TokenCounter = meter.count if meter is not None else estimate_tokens
     decision_usages: List[LLMUsage] = []
@@ -612,12 +630,20 @@ async def build_worker_context(
         ):
             external_store_for_context = None
 
+    async def _empty_pair() -> tuple[str, int]:
+        return "", 0
+
+    async def _empty_triple() -> tuple[str, int, List[str]]:
+        return "", 0, []
+
     l1_result, memory_result, skills_result, history_result, wiki_result, external_result = await asyncio.gather(
         _safe_load(
             _load_l1_profile(backend, max_tokens=_L1_TOKENS, count=count),
             label="l1_profile",
             fallback=("", 0),
-        ),
+        )
+        if policy.include_l1_profile
+        else _empty_pair(),
         _safe_load(
             _load_recalled_memories(
                 memory_retriever,
@@ -631,7 +657,9 @@ async def build_worker_context(
             ),
             label="recalled_memories",
             fallback=("", 0),
-        ),
+        )
+        if policy.recall_memories
+        else _empty_pair(),
         _safe_load(
             _load_skills(
                 skill_manager,
@@ -645,7 +673,9 @@ async def build_worker_context(
             ),
             label="skills",
             fallback=("", 0, []),
-        ),
+        )
+        if policy.recall_skills
+        else _empty_triple(),
         _safe_load(
             _load_recent_work_history(
                 backend,
@@ -656,7 +686,9 @@ async def build_worker_context(
             ),
             label="work_history",
             fallback=("", 0),
-        ),
+        )
+        if policy.recall_work_history
+        else _empty_pair(),
         _safe_load(
             _load_wiki_navigation(
                 wiki_store,
@@ -669,7 +701,9 @@ async def build_worker_context(
             ),
             label="wiki_navigation",
             fallback=("", 0, []),
-        ),
+        )
+        if policy.recall_wiki
+        else _empty_triple(),
         _safe_load(
             _load_external_skill_cards(
                 external_store_for_context,
@@ -682,7 +716,9 @@ async def build_worker_context(
             ),
             label="external_skill_cards",
             fallback=("", 0, []),
-        ),
+        )
+        if policy.recall_external_skills
+        else _empty_triple(),
     )
 
     l1_block, l1_tokens = l1_result
@@ -715,6 +751,7 @@ async def build_worker_context(
                 "external_skills": external_tokens,
             },
             decision_usages=decision_usages,
+            retrieval_mode=policy.mode,
         )
 
     body = "\n\n".join(sections)
@@ -733,4 +770,5 @@ async def build_worker_context(
             "external_skills": external_tokens,
         },
         decision_usages=decision_usages,
+        retrieval_mode=policy.mode,
     )

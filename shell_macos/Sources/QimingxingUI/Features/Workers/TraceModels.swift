@@ -14,15 +14,15 @@ enum PitfallCode: String, Codable, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .toolSchemaError: return "工具参数"
-        case .pathMandateViolation: return "路径越界"
+        case .toolSchemaError: return "参数错误"
+        case .pathMandateViolation: return "无权访问路径"
         case .safetyBlocked: return "安全拦截"
         case .approvalDenied: return "审批拒绝"
-        case .loopRepeat: return "重复循环"
-        case .verifierReject: return "验收打回"
-        case .detourWaste: return "绕路浪费"
-        case .contextOverflow: return "上下文溢出"
-        case .gitConflict: return "Git 冲突"
+        case .loopRepeat: return "重复重试"
+        case .verifierReject: return "检查未通过"
+        case .detourWaste: return "步骤冗余"
+        case .contextOverflow: return "内容超长"
+        case .gitConflict: return "文件冲突"
         }
     }
 
@@ -50,11 +50,11 @@ enum TracePhase: String, Codable, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .router: return "路由"
-        case .dispatch: return "派发"
+        case .router: return "分配"
+        case .dispatch: return "准备"
         case .execute: return "执行"
-        case .verify: return "校验"
-        case .deliver: return "交付"
+        case .verify: return "检查"
+        case .deliver: return "完成"
         }
     }
 
@@ -804,9 +804,9 @@ enum WorkerProposalStatus: String, Codable, CaseIterable, Sendable {
     var label: String {
         switch self {
         case .pending: return "待确认"
-        case .applied: return "已应用"
+        case .applied: return "已启用"
         case .dismissed: return "已忽略"
-        case .reverted: return "已回滚"
+        case .reverted: return "已撤销"
         }
     }
 }
@@ -957,7 +957,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
            let after = afterMetrics.pitfallRate,
            after > before {
             return String(
-                format: "指标劣化提醒：同类踩坑复发率由 %.1f%% 升至 %.1f%%，建议一键 Git 回滚并重新评估。",
+                format: "效果变差提醒：同类出错率从 %.1f%% 升至 %.1f%%，建议撤销本次调整并重新评估。",
                 before * 100,
                 after * 100
             )
@@ -966,7 +966,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
            let after = afterMetrics.successRate,
            after < before {
             return String(
-                format: "指标劣化提醒：成功率由 %.1f%% 降至 %.1f%%，若持续恶化可随时一键 Git 回滚。",
+                format: "效果变差提醒：成功率从 %.1f%% 降至 %.1f%%，若持续变差可随时撤销本次调整。",
                 before * 100,
                 after * 100
             )
@@ -977,7 +977,7 @@ struct WorkerProposal: Identifiable, Codable, Equatable, Sendable {
            (after - before) / before > 0.10 {
             let pct = ((after - before) / before) * 100
             return String(
-                format: "指标劣化提醒：单次平均耗时由 %.1fs 升至 %.1fs (+%.1f%%)，若持续恶化可随时一键 Git 回滚。",
+                format: "效果变差提醒：单次平均耗时从 %.1fs 升至 %.1fs (+%.1f%%)，若持续变差可随时撤销本次调整。",
                 before / 1000.0,
                 after / 1000.0,
                 pct

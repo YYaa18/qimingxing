@@ -34,6 +34,7 @@ from protocol.models import (
 
 from brain.audio import SentenceChunker
 from brain.context_budget import estimate_tools_tokens, resolve_context_budget
+from brain.context_gate import decide_retrieval_policy
 from brain.doc_office import inspect_document, inspect_text_summary
 from brain.intent_resolver import build_capability_catalog, build_intent_hint
 from brain.llm_router import LLMError, LLMRouter, LLMUsage
@@ -864,8 +865,20 @@ class TurnStreamMixin:
                     logger.debug("Failed building active task L3 table", exc_info=True)
                     return []
 
+            retrieval_policy = decide_retrieval_policy(
+                user_text,
+                turn_mode=turn_mode,
+                has_context_refs=bool(context_refs),
+                has_attachments=bool(attachments),
+                active_surfaces=active_surfaces,
+            )
+
             async def _fetch_skills() -> List[MemorySkill]:
-                if self.memory_backend is None or self.skill_manager is None:
+                if (
+                    not retrieval_policy.recall_skills
+                    or self.memory_backend is None
+                    or self.skill_manager is None
+                ):
                     return []
                 return await self.skill_manager.recall_skills(user_text)
 
@@ -897,7 +910,7 @@ class TurnStreamMixin:
                 )
                 recent_messages = [{"role": m.role, "content": m.content} for m in raw_msgs]
                 categories_map = {c.category_key: c for c in raw_categories}
-                if self.memory_retriever is not None:
+                if self.memory_retriever is not None and retrieval_policy.recall_memories:
                     selected_l1_ids = {
                         f.fact_id
                         for f in core_facts
@@ -1203,6 +1216,7 @@ class TurnStreamMixin:
                     config=self.config,
                     llm_router=self.llm_router,
                     memory_backend=self.memory_backend,
+                    memory_retriever=self.memory_retriever,
                     context_store=self.context_store,
                     cancel_event=cancel_event,
                     session_approved_tools=self._approval_scope_set(conn),
@@ -1506,7 +1520,7 @@ class TurnStreamMixin:
                         turn_usages=turn_usages,
                     )
                     actionable_steps = [
-                        s for s in trace_steps if s.tool_name != "work_history_inspect"
+                        s for s in trace_steps if s.tool_name not in ("work_history_inspect", "memory_search")
                     ]
                     if actionable_steps:
                         import json as _json

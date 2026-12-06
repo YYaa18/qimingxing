@@ -433,7 +433,7 @@ struct SettingsRootView: View {
             editorialSection("运行与外观") {
                 editorialRow(
                     title: "外观主题",
-                    subtitle: "「浅色」呈现 Crisp Paper，「深色」呈现 Herdr Graphite"
+                    subtitle: "浅色为纸张白，深色为炭黑，或跟随系统自动切换"
                 ) {
                     flatSegmentedPicker(
                         selection: $appearanceModeRaw,
@@ -475,8 +475,8 @@ struct SettingsRootView: View {
                 Divider().opacity(0.55)
 
                 editorialRow(
-                    title: "拖拽文件时晃动鼠标唤出托盘",
-                    subtitle: "在 Finder 中拖起文件并左右快速晃动鼠标，将在屏边弹出投喂托盘"
+                    title: "拖拽文件时晃动鼠标唤出暂存袋",
+                    subtitle: "在访达中拖起文件并左右快速晃动鼠标，将在屏边弹出文件暂存袋"
                 ) {
                     Toggle("", isOn: $dragShakeEnabled)
                         .labelsHidden()
@@ -666,7 +666,7 @@ struct SettingsRootView: View {
                 Divider().opacity(0.55)
 
                 permissionStatusRow(
-                    title: "日历与提醒事项（EventKit）",
+                    title: "日历与提醒事项",
                     granted: calendarsGranted && remindersGranted,
                     actionTitle: (calendarsGranted && remindersGranted) ? "已就绪" : "预授权"
                 ) {
@@ -717,7 +717,7 @@ struct SettingsRootView: View {
 
                 editorialRow(
                     title: "运行日志与问题诊断",
-                    subtitle: "一键复制已脱敏的系统版本、权限与最近日志，方便提交 GitHub Issue"
+                    subtitle: "一键复制已隐藏隐私信息的诊断信息，方便反馈问题"
                 ) {
                     HStack(spacing: 8) {
                         Button(diagnosticsCopied ? "已复制诊断 ✓" : "复制诊断信息") {
@@ -796,7 +796,7 @@ struct SettingsRootView: View {
             editorialSection("本地知识库") {
                 editorialRow(
                     title: "启用本地知识库",
-                    subtitle: "以本地 Markdown 为唯一事实来源，SQLite 索引可随时重建；私密页不参与自动召回"
+                    subtitle: "资料以本地文件保存，私密页面不会被 AI 自动读取"
                 ) {
                     Toggle("", isOn: $store.wikiEnabled)
                         .labelsHidden()
@@ -804,8 +804,8 @@ struct SettingsRootView: View {
                 }
                 Divider().opacity(0.55)
                 editorialRow(
-                    title: "后台任务完成后自动沉淀主题页与日记",
-                    subtitle: "自动汇总每日脉络、主题双链与研报产物"
+                    title: "后台任务完成后自动整理主题页与日记",
+                    subtitle: "自动整理每日摘要、关联主题与任务报告"
                 ) {
                     Toggle("", isOn: $store.wikiAutoCompile)
                         .labelsHidden()
@@ -845,10 +845,10 @@ struct SettingsRootView: View {
                 }
             }
 
-            editorialSection("后台任务与代码沙箱") {
+            editorialSection("后台任务与数据分析环境") {
                 editorialRow(
                     title: "重启后自动恢复中断的后台任务",
-                    subtitle: "只读/排队任务从检查点续跑；写操作中断后仍转为等待审批，绝不静默重放"
+                    subtitle: "中断的任务会自动从断点继续；涉及修改文件的步骤仍会先征得你的同意"
                 ) {
                     Toggle("", isOn: $store.autoResumeTasks)
                         .labelsHidden()
@@ -856,8 +856,8 @@ struct SettingsRootView: View {
                 }
                 Divider().opacity(0.55)
                 editorialRow(
-                    title: "启用本地 Python 数据分析沙箱",
-                    subtitle: "隔离执行数据分析与文档处理脚本，默认开启 macOS 内核级防越界隔离"
+                    title: "启用本地数据分析环境",
+                    subtitle: "在受限安全环境中运行分析脚本，默认禁止越界访问"
                 ) {
                     Toggle("", isOn: $store.sandboxEnabled)
                         .labelsHidden()
@@ -903,8 +903,8 @@ struct SettingsRootView: View {
                         }
                         Divider().opacity(0.55)
                         editorialRow(
-                            title: "强制 macOS Seatbelt 内核隔离",
-                            subtitle: "开启后拒绝联网与越界读取；若隔离不可用则直接拦截"
+                            title: "强制安全隔离运行",
+                            subtitle: "开启后禁止联网与越界读取；若安全环境不可用则直接拦截"
                         ) {
                             Toggle("", isOn: $store.sandboxUseSeatbelt)
                                 .labelsHidden()
@@ -914,21 +914,21 @@ struct SettingsRootView: View {
                         Divider().opacity(0.55)
                         VStack(spacing: 8) {
                             settingThresholdRow(
-                                "导航召回门槛",
+                                "资料联想严格度",
                                 value: $store.wikiReadMinNoul,
                                 range: 0.30...1.0,
                                 step: 0.05,
                                 format: "%.2f"
                             )
                             settingThresholdRow(
-                                "自动沉淀门槛",
+                                "自动整理门槛",
                                 value: $store.wikiWriteMinNoul,
                                 range: 0.30...1.0,
                                 step: 0.05,
                                 format: "%.2f"
                             )
                             settingThresholdRow(
-                                "写入日记门槛",
+                                "日记记录门槛",
                                 value: $store.wikiJournalMinNoul,
                                 range: 0.30...1.0,
                                 step: 0.05,
@@ -967,7 +967,7 @@ struct SettingsRootView: View {
             )
             Divider().frame(height: 22)
             usageMetric(
-                title: "前缀缓存命中率",
+                title: "缓存节省率",
                 value: String(format: "%.0f%%", store.todayUsage.cacheHitRate * 100),
                 unit: ""
             )
@@ -1105,22 +1105,22 @@ struct SettingsRootView: View {
                 }
             }
 
-            editorialSection("对话与感知") {
+            editorialSection("常用模型") {
                 slotRow("对话", slot: $store.chatSlot, kind: .chat, showVoice: false)
                     .padding(.vertical, 8)
                 Divider().opacity(0.55)
-                slotRow("识图 / 看屏 / OCR", slot: $store.visionSlot, kind: .vision, showVoice: false)
+                slotRow("看图与屏幕识别", slot: $store.visionSlot, kind: .vision, showVoice: false)
                     .padding(.vertical, 8)
                 Divider().opacity(0.55)
-                slotRow("后台快任务", slot: $store.fastSlot, kind: .fast, showVoice: false)
+                slotRow("轻量辅助任务", slot: $store.fastSlot, kind: .fast, showVoice: false)
                     .padding(.vertical, 8)
             }
 
-            editorialSection("高级模型路由与底层决策") {
-                DisclosureGroup("展开自定义后台执行、规划验收与快筛阈值") {
+            editorialSection("高级模型分配与容错") {
+                DisclosureGroup("展开自定义任务分工、失败重试与备用模型") {
                     VStack(alignment: .leading, spacing: 0) {
                         editorialRow(
-                            title: "后台执行跟随对话模型",
+                            title: "后台任务跟随对话模型",
                             subtitle: "关闭后可为后台长任务单独指定高性价比模型"
                         ) {
                             Toggle("", isOn: $store.workerFollowsChat)
@@ -1134,12 +1134,12 @@ struct SettingsRootView: View {
                         }
                         if !store.workerFollowsChat {
                             Divider().opacity(0.55)
-                            slotRow("后台执行", slot: $store.workerSlot, kind: .fast, showVoice: false)
+                            slotRow("后台任务执行", slot: $store.workerSlot, kind: .fast, showVoice: false)
                                 .padding(.vertical, 8)
                         }
                         Divider().opacity(0.55)
                         editorialRow(
-                            title: "规划与重规划模型跟随后台执行",
+                            title: "规划模型跟随后台任务",
                             subtitle: "关闭后可在复杂任务规划阶段单独指定推理模型"
                         ) {
                             Toggle("", isOn: $store.plannerFollowsWorker)
@@ -1160,7 +1160,7 @@ struct SettingsRootView: View {
                         }
                         Divider().opacity(0.55)
                         editorialRow(
-                            title: "交付复核模型跟随后台执行",
+                            title: "检查复核模型跟随后台任务",
                             subtitle: "关闭后可为自动复核阶段单独指定评审模型"
                         ) {
                             Toggle("", isOn: $store.criticFollowsWorker)
@@ -1181,10 +1181,10 @@ struct SettingsRootView: View {
                         }
                         Divider().opacity(0.55)
                         editorialRow(
-                            title: "启用独立决策快筛模型",
+                            title: "单独指定轻量判断模型",
                             subtitle: store.decisionCustomModel
-                                ? "用于停滞检测、召回过滤与快速复核"
-                                : "未单独指定时，自动回退至「后台快任务」模型"
+                                ? "用于任务卡顿检测、资料筛选与快速检查"
+                                : "未单独指定时，自动使用「轻量辅助任务」模型"
                         ) {
                             Toggle("", isOn: $store.decisionCustomModel)
                                 .labelsHidden()
@@ -1197,41 +1197,41 @@ struct SettingsRootView: View {
                         }
                         if store.decisionCustomModel {
                             Divider().opacity(0.55)
-                            slotRow("决策模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
+                            slotRow("轻量判断模型", slot: $store.decisionSlot, kind: .fast, showVoice: false)
                                 .padding(.vertical, 8)
                         }
                         Divider().opacity(0.55)
                         VStack(alignment: .leading, spacing: 8) {
                             settingThresholdRow(
-                                "单次决策超时",
+                                "单次判断超时",
                                 value: $store.decisionTimeout,
                                 range: 1...30,
                                 step: 1,
                                 format: "%.0fs"
                             )
                             settingThresholdRow(
-                                "停滞检测最低置信度",
+                                "卡顿检测敏感度",
                                 value: $store.watchdogMinConfidence,
                                 range: 0.30...0.95,
                                 step: 0.05,
                                 format: "%.2f"
                             )
                             settingThresholdRow(
-                                "召回过滤门槛",
+                                "资料筛选门槛",
                                 value: $store.recallMinNoul,
                                 range: 0.30...0.95,
                                 step: 0.05,
                                 format: "%.2f"
                             )
                             settingThresholdRow(
-                                "快速复核门槛",
+                                "快速检查门槛",
                                 value: $store.criticFastpassNoul,
                                 range: 0.50...1.0,
                                 step: 0.05,
                                 format: "%.2f"
                             )
                             settingThresholdRow(
-                                "快速复核最低评分",
+                                "快速检查最低评分",
                                 value: $store.criticFastpassScore,
                                 range: 0...5,
                                 step: 0.25,
@@ -1242,27 +1242,27 @@ struct SettingsRootView: View {
                         Divider().opacity(0.55)
                             .padding(.top, 10)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("故障切换与指数退避重试")
+                            Text("失败重试与备用模型")
                                 .font(QMXTypography.label)
                                 .foregroundStyle(QMXTheme.textPrimary)
-                            Text("上游发生 429 限流、5xx 或超时且尚未输出内容时，自动按指数退避重试并切换至备用槽位。")
+                            Text("当主模型繁忙、超时或出错时，自动等待后重试，仍失败则切换到备用模型。")
                                 .font(QMXTypography.caption)
                                 .foregroundStyle(QMXTheme.textTertiary)
                                 .fixedSize(horizontal: false, vertical: true)
                             failoverSlotRow(
-                                "对话主槽位备用",
+                                "对话备用模型",
                                 selfSlot: "chat",
                                 slot: $store.chatSlot
                             )
                             if !store.workerFollowsChat {
                                 failoverSlotRow(
-                                    "后台执行备用",
+                                    "后台任务备用模型",
                                     selfSlot: "worker",
                                     slot: $store.workerSlot
                                 )
                             }
                             HStack(spacing: 10) {
-                                Text("瞬时错误重试次数")
+                                Text("失败重试次数")
                                     .font(QMXTypography.caption)
                                     .foregroundStyle(QMXTheme.textSecondary)
                                     .frame(width: 150, alignment: .leading)
@@ -1278,7 +1278,7 @@ struct SettingsRootView: View {
                             }
                             .frame(minHeight: 32)
                             settingThresholdRow(
-                                "初始退避间隔",
+                                "首次重试等待",
                                 value: Binding(
                                     get: { store.retryBaseDelaySec },
                                     set: { newValue in
@@ -1293,7 +1293,7 @@ struct SettingsRootView: View {
                                 format: "%.1fs"
                             )
                             settingThresholdRow(
-                                "最大退避上限",
+                                "最长重试等待",
                                 value: Binding(
                                     get: { max(store.retryBaseDelaySec, store.retryMaxDelaySec) },
                                     set: { newValue in
@@ -1448,7 +1448,7 @@ struct SettingsRootView: View {
         Divider().opacity(0.55)
         editorialRow(
             title: "原生联网搜索",
-            subtitle: "DeepSeek Flash 使用服务端检索并附来源引用"
+            subtitle: "由 DeepSeek 直接联网搜索并附带来源"
         ) {
             Toggle("", isOn: $store.deepseekNativeWeb)
                 .labelsHidden()
@@ -1456,8 +1456,8 @@ struct SettingsRootView: View {
         }
         Divider().opacity(0.55)
         editorialRow(
-            title: "内容安全校验",
-            subtitle: "按 DeepSeek high 级别审核输入输出"
+            title: "内容安全审核",
+            subtitle: "开启更严格的内容安全审核"
         ) {
             Toggle("", isOn: $store.deepseekSafety)
                 .labelsHidden()
@@ -1560,8 +1560,8 @@ struct SettingsRootView: View {
         }
         Divider().opacity(0.55)
         editorialRow(
-            title: "Google 搜索",
-            subtitle: "使用 Gemini 原生 googleSearch grounding 并附带来源"
+            title: "Google 联网搜索",
+            subtitle: "启用 Google 联网搜索并附带来源"
         ) {
             Toggle("", isOn: $store.geminiGoogleSearch)
                 .labelsHidden()
@@ -1569,8 +1569,8 @@ struct SettingsRootView: View {
         }
         Divider().opacity(0.55)
         editorialRow(
-            title: "网页上下文",
-            subtitle: "使用 Gemini urlContext 读取消息中的链接"
+            title: "自动读取网页链接",
+            subtitle: "自动读取消息中的网页链接内容"
         ) {
             Toggle("", isOn: $store.geminiURLContext)
                 .labelsHidden()
@@ -1636,14 +1636,14 @@ struct SettingsRootView: View {
                     .progressViewStyle(.linear)
                     .tint(stepPlanUsageTint)
                     Text(
-                        "剩余 \(Self.creditNumber(store.stepPlanUsage.remainingCredits)) / "
-                            + "\(Self.creditNumber(store.stepPlanUsage.totalCredits)) Credit · "
+                        "剩余额度 \(Self.creditNumber(store.stepPlanUsage.remainingCredits)) / "
+                            + "\(Self.creditNumber(store.stepPlanUsage.totalCredits)) · "
                             + String(format: "已用 %.1f%%", store.stepPlanUsage.usedPercent)
                     )
                     .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(QMXTheme.textSecondary)
                 } else {
-                    Text("暂未返回 Credit 额度数据")
+                    Text("暂未返回额度数据")
                         .font(.system(size: 11.5))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
@@ -1867,7 +1867,7 @@ struct SettingsRootView: View {
                         .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
                 }
                 Spacer(minLength: 0)
-                Text(provider.wrappedValue.modelCapabilities[model]?.source ?? "manual")
+                Text(Self.modelSourceLabel(provider.wrappedValue.modelCapabilities[model]?.source))
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
             }
@@ -2165,7 +2165,7 @@ struct SettingsRootView: View {
             Divider().opacity(0.55)
             shortcutRow("光标处插入", value: $store.insertAtCursorHotkey, defaultValue: "")
             Divider().opacity(0.55)
-            shortcutRow("投喂口袋", value: $store.dropPocketHotkey, defaultValue: "")
+            shortcutRow("文件暂存袋", value: $store.dropPocketHotkey, defaultValue: "")
             Divider().opacity(0.55)
             shortcutRow("屏幕圈选问答", value: $store.spatialLassoHotkey, defaultValue: "")
             Divider().opacity(0.55)
@@ -2196,11 +2196,19 @@ struct SettingsRootView: View {
         .frame(minHeight: 40)
     }
 
+    private static func modelSourceLabel(_ raw: String?) -> String {
+        switch (raw ?? "manual").lowercased() {
+        case "catalog": return "内置"
+        case "provider_api", "api": return "自动同步"
+        default: return "手动"
+        }
+    }
+
     private var mcpEditorialPane: some View {
-        editorialSection("MCP 外部服务扩展") {
+        editorialSection("外部工具扩展 (MCP)") {
             editorialRow(
-                title: "已挂载 \(store.mcpServers.count) 个 MCP 服务",
-                subtitle: "支持在 config.yaml 的 mcp.servers 中配置 stdio / SSE / HTTP 服务"
+                title: "已连接 \(store.mcpServers.count) 个外部扩展",
+                subtitle: "连接第三方服务与工具；可在配置文件中添加自定义服务"
             ) {
                 HStack(spacing: 8) {
                     Button("打开配置文件") {

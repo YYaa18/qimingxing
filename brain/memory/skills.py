@@ -24,7 +24,7 @@ logger = logging.getLogger("qimingxing.memory.skills")
 _EXPLICIT_LEARN_RE = re.compile(
     r"(记住这个(操作|流程|步骤|技能)|保存为技能|以后就这样做|learn this skill)"
 )
-_NON_SKILL_SEARCH_TOOLS = {"web_search", "web_fetch", "work_history_inspect"}
+_NON_SKILL_SEARCH_TOOLS = {"web_search", "web_fetch", "memory_search", "work_history_inspect"}
 
 # Prompt text is single-sourced from brain/skills/contracts/*.dev.md. Editing
 # the contract updates both documentation and runtime without a second copy.
@@ -197,7 +197,7 @@ class SkillManager:
         ok_steps = [
             s
             for s in trace_steps
-            if s.status == "ok" and s.tool_name != "work_history_inspect"
+            if s.status == "ok" and s.tool_name not in ("work_history_inspect", "memory_search")
         ]
         if not ok_steps:
             return False

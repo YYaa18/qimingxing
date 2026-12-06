@@ -996,6 +996,7 @@ class WorkerRunMixin:
                     config=self.config,
                     llm_router=self.llm_router,
                     memory_backend=self.backend,
+                    memory_retriever=getattr(self, "memory_retriever", None),
                     cancel_event=cancel_ev,
                     session_approved_tools=task_approved_tools,
                     on_status=_on_status,

@@ -131,7 +131,7 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
         if not trace_data.get("spans"):
             raise HTTPException(status_code=404, detail="trace not found")
         body = await _optional_json_body(request)
-        config = getattr(request.app.state, "config", None)
+        config = getattr(request.app.state, "config", None) or getattr(deps, "config", None)
         case = export_pitfall_trace_to_l2_case(trace_data, config=config)
         if case is None:
             raise HTTPException(status_code=422, detail="trace contains no exportable goal")
@@ -189,6 +189,18 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
         service = _service(request, "proposal_service")
         return JSONResponse({"status": "ok", "proposals": [_wire_proposal(item) for item in await service.list_for_worker(slug)]})
 
+    def _resolve_gate_runtime(request: Request) -> tuple[Any, Any, Any]:
+        hub = getattr(deps, "hub", None) or getattr(request.app.state, "hub", None)
+        task_runner = getattr(deps, "task_runner", None) or getattr(request.app.state, "task_runner", None)
+        llm_router = getattr(request.app.state, "llm_router", None) or getattr(hub, "llm_router", None)
+        full_registry = (
+            getattr(request.app.state, "tool_registry", None)
+            or getattr(hub, "tool_registry", None)
+            or getattr(task_runner, "tool_registry", None)
+        )
+        config = getattr(request.app.state, "config", None) or getattr(deps, "config", None)
+        return llm_router, full_registry, config
+
     @router.post("/api/workers/{slug}/proposals/{proposal_id}/regression-gate")
     async def preview_proposal_regression_gate(
         request: Request, slug: str, proposal_id: str
@@ -196,6 +208,7 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
         _check_loopback(request, deps)
         service = _service(request, "proposal_service")
         body = await _optional_json_body(request)
+        llm_router, full_registry, config = _resolve_gate_runtime(request)
         try:
             gate = await service.run_regression_gate(
                 proposal_id,
@@ -203,9 +216,9 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
                 window_days=int(body.get("window_days") or 30),
                 max_cases=int(body.get("max_cases") or 5),
                 min_pass_rate=float(body.get("min_pass_rate", 0.8)),
-                llm_router=getattr(request.app.state, "llm_router", None),
-                full_registry=getattr(request.app.state, "tool_registry", None),
-                config=getattr(request.app.state, "config", None),
+                llm_router=llm_router,
+                full_registry=full_registry,
+                config=config,
             )
         except WorkerSpecError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -219,6 +232,7 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
         run_gate = bool(body.get("run_regression_gate", False))
         try:
             if run_gate:
+                llm_router, full_registry, config = _resolve_gate_runtime(request)
                 proposal = await service.apply(
                     proposal_id,
                     expected_slug=slug,
@@ -226,9 +240,9 @@ def build_traces_router(*, deps: RouteDeps) -> APIRouter:
                     min_pass_rate=float(body.get("min_pass_rate", 0.8)),
                     window_days=int(body.get("window_days") or 30),
                     max_cases=int(body.get("max_cases") or 5),
-                    llm_router=getattr(request.app.state, "llm_router", None),
-                    full_registry=getattr(request.app.state, "tool_registry", None),
-                    config=getattr(request.app.state, "config", None),
+                    llm_router=llm_router,
+                    full_registry=full_registry,
+                    config=config,
                 )
             else:
                 proposal = await service.apply(proposal_id, expected_slug=slug)

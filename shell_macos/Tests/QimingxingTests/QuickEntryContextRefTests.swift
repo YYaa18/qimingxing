@@ -46,7 +46,7 @@ final class QuickEntryContextRefTests: XCTestCase {
     func testPromoteModesExposeTheThreeTargets() {
         XCTAssertEqual(
             QuickEntryPromoteMode.allCases.map(\.rawValue),
-            ["活文档", "新智能表", "追加至现有表"]
+            ["文档", "新智能表", "追加至现有表"]
         )
     }
 }

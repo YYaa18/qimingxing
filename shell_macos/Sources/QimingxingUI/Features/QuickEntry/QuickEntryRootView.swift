@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum QuickEntryPromoteMode: String, CaseIterable, Identifiable {
-    case liveDoc = "活文档"
+    case liveDoc = "文档"
     case newSheet = "新智能表"
     case appendSheet = "追加至现有表"
 
@@ -159,7 +159,7 @@ struct QuickEntryRootView: View {
                         kind: "worker",
                         ref: "doc_secretary",
                         title: "办公文档秘书",
-                        subtitle: "专职代理 · @文档秘书",
+                        subtitle: "专职助手 · @文档秘书",
                         revision: nil
                     ),
                     QuickEntryContextCandidate(
@@ -180,7 +180,7 @@ struct QuickEntryRootView: View {
                         kind: "live_doc",
                         ref: "docs/q4-channel-review.md",
                         title: "Q4 渠道复盘",
-                        subtitle: "活文档 · AI 产出",
+                        subtitle: "文档 · AI 产出",
                         revision: nil
                     ),
                     QuickEntryContextCandidate(
@@ -586,7 +586,7 @@ struct QuickEntryRootView: View {
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("取消派给此专职代理")
+                    .help("取消派给此专职助手")
                 }
             }
 
@@ -612,7 +612,7 @@ struct QuickEntryRootView: View {
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("取消关联当前活文档")
+                    .help("取消关联当前文档")
                 }
             } else if let sel = inputState.capturedSelection {
                 HStack(spacing: 6) {
@@ -829,7 +829,7 @@ struct QuickEntryRootView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索专职代理、智能表、活文档或主题…", text: $contextPickerQuery)
+                TextField("搜索专职助手、智能表、文档或主题…", text: $contextPickerQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -1089,7 +1089,7 @@ struct QuickEntryRootView: View {
                     kind: "worker",
                     ref: item.slug,
                     title: item.spec.identity.name,
-                    subtitle: "专职代理 · \(WorkersStore.callAlias(for: item.spec))",
+                    subtitle: "专职助手 · \(WorkersStore.callAlias(for: item.spec))",
                     revision: nil
                 )
             }
@@ -1107,7 +1107,7 @@ struct QuickEntryRootView: View {
                     kind: "live_doc",
                     ref: item.path,
                     title: item.title,
-                    subtitle: "活文档 · \(item.originLabel)",
+                    subtitle: "文档 · \(item.originLabel)",
                     revision: nil
                 )
             }
@@ -2276,7 +2276,7 @@ struct QuickEntryRootView: View {
         }
         switch promoteMode {
         case .liveDoc:
-            return "沉淀为活文档"
+            return "保存为文档"
         case .newSheet:
             return "创建智能表"
         case .appendSheet:

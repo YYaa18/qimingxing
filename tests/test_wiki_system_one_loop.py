@@ -79,6 +79,7 @@ async def test_worker_context_injects_wiki_index_card_not_full_body(
         decision_router=fake,
         wiki_store=store,
         wiki_min_noul=0.70,
+        allowed_packs=["knowledge_wiki"],
     )
     assert bundle.injected_wiki_paths == ["topics/invoice.md"]
     assert "topics/invoice.md" in bundle.text

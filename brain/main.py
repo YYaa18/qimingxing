@@ -436,6 +436,7 @@ def create_app(
     app.state.memory_retriever = retriever
     app.state.memory_extractor = extractor
     app.state.hub = hub
+    app.state.tool_registry = hub.tool_registry
     app.state.scheduler = active_scheduler
     app.state.task_runner = task_runner
     app.state.trace_query_service = trace_query_service

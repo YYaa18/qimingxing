@@ -38,7 +38,7 @@ from brain.tools.desktop_io import (
     is_sensitive_path,
 )
 from brain.tools.executor import ToolExecutor, ToolLoopResult
-from brain.tools.history_tool import WorkHistoryInspectTool
+from brain.tools.history_tool import MemorySearchTool, WorkHistoryInspectTool
 from brain.tools.image_gen import ImageGenerationTool
 from brain.tools.image_search import (
     CompositeImageSearchProvider,
@@ -146,6 +146,7 @@ def build_default_tool_registry(
         max_tree_depth=config.batch_context.max_tree_depth,
     ))
     registry.register(InboxScanTool(config))
+    registry.register(MemorySearchTool())
     registry.register(WorkHistoryInspectTool())
     registry.register(TraceInspectTool())
     registry.register(DocInspectTool())
@@ -267,6 +268,7 @@ __all__ = [
     "TavilyImageSearchProvider",
     "WebFetchTool",
     "WebSearchTool",
+    "MemorySearchTool",
     "WorkHistoryInspectTool",
     "actions_for_media_type",
     "build_default_tool_registry",

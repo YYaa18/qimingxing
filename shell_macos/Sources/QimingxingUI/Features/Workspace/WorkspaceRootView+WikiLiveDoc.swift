@@ -71,7 +71,7 @@ extension WorkspaceRootView {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(wikiSourceMode ? "切回富文本活文档模式" : "切换 Markdown 源码模式")
+                    .help(wikiSourceMode ? "切回富文本编辑模式" : "切换源码模式")
 
                     Button {
                         Task { await store.setWikiPrivate(!page.isPrivate) }

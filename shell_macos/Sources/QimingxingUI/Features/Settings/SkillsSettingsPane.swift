@@ -317,8 +317,8 @@ struct SkillsSettingsPane: View {
     private var externalSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("外部技能会经过来源分级（Tier A/B）、SHA-256 校验与双层安全扫描后安装。")
-                    .font(.system(size: 12))
+                Text("安装外部技能前会自动检查来源可信度、文件完整性与潜在风险。")
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -330,7 +330,7 @@ struct SkillsSettingsPane: View {
                 emptyCard(
                     icon: "shippingbox",
                     title: "尚无外部领域技能",
-                    message: "在对话中让启明星用 skill_discover 发现、skill_install 安装（会弹出安全扫描与审批）；安装后可在这里启停、校验、重置心得或卸载。"
+                    message: "在对话中直接让启明星搜索并安装需要的技能（安装前会先请你确认）；安装后可在这里启停、重新检查、清空使用记录或卸载。"
                 )
             } else {
                 ForEach(snapshot.external) { skill in
@@ -386,7 +386,7 @@ struct SkillsSettingsPane: View {
             HStack(spacing: 10) {
                 Text(skill.statsLabel)
                 if skill.reworks > 0 {
-                    Text("返工 \(skill.reworks) 次")
+                    Text("自动修正 \(skill.reworks) 次")
                 }
                 if skill.avgSteps > 0 {
                     Text("平均 \(String(format: "%.1f", skill.avgSteps)) 步")
@@ -395,28 +395,28 @@ struct SkillsSettingsPane: View {
                     Text("最近 \(lastUsed.formatted(date: .abbreviated, time: .shortened))")
                 }
             }
-            .font(.system(size: 12, design: .monospaced))
+            .font(QMXTypography.monoLabel)
             .foregroundStyle(QMXTheme.textTertiary)
 
             if skill.isQuarantined || !skill.integrityOK {
                 Text("技能文件已被外部改动，已自动隔离")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.danger)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(QMXTheme.danger.opacity(0.10))
                     )
             }
             if skill.hasSecurityRisk {
                 Text(
-                    "安全扫描：\(skill.securityRiskLevel)"
+                    "安全检查：\(skill.securityRiskLevel)"
                     + (skill.securityFindingsCount > 0
-                       ? " · \(skill.securityFindingsCount) 条发现"
+                       ? " · \(skill.securityFindingsCount) 条提醒"
                        : "")
                 )
-                .font(.system(size: 12, weight: .medium))
+                .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.warning)
             }
             if !skill.sourceURL.isEmpty, let url = URL(string: skill.sourceURL) {
@@ -424,7 +424,7 @@ struct SkillsSettingsPane: View {
                     NSWorkspace.shared.open(url)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 12))
+                .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.accent)
             }
             if !skill.overlay.isEmpty {
@@ -435,7 +435,7 @@ struct SkillsSettingsPane: View {
                     Button("在访达中打开") { revealExternal(skill) }
                         .buttonStyle(.qmxSecondary)
                 }
-                Button("重置心得") {
+                Button("清空使用记录") {
                     Task { await resetExternalOverlay(skill) }
                 }
                 .buttonStyle(.qmxSecondary)
@@ -726,7 +726,7 @@ struct SkillsSettingsPane: View {
         let result = await brainClient.resetSkillOverlay(skillId: skill.skillId)
         if result.0 != nil {
             await reloadSkills()
-            statusMessage = "已重置「\(skill.name)」的伴生心得"
+            statusMessage = "已清空「\(skill.name)」的使用记录"
         } else {
             statusMessage = result.1
         }

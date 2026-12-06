@@ -77,11 +77,11 @@ final class MenuBarController: NSObject {
         let hasBadge = dropPocketBadgeCount > 0 || tasks > 0
         statusItem.button?.image = Self.makeStarImage(size: 16, hasBadge: hasBadge)
         if tasks > 0, dropPocketBadgeCount > 0 {
-            statusItem.button?.toolTip = "启明星 Qimingxing（\(tasks) 个后台任务 · 投喂口袋 \(dropPocketBadgeCount) 项素材）"
+            statusItem.button?.toolTip = "启明星 Qimingxing（\(tasks) 个后台任务 · 文件暂存袋 \(dropPocketBadgeCount) 项素材）"
         } else if tasks > 0 {
             statusItem.button?.toolTip = "启明星 Qimingxing（\(tasks) 个后台任务）"
         } else if dropPocketBadgeCount > 0 {
-            statusItem.button?.toolTip = "启明星 Qimingxing（投喂口袋中有 \(dropPocketBadgeCount) 项素材）"
+            statusItem.button?.toolTip = "启明星 Qimingxing（文件暂存袋中有 \(dropPocketBadgeCount) 项素材）"
         } else {
             statusItem.button?.toolTip = "启明星 Qimingxing"
         }
@@ -165,7 +165,7 @@ final class MenuBarController: NSObject {
 
         // 桌面工具
         addAction(titled("光标处插入", hotkey: brainClient.insertAtCursorHotkey), #selector(menuInsert))
-        addAction(titled("投喂口袋", hotkey: brainClient.dropPocketHotkey), #selector(menuDropPocket))
+        addAction(titled("文件暂存袋", hotkey: brainClient.dropPocketHotkey), #selector(menuDropPocket))
         addAction(titled("屏幕圈选问答", hotkey: brainClient.spatialLassoHotkey), #selector(menuSpatialLasso))
 
         contextMenu.addItem(.separator())
@@ -268,7 +268,7 @@ struct MenuBarPopoverView: View {
             if let onOpenDropPocket {
                 MenuActionRow(
                     icon: "tray.and.arrow.down",
-                    title: "投喂口袋",
+                    title: "文件暂存袋",
                     keycap: displayKeycap(brainClient.dropPocketHotkey),
                     action: onOpenDropPocket
                 )

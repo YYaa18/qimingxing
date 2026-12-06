@@ -189,20 +189,45 @@ class WorkerSpecStore:
         )
         return self.get(clean), commit_sha
 
+    @property
+    def has_git_repo(self) -> bool:
+        return (
+            self.git_engine is not None
+            and self.repo_root is not None
+            and (self.repo_root / ".git").exists()
+        )
+
     async def save_committed(
         self,
         spec: WorkerSpec,
         *,
         expected_base_commit: str = "",
+        expected_before_yaml: str = "",
     ) -> Tuple[WorkerSpec, str]:
-        """Atomically save a proposal patch and require a real path-scoped Git commit."""
-        if self.git_engine is None or self.repo_root is None:
-            raise WorkerSpecError("Worker 提案应用需要 Git 仓库")
+        """Atomically save a proposal patch with Git commit when available, or YAML snapshot guard otherwise."""
         self.ensure()
         clean = self._validate_slug(spec.slug)
         spec.validate_references()
         spec.identity.builtin = clean in BUILTIN_WORKERS
         path = self._worker_path(clean)
+        if not self.has_git_repo:
+            async with _repo_lock(self.root):
+                if expected_before_yaml:
+                    try:
+                        current_spec = self.get(clean)
+                        current_yaml = yaml.safe_dump(
+                            current_spec.to_yaml_dict(),
+                            allow_unicode=True,
+                            sort_keys=False,
+                        )
+                    except WorkerSpecError:
+                        current_yaml = ""
+                    if current_yaml.strip() and current_yaml.strip() != expected_before_yaml.strip():
+                        raise WorkerSpecError("Worker 配置已被其他修改，请刷新后重试")
+                self._atomic_write_yaml(path, spec)
+                return self.get(clean), ""
+
+        assert self.git_engine is not None and self.repo_root is not None
         async with _repo_lock(self.repo_root):
             head = await self.git_engine.current_head(self.repo_root)
             if expected_base_commit and head != expected_base_commit:
@@ -233,16 +258,33 @@ class WorkerSpecStore:
         self,
         slug: str,
         applied_commit: str,
+        *,
+        restore_yaml: str = "",
     ) -> Tuple[WorkerSpec, str]:
-        """Revert a path-scoped proposal commit and return the restored spec."""
-        if self.git_engine is None or self.repo_root is None or not applied_commit:
-            raise WorkerSpecError("Worker 提案回滚缺少 Git 提交")
+        """Revert a proposal via Git commit when available, or restore the before_yaml snapshot."""
         clean = self._validate_slug(slug)
-        async with _repo_lock(self.repo_root):
-            result = await self.git_engine.revert_ticket(self.repo_root, applied_commit)
-            if not result.ok:
-                raise WorkerSpecError(result.message or "Worker 提案回滚冲突")
-            return self.get(clean), result.merged_commit
+        if self.has_git_repo and applied_commit:
+            assert self.git_engine is not None and self.repo_root is not None
+            async with _repo_lock(self.repo_root):
+                result = await self.git_engine.revert_ticket(self.repo_root, applied_commit)
+                if not result.ok:
+                    raise WorkerSpecError(result.message or "Worker 提案回滚冲突")
+                return self.get(clean), result.merged_commit
+        if restore_yaml:
+            try:
+                raw = yaml.safe_load(restore_yaml)
+                restored = WorkerSpec.model_validate(raw)
+            except (yaml.YAMLError, ValidationError, TypeError) as exc:
+                raise WorkerSpecError(f"Worker 提案回滚快照无效: {exc}") from exc
+            if restored.slug != clean:
+                raise WorkerSpecError("Worker 提案回滚快照 slug 不匹配")
+            restored.validate_references()
+            restored.identity.builtin = clean in BUILTIN_WORKERS
+            path = self._worker_path(clean)
+            async with _repo_lock(self.root):
+                self._atomic_write_yaml(path, restored)
+                return self.get(clean), ""
+        raise WorkerSpecError("Worker 提案回滚缺少 Git 提交或原始快照")
 
     async def toggle(
         self,
