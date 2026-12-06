@@ -232,7 +232,7 @@ async def test_foreground_turn_skips_memory_and_skill_recall_on_realtime_query(
     conn = hub.register(_DummyWS())
     conn.role = "body"
     try:
-        await hub._run_turn(conn, "turn_rt_1", "查一下今天北京的雪什么时候会停", force_screen=False)
+        await hub._run_turn(conn, "turn_rt_1", "查一下今天北京的雪什么时候会停")
         assert retriever.calls == []
         assert skills.calls == []
         full_prompt = "\n".join(str(m.get("content") or "") for m in router.captured_messages)

@@ -143,7 +143,9 @@ async def test_external_skill_l0_card_and_discovery(tmp_path: Path) -> None:
             goal_prompt="请按发票对账流程处理表格",
             backend=backend,
             external_skill_store=store,
+            allowed_packs=["doc_office", "external_skills"],
         )
+        assert bundle.retrieval_mode == "workspace_task"
         assert item["skill_id"] in bundle.injected_external_skill_ids
         assert "外部技能目录" in bundle.text
 

@@ -206,3 +206,63 @@ def test_macos_quartz_frontmost_picker_skips_overlays_and_tracks_chrome() -> Non
     assert detect_self_window("", app_name="Godot", process_name="org.godotengine.godot") is True
     assert detect_self_window("", app_name="Qimingxing", process_name="com.qimingxing.desktop") is True
     assert detect_self_window("GitHub - Chrome", app_name="Google Chrome", process_name="com.google.Chrome") is False
+
+
+def test_capture_deletes_artifact_when_window_becomes_private_after_capture() -> None:
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from protocol.models import SensesCaptureRequestPayload
+    from senses.main import SensesAgent
+
+    normal = ActiveWindowInfo(app_name="VS Code", window_title="main.py")
+    private = ActiveWindowInfo(app_name="1Password", window_title="Vault")
+
+    class Provider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_active_window(self):
+            self.calls += 1
+            return normal if self.calls == 1 else private
+
+        def check_permission(self):
+            return SimpleNamespace(screen_capture=True, permission_hint="")
+
+    class Capture:
+        def __init__(self) -> None:
+            self.deleted = []
+
+        def capture_jpeg_bytes(self, *, max_edge: int = 1280):
+            return b"jpeg", 1280, 720
+
+        async def upload_artifact(self, image_bytes: bytes):
+            return "art_private_race"
+
+        async def delete_artifact(self, artifact_id: str):
+            self.deleted.append(artifact_id)
+
+    class WS:
+        def __init__(self) -> None:
+            self.messages = []
+
+        async def send(self, message):
+            self.messages.append(json.loads(message))
+
+    agent = object.__new__(SensesAgent)
+    agent.provider = Provider()
+    agent.guard = PrivacyGuard(mode="full_on_demand")
+    agent.capture = Capture()
+    agent._latest_raw_window = normal
+    agent._screen_perm_requested = False
+    ws = WS()
+
+    asyncio.run(agent.handle_capture_request(
+        ws,
+        SensesCaptureRequestPayload(request_id="req_race", turn_id="turn_race", reason="tool_triggered"),
+    ))
+
+    assert agent.capture.deleted == ["art_private_race"]
+    assert ws.messages[-1]["payload"]["status"] == "privacy_blocked"
+    assert ws.messages[-1]["payload"].get("artifact_id", "") == ""

@@ -688,7 +688,6 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 conn,
                 turn_id,
                 payload.text,
-                force_screen=False,
                 attachments=list(payload.attachments or []),
                 context_refs=list(payload.context_refs or []),
                 worker_slug=payload.worker_slug,
@@ -696,6 +695,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
                 thinking_mode=payload.thinking_mode,
+                permission_mode=payload.permission_mode,
             )
             return
 
@@ -741,21 +741,6 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             return
 
         turn_id = env.turn_id or new_turn_id()
-        if payload.action == "ask_with_screen":
-            user_text = str(payload.data.get("text") or "").strip() or "帮我看看我现在正在看的屏幕内容。"
-            await self._start_turn(
-                conn,
-                turn_id,
-                user_text,
-                force_screen=True,
-                context_refs=list(payload.context_refs or []),
-                worker_slug=payload.worker_slug,
-                allow_worker_mention_fallback=payload.allow_worker_mention_fallback,
-                turn_mode=payload.turn_mode or "default",
-                source_text=payload.source_text or "",
-                thinking_mode=payload.thinking_mode,
-            )
-            return
 
         # Card actions must match a card the server just issued. This is both
         # the anti-forgery check and the reason unknown actions can no longer
@@ -795,7 +780,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 )
             )
             return
-        await self._start_turn(conn, turn_id, prompt_text, force_screen=False)
+        await self._start_turn(conn, turn_id, prompt_text)
 
     async def _send_welcome(self, conn: ClientConnection) -> None:
         welcome = SystemWelcomePayload(
@@ -1474,7 +1459,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 turn_id=tid,
             )
         )
-        await self._start_turn(target, tid, transcript, force_screen=False)
+        await self._start_turn(target, tid, transcript)
 
     async def _run_tts_worker(
         self,

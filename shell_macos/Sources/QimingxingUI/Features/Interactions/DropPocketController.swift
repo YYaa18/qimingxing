@@ -688,7 +688,7 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
         if !snippets.isEmpty {
             prompt += "\n\n" + snippets.joined(separator: "\n---\n")
         }
-        brainClient.sendText(prompt, attachments: attachments, includeScreen: false)
+        brainClient.sendText(prompt, attachments: attachments)
         TaskToastController.shared.show(
             title: "已派发 · \(ShelfQuickSlot.summary.rawValue)",
             message: "正在后台处理暂存素材，完成后将在工作区与通知提示",
@@ -984,7 +984,7 @@ final class DropPocketController: NSObject, ObservableObject, NSWindowDelegate {
             if !allSnippets.isEmpty {
                 prompt += "\n\n" + allSnippets.joined(separator: "\n---\n")
             }
-            self.brainClient.sendText(prompt, attachments: uploadedAttachments, includeScreen: false)
+            self.brainClient.sendText(prompt, attachments: uploadedAttachments)
             TaskToastController.shared.show(
                 title: "已派发 · \(slot.rawValue)",
                 message: "正在后台处理素材，完成后将在工作区与通知提示",

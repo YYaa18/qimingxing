@@ -553,9 +553,10 @@ struct ApprovalModalView: View {
                 }
                 ForEach(
                     ApprovalDetailOrder.sortedKeys(Array(item.details.keys)).filter {
-                        item.toolName != "skill_install"
-                            || !["scan_summary", "risk_flags", "source_tier", "writable_paths"]
-                                .contains($0)
+                        $0 != "allow_remember"
+                            && (item.toolName != "skill_install"
+                                || !["scan_summary", "risk_flags", "source_tier", "writable_paths"]
+                                    .contains($0))
                     },
                     id: \.self
                 ) { key in
@@ -746,6 +747,7 @@ struct ApprovalModalView: View {
         case "wiki_compile": return "允许更新本地知识库主题页？"
         case "journal_append": return "允许写入今日知识库日记？"
         case "python_sandbox": return "允许在安全环境中运行数据分析？"
+        case "screen_understand": return "允许读取当前屏幕并理解画面内容？"
         case "skill_install": return "允许安装外部领域技能？"
         case "skill_manage": return "允许修改或卸载技能配置？"
         default: return "允许执行这项操作？"
@@ -759,6 +761,7 @@ struct ApprovalModalView: View {
         switch item.toolName {
         case "wiki_compile", "journal_append": return "来自启明星知识库"
         case "python_sandbox": return "来自本地数据分析"
+        case "screen_understand": return "来自当前对话的主动看屏"
         case "skill_install": return "来自外部技能扩展"
         case "skill_manage": return "来自启明星技能管理"
         default: return "来自启明星"
@@ -800,6 +803,9 @@ struct ApprovalModalView: View {
         case "risk_flags": return "风险提醒"
         case "writable_paths": return "可写目录"
         case "use_seatbelt": return "安全隔离"
+        case "scope": return "读取范围"
+        case "purpose": return "用途"
+        case "focus": return "观察重点"
         default: return key.replacingOccurrences(of: "_", with: " ")
         }
     }

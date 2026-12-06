@@ -39,8 +39,10 @@ _EXPECTED_ROUTER_TOOLS = {
     "macos_notes_search",
     "macos_reminders_create",
     "macos_reminders_list",
+    "memory_search",
     "open_qimingxing_ui",
     "schedule_task",
+    "screen_understand",
     "sheet_propose_diff",
     "sheet_query",
     "sheet_read",
@@ -107,6 +109,7 @@ def test_all_declared_pack_tools_exist_and_worker_registry_isolated() -> None:
     # Control-plane tools must never be granted through a pack.
     assert "task_dispatch" not in declared
     assert "bg_task_submit" not in declared
+    assert "screen_understand" not in declared
 
 
 def test_distillation_prompts_are_single_sourced() -> None:

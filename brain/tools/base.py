@@ -19,6 +19,7 @@ from brain.platform import (
     HostCapabilityResult,
     SurfaceActionResult,
 )
+from brain.tools.permissions import decide_tool_permission, normalize_permission_mode
 from brain.utils import truncate_head_tail
 from protocol.models import RiskLevel
 
@@ -179,6 +180,8 @@ class ToolResult:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+ScreenUnderstandInvoker = Callable[[str], Awaitable[ToolResult]]
+
 ApprovalRequester = Callable[
     [str, RiskLevel, str, Dict[str, Any], int], Awaitable[Tuple[bool, bool]]
 ]
@@ -218,6 +221,8 @@ class ToolExecutionContext:
         on_ui_command: Optional[UICommandSender] = None,
         on_host_capability: Optional[HostCapabilityInvoker] = None,
         on_surface_action: Optional[SurfaceActionInvoker] = None,
+        on_screen_understand: Optional[ScreenUnderstandInvoker] = None,
+        permission_mode: str = "confirm",
         usage_collector: Optional[List[LLMUsage]] = None,
         task_runner: Any = None,
         allowed_tools: Optional[Set[str]] = None,
@@ -254,6 +259,8 @@ class ToolExecutionContext:
         self._on_ui_command = on_ui_command
         self._on_host_capability = on_host_capability
         self._on_surface_action = on_surface_action
+        self._on_screen_understand = on_screen_understand
+        self.permission_mode = normalize_permission_mode(permission_mode)
         self._default_host_broker: Optional[HostCapabilityBroker] = None
         self.usage_collector: List[LLMUsage] = (
             usage_collector if usage_collector is not None else []
@@ -326,6 +333,9 @@ class ToolExecutionContext:
         if self._on_status is not None:
             await self._on_status(status, tool, label, step, max_steps)
 
+    def tool_permission(self, tool_name: str, risk_level: RiskLevel) -> str:
+        return decide_tool_permission(tool_name, risk_level, self.permission_mode)
+
     async def request_approval(
         self,
         *,
@@ -335,6 +345,11 @@ class ToolExecutionContext:
         details: Optional[Dict[str, Any]] = None,
         timeout_sec: Optional[int] = None,
     ) -> Tuple[bool, bool]:
+        decision = self.tool_permission(tool_name, "confirm")
+        if decision == "allow":
+            return True, False
+        if decision == "block":
+            return False, False
         if self._on_approval is None:
             return False, False
         wait_sec = (
@@ -371,6 +386,16 @@ class ToolExecutionContext:
             timeout_sec=timeout_sec,
             cancel_event=self.cancel_event,
         )
+
+    async def invoke_screen_understand(self, question: str = "") -> ToolResult:
+        if self._on_screen_understand is None:
+            return ToolResult(
+                ok=False,
+                output="当前会话没有可用的屏幕理解能力。",
+                summary="屏幕理解能力不可用",
+                status="error",
+            )
+        return await self._on_screen_understand(question)
 
     async def invoke_surface_action(
         self,

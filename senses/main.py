@@ -207,11 +207,25 @@ class SensesAgent:
                 self.capture.capture_jpeg_bytes, max_edge=req.max_edge
             )
             artifact_id = await self.capture.upload_artifact(img_bytes)
+            current_after = await asyncio.to_thread(self.provider.get_active_window)
+            if current_after is not None:
+                self._latest_raw_window = current_after
+            allowed_after, reason_after = self.guard.can_capture(self._latest_raw_window)
+            if not allowed_after:
+                try:
+                    await self.capture.delete_artifact(artifact_id)
+                except Exception:
+                    logger.warning("Failed to delete privacy-blocked artifact %s", artifact_id)
+                ref = ContextScreenRefPayload(
+                    request_id=req.request_id,
+                    turn_id=req.turn_id,
+                    status=reason_after,  # type: ignore[arg-type]
+                    error_message="捕获后隐私状态或窗口发生变化，已删除截图。",
+                )
+                await ws.send(make_envelope("senses", "context.screen_ref", ref, turn_id=req.turn_id).model_dump_json())
+                return
             target_app = self._latest_raw_window.app_name if self._latest_raw_window else ""
             target_title = self._latest_raw_window.window_title if self._latest_raw_window else ""
-            if self.guard.is_blocked(target_app, target_title):
-                target_app = "[隐私窗口已隐藏]"
-                target_title = "[隐私窗口已隐藏]"
 
             ref = ContextScreenRefPayload(
                 request_id=req.request_id,

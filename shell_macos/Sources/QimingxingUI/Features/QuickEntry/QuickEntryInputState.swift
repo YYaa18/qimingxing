@@ -111,7 +111,6 @@ struct QuickEntryLaunchPayload: Sendable {
 @MainActor
 final class QuickEntryInputState: ObservableObject {
     @Published var text: String = ""
-    @Published var includeScreen: Bool = false
     @Published var stagedAttachments: [StagedAttachment] = []
     @Published var uploadingNames: [String] = []
     @Published var capturedSelection: CapturedSelectionContext? = nil

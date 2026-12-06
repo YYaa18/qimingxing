@@ -533,7 +533,6 @@ struct QuickEntryRootView: View {
             || inputState.capturedSelection != nil
             || showsInsertChip
             || totalAttachedFileCount > 0
-            || inputState.includeScreen
     }
 
     private var contextStripHeight: CGFloat {
@@ -693,29 +692,6 @@ struct QuickEntryRootView: View {
                 }
                 .buttonStyle(.plain)
                 .help("展开/收起多文件管理抽屉")
-            }
-
-            if inputState.includeScreen {
-                Button {
-                    inputState.includeScreen = false
-                    onDesiredHeightChange(chatHeight, true)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "display")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text("看屏已开 ×")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(QMXTheme.accent)
-                    .padding(.horizontal, 7)
-                    .frame(height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                            .fill(QMXTheme.accentSoft)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("点击关闭看屏")
             }
 
             if let mode = inputState.activeTurnMode {
@@ -1526,19 +1502,17 @@ struct QuickEntryRootView: View {
                 }
 
                 if isThinking {
-                    VStack(alignment: .leading, spacing: 8) {
+                    if let turn = latestTurn {
+                        reasoningStrip(turn, isLive: true)
+                    } else {
                         HStack(spacing: 8) {
-                            GlobeSpinner(size: 18, color: QMXTheme.accent)
-                            Text(brainClient.toolStatusText.isEmpty ? "正在思考与调度…" : brainClient.toolStatusText)
+                            GlobeSpinner(size: 16, color: QMXTheme.accent)
+                            Text("正在思考与调度…")
                                 .font(.system(size: 14, weight: .regular))
                                 .foregroundStyle(QMXTheme.textSecondary)
                                 .lineLimit(1)
                         }
                         .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
-
-                        if let turn = latestTurn, !turn.reasoningText.isEmpty {
-                            reasoningStrip(turn, isLive: true)
-                        }
                     }
                 } else if let turn = latestTurn, !turn.answer.isEmpty {
                     if !turn.reasoningText.isEmpty {
@@ -1598,12 +1572,10 @@ struct QuickEntryRootView: View {
 
     private func reasoningStrip(_ turn: LiveTurn, isLive: Bool) -> some View {
         let elapsedText = String(format: "%.1fs", max(0.1, turn.reasoningElapsedSec))
-        let headerLabel = isLive
-            ? "思考过程（\(elapsedText)）"
-            : "思考过程 · \(elapsedText)"
-        let compactPreview = turn.reasoningText
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasReasoning = !turn.reasoningText.isEmpty
+        let statusText = brainClient.toolStatusText.isEmpty
+            ? "正在思考与调度…"
+            : brainClient.toolStatusText
 
         return VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -1611,19 +1583,33 @@ struct QuickEntryRootView: View {
                     showReasoningDetail.toggle()
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "brain")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(isLive ? QMXTheme.accent : QMXTheme.textTertiary)
-                    Text("\(headerLabel) \(showReasoningDetail ? "▴" : "▾")")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isLive || showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
+                HStack(spacing: 6) {
+                    if isLive {
+                        GlobeSpinner(size: 14, color: QMXTheme.accent)
+                    } else {
+                        Image(systemName: "brain")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
+                    }
+                    Text(isLive ? statusText : "思考过程 · \(elapsedText)")
+                        .font(.system(size: isLive ? 13 : 11.5, weight: .medium))
+                        .foregroundStyle(isLive ? QMXTheme.textSecondary : (showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if hasReasoning {
+                        Text(isLive ? "思考过程 \(elapsedText) \(showReasoningDetail ? "▴" : "▾")" : "\(showReasoningDetail ? "▴" : "▾")")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
+                            .fixedSize()
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!hasReasoning)
 
-            if showReasoningDetail {
+            if showReasoningDetail, hasReasoning {
                 ScrollView(.vertical, showsIndicators: true) {
                     Text(turn.reasoningText)
                         .font(.system(size: 12))
@@ -1642,13 +1628,6 @@ struct QuickEntryRootView: View {
                     RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                         .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                 )
-            } else if isLive, !compactPreview.isEmpty {
-                Text(compactPreview)
-                    .font(.system(size: 12))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -2443,6 +2422,23 @@ struct QuickEntryRootView: View {
                 .buttonStyle(QMXReadablePlainButtonStyle())
                 .disabled(!actionsEnabled)
 
+                if !turn.answer.isEmpty, actionsEnabled {
+                    HStack(spacing: 2) {
+                        feedbackButton(
+                            symbol: "hand.thumbsup",
+                            active: answerRating == "up",
+                            help: "有帮助",
+                            action: { rateAnswer("up", turn: turn) }
+                        )
+                        feedbackButton(
+                            symbol: "hand.thumbsdown",
+                            active: answerRating == "down",
+                            help: "没帮助",
+                            action: { rateAnswer("down", turn: turn) }
+                        )
+                    }
+                }
+
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
                 } label: {
@@ -2471,7 +2467,7 @@ struct QuickEntryRootView: View {
             Spacer(minLength: 8)
 
             // Right: Streamlined controls (Thinking mode + Model switcher + Attachments/Tools menu + New chat + Send/Stop)
-            thinkingModeButton
+            permissionModeButton
             if brainClient.profiles.isEmpty {
                 Button {
                     NotificationCenter.default.post(name: .qmxOpenSettings, object: "routing")
@@ -2514,14 +2510,6 @@ struct QuickEntryRootView: View {
                 }
                 Divider()
                 Button {
-                    inputState.includeScreen.toggle()
-                } label: {
-                    Label(
-                        inputState.includeScreen ? "关闭看屏上下文" : "附带当前屏幕",
-                        systemImage: inputState.includeScreen ? "display.and.arrow.down" : "display"
-                    )
-                }
-                Button {
                     NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
                 } label: {
                     Label("屏幕圈选问答", systemImage: "viewfinder")
@@ -2543,18 +2531,14 @@ struct QuickEntryRootView: View {
             } label: {
                 Image(systemName: "paperclip")
                     .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(inputState.includeScreen ? QMXTheme.accent : QMXTheme.textSecondary)
+                    .foregroundStyle(QMXTheme.textSecondary)
                     .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(inputState.includeScreen ? QMXTheme.accentSoft : .clear)
-                    )
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .frame(width: 28, height: 28)
-            .help("添加文件或切换看屏 / 语音工具")
+            .help("添加文件、屏幕圈选或切换语音工具")
 
             Button(action: startNewConversation) {
                 Image(systemName: "plus")
@@ -2602,44 +2586,51 @@ struct QuickEntryRootView: View {
         .frame(height: QuickEntryLayout.footerHeight)
     }
 
-    private var thinkingModeButton: some View {
-        let mode = brainClient.thinkingMode
-        let (icon, label, tint, fill): (String, String, Color, Color) = {
-            switch mode {
-            case "off":
-                return ("bolt.fill", "极速", QMXTheme.success, QMXTheme.success.opacity(0.12))
-            case "deep":
-                return ("sparkles", "深度", QMXTheme.accent, QMXTheme.accentSoft)
-            default:
-                return ("brain", "思考", QMXTheme.textTertiary, .clear)
+    private var permissionModeButton: some View {
+        let mode = brainClient.permissionMode
+        let tint: Color
+        let fill: Color
+        switch mode {
+        case .plan:
+            tint = QMXTheme.warning
+            fill = QMXTheme.warning.opacity(0.12)
+        case .confirm:
+            tint = QMXTheme.accent
+            fill = QMXTheme.accentSoft
+        case .autonomous, .full:
+            tint = QMXTheme.success
+            fill = QMXTheme.success.opacity(0.12)
+        }
+        return Menu {
+            ForEach(AgentPermissionMode.allCases, id: \.self) { option in
+                Button {
+                    brainClient.setPermissionMode(option)
+                } label: {
+                    Label(option.label, systemImage: option.icon)
+                    if mode == option { Image(systemName: "checkmark") }
+                }
             }
-        }()
-        return Button {
-            let next: String
-            switch mode {
-            case "auto": next = "off"
-            case "off": next = "deep"
-            default: next = "auto"
-            }
-            brainClient.setThinkingMode(next)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: icon)
+                Image(systemName: mode.icon)
                     .font(.system(size: 10.5, weight: .medium))
-                Text(label)
-                    .font(.system(size: 11.5, weight: mode == "auto" ? .regular : .medium))
+                Text(mode.label)
+                    .font(QMXTypography.caption)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .medium))
+                    .opacity(0.7)
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .fill(fill)
-            )
+            .background(Capsule().fill(fill))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help("切换思考模式（点击循环：自动 / 极速免思考 / 深度思考）")
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Agent 权限范围：计划模式、变更前确认、自主模式或完全访问")
+        .accessibilityLabel("Agent 权限范围")
     }
 
     // MARK: Data
@@ -2991,7 +2982,6 @@ struct QuickEntryRootView: View {
     private func submitMessage() {
         let text = inputState.text
         let attachments = inputState.stagedAttachments
-        let withScreen = inputState.includeScreen
         let selectionContext = inputState.capturedSelection
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
             return
@@ -3075,7 +3065,6 @@ struct QuickEntryRootView: View {
         let turnId = brainClient.sendText(
             outgoingPrompt,
             attachments: attachments,
-            includeScreen: withScreen,
             turnMode: effectiveMode,
             sourceText: effectiveSource,
             contextRefs: contextRefsPayload,

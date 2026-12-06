@@ -11,7 +11,7 @@ import SwiftUI
 struct MonotonicPanelHeightEngine {
     private(set) var monotonicHeight: CGFloat
     private let baseHeight: CGFloat
-    private let minStepThreshold: CGFloat = 4.0
+    private let minStepThreshold: CGFloat = 0.5
 
     init(baseHeight: CGFloat = 120) {
         self.baseHeight = baseHeight

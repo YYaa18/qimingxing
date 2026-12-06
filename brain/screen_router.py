@@ -117,7 +117,7 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
         image_bytes: bytes,
         content_type: str,
         window_desc: str,
-    ) -> str:
+    ) -> Tuple[str, Optional[LLMUsage]]:
         if "ocr" in (vision_prof.model or "").lower():
             ocr_cfg = OCRConfig(
                 provider=vision_prof.provider_id or "deepseek_ocr",
@@ -135,14 +135,15 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
             text = await self._slot_ocr_provider.extract_text(
                 image_bytes, content_type=content_type
             )
-            self.last_ocr_usage = LLMUsage(
+            usage = LLMUsage(
                 model=vision_prof.model,
                 profile=vision_prof.name,
                 provider=vision_prof.provider_id or vision_prof.provider,
                 slot="vision_ocr",
                 estimated_cost_cny=0.001,
             )
-            return text
+            self.last_ocr_usage = usage
+            return text, usage
 
         api_key = vision_prof.api_key
         if not api_key and is_local_provider(vision_prof.provider_id, vision_prof.base_url, vision_prof.provider):
@@ -193,7 +194,7 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
         pt = int(raw_usage.get("prompt_tokens", 0) or 0)
         ct = int(raw_usage.get("completion_tokens", 0) or 0)
         tt = int(raw_usage.get("total_tokens", pt + ct) or 0)
-        self.last_ocr_usage = LLMUsage(
+        usage = LLMUsage(
             prompt_tokens=pt,
             completion_tokens=ct,
             total_tokens=tt,
@@ -205,7 +206,8 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
             provider=vision_prof.provider_id or vision_prof.provider,
             slot="vision_ocr",
         )
-        return content
+        self.last_ocr_usage = usage
+        return content, usage
 
     @staticmethod
     def _resolve_image_mime(content_type: str, image_bytes: bytes) -> str:
@@ -262,7 +264,7 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
                     vision_prof.model,
                     len(image_bytes),
                 )
-                extracted_text = await self._call_vision_slot(
+                extracted_text, _usage = await self._call_vision_slot(
                     vision_prof, image_bytes, content_type, window_desc
                 )
                 if len(extracted_text) > 6000:
@@ -309,3 +311,52 @@ class ScreenUnderstandingRouter(PooledHTTPClientMixin):
             f"```text\n{ocr_block}\n```"
         )
         return combined, "ocr"
+
+    async def prepare_observation(
+        self,
+        *,
+        image_bytes: bytes,
+        content_type: str,
+        screen_ref: ContextScreenRefPayload,
+    ) -> Tuple[str, str, Optional[LLMUsage]]:
+        """Return a text-only, redacted screen observation for a tool result."""
+        self.last_ocr_usage = None
+        content_type = self._resolve_image_mime(content_type, image_bytes)
+        window_desc = (
+            f"当前主窗口：{screen_ref.target_app} - {screen_ref.target_title}".strip(" -")
+            if screen_ref.target_app or screen_ref.target_title
+            else "当前桌面主屏幕"
+        )
+        if self._app_config is not None and self._app_config.has_explicit_routing:
+            vision_prof = self._app_config.resolve_slot_profile("vision_ocr")
+            if vision_prof.model:
+                text, usage = await self._call_vision_slot(
+                    vision_prof, image_bytes, content_type, window_desc
+                )
+                path = "vision_slot"
+            else:
+                text = await self.ocr_provider.extract_text(image_bytes, content_type=content_type)
+                usage = LLMUsage(
+                    model="deepseek-ocr",
+                    profile="deepseek_ocr",
+                    provider=(self._app_config.ocr.provider if self._app_config else "deepseek_ocr"),
+                    slot="vision_ocr",
+                    estimated_cost_cny=0.001,
+                )
+                path = "ocr"
+        else:
+            text = await self.ocr_provider.extract_text(image_bytes, content_type=content_type)
+            usage = LLMUsage(
+                model="deepseek-ocr",
+                profile="deepseek_ocr",
+                provider=(self._app_config.ocr.provider if self._app_config else "deepseek_ocr"),
+                slot="vision_ocr",
+                estimated_cost_cny=0.001,
+            )
+            path = "ocr"
+        if self._app_config is not None:
+            text = self._app_config.redact_secrets(text)
+        if len(text) > 6000:
+            text = text[:6000] + "\n...（屏幕内容过长已截断）"
+        self.last_ocr_usage = None
+        return text or "（屏幕截图未识别出明确文字）", path, usage

@@ -588,7 +588,7 @@ final class SpatialLassoController: NSObject {
         popoverState.isStreamingAnswer = true
         resizePopover(expanded: true)
 
-        brainClient.sendText(prompt, attachments: [att], includeScreen: false)
+        brainClient.sendText(prompt, attachments: [att])
         popoverState.boundTurnId = brainClient.currentTurnId
     }
 

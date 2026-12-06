@@ -156,6 +156,7 @@ def _make_phase2_app(tmp_path: Path, *, timeout_sec: float = 1.5):
     )
     cfg.memory.sqlite_path = ":memory:"
     cfg.memory.extraction.enabled = False
+    cfg.tools.enabled = False
     router = CaptureSpyRouter(cfg)
     artifacts = ArtifactStore(base_dir=tmp_path)
     screen_router = ScreenUnderstandingRouter(StubOCR())
@@ -169,223 +170,147 @@ def _make_phase2_app(tmp_path: Path, *, timeout_sec: float = 1.5):
     return app, router, artifacts
 
 
-def test_screen_capture_permission_guide_offline_timeout_and_burn(tmp_path: Path) -> None:
-    app, router, artifacts = _make_phase2_app(tmp_path, timeout_sec=0.3)
-
+def test_run_turn_does_not_precapture_screen_intent(tmp_path: Path) -> None:
+    app, router, _artifacts = _make_phase2_app(tmp_path)
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as body_ws:
-            body_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "b1",
-                        "ts": 1,
-                        "source": "body",
-                        "type": "system.hello",
-                        "payload": {"client_name": "body", "role": "body"},
-                    }
-                )
-            )
-            assert json.loads(body_ws.receive_text())["type"] == "system.welcome"
-            priv = json.loads(body_ws.receive_text())
-            assert priv["type"] == "system.privacy_state"
-            assert priv["payload"]["mode"] == "meta_only"
-
-            # 1. Under meta_only, asking about screen politely guides without calling LLM
-            body_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "b2",
-                        "turn_id": "t_meta_deny",
-                        "ts": 2,
-                        "source": "body",
-                        "type": "input.text",
-                        "payload": {"text": "帮我看看屏幕上这个报错"},
-                    }
-                )
-            )
-            txt = []
+            body_ws.send_text(json.dumps({
+                "v": "1.0", "id": "b1", "ts": 1, "source": "body",
+                "type": "system.hello",
+                "payload": {"client_name": "body", "role": "body"},
+            }))
+            while json.loads(body_ws.receive_text())["type"] != "system.welcome":
+                pass
+            body_ws.send_text(json.dumps({
+                "v": "1.0", "id": "b2", "turn_id": "t_no_precapture", "ts": 2,
+                "source": "body", "type": "input.text",
+                "payload": {"text": "帮我看看屏幕上这个报错"},
+            }))
+            text = []
             while True:
-                m = json.loads(body_ws.receive_text())
-                if m["type"] == "output.text_delta":
-                    txt.append(m["payload"]["delta"])
-                if m["type"] == "avatar.state" and m["payload"]["activity"] == "idle":
+                event = json.loads(body_ws.receive_text())
+                if event["type"] == "output.text_delta":
+                    text.append(event["payload"]["delta"])
+                if event["type"] == "output.turn_end":
                     break
-            assert "按需看屏" in "".join(txt)
-            assert len(router.seen_user_contents) == 0
+            assert len(router.seen_user_contents) == 1
+            assert "看到画面" in "".join(text)
 
-            # 2. Switch to full_on_demand while senses is offline -> graceful degradation
-            body_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "b3",
-                        "ts": 3,
-                        "source": "body",
-                        "type": "system.privacy_set",
-                        "payload": {"mode": "full_on_demand"},
-                    }
-                )
-            )
-            assert json.loads(body_ws.receive_text())["payload"]["mode"] == "full_on_demand"
 
-            body_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "b4",
-                        "turn_id": "t_offline",
-                        "ts": 4,
-                        "source": "body",
-                        "type": "input.text",
-                        "payload": {"text": "帮我看看屏幕上这个报错"},
-                    }
-                )
-            )
-            txt = []
-            while True:
-                m = json.loads(body_ws.receive_text())
-                if m["type"] == "output.text_delta":
-                    txt.append(m["payload"]["delta"])
-                if m["type"] == "avatar.state" and m["payload"]["activity"] == "idle":
-                    break
-            assert "感官服务尚未连接" in "".join(txt)
+def test_request_screen_capture_accepts_cancel_event_with_future(tmp_path: Path, monkeypatch) -> None:
+    from functools import partial
 
-            # 3. Connect senses and simulate capture timeout -> graceful recovery
-            with client.websocket_connect("/ws") as senses_ws:
-                senses_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "s1",
-                            "ts": 5,
-                            "source": "senses",
-                            "type": "system.hello",
-                            "payload": {"client_name": "test-senses", "role": "senses", "platform": "macos"},
-                        }
-                    )
-                )
-                assert json.loads(senses_ws.receive_text())["type"] == "system.welcome"
-                assert json.loads(senses_ws.receive_text())["type"] == "system.privacy_state"
-                assert json.loads(body_ws.receive_text())["payload"]["senses_connected"] is True
+    app, _router, _artifacts = _make_phase2_app(tmp_path)
 
-                # Trigger timeout (senses doesn't respond to capture_request)
-                body_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "b5",
-                            "turn_id": "t_timeout",
-                            "ts": 6,
-                            "source": "body",
-                            "type": "input.text",
-                            "payload": {"text": "看看屏幕报错"},
-                        }
-                    )
-                )
-                cap_req = json.loads(senses_ws.receive_text())
-                assert cap_req["type"] == "senses.capture_request"
-                txt = []
-                while True:
-                    m = json.loads(body_ws.receive_text())
-                    if m["type"] == "output.text_delta":
-                        txt.append(m["payload"]["delta"])
-                    if m["type"] == "avatar.state" and m["payload"]["activity"] == "idle":
-                        break
-                assert "超时" in "".join(txt)
+    class Conn:
+        async def send_envelope(self, envelope):
+            return None
 
-                # 4. Upload artifact, respond context.screen_ref, verify burn-after-reading & turn_id cancel
-                up = client.post(
-                    "/api/artifacts",
-                    files={"file": ("shot.jpg", b"jpeg-payload", "image/jpeg")},
-                )
-                art_id = up.json()["artifact_id"]
-                assert artifacts.get_path(art_id) is not None
+    class Senses:
+        async def send_envelope(self, envelope):
+            if envelope.type != "senses.capture_request":
+                return
+            request_id = envelope.payload["request_id"]
+            future = app.state.hub._pending_captures[request_id]
+            future.set_result(ContextScreenRefPayload(
+                request_id=request_id,
+                turn_id="t_capture_future",
+                status="ok",
+                artifact_id="art_future",
+                width=1280,
+                height=720,
+            ))
 
-                body_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "b6",
-                            "turn_id": "t_cancel_screen",
-                            "ts": 7,
-                            "source": "body",
-                            "type": "input.action",
-                            "payload": {
-                                "action": "ask_with_screen",
-                                "data": {"text": "slow_screen_cancel"},
-                            },
-                        }
-                    )
-                )
-                cap_req2 = json.loads(senses_ws.receive_text())
-                senses_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "s2",
-                            "turn_id": "t_cancel_screen",
-                            "ts": 8,
-                            "source": "senses",
-                            "type": "context.screen_ref",
-                            "payload": {
-                                "request_id": cap_req2["payload"]["request_id"],
-                                "turn_id": "t_cancel_screen",
-                                "status": "ok",
-                                "artifact_id": art_id,
-                                "width": 1280,
-                                "height": 720,
-                                "target_app": "VS Code",
-                                "target_title": "main.py",
-                            },
-                        }
-                    )
-                )
-                # Wait for first delta, then cancel
-                while True:
-                    m = json.loads(body_ws.receive_text())
-                    if m["type"] == "output.text_delta":
-                        break
-                body_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "b7",
-                            "turn_id": "t_cancel_screen",
-                            "ts": 9,
-                            "source": "body",
-                            "type": "input.cancel",
-                            "payload": {"reason": "user_stopped"},
-                        }
-                    )
-                )
-                while True:
-                    m = json.loads(body_ws.receive_text())
-                    if m["type"] == "avatar.state" and m["payload"]["activity"] == "idle":
-                        break
+    with TestClient(app) as client:
+        hub = app.state.hub
+        monkeypatch.setattr(hub, "_get_active_senses", lambda: Senses())
+        ref, error = client.portal.call(partial(
+            hub._request_screen_capture,
+            Conn(),
+            "t_capture_future",
+            "tool_triggered",
+            cancel_event=asyncio.Event(),
+        ))
+        assert error is None
+        assert ref is not None and ref.artifact_id == "art_future"
 
-                assert router.cancelled_event.is_set()
-                # Physical screenshot file MUST be burned immediately in finally even after cancel
-                assert artifacts.get_path(art_id) is None
-                assert len(list(tmp_path.glob("*"))) == 0
 
-                # 5. Clear history action keeps privacy state intact
-                body_ws.send_text(
-                    json.dumps(
-                        {
-                            "v": "1.0",
-                            "id": "b8",
-                            "ts": 10,
-                            "source": "body",
-                            "type": "input.action",
-                            "payload": {"action": "clear_history"},
-                        }
-                    )
-                )
-                cleared_msg = json.loads(body_ws.receive_text())
-                assert cleared_msg["type"] == "output.tool_status"
-                assert cleared_msg["payload"]["tool"] == "memory"
+def test_screen_understand_callback_burns_artifact_and_records_usage(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from brain.llm_router import LLMUsage
+
+    app, _router, artifacts = _make_phase2_app(tmp_path)
+    with TestClient(app) as client:
+        hub = app.state.hub
+        hub.privacy_mode = "full_on_demand"
+        record = artifacts.save(b"jpeg-payload", content_type="image/jpeg", filename="shot.jpg")
+
+        async def fake_capture(*args, **kwargs):
+            return ContextScreenRefPayload(
+                request_id="req1", turn_id="t_screen_tool", status="ok",
+                artifact_id=record.artifact_id, width=1280, height=720,
+                target_app="VS Code", target_title="main.py",
+            ), None
+
+        monkeypatch.setattr(hub, "_request_screen_capture", fake_capture)
+        usages: List[LLMUsage] = []
+        from functools import partial
+        result = client.portal.call(partial(
+            hub._screen_understand,
+            conn=SimpleNamespace(), turn_id="t_screen_tool", question="读取报错",
+            cancel_event=asyncio.Event(), trace_emitter=None,
+            trace_id="trc_screen_tool", parent_span_id="", usage_collector=usages,
+        ))
+        assert result.ok is True
+        assert "SyntaxError" in result.output
+        assert record.artifact_id not in result.output
+        assert artifacts.get_path(record.artifact_id) is None
+        assert len(usages) == 1 and usages[0].slot == "vision_ocr"
+
+
+def test_screen_understand_callback_blocks_privacy_and_burns_late_artifact(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    app, _router, artifacts = _make_phase2_app(tmp_path)
+    with TestClient(app) as client:
+        hub = app.state.hub
+        hub.privacy_mode = "meta_only"
+        capture_calls = 0
+
+        async def fake_capture(*args, **kwargs):
+            nonlocal capture_calls
+            capture_calls += 1
+            raise AssertionError("privacy mode must block before capture")
+
+        monkeypatch.setattr(hub, "_request_screen_capture", fake_capture)
+        from functools import partial
+        denied = client.portal.call(partial(
+            hub._screen_understand,
+            conn=SimpleNamespace(), turn_id="t_privacy", question="",
+            cancel_event=asyncio.Event(), trace_emitter=None,
+            trace_id="trc_privacy", parent_span_id="", usage_collector=[],
+        ))
+        assert denied.ok is False and denied.status == "denied"
+        assert capture_calls == 0
+
+        hub.privacy_mode = "full_on_demand"
+        record = artifacts.save(b"jpeg-payload", content_type="image/jpeg", filename="shot.jpg")
+
+        async def late_privacy(*args, **kwargs):
+            return ContextScreenRefPayload(
+                request_id="req2", turn_id="t_privacy_late", status="privacy_blocked",
+                artifact_id=record.artifact_id,
+            ), None
+
+        monkeypatch.setattr(hub, "_request_screen_capture", late_privacy)
+        blocked = client.portal.call(partial(
+            hub._screen_understand,
+            conn=SimpleNamespace(), turn_id="t_privacy_late", question="",
+            cancel_event=asyncio.Event(), trace_emitter=None,
+            trace_id="trc_privacy_late", parent_span_id="", usage_collector=[],
+        ))
+        assert blocked.ok is False and blocked.status == "blocked"
+        assert artifacts.get_path(record.artifact_id) is None
 
 
 async def test_vision_chat_does_not_downgrade_to_non_vision_ocr_slot() -> None:

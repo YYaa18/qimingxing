@@ -24,6 +24,31 @@ public struct ReconnectPolicy: Sendable, Equatable {
     }
 }
 
+enum AgentPermissionMode: String, CaseIterable {
+    case plan
+    case confirm
+    case autonomous
+    case full
+
+    var label: String {
+        switch self {
+        case .plan: return "计划模式"
+        case .confirm: return "变更前确认"
+        case .autonomous: return "自主模式"
+        case .full: return "完全访问"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .plan: return "list.bullet"
+        case .confirm: return "hand.raised"
+        case .autonomous: return "sparkles"
+        case .full: return "shield.checkmark"
+        }
+    }
+}
+
 @MainActor
 final class BrainClient: ObservableObject {
     @Published var phase: AppConnectionPhase = .starting
@@ -33,6 +58,7 @@ final class BrainClient: ObservableObject {
     @Published var sensesConnected: Bool = false
     @Published var activeWindowSummary: String = ""
     @Published var permissionHint: String = ""
+    @Published var permissionMode: AgentPermissionMode = .confirm
 
     @Published var earconsEnabled: Bool = true
     @Published var roamEnabled: Bool = true
@@ -124,6 +150,9 @@ final class BrainClient: ObservableObject {
             UserDefaults.standard.set(generated, forKey: key)
             self.clientInstanceId = generated
         }
+        let savedPermissionMode = UserDefaults.standard.string(forKey: "qmx.agentPermissionMode") ?? "confirm"
+        self.permissionMode = AgentPermissionMode(rawValue: savedPermissionMode) ?? .confirm
+        UserDefaults.standard.removeObject(forKey: "qmx.screenPermissionMode")
         self.liveDocBridge.onSendSurfaceContext = { [weak self] payload in
             self?.sendSurfaceContextChanged(payload)
         }
@@ -268,7 +297,6 @@ final class BrainClient: ObservableObject {
     func sendText(
         _ text: String,
         attachments: [StagedAttachment] = [],
-        includeScreen: Bool = false,
         turnMode: TurnMode? = nil,
         sourceText: String? = nil,
         contextRefs: [[String: Any]] = [],
@@ -290,44 +318,29 @@ final class BrainClient: ObservableObject {
         errorBannerText = ""
 
         let prefix = attachments.isEmpty
-            ? (includeScreen ? "[附带屏幕] " : "")
+            ? ""
             : attachments.map { "[附件:\($0.filename)]" }.joined(separator: " ") + " "
         messages.append(
             ChatEntry(id: UUID().uuidString, turnId: turnId, isUser: true, meta: "我", text: prefix + effectiveText)
         )
         trimMessagesIfNeeded()
 
-        if includeScreen && attachments.isEmpty {
-            var p: [String: Any] = [
-                "action": "ask_with_screen",
-                "data": ["text": effectiveText],
-                "thinking_mode": effectiveThinkingMode,
-            ]
-            if let turnMode { p["turn_mode"] = turnMode.rawValue }
-            if let sourceText { p["source_text"] = sourceText }
-            if let workerSlug { p["worker_slug"] = workerSlug }
-            if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
-            if !contextRefs.isEmpty {
-                p["context_refs"] = contextRefs
-            }
-            sendEnvelope(type: "input.action", payload: p, turnId: turnId)
-        } else {
-            var p: [String: Any] = [
-                "text": effectiveText,
-                "thinking_mode": effectiveThinkingMode,
-            ]
-            if !attachments.isEmpty {
-                p["attachments"] = attachments.map(\.artifactId)
-            }
-            if let turnMode { p["turn_mode"] = turnMode.rawValue }
-            if let sourceText { p["source_text"] = sourceText }
-            if let workerSlug { p["worker_slug"] = workerSlug }
-            if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
-            if !contextRefs.isEmpty {
-                p["context_refs"] = contextRefs
-            }
-            sendEnvelope(type: "input.text", payload: p, turnId: turnId)
+        var p: [String: Any] = [
+            "text": effectiveText,
+            "thinking_mode": effectiveThinkingMode,
+            "permission_mode": permissionMode.rawValue,
+        ]
+        if !attachments.isEmpty {
+            p["attachments"] = attachments.map(\.artifactId)
         }
+        if let turnMode { p["turn_mode"] = turnMode.rawValue }
+        if let sourceText { p["source_text"] = sourceText }
+        if let workerSlug { p["worker_slug"] = workerSlug }
+        if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
+        if !contextRefs.isEmpty {
+            p["context_refs"] = contextRefs
+        }
+        sendEnvelope(type: "input.text", payload: p, turnId: turnId)
         scheduleTurnAckWatchdog(turnId)
         return turnId
     }
@@ -413,6 +426,11 @@ final class BrainClient: ObservableObject {
         sendEnvelope(type: "ui.set_state", payload: ["origin": "shell_macos", "patch": patch])
     }
 
+    func setPermissionMode(_ mode: AgentPermissionMode) {
+        permissionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "qmx.agentPermissionMode")
+    }
+
     func respondToApproval(
         approvalId: String,
         turnId: String,
@@ -437,7 +455,7 @@ final class BrainClient: ObservableObject {
 
     // MARK: - Inbound Event Dispatch
 
-    private func handleIncoming(_ data: Data) {
+    func handleIncoming(_ data: Data) {
         guard let env = JSONHelper.dict(from: data),
               let type = env["type"] as? String
         else { return }
@@ -642,9 +660,8 @@ final class BrainClient: ObservableObject {
             acknowledgedTurnId = turnId
             turnAckTask?.cancel()
             turnAckTask = nil
-            if let originType = payload["origin_client_type"] as? String,
-               originType != "body_macos" && currentTurnId != turnId {
-                // Mirrored turn from another client
+            if currentTurnId != turnId {
+                // Mirrored turn from another client, including another macOS body.
                 currentTurnId = turnId
             }
             isGenerating = true

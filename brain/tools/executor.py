@@ -747,6 +747,34 @@ class ToolExecutor:
                 ):
                     risk = "safe"
 
+                permission_decision = ctx.tool_permission(tc.name, risk)
+                if permission_decision == "block":
+                    blocked_out = (
+                        "BLOCKED: 当前 Agent 权限模式不允许执行该操作。"
+                        "请切换到变更前确认、自主模式或完全访问后重试。"
+                    )
+                    trace_steps.append(
+                        ToolTraceStep(
+                            step=step_idx,
+                            tool_name=tc.name,
+                            arguments=args,
+                            risk_level="blocked",
+                            status="blocked",
+                            summary="Agent 权限模式阻断",
+                            output_preview=blocked_out,
+                        )
+                    )
+                    working_messages.append(
+                        {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
+                    )
+                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _finish_tool(
+                        tool_handle,
+                        ToolResult(ok=False, output=blocked_out, summary="Agent 权限模式阻断", status="blocked"),
+                        pitfall_code="SAFETY_BLOCKED",
+                    )
+                    continue
+
                 if call_idx in parallel_groups:
                     # First member of a contiguous read-only run: fan out the
                     # whole run now. Later members reuse the cached results.
@@ -763,7 +791,7 @@ class ToolExecutor:
                     )
 
                 scope_key = tool.approval_scope_key(args)
-                if risk == "confirm" and not (
+                if risk == "confirm" and permission_decision == "confirm" and not (
                     scope_key is not None and ctx.is_session_approved(scope_key)
                 ):
                     summary = tool.format_approval_summary(args)

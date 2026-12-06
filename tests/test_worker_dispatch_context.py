@@ -204,12 +204,11 @@ async def test_action_mention_fallback_flag_reaches_turn_start(tmp_path: Path) -
         captured.update(kwargs)
 
     hub._start_turn = _capture_start  # type: ignore[method-assign]
-    payload = InputActionPayload(
-        action="ask_with_screen",
-        data={"text": "请 @周报 整理"},
+    payload = InputTextPayload(
+        text="请 @周报 整理",
         allow_worker_mention_fallback=False,
     )
-    await hub._dispatch(conn, make_envelope("body", "input.action", payload), payload)
+    await hub._dispatch(conn, make_envelope("body", "input.text", payload), payload)
 
     assert captured["allow_worker_mention_fallback"] is False
 
@@ -233,12 +232,11 @@ async def test_action_worker_slug_reaches_direct_dispatch(tmp_path: Path) -> Non
     runner = _Runner()
     hub = Hub(llm_router=LLMRouter(cfg), config=cfg, task_runner=runner)
     conn = hub.register(SimpleNamespace())
-    payload = InputActionPayload(
-        action="ask_with_screen",
-        data={"text": "看屏幕并整理"},
+    payload = InputTextPayload(
+        text="看屏幕并整理",
         worker_slug="weekly",
     )
-    await hub._dispatch(conn, make_envelope("body", "input.action", payload), payload)
+    await hub._dispatch(conn, make_envelope("body", "input.text", payload), payload)
     await conn.active_task
 
     assert runner.submitted[0]["worker_slug"] == "weekly"

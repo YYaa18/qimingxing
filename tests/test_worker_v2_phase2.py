@@ -237,7 +237,7 @@ async def test_turns_two_step_escalation_dispatches_background_ticket(tmp_path: 
     conn = hub.register(ws)
     conn.role = "body"
 
-    await hub._run_turn(conn, "turn_esc_1", "帮我深度调研三个竞品并做全套对比", force_screen=False)
+    await hub._run_turn(conn, "turn_esc_1", "帮我深度调研三个竞品并做全套对比")
 
     assert len(runner.submitted) == 1
     assert runner.submitted[0]["origin"] == "router_escalated"
@@ -304,7 +304,6 @@ async def test_turns_subscription_owner_bypass_skips_router_llm(tmp_path: Path) 
             conn,
             "turn_bypass_1",
             "顺便把 Q4 价格对比也补上",
-            force_screen=False,
             context_refs=[WorkspaceContextRef(kind="live_doc", ref="docs/weekly.md")],
         )
 

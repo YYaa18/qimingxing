@@ -989,6 +989,17 @@
           ],
           "default": null,
           "title": "Thinking Mode"
+        },
+        "permission_mode": {
+          "default": "confirm",
+          "enum": [
+            "plan",
+            "confirm",
+            "autonomous",
+            "full"
+          ],
+          "title": "Permission Mode",
+          "type": "string"
         }
       },
       "required": [
@@ -1514,7 +1525,8 @@
           "default": "intent_triggered",
           "enum": [
             "intent_triggered",
-            "user_action"
+            "user_action",
+            "tool_triggered"
           ],
           "title": "Reason",
           "type": "string"

@@ -454,7 +454,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         inputState.forceExpanded = true
         inputState.text = ""
         show()
-        brainClient.sendText(trimmed, attachments: [], includeScreen: false)
+        brainClient.sendText(trimmed, attachments: [])
     }
 
     /// Entry point for the three NSServices actions. Captures the source app

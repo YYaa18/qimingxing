@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from protocol.models import RiskLevel
+
+AgentPermissionMode = Literal["plan", "confirm", "autonomous", "full"]
+PermissionDecision = Literal["allow", "confirm", "block"]
+
+# Plan mode is deliberately read/proposal/visual only. Unknown tools fail closed.
+_PLAN_ALLOWED_TOOLS = frozenset({
+    "ask_user",
+    "bg_task_inspect",
+    "bg_task_list",
+    "browser_extract",
+    "browser_handoff",
+    "browser_open",
+    "browser_snapshot",
+    "clipboard_read",
+    "doc_inspect",
+    "doc_propose_diff",
+    "finder_get_selection",
+    "inbox_scan",
+    "list_tasks",
+    "macos_browser_tabs",
+    "macos_calendar_list",
+    "macos_mail_search",
+    "macos_notes_search",
+    "macos_reminders_list",
+    "memory_search",
+    "open_qimingxing_ui",
+    "screen_understand",
+    "sheet_propose_diff",
+    "sheet_query",
+    "sheet_read",
+    "skill_discover",
+    "skill_load",
+    "task_inspect",
+    "trace_inspect",
+    "web_fetch",
+    "web_image_search",
+    "web_search",
+    "wiki_neighbors",
+    "wiki_read",
+    "wiki_search",
+    "work_history_inspect",
+})
+
+# Autonomous mode may perform ordinary workspace writes without a prompt.
+# External side effects, control-plane actions, code execution and unknown MCP
+# tools still require explicit confirmation.
+_AUTONOMOUS_ALLOW_TOOLS = frozenset({
+    "doc_generate",
+    "doc_match_rename",
+    "doc_rename",
+    "pdf_ops",
+    "sheet_propose_diff",
+    "sheet_run_script",
+    "sheet_script_save",
+    "sheet_transform",
+})
+
+
+def normalize_permission_mode(value: str | None) -> AgentPermissionMode:
+    mode = str(value or "confirm").strip().lower()
+    if mode in ("plan", "confirm", "autonomous", "full"):
+        return mode  # type: ignore[return-value]
+    return "confirm"
+
+
+def decide_tool_permission(
+    tool_name: str,
+    risk: RiskLevel,
+    mode: str | None,
+) -> PermissionDecision:
+    """Return the Agent policy decision after hard safety checks have passed."""
+    normalized = normalize_permission_mode(mode)
+    if risk == "blocked":
+        return "block"
+    if normalized == "plan":
+        return "allow" if tool_name in _PLAN_ALLOWED_TOOLS else "block"
+    if normalized == "confirm":
+        return "confirm" if risk == "confirm" else "allow"
+    if normalized == "autonomous":
+        if risk == "safe" or tool_name in _AUTONOMOUS_ALLOW_TOOLS:
+            return "allow"
+        return "confirm"
+    return "allow"

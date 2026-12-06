@@ -52,3 +52,13 @@ class ScreenCapture:
             resp.raise_for_status()
             data = resp.json()
             return str(data["artifact_id"])
+
+    async def delete_artifact(self, artifact_id: str, *, timeout_seconds: float = 3.0) -> None:
+        """Delete a temporary screenshot artifact from Brain."""
+        if not artifact_id:
+            return
+        url = f"{self.brain_http_base}/api/artifacts/{artifact_id}"
+        timeout = httpx.Timeout(timeout_seconds, connect=1.5)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.delete(url)
+            resp.raise_for_status()

@@ -76,6 +76,7 @@ def test_router_bucket_selection_and_schema_reduction() -> None:
     assert "sheet_propose_diff" not in quick_names
     assert "macos_calendar_create" not in quick_names
     assert "open_qimingxing_ui" in quick_names
+    assert "screen_understand" in quick_names
 
     assert "doc_propose_diff" in doc_names
     assert "sheet_propose_diff" not in doc_names
@@ -331,7 +332,7 @@ async def test_turns_parallel_pre_llm_async_touch_and_l0_catalog() -> None:
     conn.role = "body"
 
     t0 = time.perf_counter()
-    await hub._run_turn(conn, "turn_perf_1", "结合我之前的项目解释一下 KV Cache 的原理", force_screen=False)
+    await hub._run_turn(conn, "turn_perf_1", "结合我之前的项目解释一下 KV Cache 的原理")
     pre_llm_elapsed = llm_router.llm_called_at - t0
 
     # 4 reads * 0.06s = 0.24s if serial, plus 0.25s if touch_fact blocked = 0.49s.
@@ -541,7 +542,7 @@ async def test_turns_tail_deterministic_snippet_skips_llm_tagger(monkeypatch) ->
     conn = hub.register(ws)
     conn.role = "body"
 
-    await hub._run_turn(conn, "turn_tail_det", "总结一下资料", force_screen=False)
+    await hub._run_turn(conn, "turn_tail_det", "总结一下资料")
 
     assert tagger_called is False
     turn_ends = [m for m in ws.sent if m.get("type") == "output.turn_end"]
@@ -592,7 +593,7 @@ async def test_turns_tail_parallel_images_and_labeling_and_early_text_final(monk
     conn = hub.register(ws)
     conn.role = "body"
 
-    await hub._run_turn(conn, "turn_tail_par", "给我看图", force_screen=False)
+    await hub._run_turn(conn, "turn_tail_par", "给我看图")
 
     # Final text delta must be flushed BEFORE slow image download / LLM labeling starts.
     assert events_order.index("text_final") < events_order.index("img_start")
@@ -641,7 +642,7 @@ async def test_turns_tail_sends_turn_end_before_db_persistence() -> None:
     conn = hub.register(ws)
     conn.role = "body"
 
-    await hub._run_turn(conn, "turn_tail_db", "你好", force_screen=False)
+    await hub._run_turn(conn, "turn_tail_db", "你好")
 
     assert "ws_turn_end" in timeline
     assert "db_usage" in timeline
@@ -836,7 +837,7 @@ async def test_deepseek_off_turn_uses_stream_without_client_tools() -> None:
     conn = hub.register(_DummyWebSocket())
     conn.role = "body"
 
-    await hub._run_turn(conn, "turn_ds_off", "你好", force_screen=False, thinking_mode="off")
+    await hub._run_turn(conn, "turn_ds_off", "你好", thinking_mode="off")
 
     assert router.captured_messages
     assert not any(m.get("role") == "tool" for m in router.captured_messages)
@@ -890,14 +891,14 @@ async def test_turns_reasoning_stream_isolated_from_sqlite_and_preserves_kv_pref
     conn.role = "body"
 
     # Turn 1: thinking_mode="off"
-    await hub._run_turn(conn, "turn_reason_off", "1+1等于几", force_screen=False, thinking_mode="off")
+    await hub._run_turn(conn, "turn_reason_off", "1+1等于几", thinking_mode="off")
     stats_off = hub.last_build_stats
     assert stats_off is not None
     assert stats_off.thinking_effort == "off"
 
     # Turn 2: thinking_mode="deep"
     ws.sent.clear()
-    await hub._run_turn(conn, "turn_reason_deep", "分析一下利弊", force_screen=False, thinking_mode="deep")
+    await hub._run_turn(conn, "turn_reason_deep", "分析一下利弊", thinking_mode="deep")
     stats_deep = hub.last_build_stats
     assert stats_deep is not None
     assert stats_deep.thinking_effort == "high"

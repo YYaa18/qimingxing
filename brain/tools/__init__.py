@@ -67,6 +67,7 @@ from brain.tools.orchestration_tools import (
 )
 from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
+from brain.tools.screen_tool import ScreenUnderstandTool
 from brain.tools.sheet_tools import (
     SheetProposeDiffTool,
     SheetQueryTool,
@@ -148,6 +149,7 @@ def build_default_tool_registry(
     registry.register(InboxScanTool(config))
     registry.register(MemorySearchTool())
     registry.register(WorkHistoryInspectTool())
+    registry.register(ScreenUnderstandTool())
     registry.register(TraceInspectTool())
     registry.register(DocInspectTool())
     registry.register(SheetReadTool())
@@ -238,6 +240,7 @@ __all__ = [
     "OpenQimingxingUITool",
     "PDFOpsTool",
     "ScheduleTaskTool",
+    "ScreenUnderstandTool",
     "SearchProvider",
     "SheetProposeDiffTool",
     "SheetQueryTool",

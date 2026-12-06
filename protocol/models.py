@@ -246,6 +246,7 @@ class InputTextPayload(ProtocolModel):
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
     thinking_mode: Optional[ThinkingMode] = None
+    permission_mode: Literal["plan", "confirm", "autonomous", "full"] = "confirm"
 
 
 class InputActionPayload(ProtocolModel):
@@ -294,7 +295,7 @@ class ContextOcrSnippetPayload(ProtocolModel):
 class SensesCaptureRequestPayload(ProtocolModel):
     request_id: str
     turn_id: str
-    reason: Literal["intent_triggered", "user_action"] = "intent_triggered"
+    reason: Literal["intent_triggered", "user_action", "tool_triggered"] = "intent_triggered"
     max_edge: int = 1280
 
 

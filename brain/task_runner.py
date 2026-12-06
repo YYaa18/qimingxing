@@ -804,7 +804,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             # through to this legacy full surface.
             sub = ToolRegistry()
             for tool in self.tool_registry.list_tools():
-                if tool.name in ("bg_task_submit", "task_dispatch"):
+                if tool.name in ("bg_task_submit", "task_dispatch", "screen_understand"):
                     continue
                 sub.register(tool)
         else:

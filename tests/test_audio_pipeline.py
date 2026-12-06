@@ -347,42 +347,6 @@ def test_hub_voice_loop_barge_in_usage_ledger_and_godot_capture_hide(tmp_path: P
                 m["payload"]["finish_reason"] == "completed" for m in turn_ends
             )
 
-            # 5. Godot auto-hide handshake during screen capture
-            body_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "cap1",
-                        "turn_id": "cap_turn",
-                        "ts": 8,
-                        "source": "body",
-                        "type": "input.action",
-                        "payload": {"action": "ask_with_screen", "data": {"text": "帮我看看屏幕"}},
-                    }
-                )
-            )
-            prep_msg, _ = _recv_until(body_ws, "system.capture_prepare")
-            assert prep_msg["payload"]["hide_ms"] == 150
-            cap_req, _ = _recv_until(senses_ws, "senses.capture_request")
-            senses_ws.send_text(
-                json.dumps(
-                    {
-                        "v": "1.0",
-                        "id": "cr1",
-                        "turn_id": "cap_turn",
-                        "ts": 9,
-                        "source": "senses",
-                        "type": "context.screen_ref",
-                        "payload": {
-                            "request_id": cap_req["payload"]["request_id"],
-                            "turn_id": "cap_turn",
-                            "status": "privacy_blocked",
-                        },
-                    }
-                )
-            )
-            done_msg, _ = _recv_until(body_ws, "system.capture_done")
-            assert done_msg["payload"]["request_id"] == prep_msg["payload"]["request_id"]
 
 
 def test_tts_failure_degrades_gracefully_without_breaking_turn(tmp_path: Path) -> None:
