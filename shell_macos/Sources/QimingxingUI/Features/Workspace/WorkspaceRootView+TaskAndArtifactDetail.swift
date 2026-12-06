@@ -144,7 +144,7 @@ extension WorkspaceRootView {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    Button("查看活文档 →") {
+                    Button("查看文档 →") {
                         navigate(to: .topics, selecting: wikiPath)
                         Task { await store.openWikiPage(wikiPath) }
                     }
@@ -370,7 +370,7 @@ extension WorkspaceRootView {
         }
         metaParts.append("\(item.progress)%")
         if item.sandboxUsed == true {
-            metaParts.append("沙箱隔离")
+            metaParts.append("安全隔离")
         }
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -403,7 +403,7 @@ extension WorkspaceRootView {
                             .foregroundStyle(current >= 2 ? QMXTheme.accent : QMXTheme.textTertiary)
                             .fixedSize()
                         if rework > 0 {
-                            Text("返工 ×\(rework)")
+                            Text("自动修正 ×\(rework)")
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(QMXTheme.warning)
                                 .fixedSize()

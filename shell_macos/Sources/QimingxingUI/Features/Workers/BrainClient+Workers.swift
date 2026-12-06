@@ -24,19 +24,19 @@ extension BrainClient {
 
     func fetchWorkersResult() async -> (items: [WorkerListItem], error: String) {
         guard let url = URL(string: "\(apiBase)/api/workers") else {
-            return ([], "专职代理接口地址无效")
+            return ([], "专职助手接口地址无效")
         }
         do {
             let (data, resp) = try await URLSession.shared.data(from: url)
             guard let http = resp as? HTTPURLResponse else {
-                return ([], "专职代理接口响应无效")
+                return ([], "专职助手接口响应无效")
             }
             guard http.statusCode == 200 else {
-                return ([], "加载专职代理失败（HTTP \(http.statusCode)）")
+                return ([], "加载专职助手失败（HTTP \(http.statusCode)）")
             }
             guard let obj = JSONHelper.dict(from: data),
                   let rawItems = obj["items"] as? [[String: Any]] else {
-                return ([], "专职代理数据解析失败")
+                return ([], "专职助手数据解析失败")
             }
             return (rawItems.compactMap(WorkerListItem.parse), "")
         } catch {
@@ -107,7 +107,7 @@ extension BrainClient {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(code) {
-                return (true, "已删除专职代理")
+                return (true, "已删除专职助手")
             }
             let obj = JSONHelper.dict(from: data) ?? [:]
             return (false, (obj["detail"] as? String) ?? "删除失败（HTTP \(code)）")

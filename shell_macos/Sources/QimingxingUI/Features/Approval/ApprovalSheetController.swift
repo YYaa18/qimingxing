@@ -602,7 +602,7 @@ struct ApprovalModalView: View {
         if review.contains(where: { text.contains($0) }) {
             return (QMXTheme.warning, "需人工复核")
         }
-        return (QMXTheme.success, "双层扫描通过")
+        return (QMXTheme.success, "安全检查通过")
     }
 
     private var skillInstallScanCard: some View {
@@ -615,18 +615,18 @@ struct ApprovalModalView: View {
                 Circle()
                     .fill(status.color)
                     .frame(width: 7, height: 7)
-                Text("双层安全扫描")
-                    .font(.system(size: 12, weight: .semibold))
+                Text("安全检查")
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer(minLength: 0)
                 Text(status.label)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(QMXTypography.label)
                     .foregroundStyle(status.color)
             }
             Text(
                 summary?.isEmpty == false
                     ? summary!
-                    : "规则扫描与语义扫描已完成；安装前请确认来源与权限范围。"
+                    : "已完成安全风险检查，安装前请确认来源与权限。"
             )
             .font(.system(size: 12))
             .foregroundStyle(QMXTheme.textSecondary)
@@ -745,7 +745,7 @@ struct ApprovalModalView: View {
         case "browser_act": return "允许执行网页高危操作？"
         case "wiki_compile": return "允许更新本地知识库主题页？"
         case "journal_append": return "允许写入今日知识库日记？"
-        case "python_sandbox": return "允许在隔离沙箱中运行分析脚本？"
+        case "python_sandbox": return "允许在安全环境中运行数据分析？"
         case "skill_install": return "允许安装外部领域技能？"
         case "skill_manage": return "允许修改或卸载技能配置？"
         default: return "允许执行这项操作？"
@@ -755,11 +755,11 @@ struct ApprovalModalView: View {
     private var sourceText: String {
         if item.isClarification { return "启明星需要补充一点信息" }
         if item.toolName.hasPrefix("macos_") { return "来自 macOS 应用联动" }
-        if item.toolName.hasPrefix("mcp") { return "来自 MCP 工具" }
+        if item.toolName.hasPrefix("mcp") { return "来自外部扩展工具" }
         switch item.toolName {
         case "wiki_compile", "journal_append": return "来自启明星知识库"
-        case "python_sandbox": return "来自 Python 沙箱"
-        case "skill_install": return "来自外部技能源 · Tier A/B"
+        case "python_sandbox": return "来自本地数据分析"
+        case "skill_install": return "来自外部技能扩展"
         case "skill_manage": return "来自启明星技能管理"
         default: return "来自启明星"
         }
@@ -767,8 +767,8 @@ struct ApprovalModalView: View {
 
     private func displayValue(_ key: String, _ value: String) -> String {
         if key == "browser_mode" {
-            if value == "live" { return "复用主浏览器（live）" }
-            if value == "isolated" { return "隔离浏览器（isolated）" }
+            if value == "live" { return "使用你的浏览器" }
+            if value == "isolated" { return "使用独立隐私浏览器" }
         }
         return value
     }
@@ -787,7 +787,7 @@ struct ApprovalModalView: View {
         case "calendar_name": return "日历"
         case "list_name": return "列表"
         case "browser_mode": return "浏览器模式"
-        case "allowed_domains": return "授权域名"
+        case "allowed_domains": return "授权网站"
         case "target_url": return "目标网址"
         case "target": return "目标操作"
         case "tab_hint": return "标签页"
@@ -795,11 +795,11 @@ struct ApprovalModalView: View {
         case "reason": return "原因"
         case "instruction": return "需要你做什么"
         case "topic_path": return "主题页"
-        case "source_tier": return "来源等级"
-        case "scan_summary": return "安全扫描"
-        case "risk_flags": return "风险项"
+        case "source_tier": return "来源可信度"
+        case "scan_summary": return "安全检查"
+        case "risk_flags": return "风险提醒"
         case "writable_paths": return "可写目录"
-        case "use_seatbelt": return "内核隔离"
+        case "use_seatbelt": return "安全隔离"
         default: return key.replacingOccurrences(of: "_", with: " ")
         }
     }

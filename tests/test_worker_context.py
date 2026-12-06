@@ -177,6 +177,7 @@ async def test_worker_context_assembles_l1_memory_skills_and_history(
             memory_retriever=retriever,
             skill_manager=skill_manager,
             current_turn_id="current_task",
+            allowed_packs=["doc_office"],
         )
 
         assert "用户偏好简洁直接的中文回答" in bundle.text

@@ -9,8 +9,8 @@ enum WorkerProposalAction: Equatable {
 }
 
 enum WorkerCoBuildMode: String, CaseIterable, Identifiable {
-    case build = "构建与修改"
-    case dryRun = "隔离试跑"
+    case build = "修改配置"
+    case dryRun = "安全试运行"
 
     var id: String { rawValue }
 }
@@ -38,23 +38,23 @@ enum WorkerModuleID: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .identity: return "身份与触发"
-        case .model: return "模型与思考"
-        case .mandate: return "边界与权限"
-        case .tools: return "能力包与工具"
-        case .output: return "产出与指令"
-        case .verifier: return "确定性验收"
+        case .identity: return "名称与唤起"
+        case .model: return "思考与步数"
+        case .mandate: return "安全与权限"
+        case .tools: return "可用能力"
+        case .output: return "输出与要求"
+        case .verifier: return "自动检查"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .identity: return "名称、图标与 @ 呼出别名"
-        case .model: return "思考强度、最大步数与返工上限"
-        case .mandate: return "Harness 代码层强校验边界"
-        case .tools: return "固定排序工具桶，保护 KV Cache"
-        case .output: return "默认交付载体与专职操作规范"
-        case .verifier: return "交付前自动巡检，不通过自动返工"
+        case .identity: return "名称、图标与 @ 唤起别名"
+        case .model: return "思考深度、最大步数与自动修正上限"
+        case .mandate: return "联网、命令行与文件修改权限"
+        case .tools: return "勾选允许使用的能力与功能"
+        case .output: return "默认输出形式与专属执行要求"
+        case .verifier: return "完成前自动检查，未通过则自动修正"
         }
     }
 }
@@ -350,7 +350,7 @@ final class WorkersStore: ObservableObject {
             defer { isDrafting = false }
 
             // When creating from a blank placeholder, generate a fresh spec; otherwise refine incrementally.
-            let shouldRefine = (editingSpec != nil) && !(isCreatingNew && baselineSpec == nil && editingSpec?.identity.name == "新建专职代理")
+            let shouldRefine = (editingSpec != nil) && !(isCreatingNew && baselineSpec == nil && editingSpec?.identity.name == "新建专职助手")
             let res = await brainClient.draftWorker(
                 prompt: enrichedPrompt,
                 currentSpec: shouldRefine ? editingSpec : nil,
@@ -370,10 +370,10 @@ final class WorkersStore: ObservableObject {
                 if shouldRefine {
                     let labels = modules.map { "\($0.indexLabel) \($0.title)" }.joined(separator: "、")
                     summaryText = labels.isEmpty
-                        ? "已按你的指令更新代理配置，可在属性面板继续微调或直接试跑。"
-                        : "已为你更新 \(labels)，代理属性已实时同步。"
+                        ? "已按你的要求更新助手配置，可在设置面板继续微调或先安全试运行。"
+                        : "已为你更新 \(labels)，助手设置已实时同步。"
                 } else {
-                    summaryText = "已生成「\(spec.identity.name)」的配置草稿，尚未保存。可继续对话微调、展开属性面板或先隔离试跑。"
+                    summaryText = "已生成「\(spec.identity.name)」的配置草稿，尚未保存。可继续对话微调、展开设置面板或先安全试运行。"
                 }
                 coBuildMessages.append(
                     WorkerCoBuildMessage(
@@ -398,7 +398,7 @@ final class WorkersStore: ObservableObject {
                     WorkerCoBuildMessage(
                         role: .assistant,
                         mode: .dryRun,
-                        text: "请先选择一个专职代理或生成草稿后再试跑。",
+                        text: "请先选择一个专职助手或生成草稿后再试运行。",
                         isError: true
                     )
                 )
@@ -421,8 +421,8 @@ final class WorkersStore: ObservableObject {
             dryRunReport = res.report
             if let report = res.report, report.ok {
                 let headline = report.verifierPassed
-                    ? "已在临时 Git Worktree 完成隔离试跑，确定性验收全部通过。"
-                    : "已在临时 Git Worktree 完成试跑，但存在 \(report.verifierIssues.count) 项验收未通过，可直接在下方让我帮你调整规格。"
+                    ? "安全试运行已完成，所有检查项均通过。"
+                    : "安全试运行已完成，有 \(report.verifierIssues.count) 项检查未通过，可直接在下方让我帮你调整配置。"
                 coBuildMessages.append(
                     WorkerCoBuildMessage(
                         role: .assistant,
@@ -469,9 +469,7 @@ final class WorkersStore: ObservableObject {
         } else {
             result = await brainClient.updateWorker(slug: spec.slug, spec: spec)
         }
-        statusMessage = result.commit.isEmpty
-            ? result.message
-            : "\(result.message)（Git \(String(result.commit.prefix(7)))）"
+        statusMessage = result.message
         statusIsError = !result.ok
         if result.ok, let saved = result.item {
             editingSpec = saved.spec
@@ -480,10 +478,9 @@ final class WorkersStore: ObservableObject {
             isCreatingNew = false
             let alias = Self.callAlias(for: saved.spec)
             let availability = saved.spec.identity.enabled
-                ? "\(alias) 已可呼出"
+                ? "\(alias) 已可唤起"
                 : "已停用，\(alias) 不会派发任务"
-            let git = result.commit.isEmpty ? "未生成 Git 提交" : "Git \(String(result.commit.prefix(7)))"
-            let message = "已保存「\(saved.spec.identity.name)」· \(availability) · \(git)"
+            let message = "已保存「\(saved.spec.identity.name)」· \(availability)"
             saveResult = WorkerSaveResult(spec: saved.spec, alias: alias, commit: result.commit, message: message)
             statusMessage = message
             statusIsError = false
@@ -584,7 +581,7 @@ final class WorkersStore: ObservableObject {
         guard !mutatingProposalIDs.contains(proposal.id) else { return proposal }
         let mutatesSpec = (action == .apply || action == .applyWithGate || action == .revert)
         if mutatesSpec && hasUnsavedChanges {
-            let msg = "请先保存或放弃当前修改，再应用配置提案。"
+            let msg = "请先保存或放弃当前修改，再启用优化建议。"
             proposalErrorByID[proposal.id] = msg
             statusMessage = msg
             statusIsError = true
@@ -643,9 +640,9 @@ final class WorkersStore: ObservableObject {
 
     private static func proposalSuccessMessage(_ action: WorkerProposalAction) -> String {
         switch action {
-        case .apply, .applyWithGate: return "优化提案已应用并提交 Git"
-        case .dismiss: return "已忽略该优化提案"
-        case .revert: return "已回滚该优化提案"
+        case .apply, .applyWithGate: return "优化建议已启用"
+        case .dismiss: return "已忽略该优化建议"
+        case .revert: return "已撤销本次调整"
         }
     }
 

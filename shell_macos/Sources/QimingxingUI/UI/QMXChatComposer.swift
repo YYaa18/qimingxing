@@ -272,7 +272,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             .popover(isPresented: $showRefPopover, arrowEdge: .top) {
                 refPopoverContent
             }
-            .help("引用工作区智能表、活文档或主题（输入 @ 或 / 也可呼出）")
+            .help("引用工作区智能表、文档或主题（输入 @ 或 / 也可呼出）")
 
             leadingAccessory()
 
@@ -397,7 +397,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索智能表、活文档或主题…", text: $refQuery)
+                TextField("搜索智能表、文档或主题…", text: $refQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -494,7 +494,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     kind: "live_doc",
                     ref: item.path,
                     title: item.title,
-                    subtitle: "活文档 · \(item.originLabel)",
+                    subtitle: "文档 · \(item.originLabel)",
                     revision: nil
                 )
             }

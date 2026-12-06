@@ -21,7 +21,7 @@ struct WorkerProposalBanner: View {
         }
         if proposal.status == .applied, (proposal.appliedAt ?? 0) > 0 {
             return proposal.isWindowComplete(now: now)
-                ? "7 天完整对照"
+                ? "7 天完整对比"
                 : "观察中 第 \(proposal.observedDays(now: now))/7 天"
         }
         return nil
@@ -50,7 +50,7 @@ struct WorkerProposalBanner: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: QMXSpacing.sm) {
-                    Text(isPending ? "配置进化提案" : "已应用配置优化")
+                    Text(isPending ? "有新的优化建议" : "已启用优化调整")
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.textPrimary)
                     if let badge = badgeText(for: featured, now: now) {
@@ -72,7 +72,7 @@ struct WorkerProposalBanner: View {
                 QMXRingSpinner(size: 11, lineWidth: 1.5, color: QMXTheme.textTertiary)
             }
 
-            Button(isPending ? "查看 Diff" : "查看对照") {
+            Button(isPending ? "查看详情" : "查看对比") {
                 onSelect(featured)
             }
             .buttonStyle(.qmxSecondary)

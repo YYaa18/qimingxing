@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import datetime as _dt
 import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from brain.prompts import current_local_time_anchor
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from protocol.models import RiskLevel
 
@@ -12,6 +14,8 @@ PLAN_STATUSES = {"pending", "in_progress", "done", "blocked"}
 
 PLAN_SYSTEM_PROMPT = (
     "你是启明星后台任务的规划器。先为任务制定 2-4 个可验证的里程碑，再交给执行器。"
+    "涉及“今天/明天/近期/最新”等时间要求时，严格以消息中的【当前本地时间】为准，"
+    "不得被参考上下文里的历史日期误导。"
     "不要调用工具，不要输出解释或 Markdown；只输出一个 JSON 对象。"
 )
 
@@ -267,18 +271,25 @@ def parse_worker_plan(raw: str, goal_prompt: str) -> Optional[WorkerPlan]:
     return plan
 
 
-def build_plan_messages(goal_prompt: str, context_text: str = "") -> List[Dict[str, str]]:
+def build_plan_messages(
+    goal_prompt: str,
+    context_text: str = "",
+    *,
+    now: Optional[_dt.datetime] = None,
+) -> List[Dict[str, str]]:
     user = (
+        f"{current_local_time_anchor(now)}\n\n"
         "为下面的后台任务制定执行计划。只输出 JSON，格式示例：\n"
         f"{json.dumps(_PLAN_EXAMPLE, ensure_ascii=False, indent=2)}\n\n"
         "要求：\n"
         "1. milestones 2-4 个，按执行顺序排列，每个都可用工具结果验证；\n"
         "2. acceptance_criteria 2-4 条，必须覆盖用户真正要的交付；\n"
-        "3. 不要写具体工具调用参数，也不要输出计划之外的文字。\n\n"
+        "3. 不要写具体工具调用参数，也不要输出计划之外的文字；\n"
+        "4. 涉及“今天/明天/最新”等相对时间时，严格以【当前本地时间】为准，不要沿用历史上下文中的旧日期。\n\n"
         f"任务目标：\n{goal_prompt.strip()}"
     )
     if context_text:
-        user += f"\n\n可参考的上下文（可能为空或部分相关）：\n{context_text[:1800]}"
+        user += f"\n\n可参考的历史上下文（可能为空或部分相关，日期仅供历史参考）：\n{context_text[:1800]}"
     return [
         {"role": "system", "content": PLAN_SYSTEM_PROMPT},
         {"role": "user", "content": user},

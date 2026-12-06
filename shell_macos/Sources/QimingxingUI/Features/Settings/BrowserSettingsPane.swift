@@ -19,23 +19,23 @@ struct BrowserSettingsPane: View {
 
     var body: some View {
         Group {
-            editorialSection("运行时检测") {
+            editorialSection("环境检测") {
                 editorialRow(title: "Google Chrome") {
-                    Text(chromeInstalled ? "已安装" : "未找到（需安装 Chrome 以启用隔离/接管模式）")
-                        .font(.system(size: 12))
+                    Text(chromeInstalled ? "已安装" : "未找到（需安装 Chrome 以启用浏览器自动化）")
+                        .font(QMXTypography.caption)
                         .foregroundStyle(chromeInstalled ? QMXTheme.success : QMXTheme.warning)
                 }
                 Divider().opacity(0.55)
-                editorialRow(title: "Playwright") {
-                    Text(playwrightInstalled ? "已就绪" : "未安装（可在终端执行 pip install playwright && playwright install）")
-                        .font(.system(size: 12))
+                editorialRow(title: "浏览器驱动") {
+                    Text(playwrightInstalled ? "已就绪" : "尚未安装（需安装浏览器自动化组件）")
+                        .font(QMXTypography.caption)
                         .foregroundStyle(playwrightInstalled ? QMXTheme.success : QMXTheme.warning)
                 }
                 Divider().opacity(0.55)
-                editorialRow(title: "隔离缓存") {
+                editorialRow(title: "独立浏览器缓存") {
                     HStack(spacing: 10) {
                         Text(profileSizeText)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(QMXTypography.monoLabel)
                             .monospacedDigit()
                             .foregroundStyle(QMXTheme.textSecondary)
                         Button {
@@ -54,16 +54,16 @@ struct BrowserSettingsPane: View {
                 }
             }
 
-            editorialSection("复用主浏览器（live）") {
+            editorialSection("连接你正在使用的浏览器") {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
-                        Text("CDP 地址")
-                            .font(.system(size: 13, weight: .medium))
+                        Text("本机连接地址")
+                            .font(QMXTypography.label)
                             .foregroundStyle(QMXTheme.textPrimary)
-                            .frame(width: 76, alignment: .leading)
+                            .frame(width: 84, alignment: .leading)
                         TextField("http://127.0.0.1:9222", text: $store.cdpEndpoint)
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(QMXTypography.monoLabel)
                             .multilineTextAlignment(.leading)
                         Button {
                             Task { await testCDP() }
@@ -82,13 +82,13 @@ struct BrowserSettingsPane: View {
 
                     if !cdpMessage.isEmpty {
                         Text(cdpMessage)
-                            .font(.system(size: 12))
+                            .font(QMXTypography.caption)
                             .foregroundStyle(cdpReady ? QMXTheme.success : QMXTheme.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    Text("修改 CDP 地址后请点击右下角「保存更改」。live 模式仅连接本机 127.0.0.1 调试端口；Chrome 136+ 必须使用独立的 --user-data-dir 启动协作窗口。")
-                        .font(.system(size: 12))
+                    Text("修改地址后请点击右下角「保存更改」。仅连接本机端口，不会向外暴露你的浏览器。")
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -96,8 +96,8 @@ struct BrowserSettingsPane: View {
             }
 
             editorialSection("安全边界") {
-                Text("默认使用隔离浏览器 browser_profile/，与个人浏览器物理隔离。live 模式必须在任务派发审批中绑定 allowed_domains；跨域跳转会由代码层阻断，任务结束只断开连接，不关闭你的浏览器窗口。")
-                    .font(.system(size: 12))
+                Text("默认使用独立的隐私浏览器环境，与你日常使用的浏览器数据完全隔离。若连接你正在使用的浏览器，仅限访问你授权的网站，任务结束后自动断开，不会关闭你的窗口。")
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 14)
@@ -105,8 +105,8 @@ struct BrowserSettingsPane: View {
 
             editorialSection("缓存管理") {
                 editorialRow(
-                    title: "隔离浏览器缓存",
-                    subtitle: message.isEmpty ? "删除 browser_profile/ 中的登录态与缓存，不影响个人浏览器和 live 窗口" : message
+                    title: "独立浏览器缓存",
+                    subtitle: message.isEmpty ? "清理独立浏览器中的登录状态与缓存，不影响你的个人浏览器" : message
                 ) {
                     Button("清理缓存…", role: .destructive) {
                         confirmClear = true
@@ -117,13 +117,13 @@ struct BrowserSettingsPane: View {
             }
         }
         .task { await reload() }
-        .alert("清理隔离浏览器缓存？", isPresented: $confirmClear) {
+        .alert("清理独立浏览器缓存？", isPresented: $confirmClear) {
             Button("清理", role: .destructive) {
                 Task { await clearProfile() }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会删除 browser_profile/ 中的登录态与缓存，不影响个人浏览器和 live 协作窗口。")
+            Text("会清理独立浏览器中的登录状态与缓存，不影响你的个人浏览器。")
         }
     }
 

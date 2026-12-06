@@ -117,7 +117,7 @@ extension WorkspaceRootView {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("SPACES")
+                    Text("工作空间")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .tracking(0.9)
                         .foregroundStyle(QMXTheme.textTertiary)
@@ -139,7 +139,7 @@ extension WorkspaceRootView {
 
                     // Herdr-style AGENTS 2-line telemetry section
                     HStack(spacing: 6) {
-                        Text("AGENTS")
+                        Text("后台任务")
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .tracking(0.9)
                             .foregroundStyle(QMXTheme.textTertiary)
@@ -393,10 +393,10 @@ extension WorkspaceRootView {
 
         // 1. Quick Actions
         let actionCandidates: [(id: String, icon: String, title: String, subtitle: String, keywords: String, kind: QuickJumpActionKind)] = [
-            ("action:new_doc", "square.and.pencil", "新建活文档", "在文档空间创建一篇空白 Markdown 文档", "new doc markdown 新建文档 写文档", .newDoc),
+            ("action:new_doc", "square.and.pencil", "新建文档", "新建一篇空白文档", "new doc markdown 新建文档 写文档", .newDoc),
             ("action:new_sheet", "tablecells.badge.ellipsis", "新建空白智能表", "零弹窗直接创建一张空白智能表", "new sheet table 新建表格 智能表", .newSheet),
             ("action:journal", "calendar", "写今日日记", "打开或创建今天的日记页面", "journal today 日记 今日手记", .todayJournal),
-            ("action:workers", "cpu.fill", "打开专职代理中心", "可视化管理内置与自定义 Worker 并隔离试跑", "worker agent 专职代理 模板 沙盒", .openWorkers),
+            ("action:workers", "cpu.fill", "打开专职助手中心", "管理内置与自定义专职助手并安全试运行", "worker agent 专职助手 专职代理 模板", .openWorkers),
             ("action:focus", "sidebar.squares.left", isListCollapsed ? "展开目录列表 (⌘\\)" : "专注模式：收起目录列表 (⌘\\)", "切换工作台双栏与沉浸单栏", "focus mode 专注模式 收起 展开", .toggleFocusMode),
             ("action:shortcuts", "keyboard", "快捷键速查表 (⌘/)", "查看全局入口、工作台导航与标签管理快捷键", "shortcut hotkey help 快捷键 速查 帮助", .showShortcuts),
             ("action:settings", "gearshape", "打开系统设置 (⌘,)", "外观主题、模型路由、快捷键与隐私配置", "settings config 设置 快捷键 主题", .openSettings),
@@ -999,7 +999,7 @@ extension WorkspaceRootView {
                             ("⌘/", "显示 / 隐藏速查表"),
                         ])
                         shortcutGroup("文档与协作", items: [
-                            ("/ai 或 ⌘J", "活文档行内 AI 协作"),
+                            ("/ai 或 ⌘J", "文档行内 AI 协作"),
                             ("@", "快速对话引用文档 / 表格"),
                         ])
                     }

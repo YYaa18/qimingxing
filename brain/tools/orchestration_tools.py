@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from brain.prompts import current_local_time_anchor
 from brain.tools.base import (
     Tool,
     ToolExecutionContext,
@@ -668,6 +669,7 @@ class SubagentExploreTool(Tool):
                 )
                 sub_messages = [
                     {"role": "system", "content": _SUBAGENT_SYSTEM_PROMPT},
+                    {"role": "system", "content": current_local_time_anchor()},
                     {"role": "user", "content": goal},
                 ]
                 sub_executor = ToolExecutor(ctx.llm_router)

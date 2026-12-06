@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from brain.llm_router import LLMRouter, LLMUsage
+from brain.prompts import current_local_time_anchor
 from brain.tools.base import finish_trace_span, start_trace_span, trace_metrics
 from brain.utils import truncate_head_tail
 
@@ -347,6 +348,7 @@ async def verify_semantic(
             logger.debug("Decision critic fast-pass degraded: %s", exc)
     criteria = "\n".join(f"- {item}" for item in criteria_items)
     prompt = (
+        f"{current_local_time_anchor()}\n\n"
         "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准和产物预览判断"
         "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。"
         "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"

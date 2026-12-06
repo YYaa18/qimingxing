@@ -215,11 +215,11 @@ enum FailoverSlotOption: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .none: return "不启用"
-        case .chat: return "对话模型 (chat)"
-        case .fastUtility: return "后台快任务 (fast_utility)"
-        case .worker: return "后台执行 (worker)"
-        case .workerPlanner: return "规划模型 (worker_planner)"
-        case .workerCritic: return "复核模型 (worker_critic)"
+        case .chat: return "对话模型"
+        case .fastUtility: return "轻量辅助任务"
+        case .worker: return "后台任务执行"
+        case .workerPlanner: return "规划模型"
+        case .workerCritic: return "复核模型"
         }
     }
 

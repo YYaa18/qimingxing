@@ -277,7 +277,7 @@ final class TraceModelsTests: XCTestCase {
             beforeMetrics: WorkerProposalMetrics(pitfallRate: 0.10),
             afterMetrics: WorkerProposalMetrics(pitfallRate: 0.22)
         )
-        XCTAssertTrue(pitfallRegressed.regressionAlertMessage?.contains("踩坑复发率") == true)
+        XCTAssertTrue(pitfallRegressed.regressionAlertMessage?.contains("同类出错率") == true)
 
         let successRegressed = WorkerProposal(
             proposalID: "r2",

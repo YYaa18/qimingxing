@@ -60,11 +60,11 @@ struct TaskWorktreeControlView: View {
             Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
                 .font(.system(size: 12.5))
                 .foregroundStyle(QMXTheme.accent)
-            TextField("实时纠偏（Steer）：立即插队调整正在执行的步骤…", text: $steerText)
+            TextField("中途补充要求：随时调整正在执行的任务…", text: $steerText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(QMXTypography.body)
                 .onSubmit { sendSteer() }
-            Button(isSteering ? "发送中…" : "发送纠偏") {
+            Button(isSteering ? "发送中…" : "发送补充") {
                 sendSteer()
             }
             .buttonStyle(.qmxProminent)
@@ -88,14 +88,14 @@ struct TaskWorktreeControlView: View {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.accent)
-                Text("隔离工作树变更（\(diff.files.count) 个文件）")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("待确认的文件改动（\(diff.files.count) 个文件）")
+                    .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
                 Text("+\(diff.totalInsertions) / -\(diff.totalDeletions)")
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(QMXTypography.monoLabel)
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer()
-                Button(isMutatingGit ? "处理中…" : (taskStatus == "completed" ? "一键合并到主工作区" : "任务完成后可合并")) {
+                Button(isMutatingGit ? "处理中…" : (taskStatus == "completed" ? "应用到正式文件" : "任务完成后可应用")) {
                     Task { await performMerge() }
                 }
                 .buttonStyle(.qmxProminent)
@@ -134,48 +134,60 @@ struct TaskWorktreeControlView: View {
     }
 
     private var mergedRevertCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(QMXTheme.success)
-            Text("已合并至主工作区（\(String(gitState.mergedCommit.prefix(7)))）")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(QMXTheme.textPrimary)
-            Spacer()
-            Button(isMutatingGit ? "回滚中…" : "一键回滚") {
-                Task { await performRevert() }
+        VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(QMXTheme.success)
+                Text("已应用到正式文件")
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+                Button(isMutatingGit ? "撤销中…" : "撤销改动") {
+                    Task { await performRevert() }
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(isMutatingGit)
             }
-            .buttonStyle(.qmxSecondary)
-            .disabled(isMutatingGit)
+            if !gitState.mergedCommit.isEmpty {
+                DisclosureGroup("查看技术详情") {
+                    Text("版本记录：\(String(gitState.mergedCommit.prefix(12)))")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textTertiary)
+            }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(QMXTheme.listSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
-        )
+        .padding(QMXSpacing.ms)
+        .qmxCard(radius: QMXTheme.cardRadius, fill: QMXTheme.listSurface)
     }
 
     private var revertedCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.uturn.backward.circle.fill")
-                .foregroundStyle(QMXTheme.textSecondary)
-            Text("已回滚本次合并（\(String(gitState.revertedCommit.prefix(7)))）")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(QMXTheme.textPrimary)
-            Spacer()
+        VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.uturn.backward.circle.fill")
+                    .foregroundStyle(QMXTheme.textSecondary)
+                Text("已撤销本次文件改动")
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+            }
+            if !gitState.revertedCommit.isEmpty {
+                DisclosureGroup("查看技术详情") {
+                    Text("撤销记录：\(String(gitState.revertedCommit.prefix(12)))")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textTertiary)
+            }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(QMXTheme.listSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
-        )
+        .padding(QMXSpacing.ms)
+        .qmxCard(radius: QMXTheme.cardRadius, fill: QMXTheme.listSurface)
     }
 
     private func sendSteer() {
@@ -209,7 +221,7 @@ struct TaskWorktreeControlView: View {
         isMutatingGit = true
         let res = await brainClient.mergeTaskWorktree(taskId: apiTaskID)
         isMutatingGit = false
-        feedbackMessage = res.message.isEmpty ? (res.ok ? "已合并到主工作区" : "合并存在冲突，已自动中止") : res.message
+        feedbackMessage = res.message.isEmpty ? (res.ok ? "已应用到正式文件" : "文件存在冲突，已自动中止") : res.message
         feedbackIsError = !res.ok
         if res.ok {
             gitState = TaskGitState(mergedCommit: res.commit, revertedCommit: "", canRevert: true)
@@ -222,7 +234,7 @@ struct TaskWorktreeControlView: View {
         isMutatingGit = true
         let res = await brainClient.revertTaskMerge(taskId: apiTaskID)
         isMutatingGit = false
-        feedbackMessage = res.message.isEmpty ? (res.ok ? "已回滚本次合并" : "回滚失败") : res.message
+        feedbackMessage = res.message.isEmpty ? (res.ok ? "已撤销本次文件改动" : "撤销失败") : res.message
         feedbackIsError = !res.ok
         if res.ok {
             gitState = TaskGitState(mergedCommit: "", revertedCommit: res.commit, canRevert: false)

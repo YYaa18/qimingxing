@@ -3,13 +3,14 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
 from brain.config import ContextBudgetConfig
 from brain.context_store import ContextStore
 from brain.memory.models import MemoryCategory, MemoryFact, MemorySkill, RetrievedMemory
-from brain.prompts import BASE_SYSTEM_PROMPT
+from brain.prompts import BASE_SYSTEM_PROMPT, current_local_time_anchor
 
 _ACTIVITY_INTENT_RE = re.compile(
     r"(刚才|刚刚|这会儿|最近|这段时间|十几分钟|之前).{0,10}(忙什么|干嘛|做什么|看什么|活动|时间线|足迹|干啥)"
@@ -311,7 +312,9 @@ class ContextBuilder:
             desktop_cap = self.budget.l3_desktop_ocr_tokens
             l3_total_cap = 0  # legacy mode: no separate L3 total cap
 
-        l3_blocks: List[tuple[str, int, str]] = []  # (kind, priority, text)
+        l3_blocks: List[tuple[str, int, str]] = [
+            ("time", -1, current_local_time_anchor()),
+        ]  # (kind, priority, text)
 
         priority_texts = [s.strip() for s in (priority_l3_sections or []) if s and s.strip()]
         if priority_texts:
@@ -541,7 +544,12 @@ class ContextBuilder:
                 tag = "历史对话"
             else:
                 tag = "情景"
-            line = f"- ({tag}/{item.category}) {item.content}"
+            date_prefix = (
+                f"[{time.strftime('%Y-%m-%d', time.localtime(item.updated_at))}] "
+                if float(item.updated_at or 0.0) >= 1_000_000_000
+                else ""
+            )
+            line = f"- {date_prefix}({tag}/{item.category}) {item.content}"
             cost = self.meter.count(line)
             if used + cost > max_tokens:
                 if not lines:

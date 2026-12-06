@@ -103,7 +103,7 @@ final class TaskTraceViewModel: ObservableObject {
         guard let ratio = cacheHitRatio, (response.summary.promptTokens ?? 0) > 0 || response.summary.cacheHitRatio != nil else {
             return nil
         }
-        return String(format: "缓存命中 %.0f%%", ratio * 100)
+        return String(format: "缓存节省 %.0f%%", ratio * 100)
     }
 
     var effectiveTraceID: String? {

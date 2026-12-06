@@ -331,7 +331,7 @@ async def test_turns_parallel_pre_llm_async_touch_and_l0_catalog() -> None:
     conn.role = "body"
 
     t0 = time.perf_counter()
-    await hub._run_turn(conn, "turn_perf_1", "解释一下 KV Cache 的原理", force_screen=False)
+    await hub._run_turn(conn, "turn_perf_1", "结合我之前的项目解释一下 KV Cache 的原理", force_screen=False)
     pre_llm_elapsed = llm_router.llm_called_at - t0
 
     # 4 reads * 0.06s = 0.24s if serial, plus 0.25s if touch_fact blocked = 0.49s.

@@ -283,10 +283,10 @@ struct WorkerSpec: Equatable, Sendable {
         WorkerSpec(
             identity: WorkerIdentitySpec(
                 slug: slug,
-                name: "新建专职代理",
+                name: "新建专职助手",
                 icon: "cpu.fill",
                 accentColor: "blue",
-                description: "在隔离工作树中执行专属任务。",
+                description: "在独立安全环境中执行专属任务。",
                 enabled: true,
                 builtin: false,
                 triggers: WorkerTriggersSpec(mentions: ["@\(slug)"])

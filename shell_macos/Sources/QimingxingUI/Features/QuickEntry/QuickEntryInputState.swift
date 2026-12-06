@@ -42,7 +42,7 @@ struct QuickEntryContextRef: Identifiable, Equatable, Sendable {
     var badge: String {
         switch kind {
         case "live_sheet", "sheet": return "智能表"
-        case "live_doc", "doc": return "活文档"
+        case "live_doc", "doc": return "文档"
         case "topic": return "主题库"
         case "journal": return "日记"
         case "source": return "来源库"

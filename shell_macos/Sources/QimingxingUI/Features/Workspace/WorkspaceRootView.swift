@@ -15,7 +15,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
     case today = "今天"
     case conversations = "对话"
     case tasks = "任务"
-    case workers = "专职代理"
+    case workers = "专职助手"
     case journal = "日记"
     case topics = "主题库"
     case sources = "来源库"

@@ -459,6 +459,7 @@ async def test_context_recall_decision_filter(tmp_path: Path) -> None:
         memory_retriever=_Retriever(),
         decision_router=fake,
         recall_min_noul=0.65,
+        allowed_packs=["knowledge_wiki"],
     )
     assert "HIGH relevant memory" in bundle.text
     assert "LOW noise memory" not in bundle.text
@@ -636,6 +637,7 @@ async def test_watchdog_and_recall_decision_usages_recorded_in_ledger(
         title="Recall ledger test",
         goal_prompt="find relevant context",
         source_session_id="sess_rc",
+        packs=["knowledge_wiki"],
     )
     for _ in range(50):
         cur = await runner.get_task(rec.task_id)

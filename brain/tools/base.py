@@ -208,6 +208,7 @@ class ToolExecutionContext:
         config: AppConfig,
         llm_router: Optional[LLMRouter] = None,
         memory_backend: Optional[MemoryBackend] = None,
+        memory_retriever: Optional[Any] = None,
         context_store: Any = None,
         cancel_event: Optional[asyncio.Event] = None,
         session_approved_tools: Optional[Set[str]] = None,
@@ -241,6 +242,7 @@ class ToolExecutionContext:
         self.config = config
         self.llm_router = llm_router
         self.memory_backend = memory_backend
+        self.memory_retriever = memory_retriever
         self.context_store = context_store
         self.cancel_event = cancel_event or asyncio.Event()
         self.session_approved_tools: Set[str] = (

@@ -426,10 +426,18 @@ class ProposalService:
                 now,
                 str(proposal.get("pitfall_code") or ""),
             )
-            _, commit = await self.spec_store.save_committed(
-                spec,
-                expected_base_commit=str(proposal.get("base_git_commit") or ""),
-            )
+            before_yaml = str(patch.get("before_yaml") or "")
+            if isinstance(self.spec_store, WorkerSpecStore):
+                _, commit = await self.spec_store.save_committed(
+                    spec,
+                    expected_base_commit=str(proposal.get("base_git_commit") or ""),
+                    expected_before_yaml=before_yaml,
+                )
+            else:
+                _, commit = await self.spec_store.save_committed(
+                    spec,
+                    expected_base_commit=str(proposal.get("base_git_commit") or ""),
+                )
             changed = await self.backend.update_worker_proposal_status(
                 proposal_id,
                 "pending",
@@ -440,9 +448,16 @@ class ProposalService:
                 before_metrics_json=before,
             )
             if not changed:
-                await self.spec_store.git_engine.revert_ticket(
-                    self.spec_store.repo_root, commit
-                )
+                if commit and self.spec_store.git_engine is not None and self.spec_store.repo_root is not None:
+                    await self.spec_store.git_engine.revert_ticket(
+                        self.spec_store.repo_root, commit
+                    )
+                elif before_yaml and isinstance(self.spec_store, WorkerSpecStore):
+                    await self.spec_store.revert_committed(
+                        str(proposal.get("worker_slug") or ""),
+                        "",
+                        restore_yaml=before_yaml,
+                    )
                 raise WorkerSpecError("优化提案已被并发处理，请刷新")
             applied = await self.backend.get_worker_proposal(proposal_id)
             presented = await self._present_proposal(applied)
@@ -475,10 +490,19 @@ class ProposalService:
                 raise WorkerSpecError("优化提案与 Worker 不匹配")
             if proposal.get("status") != "applied":
                 raise WorkerSpecError("优化提案当前状态不可回滚")
-            _, revert_commit = await self.spec_store.revert_committed(
-                str(proposal.get("worker_slug") or ""),
-                str(proposal.get("applied_git_commit") or ""),
-            )
+            patch = self._decode_patch(proposal)
+            before_yaml = str(patch.get("before_yaml") or "")
+            if isinstance(self.spec_store, WorkerSpecStore):
+                _, revert_commit = await self.spec_store.revert_committed(
+                    str(proposal.get("worker_slug") or ""),
+                    str(proposal.get("applied_git_commit") or ""),
+                    restore_yaml=before_yaml,
+                )
+            else:
+                _, revert_commit = await self.spec_store.revert_committed(
+                    str(proposal.get("worker_slug") or ""),
+                    str(proposal.get("applied_git_commit") or ""),
+                )
             now = time.time()
             changed = await self.backend.update_worker_proposal_status(
                 proposal_id,

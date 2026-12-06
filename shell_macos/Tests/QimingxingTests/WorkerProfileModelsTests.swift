@@ -104,7 +104,7 @@ final class WorkerProfileModelsTests: XCTestCase {
 
     func testWorkersPromotedOutOfSettingsToWorkspace() {
         XCTAssertTrue(WorkspaceFilter.primarySidebarSpaces.contains(.workers))
-        XCTAssertEqual(WorkspaceFilter.workers.rawValue, "专职代理")
+        XCTAssertEqual(WorkspaceFilter.workers.rawValue, "专职助手")
         XCTAssertEqual(WorkspaceFilter.workers.icon, "cpu.fill")
         XCTAssertFalse(
             SettingsSection.allCases.map(\.title).contains("Worker 配置")

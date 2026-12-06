@@ -168,7 +168,7 @@ extension WorkspaceRootView {
                 Text("开始一段新对话")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("在这里持续多轮探讨、引用本地文档，随时可将回答沉淀为活文档。")
+                Text("在这里持续多轮探讨、引用本地资料，随时可将回答保存为文档。")
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textSecondary)
             }
@@ -511,7 +511,7 @@ extension WorkspaceRootView {
                                 HStack(spacing: 4) {
                                     Image(systemName: "doc.badge.plus")
                                         .font(.system(size: 11.5, weight: .regular))
-                                    Text(isPromoting ? "正在沉淀…" : "沉淀为活文档")
+                                    Text(isPromoting ? "正在保存…" : "保存为文档")
                                         .font(.system(size: 11.5, weight: .medium))
                                 }
                                 .foregroundStyle(QMXTheme.textSecondary)
@@ -520,7 +520,7 @@ extension WorkspaceRootView {
                             }
                             .buttonStyle(.plain)
                             .disabled(isPromoting)
-                            .help("把这轮回答一键转为可编辑的本地活文档")
+                            .help("把这轮回答一键保存为可编辑的本地文档")
 
                             Text(timeLabel(turn.updatedAt))
                                 .font(.system(size: 11.5, design: .monospaced))

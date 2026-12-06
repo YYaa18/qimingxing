@@ -101,7 +101,7 @@ extension WorkspaceRootView {
 
                         HStack(alignment: .center, spacing: 12) {
                             if let doc = latestDoc {
-                                Text("最近编辑的活文档：「\(doc.title)」")
+                                Text("最近编辑的文档：「\(doc.title)」")
                                     .font(.system(size: 13.5))
                                     .foregroundStyle(QMXTheme.textPrimary)
                                     .lineLimit(1)
@@ -114,7 +114,7 @@ extension WorkspaceRootView {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(QMXTheme.accent)
                             } else if let latestThread = allThreadsToday.first {
-                                Text("今天已进行 \(latestThread.turnCount) 轮对话，随时可将结论沉淀为活文档。")
+                                Text("今天已进行 \(latestThread.turnCount) 轮对话，随时可将结论保存为文档。")
                                     .font(.system(size: 13.5))
                                     .foregroundStyle(QMXTheme.textPrimary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -165,7 +165,7 @@ extension WorkspaceRootView {
                                 .font(.system(size: 18.5, weight: .semibold))
                                 .foregroundStyle(QMXTheme.textPrimary)
                             Spacer()
-                            Text(calendarAuthorized ? "EventKit 已同步" : "未授权日历")
+                            Text(calendarAuthorized ? "日历已同步" : "未授权日历")
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(QMXTheme.textTertiary)
                         }
@@ -326,7 +326,7 @@ extension WorkspaceRootView {
                     VStack(alignment: .leading, spacing: 0) {
                         let totalDocCount = store.wikiCounts["doc", default: recentDocs.count]
                         HStack(alignment: .firstTextBaseline) {
-                            Text("最近活文档")
+                            Text("最近文档")
                                 .font(.system(size: 18.5, weight: .semibold))
                                 .foregroundStyle(QMXTheme.textPrimary)
                             Spacer()
@@ -644,7 +644,7 @@ extension WorkspaceRootView {
                 filter = .tasks
             }
             todayMetricTile(
-                label: "活文档",
+                label: "文档",
                 value: "\(docCount)",
                 detail: "⌘2 切换",
                 dotColor: QMXTheme.accent

@@ -5,6 +5,7 @@ import SwiftUI
 /// Swift never synthesizes YAML patches.
 struct WorkerProposalDiffSheet: View {
     let proposal: WorkerProposal
+    var workerDisplayName: String? = nil
     var isMutating = false
     var regressionGate: ProposalRegressionGateResult? = nil
     var isRunningGate = false
@@ -14,6 +15,11 @@ struct WorkerProposalDiffSheet: View {
     let onAction: (WorkerProposalAction) -> Void
 
     @State private var requireRegressionGateOnApply = false
+
+    private var displayWorkerName: String {
+        let trimmed = (workerDisplayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? proposal.workerSlug : trimmed
+    }
 
     private var effectiveGate: ProposalRegressionGateResult? {
         regressionGate ?? proposal.regressionGate
@@ -30,8 +36,8 @@ struct WorkerProposalDiffSheet: View {
     var body: some View {
         QMXSheetScaffold(
             title: proposal.title,
-            subtitle: "@\(proposal.workerSlug) · \(proposal.pitfallCode?.label ?? "配置优化") · \(proposal.status.label)",
-            indexLabel: "EVO",
+            subtitle: "\(displayWorkerName) · \(proposal.pitfallCode?.label ?? "配置优化") · \(proposal.status.label)",
+            indexLabel: "优化",
             actions: {
                 if proposal.status == .pending {
                     Button("忽略") {
@@ -40,7 +46,7 @@ struct WorkerProposalDiffSheet: View {
                     .buttonStyle(.qmxSecondary)
                     .disabled(isMutating || isRunningGate)
 
-                    Button(isMutating ? "应用中…" : (requireRegressionGateOnApply ? "门禁校验并应用" : "确认应用")) {
+                    Button(isMutating ? "启用中…" : (requireRegressionGateOnApply ? "验证通过后启用" : "确认启用")) {
                         onAction(requireRegressionGateOnApply ? .applyWithGate : .apply)
                     }
                     .buttonStyle(.qmxProminent)
@@ -52,7 +58,7 @@ struct WorkerProposalDiffSheet: View {
                         HStack(spacing: QMXSpacing.xs) {
                             Image(systemName: "arrow.uturn.backward")
                                 .font(QMXTypography.label)
-                            Text(isMutating ? "回滚中…" : "一键 Git 回滚")
+                            Text(isMutating ? "撤销中…" : "撤销本次调整")
                         }
                     }
                     .buttonStyle(.qmxDestructive)
@@ -115,13 +121,14 @@ struct WorkerProposalDiffSheet: View {
 
                     unifiedDiffSection
 
-                    DisclosureGroup("查看完整 before / after YAML 与 Git 提交") {
+                    DisclosureGroup("查看技术详情（原始配置与版本记录）") {
                         VStack(alignment: .leading, spacing: QMXSpacing.sm) {
-                            commitLine("base", proposal.baseGitCommit)
-                            commitLine("applied", proposal.appliedGitCommit)
-                            commitLine("reverted", proposal.revertedGitCommit)
+                            commitLine("配置文件", "workers/\(proposal.workerSlug)/worker.yaml")
+                            commitLine("调整前", proposal.baseGitCommit)
+                            commitLine("启用版本", proposal.appliedGitCommit)
+                            commitLine("撤销版本", proposal.revertedGitCommit)
 
-                            Text("before_yaml")
+                            Text("调整前配置 (YAML)")
                                 .font(QMXTypography.monoLabel)
                                 .foregroundStyle(QMXTheme.textTertiary)
                             Text(proposal.beforeYAML.isEmpty ? "—" : proposal.beforeYAML)
@@ -129,7 +136,7 @@ struct WorkerProposalDiffSheet: View {
                                 .foregroundStyle(QMXTheme.textSecondary)
                                 .textSelection(.enabled)
 
-                            Text("after_yaml")
+                            Text("调整后配置 (YAML)")
                                 .font(QMXTypography.monoLabel)
                                 .foregroundStyle(QMXTheme.textTertiary)
                             Text(proposal.afterYAML.isEmpty ? "—" : proposal.afterYAML)
@@ -157,20 +164,20 @@ struct WorkerProposalDiffSheet: View {
             return gate.passed ? QMXTheme.success : QMXTheme.danger
         }()
         let statusText: String = {
-            if isRunningGate { return "正在回放近 30 天踩坑用例…" }
-            guard let gate else { return "尚未运行 Dry-Run 回归校验" }
-            if gate.skipped { return gate.reason.isEmpty ? "近 30 天无历史踩坑，已跳过" : gate.reason }
+            if isRunningGate { return "正在用近 30 天出错记录验证…" }
+            guard let gate else { return "尚未用历史问题验证" }
+            if gate.skipped { return gate.reason.isEmpty ? "近 30 天无出错记录，无需验证" : gate.reason }
             let pct = Int((gate.passRate * 100.0).rounded())
             return gate.passed
-                ? "回归通过 \(gate.passedCases)/\(gate.totalCases)（\(pct)%）"
-                : "回归未通过 \(gate.passedCases)/\(gate.totalCases)（\(pct)%）"
+                ? "验证通过 \(gate.passedCases)/\(gate.totalCases) 项（\(pct)%）"
+                : "验证未通过 \(gate.passedCases)/\(gate.totalCases) 项（\(pct)%）"
         }()
 
         return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: QMXSpacing.sm) {
                     StatusDot(color: tint, size: 7)
-                    Text("Dry-Run 回归门禁")
+                    Text("启用前验证")
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.textPrimary)
                         .fixedSize(horizontal: true, vertical: false)
@@ -182,7 +189,7 @@ struct WorkerProposalDiffSheet: View {
                         .truncationMode(.tail)
                     Spacer(minLength: QMXSpacing.sm)
                     if proposal.status == .pending, let onRunRegressionGate {
-                        Button(isRunningGate ? "校验中…" : "先跑回归门禁") {
+                        Button(isRunningGate ? "验证中…" : "先验证一下") {
                             onRunRegressionGate()
                         }
                         .buttonStyle(.qmxSecondary)
@@ -192,12 +199,12 @@ struct WorkerProposalDiffSheet: View {
                 VStack(alignment: .leading, spacing: QMXSpacing.xs) {
                     HStack(spacing: QMXSpacing.sm) {
                         StatusDot(color: tint, size: 7)
-                        Text("Dry-Run 回归门禁")
+                        Text("启用前验证")
                             .font(QMXTypography.label)
                             .foregroundStyle(QMXTheme.textPrimary)
                         Spacer(minLength: 0)
                         if proposal.status == .pending, let onRunRegressionGate {
-                            Button(isRunningGate ? "校验中…" : "先跑回归门禁") {
+                            Button(isRunningGate ? "验证中…" : "先验证一下") {
                                 onRunRegressionGate()
                             }
                             .buttonStyle(.qmxSecondary)
@@ -213,7 +220,7 @@ struct WorkerProposalDiffSheet: View {
             }
 
             if proposal.status == .pending {
-                Toggle("应用前自动执行 Dry-Run 回归门禁（通过率不足时拦截）", isOn: $requireRegressionGateOnApply)
+                Toggle("启用前先用历史问题验证（未通过时不启用）", isOn: $requireRegressionGateOnApply)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .toggleStyle(.checkbox)
@@ -264,14 +271,14 @@ struct WorkerProposalDiffSheet: View {
         let progress = proposal.observationProgress(now: now)
         let runsSuffix: String = {
             guard let runs = proposal.afterMetrics.runs, runs > 0 else { return "" }
-            return " · 已采样 \(runs) 次"
+            return " · 已运行 \(runs) 次"
         }()
         let statusLabel: String = {
             if proposal.status == .reverted {
-                return "已回滚 · 观察至第 \(days) / 7 天\(runsSuffix)"
+                return "已撤销 · 观察至第 \(days) / 7 天\(runsSuffix)"
             }
             if complete {
-                return "7 天完整对照\(runsSuffix)"
+                return "7 天完整对比\(runsSuffix)"
             }
             return "观察中 第 \(days) / 7 天\(runsSuffix)"
         }()
@@ -284,7 +291,7 @@ struct WorkerProposalDiffSheet: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: QMXSpacing.sm) {
                     StatusDot(color: tint, size: 7)
-                    Text("观察窗口进度（改动前 7 天 vs 改动后 7 天）")
+                    Text("效果观察（调整前后 7 天对比）")
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.textPrimary)
                         .fixedSize(horizontal: true, vertical: false)
@@ -298,7 +305,7 @@ struct WorkerProposalDiffSheet: View {
                 VStack(alignment: .leading, spacing: QMXSpacing.xs) {
                     HStack(spacing: QMXSpacing.sm) {
                         StatusDot(color: tint, size: 7)
-                        Text("观察窗口进度")
+                        Text("效果观察")
                             .font(QMXTypography.label)
                             .foregroundStyle(QMXTheme.textPrimary)
                     }
@@ -334,12 +341,12 @@ struct WorkerProposalDiffSheet: View {
 
         return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
             HStack {
-                Text("前后 7 天对照")
+                Text("调整前后 7 天对比")
                     .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textSecondary)
                 Spacer()
                 if let beforeRuns = proposal.beforeMetrics.runs, beforeRuns > 0 {
-                    Text("基线样本 \(beforeRuns) 次")
+                    Text("调整前运行 \(beforeRuns) 次")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
                         .monospacedDigit()
@@ -378,7 +385,7 @@ struct WorkerProposalDiffSheet: View {
                     )
                 )
                 metricComparisonCard(
-                    title: "踩坑复发率",
+                    title: "同类出错率",
                     beforeText: percent(proposal.beforeMetrics.pitfallRate),
                     afterText: percent(proposal.afterMetrics.pitfallRate),
                     delta: percentPointDelta(
@@ -449,15 +456,13 @@ struct WorkerProposalDiffSheet: View {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
-        let hunkHeader = diffLines.first(where: { $0.hasPrefix("@@") }) ?? "Unified Diff"
-
         return VStack(alignment: .leading, spacing: QMXSpacing.xs) {
-            Text("worker.yaml 改动")
+            Text("具体调整内容")
                 .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textSecondary)
 
             if proposal.unifiedDiff.isEmpty {
-                Text("后端未返回 unified_diff。")
+                Text("暂无改动详情。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(QMXSpacing.ms)
@@ -466,14 +471,12 @@ struct WorkerProposalDiffSheet: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: QMXSpacing.sm) {
-                        Text("workers/\(proposal.workerSlug)/worker.yaml")
-                            .font(QMXTypography.monoLabel)
+                        Text("配置改动对比")
+                            .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                         Spacer(minLength: QMXSpacing.sm)
-                        Text(hunkHeader)
-                            .font(QMXTypography.monoLabel)
+                        Text("绿色为新增 · 红色为移除")
+                            .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
                     }
@@ -549,10 +552,10 @@ struct WorkerProposalDiffSheet: View {
         higherIsBetter: Bool
     ) -> MetricDelta {
         guard let after else {
-            return MetricDelta(text: "待应用后采样", color: QMXTheme.textTertiary, isAfterPresent: false)
+            return MetricDelta(text: "启用后开始统计", color: QMXTheme.textTertiary, isAfterPresent: false)
         }
         guard let before else {
-            return MetricDelta(text: "新增样本", color: QMXTheme.textTertiary, isAfterPresent: true)
+            return MetricDelta(text: "首次统计", color: QMXTheme.textTertiary, isAfterPresent: true)
         }
         let diff = (after - before) * 100.0
         if abs(diff) < 0.05 {
@@ -573,10 +576,10 @@ struct WorkerProposalDiffSheet: View {
         higherIsBetter: Bool
     ) -> MetricDelta {
         guard let after else {
-            return MetricDelta(text: "待应用后采样", color: QMXTheme.textTertiary, isAfterPresent: false)
+            return MetricDelta(text: "启用后开始统计", color: QMXTheme.textTertiary, isAfterPresent: false)
         }
         guard let before, before > 0 else {
-            return MetricDelta(text: "新增样本", color: QMXTheme.textTertiary, isAfterPresent: true)
+            return MetricDelta(text: "首次统计", color: QMXTheme.textTertiary, isAfterPresent: true)
         }
         let pct = ((after - before) / before) * 100.0
         if abs(pct) < 0.05 {
