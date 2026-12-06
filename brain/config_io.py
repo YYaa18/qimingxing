@@ -55,6 +55,7 @@ from brain.config_models import (
 
 import os
 import re
+from brain.platform.paths import get_default_wiki_dir
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -849,7 +850,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         enabled=bool(wiki_raw.get("enabled", True)),
         root_dir=str(
             wiki_raw.get("root_dir")
-            or "~/Library/Application Support/Qimingxing/wiki"
+            or get_default_wiki_dir()
         ),
         auto_compile_enabled=bool(
             wiki_raw.get("auto_compile_enabled", True)

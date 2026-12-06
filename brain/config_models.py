@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from protocol.models import PrivacyMode, ProfileInfo
 
+from brain.platform.paths import get_default_wiki_dir
 from brain.config_defaults import (
     DEFAULT_BLOCKED_APPS,
     DEFAULT_BLOCKED_SHELL_PATTERNS,
@@ -459,7 +460,7 @@ class DecisionConfig:
 @dataclass
 class WikiConfig:
     enabled: bool = True
-    root_dir: str = "~/Library/Application Support/Qimingxing/wiki"
+    root_dir: str = field(default_factory=get_default_wiki_dir)
     auto_compile_enabled: bool = True
     read_min_noul: float = 0.70
     write_min_noul: float = 0.75

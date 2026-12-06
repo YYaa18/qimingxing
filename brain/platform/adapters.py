@@ -10,6 +10,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Sequ
 
 from protocol.models import HostCapabilityErrorCode
 
+from brain.platform.process import detached_popen_kwargs
+
 
 OsaScriptRunner = Callable[
     [str, Sequence[str], float], Awaitable[Tuple[int, str, str]]
@@ -703,7 +705,7 @@ class MacOSLocalAdapter(LocalPlatformAdapter):
                     argv,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    start_new_session=True,
+                    **detached_popen_kwargs(platform="darwin"),
                 )
             except FileNotFoundError:
                 return HostCapabilityResult(
@@ -781,8 +783,34 @@ class MacOSLocalAdapter(LocalPlatformAdapter):
         )
 
 
+def build_desktop_action_command(
+    action: str,
+    abs_path: str,
+    *,
+    platform: Optional[str] = None,
+) -> Tuple[List[str], bool]:
+    """Build OS-specific command argv and background flag for a validated desktop action."""
+    target = (platform or sys.platform).strip().lower()
+    if target in ("darwin", "macos"):
+        return build_macos_desktop_action_command(action, abs_path)
+    if target.startswith("win") or target == "nt":
+        from brain.platform.windows_adapter import build_windows_desktop_action_command
+
+        return build_windows_desktop_action_command(action, abs_path)
+    if action == "reveal":
+        from pathlib import Path
+
+        parent = str(Path(abs_path).parent)
+        return ["xdg-open", parent], True
+    return ["xdg-open", abs_path], True
+
+
 def build_default_local_adapter(platform: Optional[str] = None) -> LocalPlatformAdapter:
-    target = (platform or sys.platform).lower()
-    if target == "darwin" or target == "macos":
+    target = (platform or sys.platform).strip().lower()
+    if target in ("darwin", "macos"):
         return MacOSLocalAdapter()
+    if target.startswith("win") or target == "nt":
+        from brain.platform.windows_adapter import WindowsLocalAdapter
+
+        return WindowsLocalAdapter()
     return NoopPlatformAdapter(platform_name=target)
