@@ -384,7 +384,7 @@ def project_profile(
         else {}
     )
     known = {tool for tools in WORKER_PACK_TOOLS.values() for tool in tools}
-    known.update({"ask_user", "plan_update"})
+    known.update({"ask_user", "plan_update", "subagent_explore"})
     for name in [*enabled_tools, *disabled_tools, *narrowing.keys()]:
         if name not in known:
             raise ProfileValidationError(f"未知工具: {name}")

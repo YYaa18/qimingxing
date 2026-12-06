@@ -47,7 +47,7 @@ _READONLY_PARALLEL_LIMIT = 4
 
 # Zero-side-effect bookkeeping rounds must not eat the execution budget. A
 # small independent cap prevents a model from looping on plan_update forever.
-_META_TOOL_NAMES = frozenset({"plan_update"})
+_META_TOOL_NAMES = frozenset({"plan_update", "tool_expand"})
 _META_ROUND_EXEMPTION_LIMIT = 6
 
 
@@ -170,10 +170,15 @@ class ToolExecutor:
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
         thinking_effort: Optional[str] = None,
         escalate_after_steps: Optional[int] = None,
+        start_step: int = 1,
+        on_checkpoint: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
-        schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
-        if ctx.worker_mandate is not None:
+
+        def _resolve_active_schema() -> List[Dict[str, Any]]:
+            raw_schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
+            if ctx.worker_mandate is None:
+                return raw_schema
             from brain.worker import (
                 _NETWORK_TOOLS,
                 _NATIVE_NETWORK_TOOLS,
@@ -181,8 +186,8 @@ class ToolExecutor:
                 _SURFACE_PERSISTENT_WRITE_TOOLS,
             )
 
-            schema = [
-                item for item in schema
+            return [
+                item for item in raw_schema
                 if not (
                     (not ctx.worker_mandate.allow_network and (
                         (item.get("function") or {}).get("name") in (_NETWORK_TOOLS | _NATIVE_NETWORK_TOOLS)
@@ -197,6 +202,8 @@ class ToolExecutor:
                         and (item.get("function") or {}).get("name") in _SURFACE_PERSISTENT_WRITE_TOOLS)
                 )
             ]
+
+        schema = _resolve_active_schema()
         working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
 
         spoken_parts: List[str] = []
@@ -215,7 +222,7 @@ class ToolExecutor:
 
         stopped_reason = "completed"
         circuit_broken = False
-        step_idx = 1
+        step_idx = max(1, int(start_step))
         meta_exemptions = 0
 
         def _budget_rejection(profile_name: Optional[str]) -> Optional[str]:
@@ -318,24 +325,52 @@ class ToolExecutor:
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
 
-            if max_context_tokens is not None:
-                if self._message_tokens(working_messages) > max_context_tokens:
-                    fold_handle = ctx.start_trace_span(
-                        component="context_fold",
-                        summary="模型上下文超出预算，折叠旧工具输出",
-                        pitfall_code="CONTEXT_OVERFLOW",
-                    )
+            if max_context_tokens is not None and self._message_tokens(working_messages) > max_context_tokens:
+                from brain.context_compactor import compact_messages
+
+                compact_handle = ctx.start_trace_span(
+                    component="context_compaction",
+                    summary="上下文超出预算，执行结构化压缩检查点",
+                )
+                compacted = await compact_messages(
+                    working_messages,
+                    max_context_tokens=max_context_tokens,
+                    llm_router=_router_for_call(profile_name),
+                    profile_name=profile_name,
+                    keep_recent_turns=2,
+                )
+                if compacted.compacted:
+                    working_messages = compacted.messages
                     finish_trace_span(
-                        ctx.config, fold_handle, outcome="wasted",
-                        summary="模型上下文超出预算，折叠旧工具输出",
+                        ctx.config,
+                        compact_handle,
+                        outcome="ok",
+                        summary=(
+                            f"已压缩 {compacted.dropped_messages} 条历史消息 "
+                            f"({compacted.before_tokens} -> {compacted.after_tokens} tokens)"
+                        ),
+                        metrics={
+                            "before_tokens": compacted.before_tokens,
+                            "after_tokens": compacted.after_tokens,
+                            "dropped_messages": compacted.dropped_messages,
+                            "used_llm": compacted.used_llm,
+                        },
+                    )
+                else:
+                    finish_trace_span(
+                        ctx.config,
+                        compact_handle,
+                        outcome="wasted",
+                        summary="无可压缩历史消息，降级折叠旧工具输出",
                         pitfall_code="CONTEXT_OVERFLOW",
                         metrics={"max_tokens": max_context_tokens},
                     )
-                working_messages = self._fold_old_tool_outputs(
-                    working_messages,
-                    max_tokens=max_context_tokens,
-                    keep_last=2,
-                )
+                if self._message_tokens(working_messages) > max_context_tokens:
+                    working_messages = self._fold_old_tool_outputs(
+                        working_messages,
+                        max_tokens=max_context_tokens,
+                        keep_last=2,
+                    )
             if ctx.on_step_start is not None:
                 await ctx.on_step_start(step_idx, working_messages)
 
@@ -930,6 +965,8 @@ class ToolExecutor:
                     if incoming_steers:
                         steered_messages.extend(incoming_steers)
 
+            if tools_schema is None and any(tc.name == "tool_expand" for tc in res.tool_calls):
+                schema = _resolve_active_schema()
             if steered_messages:
                 working_messages.append(
                     {
@@ -939,6 +976,8 @@ class ToolExecutor:
                 )
             if circuit_broken:
                 break
+            if on_checkpoint is not None and not ctx.is_cancelled():
+                await on_checkpoint(step_idx + 1, working_messages)
             if step_idx >= limit:
                 stopped_reason = "max_steps"
                 cap_handle = ctx.start_trace_span(

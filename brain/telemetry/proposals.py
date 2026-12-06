@@ -329,7 +329,61 @@ class ProposalService:
                     logger.debug("Proposal metrics persistence failed", exc_info=True)
         return payload
 
-    async def apply(self, proposal_id: str, *, expected_slug: str = "") -> Dict[str, Any]:
+    async def run_regression_gate(
+        self,
+        proposal_id: str,
+        *,
+        expected_slug: str = "",
+        window_days: int = 30,
+        max_cases: int = 5,
+        min_pass_rate: float = 0.8,
+        llm_router: Any = None,
+        full_registry: Any = None,
+        config: Any = None,
+        dry_run_runner: Any = None,
+    ) -> Dict[str, Any]:
+        """Run Dry-Run regression replay on a pending proposal's candidate YAML."""
+        from brain.telemetry.eval_export import evaluate_candidate_regression_gate
+
+        proposal = await self.backend.get_worker_proposal(proposal_id)
+        if proposal is None:
+            raise WorkerSpecError("优化提案不存在")
+        if expected_slug and str(proposal.get("worker_slug") or "") != expected_slug:
+            raise WorkerSpecError("优化提案与 Worker 不匹配")
+        patch = self._decode_patch(proposal)
+        after_yaml = str(patch.get("after_yaml") or "")
+        if not after_yaml:
+            raise WorkerSpecError("优化提案缺少目标 YAML")
+        candidate_spec = WorkerSpec.model_validate(yaml.safe_load(after_yaml))
+        gate = await evaluate_candidate_regression_gate(
+            candidate_spec=candidate_spec,
+            query_service=self.query_service,
+            pitfall_code=str(proposal.get("pitfall_code") or ""),
+            window_days=window_days,
+            max_cases=max_cases,
+            min_pass_rate=min_pass_rate,
+            llm_router=llm_router,
+            full_registry=full_registry,
+            config=config,
+            repo_root=self.spec_store.repo_root,
+            dry_run_runner=dry_run_runner,
+        )
+        return gate.to_dict()
+
+    async def apply(
+        self,
+        proposal_id: str,
+        *,
+        expected_slug: str = "",
+        run_regression_gate: bool = False,
+        min_pass_rate: float = 0.8,
+        window_days: int = 30,
+        max_cases: int = 5,
+        llm_router: Any = None,
+        full_registry: Any = None,
+        config: Any = None,
+        dry_run_runner: Any = None,
+    ) -> Dict[str, Any]:
         async with self._lock(proposal_id):
             proposal = await self.backend.get_worker_proposal(proposal_id)
             if proposal is None:
@@ -343,6 +397,28 @@ class ProposalService:
             if not after_yaml:
                 raise WorkerSpecError("优化提案缺少目标 YAML")
             spec = WorkerSpec.model_validate(yaml.safe_load(after_yaml))
+            gate_payload: Optional[Dict[str, Any]] = None
+            if run_regression_gate:
+                from brain.telemetry.eval_export import evaluate_candidate_regression_gate
+
+                gate = await evaluate_candidate_regression_gate(
+                    candidate_spec=spec,
+                    query_service=self.query_service,
+                    pitfall_code=str(proposal.get("pitfall_code") or ""),
+                    window_days=window_days,
+                    max_cases=max_cases,
+                    min_pass_rate=min_pass_rate,
+                    llm_router=llm_router,
+                    full_registry=full_registry,
+                    config=config,
+                    repo_root=self.spec_store.repo_root,
+                    dry_run_runner=dry_run_runner,
+                )
+                gate_payload = gate.to_dict()
+                if not gate.passed:
+                    raise WorkerSpecError(
+                        f"Dry-Run 回归门禁未通过：{gate.reason}"
+                    )
             now = time.time()
             before = await self._metrics_between(
                 str(proposal.get("worker_slug") or ""),
@@ -369,7 +445,10 @@ class ProposalService:
                 )
                 raise WorkerSpecError("优化提案已被并发处理，请刷新")
             applied = await self.backend.get_worker_proposal(proposal_id)
-            return await self._present_proposal(applied)
+            presented = await self._present_proposal(applied)
+            if gate_payload is not None:
+                presented["regression_gate"] = gate_payload
+            return presented
 
     async def dismiss(self, proposal_id: str, *, expected_slug: str = "") -> Dict[str, Any]:
         proposal = await self.backend.get_worker_proposal(proposal_id)

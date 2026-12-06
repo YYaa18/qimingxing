@@ -5,10 +5,20 @@ import logging
 import os
 import re
 import shlex
-import signal
-from typing import Any, Dict, List, Optional
+import sys
+from typing import Any, Dict, Optional
 
 from brain.config import ShellToolConfig
+from brain.platform.sandbox import (
+    SandboxPolicy,
+    SandboxUnavailableError,
+    default_denied_paths,
+    resolve_sandbox_provider,
+)
+from brain.platform.sandbox.provider import (
+    kill_process_tree as _kill_process_group,
+    read_capped as _read_capped,
+)
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult, truncate_head_tail
 from protocol.models import RiskLevel
 
@@ -59,36 +69,6 @@ _MUTATING_GIT_SUBCMDS = {
     "cherry-pick",
     "restore",
 }
-
-
-def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is not None:
-        return
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except Exception:
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
-
-
-async def _read_capped(
-    stream: Optional[asyncio.StreamReader], cap: int
-) -> bytes:
-    """Buffer at most `cap` bytes but keep draining, so the child never blocks."""
-    if stream is None:
-        return b""
-    buf = bytearray()
-    while True:
-        chunk = await stream.read(8192)
-        if not chunk:
-            break
-        if len(buf) < cap:
-            buf.extend(chunk[: cap - len(buf)])
-    return bytes(buf)
 
 
 class ShellTool(Tool):
@@ -229,6 +209,38 @@ class ShellTool(Tool):
             "allow_remember": self.approval_scope_key(arguments) is not None,
         }
 
+    def _build_sandbox_policy(
+        self,
+        *,
+        cwd: str,
+        timeout: int,
+        ctx: ToolExecutionContext,
+    ) -> SandboxPolicy:
+        mandate = ctx.worker_mandate
+        if mandate is not None:
+            if getattr(mandate, "shell_policy", "confirm") == "safe_only":
+                writable_paths: tuple[str, ...] = ()
+            else:
+                writable_paths = tuple(getattr(mandate, "writable_paths", ()) or ())
+            allow_network = bool(getattr(mandate, "allow_network", False))
+            strict = True
+        else:
+            writable_paths = (cwd,)
+            allow_network = True
+            strict = sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec")
+
+        return SandboxPolicy(
+            cwd=cwd,
+            mode="shell",
+            writable_paths=writable_paths,
+            denied_paths=default_denied_paths(),
+            allow_network=allow_network,
+            timeout_sec=timeout,
+            max_output_bytes=_MAX_CAPTURE_BYTES,
+            strict_enforcement=strict,
+            merge_stderr=True,
+        )
+
     async def execute(
         self,
         arguments: Dict[str, Any],
@@ -257,41 +269,18 @@ class ShellTool(Tool):
             )
 
         timeout = max(1, int(arguments.get("timeout_sec") or self.config.timeout_sec))
-        proc: Optional[asyncio.subprocess.Process] = None
-        reader: Optional[asyncio.Task[bytes]] = None
+        policy = self._build_sandbox_policy(cwd=cwd, timeout=timeout, ctx=ctx)
         try:
-            proc = await asyncio.create_subprocess_shell(
-                cmd,
-                cwd=cwd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                start_new_session=True,
+            provider = resolve_sandbox_provider(policy)
+            exec_res = await provider.execute_shell(cmd, policy)
+        except SandboxUnavailableError as exc:
+            return ToolResult(
+                ok=False,
+                output=f"BLOCKED: {exc}",
+                summary="OS 沙箱不可用，已拒绝执行",
+                status="blocked",
             )
-            reader = asyncio.create_task(_read_capped(proc.stdout, _MAX_CAPTURE_BYTES))
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=timeout)
-            except asyncio.TimeoutError:
-                _kill_process_group(proc)
-                reader.cancel()
-                try:
-                    await proc.wait()
-                except Exception:
-                    pass
-                return ToolResult(
-                    ok=False,
-                    output=f"命令执行超时（>{timeout}s），已强制终止子进程组并清理现场。",
-                    summary=f"执行超时 (>{timeout}s)",
-                    status="error",
-                )
         except asyncio.CancelledError:
-            if proc is not None:
-                _kill_process_group(proc)
-                if reader is not None:
-                    reader.cancel()
-                try:
-                    await proc.wait()
-                except Exception:
-                    pass
             raise
         except Exception as exc:
             safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
@@ -302,12 +291,24 @@ class ShellTool(Tool):
                 status="error",
             )
 
-        raw_out = await reader if reader is not None else b""
+        if exec_res.timed_out:
+            return ToolResult(
+                ok=False,
+                output=f"命令执行超时（>{timeout}s），已强制终止子进程组并清理现场。",
+                summary=f"执行超时 (>{timeout}s)",
+                status="error",
+                metadata={
+                    "exit_code": -1,
+                    "cwd": cwd,
+                    "sandbox_backend": exec_res.backend_name,
+                    "sandbox_enforcement": exec_res.enforcement_mode,
+                },
+            )
 
-        text = (raw_out or b"").decode("utf-8", errors="replace").strip()
+        text = (exec_res.stdout or b"").decode("utf-8", errors="replace").strip()
         text = ctx.config.redact_secrets(text)
         trimmed = truncate_head_tail(text, self.config.max_output_chars)
-        code = proc.returncode if proc.returncode is not None else -1
+        code = exec_res.exit_code
         ok = code == 0
         body = f"[exit_code={code} | cwd={cwd}]\n{trimmed if trimmed else '（无输出）'}"
         return ToolResult(
@@ -315,5 +316,11 @@ class ShellTool(Tool):
             output=body,
             summary=f"命令完成 (exit={code})" if ok else f"命令失败 (exit={code})",
             status="ok" if ok else "error",
-            metadata={"exit_code": code, "cwd": cwd},
+            metadata={
+                "exit_code": code,
+                "cwd": cwd,
+                "sandbox_backend": exec_res.backend_name,
+                "sandbox_enforcement": exec_res.enforcement_mode,
+                "policy_denied_hint": exec_res.policy_denied_hint,
+            },
         )

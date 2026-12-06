@@ -234,6 +234,7 @@ class ToolExecutionContext:
         run_mode: Literal["prod", "dry_run"] = "prod",
         injected_skill_ids: Optional[List[str]] = None,
         parent_span_id: str = "",
+        subagent_depth: int = 0,
     ) -> None:
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
@@ -271,6 +272,7 @@ class ToolExecutionContext:
         self.run_mode = run_mode
         self.injected_skill_ids = list(injected_skill_ids or [])
         self.parent_span_id = parent_span_id
+        self.subagent_depth = max(0, int(subagent_depth))
 
     def start_trace_span(self, *, component: str, phase: str = "execute", parent_span_id: Optional[str] = None, **kwargs: Any) -> Any:
         try:

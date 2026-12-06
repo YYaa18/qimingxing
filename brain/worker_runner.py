@@ -56,165 +56,22 @@ _LOCK_RETRY_SECONDS = 3.0
 _LOCK_LEASE_SECONDS = 120.0
 
 
-_BG_TASK_SYSTEM_PROMPT = (
-    "你是启明星（Qimingxing）后台异步长任务执行引擎。\n"
-    "当前运行在独立隔离上下文中，主对话不受阻塞。\n"
-    "请严谨调用可用工具收集与核实信息，禁止编造未观测的结果或路径；\n"
-    "如果遇到需要用户确认的操作，请正常发起工具调用以触发原生审批弹窗。\n"
-    "最终输出必须结果优先：先用 1-3 句给出结论与关键数字，再说明未完成/异常。"
-    "产物文件由系统以附件卡片自动呈现，正文不要罗列绝对路径或文件清单；"
-    "只生成用户要求的最终交付物，不要在输出目录制造校验/中间/临时文件；"
-    "办公文件的表格键值匹配重命名（如按序号/票号改名 PDF）优先用 doc_match_rename 一步完成，"
-    "它已产出副本与核对报告，不要拆成 sheet_transform + doc_rename 多步；"
-    "除非任务目标明确要求配图、找图或下载照片，禁止调用 web_image_search 或附带无关图片；"
-    "禁止复述工具调用步骤、内心独白、‘我将/我会先…’等过程性叙述。"
+from brain.worker_stages import (
+    BG_TASK_SYSTEM_PROMPT as _BG_TASK_SYSTEM_PROMPT,
+    build_durable_checkpoint_snapshot,
+    build_result_refs,
+    build_rework_messages,
+    build_watchdog_abort_report,
+    build_worker_initial_messages,
+    clean_result_narration,
+    compute_worker_progress_pct,
+    has_side_effect_step,
+    mark_mcp_tools_deferred,
+    narrow_mandate_for_worker_spec,
+    restore_durable_checkpoint,
+    result_summary_preview,
+    with_doc_key_facts,
 )
-
-
-def compute_worker_progress_pct(
-    *,
-    prev_pct: int,
-    step: Optional[int],
-    limit: int,
-    plan: Optional[WorkerPlan] = None,
-    in_rework: bool = False,
-) -> int:
-    """Compute a strictly monotonic, milestone-aware progress percentage.
-
-    Normal execution occupies [10, 88]; Critic verification starts at 90;
-    rework occupies [93, 97]; completion is 100. Missing `step` values
-    (e.g. server-side search callbacks or `ask_user`) never reset progress
-    back to step 1.
-    """
-    floor = max(0, min(99, int(prev_pct or 0)))
-    lim_val = max(1, int(limit or 1))
-    if in_rework:
-        step_val = max(1, int(step or 1))
-        rework_pct = min(97, 93 + int(4 * step_val / lim_val))
-        return max(floor, rework_pct)
-
-    if step is not None and int(step) > 0:
-        step_pct = min(85, 10 + int(75 * int(step) / lim_val))
-    else:
-        step_pct = floor
-
-    plan_pct = 0
-    if plan is not None and plan.milestones:
-        total = len(plan.milestones)
-        done = sum(1 for m in plan.milestones if m.status == "done")
-        has_active = any(m.status == "in_progress" for m in plan.milestones)
-        if done >= total:
-            plan_pct = 86
-        else:
-            slice_span = 74.0 / total
-            raw = 12.0 + done * slice_span
-            if has_active:
-                raw += 0.25 * slice_span
-            plan_pct = min(85, int(raw))
-
-    candidate = max(plan_pct, step_pct)
-    return min(88, max(floor, candidate))
-
-_RESULT_HEADING_RE = re.compile(
-    r"^\s*(?:#{1,4}\s*)?(?:结论|结果|交付结果|核对结果|最终结果|交付物)\s*[:：]?\s*$",
-    re.MULTILINE,
-)
-_PROCESS_LEAD_RE = re.compile(
-    r"^\s*(?:"
-    r"我(?:先|会|将|已经|已|来|再)|"
-    r"首先|接下来|现在|第一步|让我|下面我|先(?:列出|读取|查看|检查|扫描|枚举)"
-    r")[^\n]{0,160}[。\n]",
-)
-
-
-def clean_result_narration(text: str) -> str:
-    """Drop a process preface before the real result section.
-
-    Workers occasionally open with "我先列出目录…" before the actual
-    conclusion. Prefer an explicit result heading; otherwise strip one
-    leading process sentence so summaries start with the deliverable.
-    """
-    cleaned = str(text or "").strip()
-    if not cleaned:
-        return cleaned
-    cleaned, dsml_calls = parse_dsml_tool_calls(cleaned)
-    if dsml_calls and not cleaned:
-        cleaned = "任务已完成，但上游返回了无法解析的工具调用；建议重试。"
-    elif "<｜｜DSML" in cleaned:
-        cleaned = re.sub(r"<[^>]*DSML[^>]*>.*?</[^>]*DSML[^>]*>", "", cleaned, flags=re.DOTALL)
-        cleaned = re.sub(r"<[^>]*DSML[^>]*>", "", cleaned).strip()
-        if not cleaned:
-            cleaned = "任务已完成，但上游返回了无法解析的工具调用；建议重试。"
-    cleaned = re.sub(r"^\*{1,3}\s+", "", cleaned)
-    match = _RESULT_HEADING_RE.search(cleaned, 0, min(len(cleaned), 400))
-    if match and match.start() > 0:
-        cleaned = cleaned[match.start():].lstrip()
-        cleaned = re.sub(r"^#{1,4}\s*", "", cleaned, count=1).lstrip()
-        heading_end = cleaned.find("\n")
-        if heading_end >= 0:
-            cleaned = cleaned[heading_end + 1:].lstrip()
-    for _ in range(2):
-        stripped = _PROCESS_LEAD_RE.sub("", cleaned, count=1)
-        if stripped == cleaned:
-            break
-        stripped = stripped.lstrip()
-        if not stripped:
-            break
-        cleaned = stripped
-    return cleaned.strip()
-
-
-def result_summary_preview(text: str, limit: int = 500) -> str:
-    """Truncate for the live card at a sentence boundary, not mid-word."""
-    cleaned = str(text or "").strip()
-    if len(cleaned) <= limit:
-        return cleaned
-    head = cleaned[: max(1, limit - 2)]
-    cut = max(
-        head.rfind("\n"),
-        head.rfind("。"),
-        head.rfind("；"),
-        head.rfind("！"),
-        head.rfind("？"),
-    )
-    if cut >= int(limit * 0.55):
-        return (head[: cut + 1].rstrip() + "\n…")[:limit]
-    return (head.rstrip() + "…")[:limit]
-
-
-def build_rework_messages(
-    messages: List[Dict[str, Any]],
-    summary_text: str,
-    instruction: str,
-) -> List[Dict[str, Any]]:
-    """Add a rework turn without breaking strict user/assistant alternation.
-
-    The previous draft is inserted as an assistant message so the model can
-    point at exactly what the Critic rejected. Appending a second user message
-    directly after the goal is rejected by strict providers (DeepSeek 400).
-    """
-    draft = (summary_text or "").strip()[:12000] or "（上一版交付草稿为空）"
-    return list(messages) + [
-        {"role": "assistant", "content": draft},
-        {"role": "user", "content": instruction},
-    ]
-
-
-def with_doc_key_facts(summary_text: str, trace_steps: list) -> str:
-    """Guarantee the invoice workflow leads with its deterministic numbers."""
-    match_fact = next(
-        (
-            step.summary
-            for step in reversed(trace_steps)
-            if getattr(step, "tool_name", "") == "doc_match_rename"
-            and getattr(step, "status", "") == "ok"
-            and getattr(step, "summary", "")
-        ),
-        "",
-    )
-    if match_fact and "关键数字" not in summary_text[:80]:
-        return f"关键数字：{match_fact}\n\n{summary_text}"
-    return summary_text
 
 
 class WorkerRunMixin:
@@ -720,24 +577,7 @@ class WorkerRunMixin:
             except Exception:
                 logger.debug("Frozen WorkerSpec snapshot invalid for %s", cp_slug, exc_info=True)
             if worker_spec is not None:
-                mandate.max_steps = min(mandate.max_steps, worker_spec.model.max_steps)
-                mandate.max_reworks = min(mandate.max_reworks, worker_spec.model.max_reworks)
-                mandate.max_cost_cny = min(mandate.max_cost_cny, worker_spec.model.max_cost_cny)
-                mandate.max_wall_seconds = min(
-                    mandate.max_wall_seconds, worker_spec.model.max_wall_seconds
-                )
-                mandate.allow_network = mandate.allow_network and worker_spec.mandate.allow_network
-                if worker_spec.mandate.shell_policy == "deny" or mandate.shell_policy == "deny":
-                    mandate.shell_policy = "deny"
-                elif worker_spec.mandate.shell_policy == "safe_only" or mandate.shell_policy == "safe_only":
-                    mandate.shell_policy = "safe_only"
-                else:
-                    mandate.shell_policy = "confirm"
-                surface_rank = {"direct": 0, "propose_diff": 1, "read_only": 2}
-                mandate.surface_write_policy = max(
-                    (mandate.surface_write_policy, worker_spec.mandate.surface_write_policy),
-                    key=lambda policy: surface_rank.get(policy, 0),
-                )
+                mandate = narrow_mandate_for_worker_spec(mandate, worker_spec)
                 # Persist the effective (never expanded) boundary for auxiliary
                 # phases such as automatic Wiki archiving and failure handling.
                 record.mandate = mandate.to_dict()
@@ -1042,11 +882,34 @@ class WorkerRunMixin:
                             )
                         )
                     )
+                mark_mcp_tools_deferred(sub_registry)
                 profile_name = (
                     worker_spec.model.profile_name
                     if worker_spec is not None and worker_spec.model.profile_name
                     else self._resolve_bg_profile_name()
                 )
+                subagent_disabled = bool(
+                    profile_projection is not None
+                    and "subagent_explore" in (profile_projection.disabled_tools or [])
+                )
+                if not subagent_disabled and sub_registry.get("subagent_explore") is None:
+                    from brain.tools.orchestration_tools import (
+                        SubagentExploreTool,
+                        build_readonly_subagent_mandate,
+                        build_readonly_subagent_registry,
+                    )
+
+                    probe_readonly = build_readonly_subagent_registry(
+                        sub_registry,
+                        build_readonly_subagent_mandate(mandate),
+                    )
+                    if len(probe_readonly) > 0:
+                        sub_registry.register(
+                            SubagentExploreTool(
+                                parent_registry=sub_registry,
+                                profile_name=profile_name,
+                            )
+                        )
 
                 def _profile_for_step(step_idx: int) -> Optional[str]:
                     if watchdog_replan_step["value"] == step_idx:
@@ -1327,21 +1190,7 @@ class WorkerRunMixin:
                         "last_status": step.status,
                         "has_side_effect": bool(
                             base_cp.get("has_side_effect")
-                            or step.tool_name in (
-                                "shell_exec",
-                                "macos_notes_create",
-                                "macos_calendar_create",
-                                "macos_reminders_create",
-                                "macos_mail_draft",
-                                "sheet_transform",
-                                "pdf_ops",
-                                "doc_generate",
-                            )
-                            or (
-                                step.tool_name == "browser_act"
-                                and str((step.arguments or {}).get("action") or "")
-                                in ("click", "fill", "select", "press")
-                            )
+                            or has_side_effect_step(step.tool_name, step.arguments)
                         ),
                         "prompt_tokens_total": sum(u.prompt_tokens for u in usages),
                         "last_progress_at": state.get("last_progress_at"),
@@ -1463,53 +1312,78 @@ class WorkerRunMixin:
                     parent_span_id=worker_span_id,
                 )
 
-                messages: List[Dict[str, Any]] = [
-                    {"role": "system", "content": _BG_TASK_SYSTEM_PROMPT},
-                ]
-                if worktree_handle is not None:
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                f"隔离工作目录：{worktree_handle.worktree_path}。"
-                                "所有文件写入、测试和 shell_exec 都必须在此目录内；"
-                                "shell_exec 的 cwd 已默认绑定到此目录，不要覆盖为其他路径。"
-                            ),
-                        }
+                restored_cp = restore_durable_checkpoint(context_checkpoint)
+                start_step = 1
+                if restored_cp is not None:
+                    messages = restored_cp.working_messages
+                    start_step = restored_cp.next_step
+                    if restored_cp.usages:
+                        # Seed budget ledger with prior pre-restart spend without
+                        # double-booking it into exec_usages.
+                        usages.extend(restored_cp.usages)
+                    resume_rec = await self.backend.update_background_task(
+                        task_id,
+                        status="running",
+                        current_step=f"从检查点第 {start_step} 步恢复执行…",
+                        last_heartbeat_at=time.time(),
                     )
-                if context_bundle.text:
-                    messages.append(
-                        {"role": "system", "content": context_bundle.text}
+                    if resume_rec is not None:
+                        await self._emit_status(resume_rec)
+                else:
+                    messages = build_worker_initial_messages(
+                        goal_prompt=record.goal_prompt,
+                        worktree_path=(
+                            str(worktree_handle.worktree_path)
+                            if worktree_handle is not None
+                            else None
+                        ),
+                        context_text=context_bundle.text,
+                        profile_id=(
+                            profile_projection.profile_id
+                            if profile_projection is not None
+                            else ""
+                        ),
+                        profile_instructions=(
+                            profile_projection.instructions
+                            if profile_projection is not None
+                            else ""
+                        ),
+                        worker_slug=worker_spec.slug if worker_spec is not None else "",
+                        worker_instructions=(
+                            worker_spec.output.system_instructions
+                            if worker_spec is not None
+                            else ""
+                        ),
+                        plan=plan,
+                        resumed_with_plan=resumed_with_plan,
+                        deferred_tools_prompt=sub_registry.deferred_catalog_prompt(),
                     )
-                if profile_projection is not None and profile_projection.instructions:
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                f"[WorkerProfile:{profile_projection.profile_id} 执行约束]\n"
-                                + profile_projection.instructions
-                            ),
-                        }
+
+                async def _on_checkpoint(
+                    next_step: int,
+                    working_messages: List[Dict[str, Any]],
+                ) -> None:
+                    snapshot = build_durable_checkpoint_snapshot(
+                        next_step=next_step,
+                        working_messages=working_messages,
+                        usages=usages,
+                        worktree_branch=(
+                            worktree_handle.branch_name
+                            if worktree_handle is not None
+                            else str(context_checkpoint.get("branch_name") or "")
+                        ),
+                        worktree_path=(
+                            str(worktree_handle.worktree_path)
+                            if worktree_handle is not None
+                            else str(context_checkpoint.get("worktree_path") or "")
+                        ),
                     )
-                if worker_spec is not None and worker_spec.output.system_instructions:
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                f"[WorkerSpec:{worker_spec.slug} 专职约束]\n"
-                                + worker_spec.output.system_instructions
-                            ),
-                        }
+                    updated_cp = await _checkpoint_with({"durable_state": snapshot})
+                    await self.backend.update_background_task(
+                        task_id,
+                        checkpoint=updated_cp,
+                        last_heartbeat_at=time.time(),
                     )
-                if plan is not None:
-                    messages.append(
-                        {"role": "system", "content": plan.render_for_prompt()}
-                    )
-                if resumed_with_plan and plan is not None:
-                    messages.append(
-                        {"role": "system", "content": plan.resume_hint()}
-                    )
-                messages.append({"role": "user", "content": record.goal_prompt})
 
                 loop_res = await asyncio.wait_for(
                     executor.run(
@@ -1524,9 +1398,21 @@ class WorkerRunMixin:
                             if worker_spec is not None
                             else None
                         ),
+                        start_step=start_step,
+                        on_checkpoint=_on_checkpoint,
                     ),
                     timeout=timeout_sec,
                 )
+                if "durable_state" in context_checkpoint:
+                    cleaned_cp = await _checkpoint_with({"durable_state": None})
+                    cleaned_cp.pop("durable_state", None)
+                    context_checkpoint.pop("durable_state", None)
+                    record.checkpoint = cleaned_cp
+                    await self.backend.update_background_task(
+                        task_id,
+                        checkpoint=cleaned_cp,
+                        last_heartbeat_at=time.time(),
+                    )
                 trace_steps = loop_res.trace_steps
                 exec_usages.extend(loop_res.usages)
                 if not usages:
@@ -1859,14 +1745,7 @@ class WorkerRunMixin:
                 result_files = [artifact_path] + copy_task_results(
                     Path(bundle_path), await _collect_artifact_paths()
                 )
-                refs = [result_ref(task_id, "report"), artifact_ref(task_id, artifact_path)]
-                seen_steps = set()
-                for trace_step in trace_steps[-10:]:
-                    step_no = int(getattr(trace_step, "step", 0) or 0)
-                    if step_no <= 0 or step_no in seen_steps:
-                        continue
-                    seen_steps.add(step_no)
-                    refs.append(result_ref(task_id, f"step_{step_no}"))
+                refs = build_result_refs(task_id, artifact_path, trace_steps)
 
                 await self._record_bg_usage(
                 record.source_session_id,
@@ -2003,17 +1882,9 @@ class WorkerRunMixin:
             elif cur is not None and cur.status == "failed" and not cur.artifact_path:
                 # Watchdog abort: preserve the scene and partial trace so the
                 # owner can inspect why the Worker was stopped.
-                lines = [
-                    "任务被 Watchdog 中止，已保存中止前的执行现场。",
-                    f"原因: {cur.error_message or '无解循环'}",
-                    "",
-                    "最近步骤:",
-                ]
-                for step in trace_steps[-8:]:
-                    lines.append(
-                        f"- step {step.step}: {step.tool_name} -> {step.status}: {step.summary[:120]}"
-                    )
-                partial = "\n".join(lines)
+                partial = build_watchdog_abort_report(
+                    cur.error_message or "无解循环", trace_steps
+                )
                 path = write_report_artifact(self.artifact_dir, record, partial)
                 refs = [result_ref(task_id, "report"), artifact_ref(task_id, path)]
                 await self._archive_work_history(record, partial, trace_steps, status="error")

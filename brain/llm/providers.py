@@ -459,6 +459,118 @@ class ProviderStreamMixin:
                     elif chunk.get("type") == "message_stop":
                         break
 
+    async def _complete_anthropic_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        profile: ProfileConfig,
+        *,
+        on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+        thinking_effort: Optional[str] = None,
+    ) -> LLMCompletionResult:
+        adapter = resolve_provider_adapter(profile)
+        try:
+            request = adapter.build_request(
+                messages, tools, profile, self._config, thinking_effort=thinking_effort
+            )
+        except ValueError as exc:
+            raise LLMError("MISSING_API_KEY", str(exc)) from exc
+        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        usage = LLMUsage(
+            model=profile.model,
+            profile=profile.name,
+            provider=profile.provider_id or profile.provider,
+            slot=profile.slot or "chat",
+        )
+        content_parts: List[str] = []
+        tool_acc: Dict[int, Dict[str, Any]] = {}
+        finish_reason = "stop"
+        raw_usage_acc: Dict[str, Any] = {}
+
+        async with self._client_ctx(timeout) as client:
+            async with client.stream(
+                "POST", request.url, headers=request.headers, json=request.body, timeout=timeout
+            ) as resp:
+                if resp.status_code >= 400:
+                    raw_err = (await resp.aread()).decode("utf-8", errors="replace")
+                    safe_err = self._config.redact_secrets(raw_err[:300])
+                    raise LLMError(
+                        f"UPSTREAM_HTTP_{resp.status_code}",
+                        f"Anthropic API 返回 HTTP {resp.status_code}: {safe_err}",
+                    )
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str:
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    ctype = chunk.get("type")
+                    if ctype == "message_start":
+                        raw_u = (chunk.get("message") or {}).get("usage") or {}
+                        if isinstance(raw_u, dict):
+                            raw_usage_acc.update(raw_u)
+                            usage = self._parse_anthropic_usage(raw_usage_acc, profile)
+                    elif ctype == "content_block_start":
+                        idx = int(chunk.get("index", 0))
+                        block = chunk.get("content_block") or {}
+                        if block.get("type") == "tool_use":
+                            initial_input = block.get("input")
+                            tool_acc[idx] = {
+                                "id": str(block.get("id") or f"call_{idx}"),
+                                "name": str(block.get("name") or ""),
+                                "args_parts": [],
+                                "initial_input": initial_input if isinstance(initial_input, dict) and initial_input else None,
+                            }
+                    elif ctype == "content_block_delta":
+                        idx = int(chunk.get("index", 0))
+                        delta = chunk.get("delta") or {}
+                        dtype = delta.get("type")
+                        if dtype == "text_delta" and delta.get("text"):
+                            tok = str(delta["text"])
+                            content_parts.append(tok)
+                            if on_text_delta is not None:
+                                await on_text_delta(tok)
+                        elif dtype == "input_json_delta" and delta.get("partial_json"):
+                            entry = tool_acc.get(idx)
+                            if entry is not None:
+                                entry["args_parts"].append(str(delta["partial_json"]))
+                    elif ctype == "message_delta":
+                        delta = chunk.get("delta") or {}
+                        stop_reason = str(delta.get("stop_reason") or "")
+                        if stop_reason:
+                            finish_reason = "tool_calls" if stop_reason == "tool_use" else stop_reason
+                        raw_u = chunk.get("usage") or {}
+                        if isinstance(raw_u, dict) and raw_u:
+                            raw_usage_acc.update(raw_u)
+                            usage = self._parse_anthropic_usage(raw_usage_acc, profile)
+                    elif ctype == "message_stop":
+                        break
+
+        tool_calls: List[ToolCallRequest] = []
+        for idx, entry in sorted(tool_acc.items(), key=lambda kv: kv[0]):
+            if not entry["name"]:
+                continue
+            raw_json = "".join(entry["args_parts"]).strip()
+            if not raw_json and entry["initial_input"] is not None:
+                raw_json = json.dumps(entry["initial_input"], ensure_ascii=False)
+            tool_calls.append(
+                ToolCallRequest(
+                    id=entry["id"],
+                    name=entry["name"],
+                    arguments_json=raw_json or "{}",
+                )
+            )
+        return LLMCompletionResult(
+            content="".join(content_parts),
+            tool_calls=tool_calls,
+            finish_reason=finish_reason,
+            usage=usage,
+        )
+
     async def _stream_mock(
         self,
         messages: List[Dict[str, Any]],

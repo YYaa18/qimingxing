@@ -98,6 +98,10 @@ class SlotRouteConfig:
     provider: str = "deepseek"
     model: str = ""
     voice: str = ""
+    # Optional ordered failover targets (slot names like "chat" or "@slot:chat",
+    # or explicit profile names) tried when the primary route fails with a
+    # rate-limit/transient/auth error before any stream tokens are emitted.
+    fallback_slots: List[str] = field(default_factory=list)
     # Per-slot extras persisted in models.db: temperature, effort,
     # max_output_override, etc. Kept on the route rather than a profiles table.
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -141,6 +145,11 @@ class ModelRoutingConfig:
             provider="deepseek", model="deepseek-tts", voice="stella"
         )
     )
+    # Transient error exponential backoff & cross-slot/profile failover policy.
+    retry_max_attempts: int = 2
+    retry_base_delay_sec: float = 0.8
+    retry_max_delay_sec: float = 8.0
+    fallback_routes: Dict[str, List[str]] = field(default_factory=dict)
 
 
 @dataclass
