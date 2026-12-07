@@ -6,7 +6,7 @@ import SwiftUI
 // MARK: - Monotonic Panel Height Engine
 
 /// Guarantees panel height grows monotonically downward within a turn, only
-/// fires resizes when height changes by >= 4pt (or aligns at screen/max cap),
+/// fires resizes when height changes by >= 0.5pt (or aligns at screen/max cap),
 /// never shrinks on turn completion, and resets only on explicit collapse.
 struct MonotonicPanelHeightEngine {
     private(set) var monotonicHeight: CGFloat

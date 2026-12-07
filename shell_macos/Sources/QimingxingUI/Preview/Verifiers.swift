@@ -168,9 +168,9 @@ enum StreamingEngineVerifier {
         let step1 = engine.evaluate(measured: 210, maxAllowed: 700, currentHeight: 120, isExpanded: true)
         check(step1.target == 210 && step1.shouldUpdate, "first expansion should update to 210")
 
-        // Small jitter < 4pt should not trigger resize
-        let jitter = engine.evaluate(measured: 212, maxAllowed: 700, currentHeight: 210, isExpanded: true)
-        check(!jitter.shouldUpdate, "delta < 4pt should be suppressed")
+        // Small jitter < 0.5pt should not trigger resize
+        let jitter = engine.evaluate(measured: 210.25, maxAllowed: 700, currentHeight: 210, isExpanded: true)
+        check(!jitter.shouldUpdate, "delta < 0.5pt should be suppressed")
 
         // Shrink attempt within turn must be rejected
         let shrink = engine.evaluate(measured: 180, maxAllowed: 700, currentHeight: 210, isExpanded: true)
