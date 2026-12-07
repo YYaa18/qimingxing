@@ -109,3 +109,88 @@ export function normalizeLineEndings(markdown: string): string {
 export function computeBodyRevision(body: string): string {
   return sha256Hex(normalizeLineEndings(body)).slice(0, 12);
 }
+
+const UNTITLED_LABELS = new Set(["未命名文档", "无标题文档", "untitled"]);
+const AUTO_DOC_STEM_RE = /^doc-\d{8}-\d{6}(?:-[0-9a-f]{4,8})?$/i;
+
+function cleanHeadingOrLine(raw: string): string {
+  return (raw || "")
+    .trim()
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\[\[([^\]\n]+)\]\]/g, (_m, inner: string) => {
+      const parts = inner.split("|");
+      return (parts[parts.length - 1] || "").trim();
+    })
+    .replace(/^[\s>#*\-+•\d.)]+/, "")
+    .replace(/[`*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Mirrors Python `brain.wiki.store._title` so the Tab, Topbar, and Drive list
+ * update instantaneously as the user types, deletes `# 未命名文档`, or inserts AI text.
+ */
+export function deriveDocumentTitle(markdown: string, fallbackStem = ""): string {
+  const normalized = normalizeLineEndings(markdown || "");
+  if (normalized.trim()) {
+    const headingMatches = Array.from(
+      normalized.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)
+    ).map((m) => (m[1] || "").trim());
+
+    const meaningfulHeading = headingMatches.find(
+      (h) => h && !UNTITLED_LABELS.has(h.toLowerCase())
+    );
+    if (meaningfulHeading) {
+      return cleanHeadingOrLine(meaningfulHeading).slice(0, 120);
+    }
+
+    let inFence = false;
+    for (const rawLine of normalized.split("\n")) {
+      const stripped = rawLine.trim();
+      if (!stripped) continue;
+      if (stripped.startsWith("```") || stripped.startsWith("~~~")) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (stripped === "---" || stripped === "***" || stripped === "___" || stripped.startsWith("![")) {
+        continue;
+      }
+      if (stripped.startsWith("#")) {
+        const cand = cleanHeadingOrLine(stripped);
+        if (cand && !UNTITLED_LABELS.has(cand.toLowerCase())) {
+          return cand.slice(0, 120);
+        }
+        continue;
+      }
+      const cleaned = cleanHeadingOrLine(stripped);
+      if (cleaned && !UNTITLED_LABELS.has(cleaned.toLowerCase())) {
+        return cleaned.slice(0, 36);
+      }
+    }
+
+    if (headingMatches.length > 0 && headingMatches[0]) {
+      return headingMatches[0].slice(0, 120);
+    }
+  }
+
+  const cleanFallback = fallbackStem.replace(/\.md$/i, "").trim();
+  if (!cleanFallback || AUTO_DOC_STEM_RE.test(cleanFallback)) {
+    return "未命名文档";
+  }
+  return cleanFallback;
+}
+
+export function countDocumentStats(plainText: string): { words: number; minutes: number } {
+  const text = (plainText || "").trim();
+  if (!text) return { words: 0, minutes: 0 };
+  const cjkCount = (text.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g) || []).length;
+  const nonCjk = text.replace(/[\u4e00-\u9fff\u3400-\u4dbf]/g, " ");
+  const latinWords = nonCjk
+    .split(/\s+/)
+    .filter((tok) => /[a-zA-Z0-9]/.test(tok)).length;
+  const words = cjkCount + latinWords;
+  const minutes = words === 0 ? 0 : Math.max(1, Math.ceil(words / 320));
+  return { words, minutes };
+}

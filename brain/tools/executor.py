@@ -215,6 +215,33 @@ class ToolExecutor:
         model_span_id = ""
         base_parent_span_id = ctx.parent_span_id
 
+        def _error_key(tool_name: str, arguments: Any) -> str:
+            try:
+                encoded = json.dumps(
+                    arguments,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            except (TypeError, ValueError):
+                encoded = repr(arguments)
+            return f"{tool_name}:{encoded}"
+
+        def _raw_error_key(tool_name: str, raw_arguments: Any) -> str:
+            return _error_key(tool_name, {"__invalid_arguments_json__": str(raw_arguments or "")})
+
+        def _record_error(key: str) -> None:
+            consecutive_errors[key] = consecutive_errors.get(key, 0) + 1
+
+        def _error_count(key: str) -> int:
+            return consecutive_errors.get(key, 0)
+
+        def _reset_tool_errors(tool_name: str) -> None:
+            prefix = f"{tool_name}:"
+            for key in tuple(consecutive_errors):
+                if key.startswith(prefix):
+                    consecutive_errors.pop(key, None)
+
         async def _emit_delta(tok: str) -> None:
             spoken_parts.append(tok)
             if on_text_delta is not None:
@@ -561,7 +588,8 @@ class ToolExecutor:
                             status="error", summary="工具参数不是合法 JSON 对象", output_preview=err_msg,
                         )
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _raw_error_key(tc.name, tc.arguments_json)
+                    _record_error(error_key)
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
                     )
@@ -570,7 +598,7 @@ class ToolExecutor:
                         ToolResult(ok=False, output=err_msg, summary="工具参数 JSON 非法", status="error"),
                         pitfall_code="TOOL_SCHEMA_ERROR",
                     )
-                    if consecutive_errors[tc.name] >= 2:
+                    if _error_count(error_key) >= 2:
                         circuit_broken = True
                         stopped_reason = "circuit_breaker"
                     continue
@@ -589,7 +617,8 @@ class ToolExecutor:
                             output_preview=err_msg,
                         )
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=err_msg, summary="未注册工具", status="error"),
@@ -598,7 +627,7 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
                     )
-                    if consecutive_errors[tc.name] >= 2:
+                    if _error_count(error_key) >= 2:
                         circuit_broken = True
                         stopped_reason = "circuit_breaker"
                     continue
@@ -629,7 +658,8 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {mandate_reason}"}
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=mandate_reason, summary="超出 Worker mandate", status="blocked"),
@@ -659,7 +689,8 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {narrowing_reason}"}
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=narrowing_reason, summary="超出 WorkerProfile 参数收窄", status="blocked"),
@@ -692,7 +723,8 @@ class ToolExecutor:
                             output_preview=blocked_out,
                         )
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=blocked_out, summary="命中安全红线已拦截", status="blocked"),
@@ -701,7 +733,7 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
                     )
-                    if consecutive_errors[tc.name] >= 2:
+                    if _error_count(error_key) >= 2:
                         circuit_broken = True
                         stopped_reason = "circuit_breaker"
                     continue
@@ -730,7 +762,8 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=blocked_out, summary="shell safe_only 硬门控", status="blocked"),
@@ -767,7 +800,8 @@ class ToolExecutor:
                     working_messages.append(
                         {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
                     )
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    error_key = _error_key(tc.name, args)
+                    _record_error(error_key)
                     _finish_tool(
                         tool_handle,
                         ToolResult(ok=False, output=blocked_out, summary="Agent 权限模式阻断", status="blocked"),
@@ -924,15 +958,16 @@ class ToolExecutor:
                     usage for usage in ctx.usage_collector
                     if id(usage) not in known_usage_ids
                 )
+                error_key = _error_key(tc.name, args)
                 if result.ok:
-                    consecutive_errors[tc.name] = 0
+                    _reset_tool_errors(tc.name)
                 else:
-                    consecutive_errors[tc.name] = consecutive_errors.get(tc.name, 0) + 1
+                    _record_error(error_key)
                 if tool_handle is not None:
                     _finish_tool(
                         tool_handle, result, elapsed_ms=elapsed_ms,
                         pitfall_code=(
-                            "LOOP_REPEAT" if consecutive_errors.get(tc.name, 0) >= 2 else None
+                            "LOOP_REPEAT" if _error_count(error_key) >= 2 else None
                         ),
                     )
 
@@ -981,9 +1016,9 @@ class ToolExecutor:
                 )
                 if ctx.on_step_complete is not None:
                     await ctx.on_step_complete(step_idx, trace_steps[-1])
-                if consecutive_errors.get(tc.name, 0) >= 2:
+                if _error_count(error_key) >= 2:
                     logger.warning(
-                        "Circuit breaker tripped for tool=%s after 2 consecutive errors",
+                        "Circuit breaker tripped for tool=%s after 2 repeated failed calls",
                         tc.name,
                     )
                     circuit_broken = True
@@ -1025,7 +1060,7 @@ class ToolExecutor:
         if not ctx.is_cancelled():
             effective_limit = max(1, limit - meta_exemptions)
             guard_note = (
-                "同一工具连续报错两次，已自动止损停止重试。请向用户如实说明当前结果与遇到的问题，不要继续调用工具。"
+                "同一工具调用重复失败两次，已自动止损停止重试。请向用户如实说明当前结果与遇到的问题，不要继续调用工具。"
                 if stopped_reason == "circuit_breaker"
                 else (
                     f"已达到单轮有效执行步数上限（{effective_limit} 步；"

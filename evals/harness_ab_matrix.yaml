@@ -1,0 +1,24 @@
+version: 1
+# First Freehand-inspired A/B: local deterministic L2 tasks only.
+# Four fixed 2x2 arms; production defaults are not changed.
+arms:
+  - name: control
+    minimal_tools: false
+    no_skills: false
+  - name: minimal_tools
+    minimal_tools: true
+    no_skills: false
+  - name: no_skills
+    minimal_tools: false
+    no_skills: true
+  - name: minimal_no_skills
+    minimal_tools: true
+    no_skills: true
+case_ids:
+  - l2_office_01
+  - l2_office_02
+  - l2_office_03
+  - l2_code_01
+  - l2_browser_01
+  - l2_missing_01
+repeats: 2

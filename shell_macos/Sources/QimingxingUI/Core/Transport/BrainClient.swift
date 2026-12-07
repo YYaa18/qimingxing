@@ -197,6 +197,7 @@ final class BrainClient: ObservableObject {
                 "native_approvals": true,
                 "native_desktop": true,
                 "audio_output": true,
+                "ui_cards": ["markdown", "spoiler_steps", "metrics", "timeline", "comparison", "interactive_html"],
                 "host_capabilities": hostCapabilityDispatcher.declaredCapabilities,
                 "surfaces": ["live_doc", "live_sheet"]
             ]
@@ -994,10 +995,14 @@ final class BrainClient: ObservableObject {
         }
     }
 
-    func sendCardAction(cardId: String, action: String, turnId: String) {
+    func sendCardAction(cardId: String, action: String, turnId: String, data: [String: Any] = [:]) {
+        var payload: [String: Any] = ["action": action, "card_id": cardId]
+        if !data.isEmpty {
+            payload["data"] = data
+        }
         sendEnvelope(
             type: "input.action",
-            payload: ["action": action, "card_id": cardId],
+            payload: payload,
             turnId: turnId.isEmpty ? nil : turnId
         )
     }

@@ -347,6 +347,26 @@ CREATE TABLE IF NOT EXISTS trace_distillations (
     created_at REAL NOT NULL
 );
 
+-- Durable, idempotent queue for AI-maintained Wiki diary/topics.
+CREATE TABLE IF NOT EXISTS wiki_organize_outbox (
+    event_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    occurred_at REAL NOT NULL,
+    run_mode TEXT NOT NULL DEFAULT 'prod',
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at REAL NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    batch_id TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    processed_at REAL NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_wiki_organize_status_time
+    ON wiki_organize_outbox(status, next_attempt_at, created_at);
+
 CREATE TABLE IF NOT EXISTS skill_observation_events (
     observation_id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,

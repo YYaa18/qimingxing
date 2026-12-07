@@ -9,6 +9,7 @@ struct QMXOutputCardView: View {
     var onCopy: ((String) -> Void)? = nil
     var onCollapsedChange: ((Bool) -> Void)? = nil
     var onAction: (CardActionItem) -> Void = { _ in }
+    var onSurfaceAction: ((String, [String: Any]) -> Void)? = nil
 
     @State private var isCollapsed = false
     @State private var pendingActionId: String?
@@ -19,7 +20,7 @@ struct QMXOutputCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             header
 
-            if !isCollapsed, !card.contentMarkdown.isEmpty {
+            if !isCollapsed, (!card.contentMarkdown.isEmpty || card.isInteractiveHTML) {
                 cardBodyContent
             }
 
@@ -106,27 +107,44 @@ struct QMXOutputCardView: View {
     @ViewBuilder
     private var cardBodyContent: some View {
         let stripped = QMXCardMarkers.strip(card.contentMarkdown)
-        switch card.cardType.lowercased() {
-        case "metrics":
-            if let metrics = QMXStructuredCardParser.parseMetrics(stripped) {
-                QMXMetricsCardBodyView(data: metrics)
-            } else {
+        if card.isInteractiveHTML {
+            QMXInteractiveHTMLView(
+                cardId: card.cardId,
+                htmlContent: card.htmlContent,
+                dataModelJSON: card.dataModelJSON,
+                heightHint: card.heightHint,
+                onAction: { actionId, data in
+                    if let onSurfaceAction {
+                        onSurfaceAction(actionId, data)
+                    } else {
+                        onAction(CardActionItem(id: actionId, label: actionId))
+                    }
+                },
+                onCopy: onCopy
+            )
+        } else {
+            switch card.cardType.lowercased() {
+            case "metrics":
+                if let metrics = QMXStructuredCardParser.parseMetrics(stripped) {
+                    QMXMetricsCardBodyView(data: metrics)
+                } else {
+                    fallbackMarkdown(stripped)
+                }
+            case "timeline":
+                if let timeline = QMXStructuredCardParser.parseTimeline(stripped) {
+                    QMXTimelineCardBodyView(data: timeline)
+                } else {
+                    fallbackMarkdown(stripped)
+                }
+            case "comparison":
+                if let comparison = QMXStructuredCardParser.parseComparison(stripped) {
+                    QMXComparisonCardBodyView(data: comparison)
+                } else {
+                    fallbackMarkdown(stripped)
+                }
+            default:
                 fallbackMarkdown(stripped)
             }
-        case "timeline":
-            if let timeline = QMXStructuredCardParser.parseTimeline(stripped) {
-                QMXTimelineCardBodyView(data: timeline)
-            } else {
-                fallbackMarkdown(stripped)
-            }
-        case "comparison":
-            if let comparison = QMXStructuredCardParser.parseComparison(stripped) {
-                QMXComparisonCardBodyView(data: comparison)
-            } else {
-                fallbackMarkdown(stripped)
-            }
-        default:
-            fallbackMarkdown(stripped)
         }
     }
 
@@ -139,11 +157,13 @@ struct QMXOutputCardView: View {
     }
 
     private var badgeLabel: String {
+        if card.isInteractiveHTML { return "交互组件" }
         switch card.cardType.lowercased() {
         case "spoiler_steps": return "防剧透"
         case "metrics": return "指标"
         case "timeline": return "时间线"
         case "comparison": return "对比"
+        case "interactive_html": return "交互组件"
         case "markdown": return "卡片"
         default: return card.cardType.isEmpty ? "卡片" : card.cardType
         }

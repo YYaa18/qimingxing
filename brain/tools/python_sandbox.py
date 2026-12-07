@@ -281,7 +281,7 @@ class PythonSandboxTool(Tool):
             },
             "output_dir": {
                 "type": "string",
-                "description": "可选输出目录（必须在授权 writable_paths 内）；留空则写入临时沙箱目录",
+                "description": "可选输出目录（必须在授权 writable_paths 内）；留空时默认使用授权工作区目录，无授权目录则写入临时沙箱目录",
             },
             "timeout_sec": {
                 "type": "integer",
@@ -347,6 +347,13 @@ class PythonSandboxTool(Tool):
             output_dir = output_dir.resolve()
             if writable and not _within(output_dir, writable):
                 raise ValueError("输出目录超出 mandate.writable_paths")
+            if _SENSITIVE_RE.search(str(output_dir)):
+                raise ValueError("输出目录敏感，已拒绝")
+            work_dir = Path(
+                tempfile.mkdtemp(prefix="qmx_pysandbox_")
+            ).resolve()
+        elif writable:
+            output_dir = Path(writable[0]).expanduser().resolve()
             if _SENSITIVE_RE.search(str(output_dir)):
                 raise ValueError("输出目录敏感，已拒绝")
             work_dir = Path(

@@ -331,6 +331,10 @@ ui:
   ambient: false
 
 # 后台异步长任务引擎（asyncio 轻量任务池）
+experimental:
+  # 默认关闭。开启后仅对符合条件的中后台 Worker 任务启用精简工具与技能策略。
+  lean_harness: false
+
 background_tasks:
   enabled: true
   max_concurrency: 2

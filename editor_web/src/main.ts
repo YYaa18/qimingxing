@@ -32,7 +32,12 @@ import {
   type MediaInsertKind,
 } from "./menus";
 import { InlineAIController, type InlineAIPreset } from "./inlineAI";
-import { computeBodyRevision, normalizeLineEndings } from "./revision";
+import {
+  computeBodyRevision,
+  countDocumentStats,
+  deriveDocumentTitle,
+  normalizeLineEndings,
+} from "./revision";
 
 declare global {
   interface Window {
@@ -67,6 +72,8 @@ type IncomingBridgeMessage =
   | { type: "editor.focus_heading"; heading: string }
   | { type: "editor.set_theme"; theme: "light" | "dark" }
   | { type: "editor.set_source_mode"; enabled: boolean }
+  | { type: "editor.set_title"; title: string }
+  | { type: "editor.flush_save" }
   | { type: "editor.mark_saved"; revision: string }
   | {
       type: "editor.insert_media";
@@ -134,6 +141,9 @@ class LiveDocApp {
   ) as HTMLTextAreaElement;
   private readonly bubbleMenuEl = document.getElementById("bubble-menu")!;
   private readonly slashMenuEl = document.getElementById("slash-menu")!;
+  private readonly outlinePopoverEl = document.getElementById("doc-outline-popover")!;
+  private readonly metaPillEl = document.getElementById("doc-meta-pill")!;
+  private outlineOpen = false;
 
   private readonly slashMenu: SlashMenuController;
   private readonly bubbleMenu: BubbleMenuController;
@@ -215,7 +225,13 @@ class LiveDocApp {
         }),
         CodeBlockLowlight.configure({ lowlight }),
         Placeholder.configure({
-          placeholder: "输入正文，键入 /ai 唤起行内协作，或 / 插入块元素…",
+          includeChildren: false,
+          placeholder: ({ node, pos }) => {
+            if (node.type.name === "heading" && pos === 0) {
+              return "未命名文档";
+            }
+            return "输入正文，键入 / 插入块元素，或 ⌘J 唤起 AI 协作…";
+          },
         }),
         TaskList,
         TaskItem.configure({ nested: true }),
@@ -284,7 +300,8 @@ class LiveDocApp {
         if (this.suppressUpdates) return;
         this.slashMenu.updateFromEditor();
         this.refreshRevisionAndScheduleSave(false);
-        this.scheduleContextPush();
+        this.updateMetaAndOutline();
+        this.scheduleContextPush(180);
       },
       onSelectionUpdate: () => {
         if (this.suppressUpdates) return;
@@ -317,8 +334,27 @@ class LiveDocApp {
       if (!this.sourceMode) return;
       const md = normalizeLineEndings(this.sourceEditorEl.value);
       this.currentRevision = computeBodyRevision(md);
-      this.scheduleSave(1000);
-      this.scheduleContextPush();
+      this.docTitle = deriveDocumentTitle(md, this.docPathStem());
+      this.scheduleSave(800);
+      this.scheduleContextPush(180);
+    });
+
+    // Flush unsaved edits before WebView hides or unloads
+    window.addEventListener("pagehide", () => this.flushPendingSave());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        this.flushPendingSave();
+      }
+    });
+    document.addEventListener("mousedown", (event) => {
+      if (
+        this.outlineOpen &&
+        !this.outlinePopoverEl.contains(event.target as Node) &&
+        !this.metaPillEl.contains(event.target as Node)
+      ) {
+        this.outlineOpen = false;
+        this.outlinePopoverEl.classList.add("hidden");
+      }
     });
   }
 
@@ -376,6 +412,14 @@ class LiveDocApp {
 
       case "editor.set_source_mode":
         this.setSourceMode(Boolean(msg.enabled));
+        return;
+
+      case "editor.set_title":
+        this.applyExplicitTitle(msg.title || "");
+        return;
+
+      case "editor.flush_save":
+        this.flushPendingSave();
         return;
 
       case "editor.stage_diff":
@@ -460,12 +504,70 @@ class LiveDocApp {
     }
   }
 
+  private docPathStem(): string {
+    const file = (this.docPath || "").split("/").pop() || "";
+    return file.replace(/\.md$/i, "");
+  }
+
+  private flushPendingSave(): void {
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.emitSaveRequested();
+  }
+
+  private applyExplicitTitle(rawTitle: string): void {
+    const clean = rawTitle.trim();
+    if (!clean) return;
+    this.docTitle = clean;
+    if (this.sourceMode) {
+      const md = normalizeLineEndings(this.sourceEditorEl.value);
+      if (/^#\s+.*$/m.test(md)) {
+        this.sourceEditorEl.value = md.replace(/^#\s+.*$/m, `# ${clean}`);
+      } else {
+        this.sourceEditorEl.value = `# ${clean}\n\n${md.trimStart()}`;
+      }
+      this.refreshRevisionAndScheduleSave(true);
+      this.scheduleContextPush(40);
+      return;
+    }
+    if (!this.editor) return;
+    const first = this.editor.state.doc.firstChild;
+    if (first && first.type.name === "heading" && Number(first.attrs?.level || 1) === 1) {
+      const tr = this.editor.state.tr.replaceWith(
+        1,
+        first.nodeSize - 1,
+        this.editor.state.schema.text(clean)
+      );
+      this.editor.view.dispatch(tr);
+    } else {
+      this.editor
+        .chain()
+        .insertContentAt(0, {
+          type: "heading",
+          attrs: { level: 1 },
+          content: [{ type: "text", text: clean }],
+        })
+        .run();
+    }
+    this.refreshRevisionAndScheduleSave(true);
+    this.updateMetaAndOutline();
+    this.scheduleContextPush(40);
+  }
+
   private loadDocument(msg: Extract<IncomingBridgeMessage, { type: "editor.load" }>): void {
+    // Never drop pending edits on the previous document when switching tabs rapidly
+    if (this.docPath && this.docPath !== (msg.doc_path || "")) {
+      this.flushPendingSave();
+    }
     if (msg.theme) this.applyTheme(msg.theme);
     if (msg.asset_base_url) this.assetBaseUrl = msg.asset_base_url;
     this.docPath = msg.doc_path || "";
-    this.docTitle = msg.title || "";
     const rawMd = normalizeLineEndings(msg.markdown || "");
+    const isBlankDoc = rawMd.trim().length === 0;
+    this.docTitle =
+      (msg.title || "").trim() || deriveDocumentTitle(rawMd, this.docPathStem());
 
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
@@ -477,9 +579,18 @@ class LiveDocApp {
       try {
         setStagedProposal(this.editor, null);
         this.editor.setEditable(!msg.read_only);
-        this.editor.commands.setContent(markdownToHtml(rawMd), false);
+        if (isBlankDoc) {
+          this.editor.commands.setContent("<h1></h1><p></p>", false);
+        } else {
+          this.editor.commands.setContent(markdownToHtml(rawMd), false);
+        }
       } finally {
         this.suppressUpdates = false;
+      }
+      if (isBlankDoc && !msg.read_only) {
+        window.setTimeout(() => {
+          this.editor?.commands.focus("start");
+        }, 30);
       }
     }
 
@@ -494,6 +605,9 @@ class LiveDocApp {
     this.hideMediaPopover();
     this.slashMenu.hide();
     this.bubbleMenu.hide();
+    this.outlineOpen = false;
+    this.outlinePopoverEl.classList.add("hidden");
+    this.updateMetaAndOutline();
     this.scheduleContextPush(50);
   }
 
@@ -756,10 +870,11 @@ class LiveDocApp {
   private refreshRevisionAndScheduleSave(immediateSave: boolean): void {
     const md = this.getCurrentMarkdown();
     this.currentRevision = computeBodyRevision(md);
+    this.docTitle = deriveDocumentTitle(md, this.docPathStem());
     if (immediateSave) {
       this.emitSaveRequested();
     } else {
-      this.scheduleSave(1400);
+      this.scheduleSave(800);
     }
   }
 
@@ -1033,10 +1148,103 @@ class LiveDocApp {
     }, delayMs);
   }
 
+  private updateMetaAndOutline(): void {
+    if (!this.editor) return;
+    const doc = this.editor.state.doc;
+    const plain = doc.textBetween(0, doc.content.size, "\n");
+    const stats = countDocumentStats(plain);
+    const headings: Array<{ level: number; text: string; pos: number }> = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === "heading") {
+        const text = node.textContent.trim();
+        if (text) {
+          headings.push({
+            level: Number(node.attrs?.level || 1),
+            text,
+            pos,
+          });
+        }
+      }
+      return true;
+    });
+
+    if (stats.words === 0 && headings.length === 0) {
+      this.metaPillEl.classList.add("hidden");
+      this.outlineOpen = false;
+      this.outlinePopoverEl.classList.add("hidden");
+      return;
+    }
+
+    this.metaPillEl.innerHTML = "";
+    const countSpan = document.createElement("span");
+    countSpan.className = "doc-meta-stat";
+    countSpan.textContent =
+      stats.minutes > 0 ? `${stats.words} 字 · 约 ${stats.minutes} 分钟` : `${stats.words} 字`;
+    this.metaPillEl.appendChild(countSpan);
+
+    if (headings.length >= 2) {
+      const sep = document.createElement("span");
+      sep.className = "doc-meta-sep";
+      this.metaPillEl.appendChild(sep);
+
+      const outlineBtn = document.createElement("button");
+      outlineBtn.type = "button";
+      outlineBtn.className = `doc-outline-toggle ${this.outlineOpen ? "is-open" : ""}`;
+      outlineBtn.textContent = `大纲 (${headings.length})`;
+      outlineBtn.addEventListener("click", () => {
+        this.outlineOpen = !this.outlineOpen;
+        this.renderOutlinePopover(headings);
+      });
+      this.metaPillEl.appendChild(outlineBtn);
+    } else if (this.outlineOpen) {
+      this.outlineOpen = false;
+      this.outlinePopoverEl.classList.add("hidden");
+    }
+
+    this.metaPillEl.classList.remove("hidden");
+    if (this.outlineOpen) {
+      this.renderOutlinePopover(headings);
+    }
+  }
+
+  private renderOutlinePopover(
+    headings: Array<{ level: number; text: string; pos: number }>
+  ): void {
+    if (!this.outlineOpen || headings.length === 0) {
+      this.outlinePopoverEl.classList.add("hidden");
+      return;
+    }
+    this.outlinePopoverEl.innerHTML = "";
+
+    const header = document.createElement("div");
+    header.className = "doc-outline-header";
+    header.textContent = "文档大纲";
+    this.outlinePopoverEl.appendChild(header);
+
+    const list = document.createElement("div");
+    list.className = "doc-outline-list";
+    for (const h of headings) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `doc-outline-item level-${Math.min(3, Math.max(1, h.level))}`;
+      btn.textContent = h.text;
+      btn.addEventListener("click", () => {
+        this.focusHeading(h.text);
+        this.outlineOpen = false;
+        this.outlinePopoverEl.classList.add("hidden");
+      });
+      list.appendChild(btn);
+    }
+    this.outlinePopoverEl.appendChild(list);
+    this.outlinePopoverEl.classList.remove("hidden");
+  }
+
   private emitContextChanged(): void {
     if (!this.docPath || !this.editor) return;
     const { from, to } = this.editor.state.selection;
     const doc = this.editor.state.doc;
+    const md = this.getCurrentMarkdown();
+    this.docTitle = deriveDocumentTitle(md, this.docPathStem());
     const selectedText =
       to > from ? doc.textBetween(from, to, "\n").trim().slice(0, 2000) : "";
 

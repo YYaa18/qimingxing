@@ -11,6 +11,41 @@ final class VirtualFolderStoreTests: XCTestCase {
         return (VirtualFolderStore(storageURL: fileURL), fileURL)
     }
 
+    func testTopicAndJournalIgnoreStoredDocsFolder() {
+        XCTAssertNil(
+            DriveFolderFilterPolicy.effectiveID(
+                filter: .topics,
+                storedID: "docs-folder",
+                isValid: { _ in true }
+            )
+        )
+        XCTAssertNil(
+            DriveFolderFilterPolicy.effectiveID(
+                filter: .journal,
+                storedID: "docs-folder",
+                isValid: { _ in true }
+            )
+        )
+    }
+
+    func testDocsKeepsValidFolderAndInvalidFolderFallsBackToRoot() {
+        XCTAssertEqual(
+            DriveFolderFilterPolicy.effectiveID(
+                filter: .docs,
+                storedID: "docs-folder",
+                isValid: { $0 == "docs-folder" }
+            ),
+            "docs-folder"
+        )
+        XCTAssertNil(
+            DriveFolderFilterPolicy.effectiveID(
+                filter: .docs,
+                storedID: "deleted-folder",
+                isValid: { $0 == "docs-folder" }
+            )
+        )
+    }
+
     func testCreateNestBreadcrumbsAndPersistenceRoundTrip() {
         let (store, fileURL) = makeTempStore()
         defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }

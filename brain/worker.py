@@ -19,6 +19,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "doc_propose_diff",
     "finder_get_selection",
     "generate_image",
+    "get_resource_vein_context",
     "list_tasks",
     "macos_calendar_create",
     "macos_calendar_list",
@@ -27,9 +28,12 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "macos_reminders_create",
     "macos_reminders_list",
     "memory_search",
+    "mutate_vein_node",
     "open_qimingxing_ui",
+    "render_ui_surface",
     "schedule_task",
     "screen_understand",
+    "search_veins",
     "sheet_propose_diff",
     "sheet_query",
     "sheet_read",
@@ -53,9 +57,12 @@ ROUTER_BUCKET_QUICK: Set[str] = {
     "ask_user",
     "clipboard_read",
     "finder_get_selection",
+    "get_resource_vein_context",
     "memory_search",
     "open_qimingxing_ui",
+    "render_ui_surface",
     "screen_understand",
+    "search_veins",
     "task_cancel",
     "task_dispatch",
     "task_followup",
@@ -78,10 +85,15 @@ ROUTER_BUCKET_LIVE_SHEET: Set[str] = ROUTER_BUCKET_QUICK | {
     "sheet_script_save",
 }
 
+ROUTER_BUCKET_VEINS: Set[str] = ROUTER_BUCKET_QUICK | {
+    "mutate_vein_node",
+}
+
 ROUTER_TOOL_BUCKETS: Dict[str, Set[str]] = {
     "quick": ROUTER_BUCKET_QUICK,
     "live_doc": ROUTER_BUCKET_LIVE_DOC,
     "live_sheet": ROUTER_BUCKET_LIVE_SHEET,
+    "veins": ROUTER_BUCKET_VEINS,
     "full": ROUTER_TOOL_NAMES,
 }
 
@@ -99,6 +111,10 @@ _SHEET_BUCKET_RE = re.compile(
 )
 _DOC_BUCKET_RE = re.compile(
     r"(活文档|文档|修订|diff|改稿|润色|段落|全文|doc_inspect|doc_propose)",
+    re.IGNORECASE,
+)
+_VEIN_BUCKET_RE = re.compile(
+    r"(脉络|分支节点|组合节点|空白节点|自由节点|节点备注|vein|mutate_vein)",
     re.IGNORECASE,
 )
 
@@ -124,9 +140,12 @@ def select_router_bucket(
     }
     has_sheet = "live_sheet" in surfaces or "sheet" in ref_kinds or bool(_SHEET_BUCKET_RE.search(text))
     has_doc = "live_doc" in surfaces or "wiki" in ref_kinds or "doc" in ref_kinds or bool(_DOC_BUCKET_RE.search(text))
+    has_vein = "veins" in surfaces or "vein" in ref_kinds or "vein_node" in ref_kinds or bool(_VEIN_BUCKET_RE.search(text))
 
-    if has_sheet and has_doc:
+    if (has_sheet and has_doc) or (has_vein and (has_sheet or has_doc)):
         return "full"
+    if has_vein:
+        return "veins"
     if has_sheet:
         return "live_sheet"
     if has_doc:
@@ -143,6 +162,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "search_veins",
+        "get_resource_vein_context",
     },
     "dev_ops": {
         "shell_exec",
@@ -186,12 +207,17 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "search_veins",
+        "get_resource_vein_context",
     },
     "knowledge_wiki": {
         "memory_search",
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "search_veins",
+        "get_resource_vein_context",
+        "mutate_vein_node",
         "journal_append",
         "wiki_compile",
         "doc_propose_diff",

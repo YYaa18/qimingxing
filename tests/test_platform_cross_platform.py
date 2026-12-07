@@ -43,7 +43,7 @@ def test_cross_platform_paths_resolve_per_os(tmp_path: Path) -> None:
     assert get_app_data_dir(platform="darwin", home=fake_home) == (
         fake_home / "Library" / "Application Support" / "Qimingxing"
     )
-    assert get_default_wiki_dir(platform="darwin") == "~/Library/Application Support/Qimingxing/wiki"
+    assert get_default_wiki_dir(platform="darwin", env={}) == "~/Library/Application Support/Qimingxing/wiki"
     assert get_default_logs_dir(platform="darwin", home=fake_home) == (
         fake_home / "Library" / "Logs" / "Qimingxing"
     )

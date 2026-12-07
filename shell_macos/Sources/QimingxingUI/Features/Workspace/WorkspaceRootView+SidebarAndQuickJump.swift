@@ -72,100 +72,180 @@ extension WorkspaceRootView {
     }
 
     var filterSidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Top Brand Header aligned on the exact same 44pt baseline as traffic lights & sidebar toggle
-            HStack(spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        MorningStarMark(size: 18, color: QMXTheme.textPrimary)
-                        Text("启明星")
-                            .font(QMXTypography.cardTitle)
-                            .foregroundStyle(QMXTheme.textPrimary)
-                            .lineLimit(1)
-                    }
-                    MorningStarMark(size: 18, color: QMXTheme.textPrimary)
-                }
+        let quickJumpHovered = hoveredSidebarItemID == "util:quickjump"
+        let backHovered = hoveredSidebarItemID == "util:nav_back"
+        let forwardHovered = hoveredSidebarItemID == "util:nav_forward"
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top Chrome Bar aligned on the exact same 44pt baseline as traffic lights & sidebar toggle:
+            // Back / Forward workspace routing controls (⌘[ / ⌘])
+            HStack(spacing: 4) {
                 Spacer(minLength: 4)
+
                 Button {
-                    Task { await openQuickJump() }
+                    navigateBack()
                 } label: {
-                    Text("⌘K")
-                        .font(QMXTypography.monoLabel)
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(
+                            canNavigateBack
+                                ? (backHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                : QMXTheme.textTertiary.opacity(0.38)
+                        )
+                        .frame(width: 28, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                                .fill(QMXTheme.surfaceRaised)
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(canNavigateBack && backHovered ? QMXTheme.sidebarHoverRow : .clear)
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                        )
-                        .contentShape(Rectangle())
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut("k", modifiers: .command)
-                .help("全局命令面板与跳转 (⌘K)")
+                .disabled(!canNavigateBack)
+                .onHover { inside in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        hoveredSidebarItemID = inside ? "util:nav_back" : (hoveredSidebarItemID == "util:nav_back" ? nil : hoveredSidebarItemID)
+                    }
+                }
+                .help("返回上一页 (⌘[)")
+                .accessibilityLabel("返回上一页")
+
+                Button {
+                    navigateForward()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(
+                            canNavigateForward
+                                ? (forwardHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                : QMXTheme.textTertiary.opacity(0.38)
+                        )
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(canNavigateForward && forwardHovered ? QMXTheme.sidebarHoverRow : .clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canNavigateForward)
+                .onHover { inside in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        hoveredSidebarItemID = inside ? "util:nav_forward" : (hoveredSidebarItemID == "util:nav_forward" ? nil : hoveredSidebarItemID)
+                    }
+                }
+                .help("前进下一页 (⌘])")
+                .accessibilityLabel("前进下一页")
             }
             .padding(.leading, QMXTheme.collapsedSidebarLeadingClearance - 8)
             .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
+            .background(QMXTheme.floatingSidebarFill)
+            .zIndex(2)
 
-            Divider()
-                .opacity(0.45)
+            Rectangle()
+                .fill(QMXTheme.hairline)
+                .frame(height: 0.75)
+
+            // Tactile Quick Jump Command Bar (⌘K)
+            Button {
+                Task { await openQuickJump() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(quickJumpHovered ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                    Text("快速跳转…")
+                        .font(QMXTypography.body)
+                        .foregroundStyle(quickJumpHovered ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("⌘K")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 5)
+                        .frame(height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
+                                .fill(QMXTheme.surfaceMuted.opacity(0.65))
+                        )
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                        .fill(quickJumpHovered ? QMXTheme.sidebarHoverRow : QMXTheme.listSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                        .strokeBorder(quickJumpHovered ? QMXTheme.borderSubtle : QMXTheme.hairline, lineWidth: 0.75)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("k", modifiers: .command)
+            .onHover { inside in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                    hoveredSidebarItemID = inside ? "util:quickjump" : (hoveredSidebarItemID == "util:quickjump" ? nil : hoveredSidebarItemID)
+                }
+            }
+            .help("全局命令面板与跳转 (⌘K)")
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("工作空间")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.9)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 12)
-                        .padding(.bottom, 6)
+                    // Primary Daily Anchor (⌘1)
+                    filterRow(.today, shortcutIndex: 1)
+                        .padding(.top, 4)
 
-                    // 5 Orthogonal Primary Spaces (⌘1 – ⌘5)
-                    VStack(spacing: 3) {
-                        ForEach(Array(WorkspaceFilter.primarySidebarSpaces.enumerated()), id: \.element.id) { index, item in
-                            filterRow(item, shortcutIndex: index + 1)
-                        }
+                    // Workspace Spaces (⌘2 – ⌘6)
+                    Text("工作空间")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 14)
+                        .padding(.bottom, 5)
+
+                    VStack(spacing: 2) {
+                        filterRow(.veins, shortcutIndex: 2)
+                        filterRow(.docs, shortcutIndex: 3)
+                        filterRow(.sheets, shortcutIndex: 4)
+                        filterRow(.conversations, shortcutIndex: 5)
+                        filterRow(.artifacts, shortcutIndex: 6)
                     }
 
-                    Divider()
-                        .opacity(0.45)
-                        .padding(.horizontal, 14)
+                    // Agents & Autonomous Execution (⌘7 + Live Telemetry)
+                    Text("智能协作")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.horizontal, 18)
                         .padding(.top, 14)
+                        .padding(.bottom, 5)
 
-                    // Herdr-style AGENTS 2-line telemetry section
-                    HStack(spacing: 6) {
-                        Text("后台任务")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .tracking(0.9)
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        Spacer(minLength: 4)
-                        if runningAgentCount > 0 {
-                            HStack(spacing: 5) {
-                                QMXRingSpinner(size: 10.5, lineWidth: 1.6, color: QMXTheme.accent)
-                                Text("\(runningAgentCount) 运行中")
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.accent)
-                                    .monospacedDigit()
+                    filterRow(.workers, shortcutIndex: 7)
+
+                    // Compact Live Background Tasks Stream
+                    if !recentAgentTasks.isEmpty {
+                        HStack(spacing: 6) {
+                            Text("后台任务")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                            Spacer(minLength: 4)
+                            if runningAgentCount > 0 {
+                                HStack(spacing: 5) {
+                                    QMXRingSpinner(size: 10, lineWidth: 1.5, color: QMXTheme.accent)
+                                    Text("\(runningAgentCount) 运行中")
+                                        .font(QMXTypography.caption)
+                                        .foregroundStyle(QMXTheme.accent)
+                                        .monospacedDigit()
+                                }
                             }
                         }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 14)
-                    .padding(.bottom, 8)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 14)
+                        .padding(.bottom, 5)
 
-                    if recentAgentTasks.isEmpty {
-                        Text("暂无后台任务")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                    } else {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 3) {
                             ForEach(recentAgentTasks) { task in
                                 agentTelemetryRow(task)
                             }
@@ -175,12 +255,13 @@ extension WorkspaceRootView {
                 .padding(.bottom, 16)
             }
             .scrollIndicators(.hidden)
+            .clipped()
 
-            Divider()
-                .opacity(0.45)
-                .padding(.horizontal, 12)
+            Rectangle()
+                .fill(QMXTheme.hairline)
+                .frame(height: 0.75)
 
-            // Bottom Settings & Shortcuts Utility Bar
+            // Bottom Settings & Utilities Bar
             HStack(spacing: 4) {
                 let settingsHovered = hoveredSidebarItemID == "util:settings"
                 Button {
@@ -188,28 +269,32 @@ extension WorkspaceRootView {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 12.5, weight: .regular))
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(settingsHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                            .frame(width: 17)
+                            .frame(width: 18)
                         Text("设置")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(QMXTypography.body)
+                            .fontWeight(.medium)
                             .foregroundStyle(settingsHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                         Spacer()
                         Text("⌘,")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(QMXTypography.monoLabel)
                             .foregroundStyle(QMXTheme.textTertiary)
+                            .opacity(settingsHovered ? 0.9 : 0.55)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(settingsHovered ? QMXTheme.sidebarHoverRow : .clear)
                     )
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    hoveredSidebarItemID = inside ? "util:settings" : (hoveredSidebarItemID == "util:settings" ? nil : hoveredSidebarItemID)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        hoveredSidebarItemID = inside ? "util:settings" : (hoveredSidebarItemID == "util:settings" ? nil : hoveredSidebarItemID)
+                    }
                 }
 
                 let trashHovered = hoveredSidebarItemID == "util:trash"
@@ -218,18 +303,20 @@ extension WorkspaceRootView {
                     Task { await loadTrashItems() }
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(showTrashSheet ? QMXTheme.accent : (trashHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(showTrashSheet ? QMXTheme.accentSoft : (trashHovered ? QMXTheme.sidebarHoverRow : .clear))
                         )
-                        .contentShape(Rectangle())
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    hoveredSidebarItemID = inside ? "util:trash" : (hoveredSidebarItemID == "util:trash" ? nil : hoveredSidebarItemID)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        hoveredSidebarItemID = inside ? "util:trash" : (hoveredSidebarItemID == "util:trash" ? nil : hoveredSidebarItemID)
+                    }
                 }
                 .help("回收站：恢复或清理已删除的文档与表格")
 
@@ -238,18 +325,20 @@ extension WorkspaceRootView {
                     showShortcutCheatSheet.toggle()
                 } label: {
                     Image(systemName: "keyboard")
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(showShortcutCheatSheet ? QMXTheme.accent : (shortcutsHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(showShortcutCheatSheet ? QMXTheme.accentSoft : (shortcutsHovered ? QMXTheme.sidebarHoverRow : .clear))
                         )
-                        .contentShape(Rectangle())
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    hoveredSidebarItemID = inside ? "util:shortcuts" : (hoveredSidebarItemID == "util:shortcuts" ? nil : hoveredSidebarItemID)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        hoveredSidebarItemID = inside ? "util:shortcuts" : (hoveredSidebarItemID == "util:shortcuts" ? nil : hoveredSidebarItemID)
+                    }
                 }
                 .help("快捷键速查 (⌘/)")
             }
@@ -302,62 +391,83 @@ extension WorkspaceRootView {
             markAgentTaskSeen(task.id)
             navigate(to: .tasks, selecting: task.id)
         } label: {
-            HStack(alignment: .center, spacing: 8) {
-                if isRunning {
-                    QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
-                } else if needsAttention {
-                    Circle()
-                        .fill(QMXTheme.warning)
-                        .frame(width: 6.5, height: 6.5)
-                } else if isFailed || isUnreadCompleted {
-                    Circle()
-                        .fill(taskStatusColor(task.status))
-                        .frame(width: 6.5, height: 6.5)
-                }
-                Text(task.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected || isHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(0)
-                Spacer(minLength: 6)
-                if needsAttention {
-                    Text("待确认")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(QMXTheme.warning)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .fill(QMXTheme.warningSoft)
-                        )
-                        .fixedSize()
-                        .layoutPriority(1)
-                } else {
-                    Text(rightMeta)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(isRunning ? QMXTheme.accent : (isFailed ? QMXTheme.danger : QMXTheme.textTertiary))
-                        .monospacedDigit()
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 8) {
+                    if isRunning {
+                        QMXRingSpinner(size: 11, lineWidth: 1.6, color: QMXTheme.accent)
+                    } else if needsAttention {
+                        Circle()
+                            .fill(QMXTheme.warning)
+                            .frame(width: 6, height: 6)
+                    } else if isFailed || isUnreadCompleted {
+                        Circle()
+                            .fill(taskStatusColor(task.status))
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(task.title)
+                        .font(QMXTypography.body)
+                        .fontWeight(isSelected || isRunning ? .medium : .regular)
+                        .foregroundStyle(isSelected || isHovered || isRunning ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                         .lineLimit(1)
-                        .fixedSize()
-                        .layoutPriority(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(0)
+                    Spacer(minLength: 6)
+                    if needsAttention {
+                        Text("待确认")
+                            .font(QMXTypography.caption)
+                            .fontWeight(.medium)
+                            .foregroundStyle(QMXTheme.warning)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    } else {
+                        Text(rightMeta)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(isRunning ? QMXTheme.accent : (isFailed ? QMXTheme.danger : QMXTheme.textTertiary))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, isRunning ? 7 : 6)
+
+                if isRunning && task.progress > 0 {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Rectangle()
+                                .fill(QMXTheme.hairline)
+                            Rectangle()
+                                .fill(QMXTheme.accent.opacity(0.75))
+                                .frame(width: geo.size.width * CGFloat(min(max(task.progress, 0), 100)) / 100.0)
+                        }
+                    }
+                    .frame(height: 2)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
                     .fill(
                         isSelected
                             ? QMXTheme.sidebarActiveRow
-                            : (isHovered ? QMXTheme.sidebarHoverRow : .clear)
+                            : (isRunning ? QMXTheme.listSurface : (isHovered ? QMXTheme.sidebarHoverRow : .clear))
                     )
             )
-            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                    .strokeBorder(
+                        isRunning || isSelected ? QMXTheme.hairline : .clear,
+                        lineWidth: 0.75
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+            }
         }
         .padding(.horizontal, 10)
     }
@@ -594,6 +704,18 @@ extension WorkspaceRootView {
             guard flags == .command else { return event }
 
             switch chars {
+            case "[":
+                if canNavigateBack {
+                    navigateBack()
+                    return nil
+                }
+                return event
+            case "]":
+                if canNavigateForward {
+                    navigateForward()
+                    return nil
+                }
+                return event
             case "/":
                 showShortcutCheatSheet.toggle()
                 return nil
@@ -844,6 +966,9 @@ extension WorkspaceRootView {
     }
 
     func countFor(_ item: WorkspaceFilter) -> Int {
+        if item == .veins {
+            return veinsStore.maps.count
+        }
         if item == .sheets {
             return store.sheetSummaries.count
         }
@@ -879,41 +1004,66 @@ extension WorkspaceRootView {
             if item.usesDriveBrowser {
                 showDriveBrowser = true
             }
+            if item == .workers {
+                activeWorkerRoute = nil
+            }
             filter = item
         } label: {
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(iconColor.opacity(selected ? 0.18 : (isHovered ? 0.15 : 0.10)))
-                        .frame(width: 24, height: 24)
-                    Image(systemName: item.icon)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(iconColor)
-                }
+                Image(systemName: item.icon)
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? iconColor : (isHovered ? iconColor.opacity(0.85) : QMXTheme.textSecondary))
+                    .frame(width: 20, height: 20)
+
                 Text(item.rawValue)
-                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                    .font(QMXTypography.cardTitle)
+                    .fontWeight(selected ? .semibold : .medium)
                     .foregroundStyle(selected || isHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                Spacer()
-                Text("\(count)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(selected ? iconColor : (isHovered ? QMXTheme.textSecondary : QMXTheme.textTertiary))
-                    .monospacedDigit()
+
+                Spacer(minLength: 4)
+
+                if count > 0 {
+                    Text("\(count)")
+                        .font(QMXTypography.caption)
+                        .fontWeight(selected ? .semibold : .regular)
+                        .foregroundStyle(selected ? iconColor : QMXTheme.textTertiary)
+                        .monospacedDigit()
+                } else if isHovered, let shortcutIndex {
+                    Text("⌘\(shortcutIndex)")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .opacity(0.7)
+                }
             }
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(height: 34)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
                     .fill(
                         selected
                             ? QMXTheme.sidebarActiveRow
                             : (isHovered ? QMXTheme.sidebarHoverRow : .clear)
                     )
             )
-            .contentShape(Rectangle())
+            .overlay(alignment: .leading) {
+                if selected {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(iconColor)
+                        .frame(width: 2.5, height: 15)
+                        .padding(.leading, 2)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                    .strokeBorder(selected ? QMXTheme.hairline : .clear, lineWidth: 0.75)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
+            }
         }
         .help(shortcutIndex.map { "\(item.rawValue) (⌘\($0))" } ?? item.rawValue)
         .padding(.horizontal, 10)

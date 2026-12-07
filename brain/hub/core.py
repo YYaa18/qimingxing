@@ -197,6 +197,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         tool_registry: Optional[ToolRegistry] = None,
         tool_executor: Optional[ToolExecutor] = None,
         skill_manager: Optional[SkillManager] = None,
+        wiki_organizer: Optional[Any] = None,
         asr_provider: Optional[ASRProvider] = None,
         tts_provider: Optional[TTSProvider] = None,
         batch_path_store: Optional[BatchPathContextStore] = None,
@@ -270,6 +271,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             batch_path_store or BatchPathContextStore()
         )
         self.task_runner: Optional[Any] = task_runner
+        self.wiki_organizer = wiki_organizer
         self.capture_timeout_seconds = capture_timeout_seconds
 
         self.clients: Dict[str, ClientConnection] = {}
@@ -303,6 +305,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         # card_id -> allowed action ids. Cards stay clickable after the turn
         # ends, so entries are evicted FIFO by capacity, not per turn.
         self._card_actions: Dict[str, set[str]] = {}
+        self._card_action_prompts: Dict[str, Dict[str, str]] = {}
         self._card_action_limit = 200
         self.last_build_stats: Optional[BuildStats] = None
 
@@ -765,7 +768,12 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         if payload.action == "more_hint":
             prompt_text = "请基于刚才的防剧透提示，给出更进一步的第 2 级提示（依然尽量避免直接剧透结局）。"
         else:
-            prompt_text = ""
+            registered_prompts = self._card_action_prompts.get(card_id) or {}
+            prompt_text = str(registered_prompts.get(payload.action) or "").strip()
+            if prompt_text and isinstance(payload.data, dict) and payload.data:
+                import json as _json
+                compact_data = _json.dumps(payload.data, ensure_ascii=False)[:1500]
+                prompt_text = f"{prompt_text}\n\n【用户在交互界面中的当前状态】\n{compact_data}"
         if not prompt_text:
             await conn.send_envelope(
                 make_envelope(

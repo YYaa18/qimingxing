@@ -470,15 +470,16 @@ struct InlineMarkdownTableView: View {
     }
 
     private func inlineMarkdownText(_ raw: String) -> Text {
-        if raw.contains("*") || raw.contains("`") || raw.contains("_") || raw.contains("[") {
+        let cleaned = qmxStripInlineCitationsPreservingCode(raw)
+        if cleaned.contains("*") || cleaned.contains("`") || cleaned.contains("_") || cleaned.contains("[") {
             let options = AttributedString.MarkdownParsingOptions(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace
             )
-            if let attr = try? AttributedString(markdown: raw, options: options) {
+            if let attr = try? AttributedString(markdown: cleaned, options: options) {
                 return Text(attr)
             }
         }
-        return Text(raw)
+        return Text(cleaned)
     }
 
     var body: some View {

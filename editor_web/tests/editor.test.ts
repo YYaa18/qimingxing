@@ -11,7 +11,7 @@ import Link from "@tiptap/extension-link";
 
 import { Callout, DocImage, MediaEmbed, WikiLink } from "../src/extensions";
 import { docToMarkdown, markdownToHtml } from "../src/markdownCodec";
-import { computeBodyRevision } from "../src/revision";
+import { computeBodyRevision, countDocumentStats, deriveDocumentTitle } from "../src/revision";
 import { InlineAIController, type InlineAIRequestPayload } from "../src/inlineAI";
 import { SlashMenuController } from "../src/menus";
 import {
@@ -390,6 +390,50 @@ describe("InlineAIController in-document popover", () => {
     editor.commands.undo();
     expect(docToMarkdown(editor.getJSON())).toContain("第一段旧表述。");
     editor.destroy();
+  });
+
+  it("replaces untitled shell when AI generates a headed story", () => {
+    const editor = createTestEditor("# 未命名文档\n\n");
+    const shell = document.createElement("div");
+    const popover = document.createElement("div");
+    popover.className = "hidden";
+    shell.appendChild(popover);
+
+    const requests: InlineAIRequestPayload[] = [];
+    const controller = new InlineAIController(
+      popover,
+      shell,
+      () => editor,
+      (payload) => requests.push(payload),
+      () => {},
+      () => {}
+    );
+
+    controller.open({ preset: "custom", autoRun: false });
+    const input = popover.querySelector(".inline-ai-input") as HTMLInputElement;
+    input.value = "写一个雨夜灯塔的故事";
+    const sendBtn = popover.querySelector(".inline-ai-send") as HTMLButtonElement;
+    sendBtn.click();
+
+    const reqId = requests[0].request_id;
+    controller.handleDone(reqId, "# 雨夜的灯塔\n\n海风吹过礁石。");
+    const applyBtn = popover.querySelector(".inline-ai-btn-primary") as HTMLButtonElement;
+    applyBtn.click();
+
+    const md = docToMarkdown(editor.getJSON());
+    expect(md).toContain("# 雨夜的灯塔");
+    expect(md).not.toContain("未命名文档");
+    expect(deriveDocumentTitle(md, "doc-20261207-120000")).toBe("雨夜的灯塔");
+    editor.destroy();
+  });
+});
+
+describe("Live title derivation and stats", () => {
+  it("derives title from heading or first prose line when untitled H1 is deleted", () => {
+    expect(deriveDocumentTitle("", "doc-20261207-120000")).toBe("未命名文档");
+    expect(deriveDocumentTitle("# 未命名文档\n\n## 雨夜的灯塔\n\n故事正文", "doc-20261207-120000")).toBe("雨夜的灯塔");
+    expect(deriveDocumentTitle("从前有一座靠海的古老小镇。", "doc-20261207-120000")).toBe("从前有一座靠海的古老小镇。");
+    expect(countDocumentStats("你好世界 hello world")).toEqual({ words: 6, minutes: 1 });
   });
 });
 

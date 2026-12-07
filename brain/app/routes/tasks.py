@@ -26,6 +26,13 @@ def _task_payload(t: Any) -> Dict[str, Any]:
         "wiki_topic_title": str(checkpoint.get("wiki_topic_title") or ""),
         "rework_count": max(0, int(checkpoint.get("rework_count") or 0)),
         "sandbox_used": bool(checkpoint.get("sandbox_used")),
+        "harness_policy": str(checkpoint.get("harness_policy") or "control"),
+        "harness_visible_tools": [
+            str(item) for item in (checkpoint.get("harness_visible_tools") or []) if str(item)
+        ],
+        "injected_skill_ids": [
+            str(item) for item in (checkpoint.get("injected_skill_ids") or []) if str(item)
+        ],
         "block_reason": str(
             watchdog.get("block_reason")
             or (

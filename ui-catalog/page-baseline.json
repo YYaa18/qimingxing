@@ -4,8 +4,8 @@
     "STYLE-FONT-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 10,
-      "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 74,
-      "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 102,
+      "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 73,
+      "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 97,
       "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 30,
       "shell_macos/Sources/QimingxingUI/Features/Media/MediaViewerContent.swift": 46,
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkerProposalDiffSheet.swift": 0,
@@ -16,7 +16,12 @@
       "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 15,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 3,
       "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 3
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 3,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinCanvasView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinNodeEditorSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinResourcePickerSheet.swift": 0
     },
     "STYLE-RADIUS-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
@@ -33,7 +38,12 @@
       "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 8,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 3,
       "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinCanvasView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinNodeEditorSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinResourcePickerSheet.swift": 0
     },
     "STYLE-CARD-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
@@ -50,7 +60,12 @@
       "shell_macos/Sources/QimingxingUI/Features/Interactions/SpatialLassoController.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Interactions/WalkieTalkieVoiceController.swift": 0,
       "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveDocEditorView.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/LiveSheetTableView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinCanvasView.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinNodeEditorSheet.swift": 0,
+      "shell_macos/Sources/QimingxingUI/Features/Veins/VeinResourcePickerSheet.swift": 0
     }
   }
 }

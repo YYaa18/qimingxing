@@ -595,6 +595,13 @@ class SheetStore:
                 None,
             )
 
+        if op_type in ("set_title", "rename_table"):
+            new_title = str(op.get("title") or "").strip()
+            if not new_title:
+                raise SheetStoreError("标题不能为空")
+            raw["title"] = new_title[:120]
+            return f"重命名表格为 {raw['title']}"
+
         if op_type == "add_column":
             column = op.get("column")
             if not isinstance(column, dict):

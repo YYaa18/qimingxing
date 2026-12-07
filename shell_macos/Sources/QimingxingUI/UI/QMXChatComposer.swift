@@ -201,13 +201,13 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 .padding(.bottom, 10)
             }
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous)
                     .fill(QMXTheme.cardSurface)
-                    .shadow(color: QMXTheme.cardShadow.opacity(1.25), radius: 10, y: 3)
+                    .shadow(color: QMXTheme.cardShadow.opacity(0.95), radius: 8, y: 2)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(QMXTheme.cardBorderHover.opacity(0.75), lineWidth: 0.9)
+                RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.cardBorderHover.opacity(0.75), lineWidth: 0.85)
             )
         }
     }
@@ -222,10 +222,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     .foregroundStyle(attachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
                     .frame(width: 28, height: 28)
                     .background(
-                        Circle()
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(attachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
                     )
-                    .contentShape(Circle())
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .help("附带本地文件")
@@ -235,20 +235,20 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             } label: {
                 if compact {
                     Image(systemName: "at")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(QMXTypography.label)
                         .foregroundStyle(
                             (showRefPopover || !contextRefs.isEmpty)
                                 ? QMXTheme.textPrimary
                                 : QMXTheme.textSecondary
                         )
                         .frame(width: 28, height: 28)
-                        .contentShape(Circle())
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 } else {
                     HStack(spacing: 4) {
                         Image(systemName: "at")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(QMXTypography.label)
                         Text(contextRefs.isEmpty ? "引用" : "引用 \(contextRefs.count)")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(QMXTypography.label)
                     }
                     .foregroundStyle(
                         (showRefPopover || !contextRefs.isEmpty)
@@ -258,14 +258,18 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     .padding(.horizontal, 8)
                     .frame(height: 26)
                     .background(
-                        Capsule(style: .continuous)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(
                                 (showRefPopover || !contextRefs.isEmpty)
                                     ? QMXTheme.quickEntryPillFillActive
-                                    : QMXTheme.surfaceRaised.opacity(0.65)
+                                    : QMXTheme.surfaceRaised.opacity(0.7)
                             )
                     )
-                    .contentShape(Capsule())
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
             }
             .buttonStyle(.plain)
@@ -279,58 +283,38 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             Spacer(minLength: compact ? 4 : 8)
 
             if !brainClient.profiles.isEmpty {
-                Menu {
-                    ForEach(brainClient.profiles) { profile in
-                        Button {
+                QMXDropdownButton(
+                    variant: .secondary,
+                    options: brainClient.profiles.map { profile in
+                        let label = profile.label.isEmpty ? profile.name : profile.label
+                        return QMXDropdownOption(
+                            id: profile.name,
+                            title: label,
+                            subtitle: profile.model.isEmpty || profile.model == label ? nil : profile.model,
+                            icon: "cpu",
+                            isSelected: profile.name == brainClient.activeProfile
+                        ) {
                             brainClient.setActiveProfile(profile.name)
-                        } label: {
-                            let label = profile.label.isEmpty ? profile.name : profile.label
-                            if profile.name == brainClient.activeProfile {
-                                Label(label, systemImage: "checkmark")
-                            } else {
-                                Text(label)
-                            }
                         }
-                    }
-                } label: {
-                    if compact {
-                        HStack(spacing: 2) {
-                            Text(compactModelName)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
-                        .frame(maxWidth: 88, alignment: .trailing)
-                        .contentShape(Rectangle())
-                    } else {
-                        HStack(spacing: 4) {
-                            Text(activeModelName)
-                                .font(.system(size: 12, weight: .medium))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .contentShape(Rectangle())
-                    }
+                    },
+                    arrowEdge: .top,
+                    minMenuWidth: 204,
+                    customTint: QMXTheme.textSecondary,
+                    customFill: Color.clear
+                ) {
+                    Text(compact ? compactModelName : activeModelName)
+                        .font(compact ? QMXTypography.caption : QMXTypography.label)
+                        .lineLimit(1)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize(horizontal: compact, vertical: false)
                 .accessibilityLabel("选择模型：\(activeModelName)")
             } else if compact {
                 Image(systemName: "cpu")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textTertiary)
                     .frame(width: 28, height: 28)
             } else {
                 Text(activeModelName)
-                    .font(.system(size: 12))
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
             }
 
@@ -341,7 +325,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(QMXTheme.textSecondary)
                     .frame(width: 28, height: 28)
-                    .contentShape(Circle())
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .help("语音输入")
@@ -350,9 +334,16 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 Button(action: onCancel) {
                     Image(systemName: "stop.fill")
                         .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(QMXTheme.primaryText)
+                        .foregroundStyle(QMXTheme.danger)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(QMXTheme.primaryFill))
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(QMXTheme.dangerSoft)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .strokeBorder(QMXTheme.danger.opacity(0.35), lineWidth: 0.75)
+                        )
                 }
                 .buttonStyle(.plain)
                 .help("停止生成")
@@ -363,7 +354,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                         .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
                         .frame(width: 28, height: 28)
                         .background(
-                            Circle()
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
                         )
                 }
@@ -397,7 +388,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索智能表、文档或主题…", text: $refQuery)
+                TextField("搜索脉络、智能表、文档或主题…", text: $refQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -475,12 +466,22 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         refQuery = ""
         isLoadingRefs = true
         showRefPopover = true
+        async let veins = brainClient.fetchVeinsList()
         async let sheets = brainClient.fetchSheetIndex()
         async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
-        let (sheetItems, docItems, topicItems) = await (sheets, docs, topics)
+        let (veinItems, sheetItems, docItems, topicItems) = await (veins, sheets, docs, topics)
         refCandidates =
-            sheetItems.map { item in
+            veinItems.map { item in
+                QuickEntryContextCandidate(
+                    kind: "vein",
+                    ref: item.id,
+                    title: item.title,
+                    subtitle: "脉络 · \(item.stats.branchCount) 分支 · \(item.stats.nodeCount) 节点",
+                    revision: nil
+                )
+            }
+            + sheetItems.map { item in
                 QuickEntryContextCandidate(
                     kind: "live_sheet",
                     ref: item.path,
@@ -543,6 +544,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
     private func kindIcon(_ kind: String) -> String {
         switch kind {
+        case "vein", "vein_node": return "point.3.connected.trianglepath.dotted"
         case "live_sheet", "sheet": return "tablecells"
         case "live_doc", "doc": return "doc.text"
         case "topic": return "books.vertical"
@@ -552,6 +554,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
     private func kindColor(_ kind: String) -> Color {
         switch kind {
+        case "vein", "vein_node": return QMXTheme.spaceVeins
         case "live_sheet", "sheet": return QMXTheme.spaceSheets
         case "live_doc", "doc": return QMXTheme.spaceDocs
         case "topic": return QMXTheme.spaceConversations

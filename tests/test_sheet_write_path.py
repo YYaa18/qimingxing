@@ -193,3 +193,25 @@ def test_create_and_delete_table(tmp_path: Path) -> None:
     with pytest.raises(SheetNotFoundError):
         store.read_table(created.path)
     assert all(item["path"] != created.path for item in store.list_tables())
+
+
+def test_set_title_op_renames_table(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path / "sheets")
+    created = store.create_empty_table("")
+    assert created.title == "未命名表格"
+
+    updated_raw, summaries = store.apply_ops(
+        created.path,
+        [{"op": "set_title", "title": "Q4 渠道投放台账"}],
+        base_revision=created.revision,
+    )
+    saved = store.save_table(created.path, updated_raw, base_revision=created.revision)
+    assert saved.title == "Q4 渠道投放台账"
+    assert any("Q4 渠道投放台账" in s for s in summaries)
+
+    with pytest.raises(SheetStoreError):
+        store.apply_ops(
+            created.path,
+            [{"op": "set_title", "title": "   "}],
+            base_revision=saved.revision,
+        )

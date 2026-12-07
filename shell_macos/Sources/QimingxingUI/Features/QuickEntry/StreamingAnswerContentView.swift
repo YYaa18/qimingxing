@@ -36,8 +36,9 @@ struct StreamingAnswerContentView: View {
     }
 
     var body: some View {
+        let sanitizedText = qmxSanitizeDisplayMarkdown(activeRawText)
         let parsed = StreamingBlockParser.parse(
-            activeRawText,
+            sanitizedText,
             turnId: turnID,
             isFinished: isFullyFinished
         )
@@ -266,12 +267,28 @@ struct StreamingCodeBlockCard: View {
     let isClosed: Bool
     let selectable: Bool
     @State private var copied = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var codeSurfaceFill: Color {
+        colorScheme == .dark
+            ? Color(red: 0x11 / 255.0, green: 0x12 / 255.0, blue: 0x16 / 255.0)
+            : Color(red: 0xF7 / 255.0, green: 0xF8 / 255.0, blue: 0xFA / 255.0)
+    }
+
+    private var codeHeaderFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let highlighted = QMXCodeSyntaxHighlighter.highlight(
+            code,
+            language: language,
+            isDark: colorScheme == .dark
+        )
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(language.isEmpty ? "code" : language)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                Text(QMXCodeSyntaxHighlighter.displayLanguageName(language))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer(minLength: 0)
                 if isClosed, !code.isEmpty, !QMXTheme.isHeadlessDump {
@@ -290,33 +307,48 @@ struct StreamingCodeBlockCard: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10))
+                                .font(.system(size: 10.5))
                             Text(copied ? "已复制" : "复制")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
                         }
-                        .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textTertiary)
-                        .padding(.horizontal, 6)
+                        .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textSecondary)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
+                                .fill(copied ? QMXTheme.successSoft : Color.clear)
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            Text(code.isEmpty ? " " : code)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(codeHeaderFill)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(QMXTheme.hairline)
+                    .frame(height: 0.5)
+            }
+
+            Text(highlighted)
                 .font(.system(size: codeFontSize, design: .monospaced))
-                .lineSpacing(2)
+                .lineSpacing(3.5)
                 .modifier(QMXTextSelectable(enabled: selectable))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
         }
-        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(codeSurfaceFill)
         )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
         )
     }
 }

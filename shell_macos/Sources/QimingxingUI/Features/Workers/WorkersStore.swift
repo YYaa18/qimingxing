@@ -36,6 +36,17 @@ enum WorkerModuleID: String, CaseIterable, Identifiable {
         }
     }
 
+    var icon: String {
+        switch self {
+        case .identity: return "person.crop.circle"
+        case .model: return "cpu"
+        case .mandate: return "shield"
+        case .tools: return "wrench.and.screwdriver"
+        case .output: return "doc.text"
+        case .verifier: return "checkmark.shield"
+        }
+    }
+
     var title: String {
         switch self {
         case .identity: return "名称与唤起"

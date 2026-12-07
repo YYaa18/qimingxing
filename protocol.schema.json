@@ -418,6 +418,21 @@
         "label": {
           "title": "Label",
           "type": "string"
+        },
+        "kind": {
+          "default": "prompt",
+          "enum": [
+            "prompt",
+            "copy",
+            "dismiss"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
         }
       },
       "required": [
@@ -1200,6 +1215,26 @@
         "content_markdown": {
           "title": "Content Markdown",
           "type": "string"
+        },
+        "catalog_id": {
+          "default": "",
+          "title": "Catalog Id",
+          "type": "string"
+        },
+        "surface_version": {
+          "default": 1,
+          "title": "Surface Version",
+          "type": "integer"
+        },
+        "props": {
+          "additionalProperties": true,
+          "title": "Props",
+          "type": "object"
+        },
+        "data_model": {
+          "additionalProperties": true,
+          "title": "Data Model",
+          "type": "object"
         },
         "actions": {
           "items": {

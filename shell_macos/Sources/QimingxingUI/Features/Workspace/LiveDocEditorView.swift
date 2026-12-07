@@ -32,6 +32,7 @@ struct LiveDocEditorView: View {
     let bridge: LiveDocSurfaceBridge
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
+    var onTitleChanged: (String) -> Void = { _ in }
     let onOpenWikiLink: (String) -> Void
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
     let onPickMedia: (String) -> Void
@@ -61,6 +62,7 @@ struct LiveDocEditorView: View {
                 bridge: bridge,
                 onSaveRequested: onSaveRequested,
                 onDirtyChanged: onDirtyChanged,
+                onTitleChanged: onTitleChanged,
                 onOpenWikiLink: onOpenWikiLink,
                 onInlineAIRequest: onInlineAIRequest,
                 onPickMedia: onPickMedia,
@@ -93,6 +95,7 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     let bridge: LiveDocSurfaceBridge
     let onSaveRequested: (String, String) -> Void
     let onDirtyChanged: (Bool) -> Void
+    let onTitleChanged: (String) -> Void
     let onOpenWikiLink: (String) -> Void
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
     let onPickMedia: (String) -> Void
@@ -199,6 +202,12 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
             case "editor.context_changed":
                 let dirty = (dict["dirty"] as? Bool) ?? false
                 parent.onDirtyChanged(dirty)
+                if let liveTitle = dict["doc_title"] as? String {
+                    let trimmed = liveTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        parent.onTitleChanged(trimmed)
+                    }
+                }
                 parent.bridge.sendContextChanged(dict)
 
             case "editor.save_requested":

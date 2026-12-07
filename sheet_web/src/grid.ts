@@ -37,6 +37,10 @@ export interface GridCallbacks {
     updates: Array<{ rowId: string; columnId: string; value: unknown }>,
     label: string
   ) => void;
+  onAddColumn?: () => void;
+  onAddRow?: () => void;
+  onAskAI?: (prefill?: string) => void;
+  onClearFilters?: () => void;
 }
 
 export function computeVisibleRange(input: VisibleRangeInput): VisibleRange {
@@ -504,6 +508,15 @@ export class VirtualSheetGrid {
     );
 
     this.headerEl.addEventListener("click", (event) => {
+      const addColBtn = (event.target as HTMLElement).closest<HTMLElement>(
+        ".grid-header-add-col"
+      );
+      if (addColBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.callbacks.onAddColumn?.();
+        return;
+      }
       const target = (event.target as HTMLElement).closest<HTMLElement>(
         ".grid-header-cell[data-column-id]"
       );
@@ -514,6 +527,19 @@ export class VirtualSheetGrid {
         this.sort?.columnId === columnId && this.sort.direction === "asc" ? "desc" : "asc";
       this.sort = { columnId, direction };
       this.apply(true);
+    });
+
+    this.emptyEl.addEventListener("click", (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLElement>("[data-empty-action]");
+      if (!btn) return;
+      const action = btn.dataset.emptyAction;
+      if (action === "add-row") this.callbacks.onAddRow?.();
+      else if (action === "add-col") this.callbacks.onAddColumn?.();
+      else if (action === "ask-ai") {
+        this.callbacks.onAskAI?.("请帮我为这张表格设计合理的字段列并生成 5 条示例数据");
+      } else if (action === "clear-filter") {
+        this.callbacks.onClearFilters?.();
+      }
     });
 
     this.rowsEl.addEventListener("mousedown", (event) => {
@@ -1020,10 +1046,15 @@ export class VirtualSheetGrid {
     }
   }
 
+  private hasAddColumnButton(): boolean {
+    return !this.readOnly && Boolean(this.callbacks.onAddColumn);
+  }
+
   private totalWidth(): number {
     return (
       INDEX_WIDTH +
-      this.columns.reduce((sum, column) => sum + columnWidth(column), 0)
+      this.columns.reduce((sum, column) => sum + columnWidth(column), 0) +
+      (this.hasAddColumnButton() ? 96 : 0)
     );
   }
 
@@ -1046,7 +1077,65 @@ export class VirtualSheetGrid {
         </div>`;
       }),
     ];
+    if (this.hasAddColumnButton()) {
+      cells.push(
+        `<button class="grid-header-add-col" type="button" title="新增字段列">+ 添加列</button>`
+      );
+    }
     this.headerEl.innerHTML = `<div class="grid-header-row">${cells.join("")}</div>`;
+  }
+
+  private renderEmptyState(): void {
+    if (this.rows.length > 0) {
+      this.emptyEl.classList.add("hidden");
+      this.emptyEl.classList.remove("is-interactive");
+      return;
+    }
+
+    const hasActions = Boolean(
+      this.callbacks.onAddRow || this.callbacks.onAddColumn || this.callbacks.onAskAI
+    );
+    if (this.allRows.length === 0 && !this.readOnly && hasActions) {
+      this.emptyEl.classList.add("is-interactive");
+      this.emptyEl.innerHTML = `
+        <div class="grid-empty-card">
+          <div class="grid-empty-title">这张智能表还没有数据</div>
+          <p class="grid-empty-desc">可直接录入第一行、添加字段列，或让 AI 按你的场景一键生成表头与示例数据。</p>
+          <div class="grid-empty-actions">
+            ${
+              this.callbacks.onAddRow
+                ? `<button class="grid-empty-btn primary" type="button" data-empty-action="add-row">+ 添加第一行</button>`
+                : ""
+            }
+            ${
+              this.callbacks.onAddColumn
+                ? `<button class="grid-empty-btn" type="button" data-empty-action="add-col">+ 新增字段列</button>`
+                : ""
+            }
+            ${
+              this.callbacks.onAskAI
+                ? `<button class="grid-empty-btn accent" type="button" data-empty-action="ask-ai">⌘J 让 AI 生成表结构</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    } else if (this.allRows.length > 0 && this.callbacks.onClearFilters) {
+      this.emptyEl.classList.add("is-interactive");
+      this.emptyEl.innerHTML = `
+        <div class="grid-empty-card is-compact">
+          <div class="grid-empty-title">没有匹配的行</div>
+          <p class="grid-empty-desc">调整搜索关键词或清空当前筛选条件即可恢复显示。</p>
+          <div class="grid-empty-actions">
+            <button class="grid-empty-btn" type="button" data-empty-action="clear-filter">清空搜索</button>
+          </div>
+        </div>
+      `;
+    } else {
+      this.emptyEl.classList.remove("is-interactive");
+      this.emptyEl.textContent = "当前视图没有匹配的行";
+    }
+    this.emptyEl.classList.remove("hidden");
   }
 
   private renderAll(): void {
@@ -1055,7 +1144,7 @@ export class VirtualSheetGrid {
     this.canvasEl.style.width = `${width}px`;
     this.canvasEl.style.height = `${Math.max(height, HEADER_HEIGHT + 1)}px`;
     this.rowsEl.style.top = `${HEADER_HEIGHT}px`;
-    this.emptyEl.classList.toggle("hidden", this.rows.length > 0);
+    this.renderEmptyState();
     this.root.setAttribute("aria-rowcount", String(this.rows.length));
     this.renderVisible(true);
   }

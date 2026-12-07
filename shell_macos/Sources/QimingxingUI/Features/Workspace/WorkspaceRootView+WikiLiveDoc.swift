@@ -16,26 +16,43 @@ extension WorkspaceRootView {
         return VStack(spacing: 0) {
             // Single quiet 44pt utility topbar (document title lives in the canvas)
             HStack(alignment: .center, spacing: 8) {
-                focusModeToggleButton
-
-                if !store.wikiHistory.isEmpty {
+                if filter.usesDriveBrowser {
                     Button {
-                        Task { await store.wikiBack() }
+                        brainClient.liveDocBridge.flushSave()
+                        if !store.wikiHistory.isEmpty {
+                            Task { await store.wikiBack() }
+                        } else {
+                            showDriveBrowser = true
+                        }
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                            if !compact {
+                                Text(store.wikiHistory.isEmpty ? "文档" : "上一页")
+                            }
+                        }
                     }
-                    .buttonStyle(.qmxIcon)
-                    .help("返回上一页")
+                    .buttonStyle(.qmxSecondary)
+                    .help(store.wikiHistory.isEmpty ? "返回文档列表 (⌘[)" : "返回上一页文档")
+                } else {
+                    focusModeToggleButton
+
+                    if !store.wikiHistory.isEmpty {
+                        Button {
+                            brainClient.liveDocBridge.flushSave()
+                            Task { await store.wikiBack() }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(.qmxIcon)
+                        .help("返回上一页")
+                    }
                 }
 
-                Text(displayWikiPath(page, compact: compact))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                wikiEditableTitleControl(page: page, compact: compact)
                     .layoutPriority(1)
-                    .help(page.path)
 
                 if !compact {
                     originBadge(page.originLabel, isAI: page.isAIOrigin)
@@ -55,38 +72,25 @@ extension WorkspaceRootView {
 
                 Spacer(minLength: 8)
 
-                // Stitch Screen 03 Focus Mode Top-Right Toolbar: 4 crisp controls (</>  🔒  协作  ···)
-                HStack(spacing: 4) {
+                // Unified Top-Right Toolbar: 4 crisp QMX controls (</>  🔒  协作  ···)
+                HStack(spacing: 6) {
                     Button {
                         wikiSourceMode.toggle()
                     } label: {
                         Image(systemName: wikiSourceMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(wikiSourceMode ? QMXTheme.accent : QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill(wikiSourceMode ? QMXTheme.accentSoft : .clear)
-                            )
-                            .contentShape(Rectangle())
+                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(QMXButtonStyle(variant: .icon, isActive: wikiSourceMode))
                     .help(wikiSourceMode ? "切回富文本编辑模式" : "切换源码模式")
 
                     Button {
                         Task { await store.setWikiPrivate(!page.isPrivate) }
                     } label: {
                         Image(systemName: page.isPrivate ? "lock.fill" : "lock.open")
-                            .font(.system(size: 12.5, weight: .regular))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(page.isPrivate ? QMXTheme.warning : QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill(page.isPrivate ? QMXTheme.warningSoft : .clear)
-                            )
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(QMXButtonStyle(variant: .icon, isActive: page.isPrivate))
                     .help(page.isPrivate ? "恢复自动召回" : "本地隐私锁定（不参与自动召回）")
 
                     Button {
@@ -96,118 +100,38 @@ extension WorkspaceRootView {
                         brainClient.liveDocBridge.openInlineAI()
                     } label: {
                         if compact {
-                            MorningStarMark(size: 16, color: QMXTheme.surface)
-                                .frame(width: 28, height: 28)
+                            MorningStarMark(size: 14, color: QMXTheme.surface)
                         } else {
-                            Text("协作")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(QMXTheme.surface)
-                                .fixedSize()
-                                .padding(.horizontal, 14)
-                                .frame(height: 28)
+                            HStack(spacing: 5) {
+                                MorningStarMark(size: 12.5, color: QMXTheme.surface)
+                                Text("协作")
+                            }
                         }
                     }
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(QMXTheme.textPrimary)
-                    )
-                    .buttonStyle(.plain)
-                    .padding(.leading, 4)
+                    .buttonStyle(.qmxProminent)
                     .keyboardShortcut("j", modifiers: .command)
                     .help("在文档光标处展开行内 AI 协同 (⌘J / 键入 /ai)")
                     .accessibilityLabel("文档内 AI 协作")
 
-                    Menu {
-                        Menu("插入多媒体…") {
-                            Button {
-                                pickAndInsertLocalMedia(kind: "image")
-                            } label: {
-                                Label("本地图片…", systemImage: "photo")
-                            }
-                            Button {
-                                pickAndInsertLocalMedia(kind: "audio")
-                            } label: {
-                                Label("本地音频…", systemImage: "waveform")
-                            }
-                            Button {
-                                pickAndInsertLocalMedia(kind: "video")
-                            } label: {
-                                Label("本地视频…", systemImage: "film")
-                            }
-                            Divider()
-                            Button {
-                                if wikiSourceMode { wikiSourceMode = false }
-                                brainClient.liveDocBridge.openMediaPopover(kind: "image")
-                            } label: {
-                                Label("图片链接…", systemImage: "link")
-                            }
-                            Button {
-                                if wikiSourceMode { wikiSourceMode = false }
-                                brainClient.liveDocBridge.openMediaPopover(kind: "audio")
-                            } label: {
-                                Label("音频链接…", systemImage: "music.note")
-                            }
-                            Button {
-                                if wikiSourceMode { wikiSourceMode = false }
-                                brainClient.liveDocBridge.openMediaPopover(kind: "video")
-                            } label: {
-                                Label("视频链接（B站 / YouTube）…", systemImage: "play.rectangle")
-                            }
-                        }
-                        Divider()
-                        if page.kind != "doc" {
-                            Button("复制到用户工作区（文档）") {
-                                Task {
-                                    if let copied = await store.createWikiPage(
-                                        title: page.title,
-                                        kind: "doc",
-                                        markdown: page.markdown,
-                                        origin: page.origin
-                                    ) {
-                                        navigate(to: .docs, selecting: copied.path)
-                                    }
-                                }
-                            }
-                            Divider()
-                        }
-                        if let fileURL {
-                            Button("在 Finder 显示") {
-                                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-                            }
-                            Button("在外部编辑器打开") {
-                                NSWorkspace.shared.open(fileURL)
-                            }
-                            Divider()
-                        }
-                        Button("复制文件路径") {
-                            copyToPasteboard(page.path)
-                        }
-                        Button("复制 Markdown 原文") {
-                            copyToPasteboard(page.markdown)
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
-                        } label: {
-                            Label("删除文档…", systemImage: "trash")
-                        }
-                    } label: {
+                    QMXDropdownButton(
+                        variant: .icon,
+                        options: wikiMoreMenuOptions(page: page, fileURL: fileURL),
+                        minMenuWidth: 210,
+                        showChevron: false
+                    ) {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(width: 28, height: 28)
                     .help("更多操作")
                 }
             }
             .padding(.horizontal, 16)
             .frame(height: QMXTheme.topbarHeight)
-
-            Divider().opacity(0.6)
+            .background(QMXTheme.surface)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+            }
+            .zIndex(2)
 
             LiveDocEditorView(
                 page: page,
@@ -219,6 +143,10 @@ extension WorkspaceRootView {
                 },
                 onDirtyChanged: { dirty in
                     store.setWikiDirty(dirty)
+                },
+                onTitleChanged: { liveTitle in
+                    store.updateWikiTitleLocally(path: page.path, title: liveTitle)
+                    syncActiveTab()
                 },
                 onOpenWikiLink: { target in
                     openLinkedWikiTarget(target)
@@ -390,6 +318,73 @@ extension WorkspaceRootView {
                 .background(Capsule().fill(QMXTheme.dangerSoft))
                 .help(message)
         }
+    }
+
+    @ViewBuilder
+    func wikiEditableTitleControl(page: WikiPageDetail, compact: Bool) -> some View {
+        let shownTitle = page.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "未命名文档"
+            : page.title
+        if isEditingWikiTitle {
+            TextField("输入文档标题", text: $wikiTitleDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(QMXTheme.textPrimary)
+                .focused($isWikiTitleFocused)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 120, maxWidth: compact ? 160 : 280, minHeight: 26, maxHeight: 26)
+                .qmxField()
+                .onSubmit {
+                    commitWikiTitleEdit(page: page)
+                }
+                .onExitCommand {
+                    isEditingWikiTitle = false
+                }
+                .onChange(of: isWikiTitleFocused) { focused in
+                    if !focused && isEditingWikiTitle {
+                        commitWikiTitleEdit(page: page)
+                    }
+                }
+        } else {
+            Button {
+                wikiTitleDraft = shownTitle == "未命名文档" ? "" : shownTitle
+                isEditingWikiTitle = true
+                DispatchQueue.main.async {
+                    isWikiTitleFocused = true
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(shownTitle)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(shownTitle == "未命名文档" ? QMXTheme.textSecondary : QMXTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if !compact {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(QMXTheme.textTertiary.opacity(0.65))
+                    }
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(QMXTheme.surfaceMuted.opacity(0.01))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("点击重命名文档 · \(page.path)")
+        }
+    }
+
+    func commitWikiTitleEdit(page: WikiPageDetail) {
+        let trimmed = wikiTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEditingWikiTitle = false
+        guard !trimmed.isEmpty, trimmed != page.title else { return }
+        store.updateWikiTitleLocally(path: page.path, title: trimmed)
+        syncActiveTab()
+        brainClient.liveDocBridge.setTitle(trimmed)
     }
 
     func displayWikiPath(_ page: WikiPageDetail, compact: Bool) -> String {
@@ -671,6 +666,89 @@ extension WorkspaceRootView {
         }
         .padding(14)
         .frame(width: 300, alignment: .leading)
+    }
+
+    private func wikiMoreMenuOptions(page: WikiPageDetail, fileURL: URL?) -> [QMXDropdownOption] {
+        var opts: [QMXDropdownOption] = [
+            QMXDropdownOption(id: "ins_img", title: "插入本地图片…", icon: "photo") {
+                pickAndInsertLocalMedia(kind: "image")
+            },
+            QMXDropdownOption(id: "ins_audio", title: "插入本地音频…", icon: "waveform") {
+                pickAndInsertLocalMedia(kind: "audio")
+            },
+            QMXDropdownOption(id: "ins_video", title: "插入本地视频…", icon: "film") {
+                pickAndInsertLocalMedia(kind: "video")
+            },
+            QMXDropdownOption(id: "ins_media_link", title: "插入网络媒体链接…", icon: "link") {
+                if wikiSourceMode { wikiSourceMode = false }
+                brainClient.liveDocBridge.openMediaPopover(kind: "image")
+            },
+        ]
+
+        if page.kind != "doc" {
+            opts.append(QMXDropdownOption(
+                id: "copy_to_docs",
+                title: "复制到用户工作区（文档）",
+                icon: "doc.on.doc",
+                isDividerBefore: true
+            ) {
+                Task {
+                    if let copied = await store.createWikiPage(
+                        title: page.title,
+                        kind: "doc",
+                        markdown: page.markdown,
+                        origin: page.origin
+                    ) {
+                        navigate(to: .docs, selecting: copied.path)
+                    }
+                }
+            })
+        }
+
+        if let fileURL {
+            opts.append(QMXDropdownOption(
+                id: "reveal_finder",
+                title: "在 Finder 显示",
+                icon: "folder",
+                isDividerBefore: true
+            ) {
+                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+            })
+            opts.append(QMXDropdownOption(
+                id: "open_external",
+                title: "在外部编辑器打开",
+                icon: "arrow.up.forward.app"
+            ) {
+                NSWorkspace.shared.open(fileURL)
+            })
+        }
+
+        opts.append(QMXDropdownOption(
+            id: "copy_path",
+            title: "复制文件路径",
+            icon: "link.badge.plus",
+            isDividerBefore: fileURL == nil
+        ) {
+            copyToPasteboard(page.path)
+        })
+        opts.append(QMXDropdownOption(
+            id: "copy_md",
+            title: "复制 Markdown 原文",
+            icon: "doc.plaintext"
+        ) {
+            copyToPasteboard(page.markdown)
+        })
+        opts.append(QMXDropdownOption(
+            id: "delete_doc",
+            title: "删除文档…",
+            icon: "trash",
+            isDestructive: true,
+            isDividerBefore: true
+        ) {
+            pendingDeleteDoc = PendingDeleteDoc(path: page.path, title: page.title)
+        })
+
+        return opts
     }
 
 }

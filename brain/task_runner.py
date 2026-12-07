@@ -47,6 +47,7 @@ from brain.worker import (
     task_requests_visual_media,
     verify_delivery,
 )
+from brain.worker_harness import resolve_harness_policy
 from brain.worker_bundle import (
     collect_result_files,
     copy_task_results,
@@ -141,6 +142,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         decision_router: Optional[DecisionRouter] = None,
         wiki_store: Optional[Any] = None,
         external_skill_store: Optional[Any] = None,
+        wiki_organizer: Optional[Any] = None,
     ) -> None:
         self.backend = backend
         self.llm_router = llm_router
@@ -154,6 +156,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.decision_router = decision_router or DecisionRouter(config, llm_router)
         self.wiki_store = wiki_store
         self.external_skill_store = external_skill_store
+        self.wiki_organizer = wiki_organizer
         self.artifact_dir = Path(
             artifact_dir
             if artifact_dir is not None
@@ -363,6 +366,11 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             "origin_turn_id": origin_turn_id,
             "run_mode": run_mode,
             "parent_span_id": parent_span_id,
+            "harness_policy": resolve_harness_policy(
+                self.config,
+                mandate_obj,
+                worker_slug=worker_slug or "general",
+            ),
         }
         if frozen_refs:
             checkpoint["context_refs"] = [

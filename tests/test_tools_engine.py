@@ -237,6 +237,71 @@ async def test_tool_executor_circuit_breaker_on_consecutive_errors() -> None:
     assert len(broken.calls) == 2
 
 
+async def test_tool_executor_circuit_breaker_allows_different_failed_calls() -> None:
+    cfg = AppConfig()
+    broken = DummyTool("flaky_tool", risk="safe", fail=True)
+    reg = ToolRegistry([broken])
+    router = ScriptedToolRouter(
+        cfg,
+        [
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e1", name="flaky_tool", arguments_json='{"x":"first"}')]
+            ),
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e2", name="flaky_tool", arguments_json='{"x":"second"}')]
+            ),
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e3", name="flaky_tool", arguments_json='{"x":"third"}')]
+            ),
+            LLMCompletionResult(content="已尝试不同命令，继续处理。"),
+        ],
+    )
+    res = await ToolExecutor(router).run(
+        messages=[{"role": "user", "content": "run"}],
+        registry=reg,
+        ctx=ToolExecutionContext(turn_id="t_diff", session_id="s1", config=cfg),
+        max_steps=6,
+    )
+    assert res.stopped_reason == "completed"
+    assert len(broken.calls) == 3
+
+
+async def test_tool_executor_success_resets_failed_call_signature() -> None:
+    cfg = AppConfig()
+
+    class ResetOnSuccessTool(DummyTool):
+        async def execute(self, arguments: Dict[str, Any], ctx: ToolExecutionContext) -> ToolResult:
+            self.calls.append(arguments)
+            if arguments.get("x") == "ok":
+                return ToolResult(ok=True, output="recovered", summary="成功")
+            return ToolResult(ok=False, output="boom", summary="模拟失败", status="error")
+
+    tool = ResetOnSuccessTool("flaky_tool", risk="safe")
+    router = ScriptedToolRouter(
+        cfg,
+        [
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e1", name="flaky_tool", arguments_json='{"x":"bad"}')]
+            ),
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e2", name="flaky_tool", arguments_json='{"x":"ok"}')]
+            ),
+            LLMCompletionResult(
+                tool_calls=[ToolCallRequest(id="e3", name="flaky_tool", arguments_json='{"x":"bad"}')]
+            ),
+            LLMCompletionResult(content="已恢复并完成。"),
+        ],
+    )
+    res = await ToolExecutor(router).run(
+        messages=[{"role": "user", "content": "run"}],
+        registry=ToolRegistry([tool]),
+        ctx=ToolExecutionContext(turn_id="t_reset", session_id="s1", config=cfg),
+        max_steps=6,
+    )
+    assert res.stopped_reason == "completed"
+    assert len(tool.calls) == 3
+
+
 def test_hub_approval_allow_deny_remember_and_turn_cancel() -> None:
     cfg = AppConfig(
         default_profile="mock_local",

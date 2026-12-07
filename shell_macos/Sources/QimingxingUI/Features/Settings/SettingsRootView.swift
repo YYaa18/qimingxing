@@ -151,7 +151,7 @@ struct SettingsRootView: View {
             "\(store.retryMaxAttempts)|\(store.retryBaseDelaySec)|\(store.retryMaxDelaySec)",
             "\(store.decisionCustomModel)|\(store.decisionSlot.provider)/\(store.decisionSlot.model)|\(store.decisionTimeout)|\(store.watchdogMinConfidence)|\(store.recallMinNoul)|\(store.criticFastpassNoul)|\(store.criticFastpassScore)",
             "\(store.imageGenAuto)|\(store.imageGenSlot.provider)/\(store.imageGenSlot.model)|\(store.asrSlot.provider)/\(store.asrSlot.model)|\(store.ttsSlot.provider)/\(store.ttsSlot.model)/\(store.ttsSlot.voice)",
-            "\(store.autoResumeTasks)|\(store.planEnabled)|\(store.criticEnabled)|\(store.parallelReadonlyTools)|\(store.watchdogEnabled)",
+            "\(store.autoResumeTasks)|\(store.planEnabled)|\(store.criticEnabled)|\(store.parallelReadonlyTools)|\(store.watchdogEnabled)|\(store.leanHarnessEnabled)",
             "\(store.wikiEnabled)|\(store.wikiAutoCompile)|\(store.wikiRootDir)|\(store.wikiReadMinNoul)|\(store.wikiWriteMinNoul)|\(store.wikiJournalMinNoul)",
             "\(store.sandboxEnabled)|\(store.sandboxUseSeatbelt)|\(store.cdpEndpoint)",
             "\(store.pttHotkey)|\(store.chatInputHotkey)|\(store.cancelHotkey)|\(store.settingsHotkey)|\(store.insertAtCursorHotkey)|\(store.dropPocketHotkey)|\(store.spatialLassoHotkey)|\(store.workspaceHotkey)"
@@ -181,6 +181,7 @@ struct SettingsRootView: View {
         case .shortcuts: return "快捷键"
         case .voicePrivacy: return "语音与隐私"
         case .knowledge, .skills, .browser, .mcp: return "知识与扩展"
+        case .experimental: return "实验性"
         }
     }
 
@@ -270,7 +271,7 @@ struct SettingsRootView: View {
     @ViewBuilder
     private var detailBody: some View {
         switch store.selectedSection {
-        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .routing, .browser:
+        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .routing, .browser, .experimental:
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     switch store.selectedSection {
@@ -281,6 +282,7 @@ struct SettingsRootView: View {
                     case .mcp: mcpEditorialPane
                     case .routing: routingPane
                     case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
+                    case .experimental: experimentalPane
                     default: EmptyView()
                     }
                 }
@@ -427,6 +429,25 @@ struct SettingsRootView: View {
     }
 
     // MARK: - Panes
+
+    private var experimentalPane: some View {
+        editorialSection("后台 Agent 实验") {
+            editorialRow(
+                title: "精简后台 Agent（Lean Harness）",
+                subtitle: "减少默认工具与自动技能注入，用更少步骤完成文档、代码和浏览器任务"
+            ) {
+                Toggle("", isOn: $store.leanHarnessEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            Divider().opacity(0.55)
+            Text("默认关闭，仍在验证。仅对符合条件的后台任务生效；不改变前台对话、安全审批、固定技能与知识类任务。关闭后新任务立即恢复原有策略。")
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 12)
+        }
+    }
 
     private var generalEditorialPane: some View {
         Group {
@@ -1266,13 +1287,13 @@ struct SettingsRootView: View {
                                     .font(QMXTypography.caption)
                                     .foregroundStyle(QMXTheme.textSecondary)
                                     .frame(width: 150, alignment: .leading)
-                                Picker("", selection: $store.retryMaxAttempts) {
-                                    ForEach(0...5, id: \.self) { count in
-                                        Text(count == 0 ? "不重试 (0)" : "\(count) 次").tag(count)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
+                                QMXSelectField(
+                                    selection: $store.retryMaxAttempts,
+                                    options: (0...5).map { count in
+                                        (count, count == 0 ? "不重试 (0)" : "\(count) 次")
+                                    },
+                                    minMenuWidth: 150
+                                )
                                 .frame(width: 140)
                                 Spacer(minLength: 0)
                             }
@@ -1349,14 +1370,16 @@ struct SettingsRootView: View {
                 }
                 Divider().opacity(0.55)
                 editorialRow(title: "图库来源") {
-                    Picker("", selection: $store.imageSearchProvider) {
-                        Text("自动（优先 Tavily，免 Key 回退公开图库）").tag("auto")
-                        Text("Tavily（需 Key）").tag("tavily")
-                        Text("Wikimedia Commons（免 Key）").tag("wikimedia")
-                        Text("Openverse（免 Key）").tag("openverse")
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                    QMXSelectField(
+                        selection: $store.imageSearchProvider,
+                        options: [
+                            ("auto", "自动（优先 Tavily，免 Key 回退公开图库）"),
+                            ("tavily", "Tavily（需 Key）"),
+                            ("wikimedia", "Wikimedia Commons（免 Key）"),
+                            ("openverse", "Openverse（免 Key）"),
+                        ],
+                        minMenuWidth: 280
+                    )
                     .frame(maxWidth: 320, alignment: .trailing)
                 }
                 Divider().opacity(0.55)
@@ -1366,8 +1389,11 @@ struct SettingsRootView: View {
                         text: $store.imageSearchKey,
                         prompt: Text(store.imageSearchHasKey ? "已配置 \(store.imageSearchMasked)" : "可选：粘贴 Tavily Key")
                     )
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    .textFieldStyle(.plain)
+                    .font(QMXTypography.body)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .qmxField()
                     .frame(maxWidth: 320)
                 }
             }
@@ -1434,14 +1460,16 @@ struct SettingsRootView: View {
             title: "思考强度",
             subtitle: "DeepSeek 思考模式下生效；关闭思考后不可用"
         ) {
-            Picker("", selection: $store.deepseekEffort) {
-                Text("默认").tag("")
-                Text("低").tag("low")
-                Text("高").tag("high")
-                Text("最高").tag("max")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            QMXSelectField(
+                selection: $store.deepseekEffort,
+                options: [
+                    ("", "默认"),
+                    ("low", "低"),
+                    ("high", "高"),
+                    ("max", "最高"),
+                ],
+                minMenuWidth: 140
+            )
             .frame(width: 140)
             .disabled(store.deepseekThinking == "disabled")
         }
@@ -1547,15 +1575,17 @@ struct SettingsRootView: View {
             title: "思考强度",
             subtitle: "控制推理深度，最高档位仅 Neon / Hydrogen 支持"
         ) {
-            Picker("", selection: $store.geminiThinkingLevel) {
-                Text("自动").tag("auto")
-                Text("低").tag("low")
-                Text("中").tag("medium")
-                Text("高").tag("high")
-                Text("最高").tag("xhigh")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            QMXSelectField(
+                selection: $store.geminiThinkingLevel,
+                options: [
+                    ("auto", "自动"),
+                    ("low", "低"),
+                    ("medium", "中"),
+                    ("high", "高"),
+                    ("xhigh", "最高"),
+                ],
+                minMenuWidth: 140
+            )
             .frame(width: 140)
         }
         Divider().opacity(0.55)
@@ -1590,13 +1620,11 @@ struct SettingsRootView: View {
             title: "思考强度",
             subtitle: "Step 5 支持五档；Preview / 3.7 / Router 自动收窄到低中高"
         ) {
-            Picker("", selection: $store.stepfunReasoningEffort) {
-                ForEach(StepFunReasoningEffort.allCases) { effort in
-                    Text(effort.title).tag(effort.rawValue)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            QMXSelectField(
+                selection: $store.stepfunReasoningEffort,
+                options: StepFunReasoningEffort.allCases.map { ($0.rawValue, $0.title) },
+                minMenuWidth: 140
+            )
             .frame(width: 140)
         }
         Divider().opacity(0.55)
@@ -1947,13 +1975,13 @@ struct SettingsRootView: View {
                 .font(.system(size: 13))
                 .frame(width: 100, alignment: .leading)
 
-            Picker("", selection: providerBinding(slot, kind: kind)) {
-                ForEach(store.providers) { p in
-                    Text(p.label).tag(p.name)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            QMXSelectField(
+                selection: providerBinding(slot, kind: kind),
+                options: store.providers.map { ($0.name, $0.label) },
+                placeholder: "选择服务商",
+                arrowEdge: .top,
+                minMenuWidth: 160
+            )
             .frame(width: 140)
 
             if options.isEmpty {
@@ -1973,8 +2001,11 @@ struct SettingsRootView: View {
                         .foregroundStyle(QMXTheme.textTertiary)
                     TextField("音色", text: slot.voice)
                         .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 74)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .padding(.horizontal, 8)
+                        .frame(width: 78, height: 30)
+                        .qmxField()
                 }
             }
             Spacer(minLength: 0)
@@ -2006,13 +2037,11 @@ struct SettingsRootView: View {
                 .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.textSecondary)
                 .frame(width: 150, alignment: .leading)
-            Picker("", selection: selection) {
-                ForEach(options) { option in
-                    Text(option.label).tag(option.rawValue)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            QMXSelectField(
+                selection: selection,
+                options: options.map { ($0.rawValue, $0.label) },
+                minMenuWidth: 220
+            )
             .frame(maxWidth: 240, alignment: .leading)
             Spacer(minLength: 0)
         }
@@ -2286,7 +2315,7 @@ struct SettingsRootView: View {
             provPatch[pid] = ["delete": true]
         }
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "ui": [
                 "earcons": store.earconsEnabled,
                 "roam": store.roamEnabled,
@@ -2407,6 +2436,7 @@ struct SettingsRootView: View {
                 "use_seatbelt": store.sandboxUseSeatbelt
             ]
         ]
+        payload.merge(store.experimentalSettingsPayload) { _, new in new }
 
         let (ok, msg) = await brainClient.saveSettings(payload)
         store.statusMessage = msg

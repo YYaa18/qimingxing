@@ -40,6 +40,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case shortcuts = "快捷键"
     case browser = "浏览器自动化"
     case mcp = "MCP 服务"
+    case experimental = "实验性功能"
 
     var id: Self { self }
     var title: String { rawValue }
@@ -54,12 +55,13 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: return "command"
         case .browser: return "safari"
         case .mcp: return "puzzlepiece.extension"
+        case .experimental: return "flask"
         }
     }
 
     /// P1: 5 user-facing top-level preference tabs aligned with DualModeSettingsSpec.
     static let primaryPreferenceTabs: [SettingsSection] = [
-        .general, .routing, .shortcuts, .voicePrivacy, .knowledge
+        .general, .routing, .shortcuts, .voicePrivacy, .knowledge, .experimental
     ]
 
     /// Maps secondary/extension sections under the 5th top-level tab ("知识与扩展").
@@ -71,6 +73,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .voicePrivacy: return .voicePrivacy
         case .knowledge, .skills, .browser, .mcp:
             return .knowledge
+        case .experimental: return .experimental
         }
     }
 
@@ -88,6 +91,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: return "全局与壳内快捷键"
         case .browser: return "隔离浏览器与实时接管"
         case .mcp: return "第三方 MCP 服务扩展"
+        case .experimental: return "默认关闭的实验性能力"
         }
     }
 }

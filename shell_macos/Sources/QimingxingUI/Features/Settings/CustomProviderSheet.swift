@@ -40,26 +40,40 @@ struct CustomProviderSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 fieldRow("显示名称") {
                     TextField("例如 我的中转站", text: $label)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .qmxField()
                 }
 
                 fieldRow("协议") {
-                    Picker("", selection: $protocolName) {
-                        Text("OpenAI 兼容").tag("openai_compatible")
-                        Text("Anthropic").tag("anthropic")
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    QMXSegmentedControl(
+                        options: [
+                            ("openai_compatible", "OpenAI 兼容"),
+                            ("anthropic", "Anthropic"),
+                        ],
+                        selection: $protocolName,
+                        style: .segmented
+                    )
                 }
 
                 fieldRow("Base URL") {
                     TextField("https://example.com/v1", text: $baseURL)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .qmxField()
                 }
 
                 fieldRow("API Key") {
                     SecureField("sk-…", text: $apiKey)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .qmxField()
                 }
 
                 fieldRow("模型 ID", alignTop: true) {

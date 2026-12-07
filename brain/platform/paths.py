@@ -50,6 +50,10 @@ def get_default_wiki_dir(
 ) -> str:
     """Return the default wiki root_dir string for config defaults."""
     plat = _normalized_platform(platform)
+    env_map = env if env is not None else os.environ
+    override = str(env_map.get("QIMINGXING_WIKI_ROOT") or "").strip()
+    if override:
+        return override
     if plat in ("darwin", "macos") and home is None:
         return "~/Library/Application Support/Qimingxing/wiki"
     return str(get_app_data_dir(platform=plat, env=env, home=home) / "wiki")

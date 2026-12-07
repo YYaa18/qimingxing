@@ -17,6 +17,8 @@ struct WorkersCenterView: View {
     @State private var showInspectorSheet = false
     @State private var studioIsWide = false
     private let isPreviewMode: Bool
+    private let externalWorkerRoute: Binding<String?>?
+    private static let newWorkerRouteToken = "__new__"
 
     private enum WorkerSwitchTarget: Equatable {
         case overview
@@ -26,10 +28,12 @@ struct WorkersCenterView: View {
 
     init(
         brainClient: BrainClient,
-        previewItems: [WorkerListItem]? = nil
+        previewItems: [WorkerListItem]? = nil,
+        externalWorkerRoute: Binding<String?>? = nil
     ) {
         self.brainClient = brainClient
         self.isPreviewMode = previewItems != nil
+        self.externalWorkerRoute = externalWorkerRoute
         _store = StateObject(wrappedValue: WorkersStore(previewItems: previewItems))
     }
 
@@ -42,16 +46,49 @@ struct WorkersCenterView: View {
     ) {
         self.brainClient = brainClient
         self.isPreviewMode = true
+        self.externalWorkerRoute = nil
         _store = StateObject(wrappedValue: previewStore)
         _isInspectorVisible = State(initialValue: previewInspectorVisible)
         _expandedModule = State(initialValue: previewExpandedModule)
+    }
+
+    private var currentLocalWorkerRoute: String? {
+        guard let spec = store.editingSpec else { return nil }
+        return store.isCreatingNew ? Self.newWorkerRouteToken : spec.slug
+    }
+
+    private func syncExternalWorkerRoute(_ route: String?) {
+        guard let binding = externalWorkerRoute else { return }
+        if binding.wrappedValue != route {
+            binding.wrappedValue = route
+        }
+    }
+
+    private func applyExternalWorkerRoute(_ route: String?) {
+        guard route != currentLocalWorkerRoute else { return }
+        if let route {
+            if route == Self.newWorkerRouteToken {
+                requestSwitch(.newBlank)
+            } else if let item = store.items.first(where: { $0.spec.slug == route }) {
+                requestSwitch(.existing(item))
+            } else {
+                // Items might still be loading; keep external route until items arrive.
+                return
+            }
+        } else {
+            requestSwitch(.overview)
+        }
     }
 
     var body: some View {
         Group {
             if store.editingSpec != nil {
                 QMXPageScaffold {
-                    EmptyView()
+                    studioToolbar
+                        .popover(isPresented: $showInspectorSheet, arrowEdge: .trailing) {
+                            specInspector
+                                .frame(width: 380, height: 560)
+                        }
                 } content: {
                     splitStudioView
                         .transition(.opacity)
@@ -70,7 +107,18 @@ struct WorkersCenterView: View {
         .animation(.qmxSnap, value: store.editingSpec != nil)
         .onAppear {
             guard !isPreviewMode else { return }
-            Task { await store.reload(brainClient: brainClient) }
+            Task {
+                await store.reload(brainClient: brainClient)
+                if let pending = externalWorkerRoute?.wrappedValue {
+                    applyExternalWorkerRoute(pending)
+                }
+            }
+        }
+        .onChange(of: currentLocalWorkerRoute) { newRoute in
+            syncExternalWorkerRoute(newRoute)
+        }
+        .onChange(of: externalWorkerRoute?.wrappedValue) { newRoute in
+            applyExternalWorkerRoute(newRoute)
         }
         .onChange(of: store.editingRevision) { _ in
             csvDrafts.removeAll()
@@ -115,10 +163,18 @@ struct WorkersCenterView: View {
             "放弃未保存的修改？",
             isPresented: Binding(
                 get: { pendingSwitchTarget != nil },
-                set: { if !$0 { pendingSwitchTarget = nil } }
+                set: {
+                    if !$0 {
+                        pendingSwitchTarget = nil
+                        syncExternalWorkerRoute(currentLocalWorkerRoute)
+                    }
+                }
             )
         ) {
-            Button("取消", role: .cancel) { pendingSwitchTarget = nil }
+            Button("取消", role: .cancel) {
+                pendingSwitchTarget = nil
+                syncExternalWorkerRoute(currentLocalWorkerRoute)
+            }
             Button("放弃并离开", role: .destructive) {
                 if let target = pendingSwitchTarget {
                     applySwitch(target)
@@ -146,7 +202,23 @@ struct WorkersCenterView: View {
             QMXPageHeader(
                 title: "专职助手",
                 statusText: "共 \(store.items.count) 位 · \(enabledCount) 位启用中"
-            ) {
+            ) { widthClass in
+                HStack(spacing: QMXSpacing.ms) {
+                    QMXSegmentedControl(
+                        options: WorkersStore.ScopeFilter.allCases.map { ($0, $0.rawValue) },
+                        selection: $store.scopeFilter,
+                        style: .toolbar
+                    )
+                    Spacer(minLength: QMXSpacing.sm)
+                    QMXAdaptiveSearchControl(
+                        text: $store.searchQuery,
+                        placeholder: "搜索名称、能力包或 @别名…",
+                        widthClass: widthClass,
+                        wideWidth: 184,
+                        mediumWidth: 132
+                    )
+                }
+            } trailing: {
                 HStack(spacing: QMXSpacing.sm) {
                     Button {
                         Task { await store.reload(brainClient: brainClient) }
@@ -160,56 +232,20 @@ struct WorkersCenterView: View {
                     Button {
                         store.openBlankCustom()
                     } label: {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: QMXSpacing.xs) {
-                                Image(systemName: "plus")
-                                    .font(QMXTypography.label)
-                                Text("新建助手")
-                                    .font(QMXTypography.label)
-                            }
-                            .foregroundStyle(QMXTheme.textPrimary)
-                            .padding(.horizontal, QMXSpacing.ms)
-                            .qmxGlassCapsule(height: 30)
-
+                        HStack(spacing: QMXSpacing.xs) {
                             Image(systemName: "plus")
                                 .font(QMXTypography.label)
-                                .foregroundStyle(QMXTheme.textPrimary)
-                                .frame(width: 30, height: 30)
-                                .qmxGlassCapsule(height: 30)
+                            Text("新建助手")
+                                .font(QMXTypography.label)
                         }
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.qmxProminent)
                     .accessibilityLabel("新建专职助手")
                     .help("新建专职助手")
                 }
             }
         } content: {
             VStack(spacing: 0) {
-                QMXResponsiveBar(
-                    height: 46,
-                    leadingBase: QMXSpacing.pageInset,
-                    trailingPadding: QMXSpacing.pageInset,
-                    appliesClearance: false
-                ) { widthClass in
-                    HStack(spacing: QMXSpacing.ms) {
-                        QMXSegmentedControl(
-                            options: WorkersStore.ScopeFilter.allCases.map { ($0, $0.rawValue) },
-                            selection: $store.scopeFilter,
-                            style: .toolbar
-                        )
-                        Spacer(minLength: QMXSpacing.sm)
-                        QMXAdaptiveSearchControl(
-                            text: $store.searchQuery,
-                            placeholder: "搜索名称、能力包或 @别名…",
-                            widthClass: widthClass,
-                            wideWidth: 210,
-                            mediumWidth: 132
-                        )
-                    }
-                }
-                .padding(.bottom, 6)
-
                 if !store.statusMessage.isEmpty {
                     QMXInlineStatusBanner(
                         message: store.statusMessage,
@@ -217,12 +253,8 @@ struct WorkersCenterView: View {
                         onDismiss: { store.statusMessage = "" }
                     )
                     .padding(.horizontal, QMXSpacing.pageInset)
-                    .padding(.bottom, QMXSpacing.ms)
+                    .padding(.top, QMXSpacing.ms)
                 }
-
-                Rectangle()
-                    .fill(QMXTheme.driveListDivider)
-                    .frame(height: 0.75)
 
                 if store.items.isEmpty {
                     emptyOnboardingState
@@ -282,93 +314,66 @@ struct WorkersCenterView: View {
                 )
             }
         ) {
+            let packNames = item.spec.tools.allowedPacks.prefix(2).map(WorkerOptions.packLabel)
+            let metaParts: [String] = {
+                var parts = [ident.triggers.mentions.first ?? "@\(item.slug)"]
+                if !ident.builtin {
+                    parts.append("自定义")
+                }
+                if !packNames.isEmpty {
+                    parts.append(packNames.joined(separator: " · "))
+                }
+                return parts
+            }()
+
             VStack(alignment: .leading, spacing: QMXSpacing.ms) {
-                HStack(alignment: .top, spacing: 10) {
+                // Layer 1: Identity + Calm Metadata
+                HStack(alignment: .center, spacing: 11) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
-                            .fill(tint.opacity(ident.enabled ? 0.16 : 0.08))
-                            .frame(width: 38, height: 38)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
+                            .fill(ident.enabled ? tint.opacity(0.13) : QMXTheme.surfaceRaised)
+                            .frame(width: 36, height: 36)
                         Image(systemName: ident.icon)
                             .font(QMXTypography.icon)
                             .foregroundStyle(ident.enabled ? tint : QMXTheme.textTertiary)
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(ident.name)
-                                .font(QMXTypography.rowTitle)
-                                .foregroundStyle(ident.enabled ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                                .lineLimit(1)
-                            Text(ident.builtin ? "内置" : "自定义")
-                                .font(QMXTypography.label)
-                                .foregroundStyle(ident.builtin ? QMXTheme.textSecondary : QMXTheme.accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule().fill(ident.builtin ? QMXTheme.quickEntryKeycapFill : QMXTheme.accentSoft)
-                                )
-                        }
-                        HStack(spacing: 6) {
-                            Text(ident.triggers.mentions.first ?? "@\(item.slug)")
-                                .font(QMXTypography.monoLabel)
-                                .foregroundStyle(QMXTheme.textTertiary)
-                            Text("·")
-                                .foregroundStyle(QMXTheme.borderSubtle)
-                            Text(item.spec.model.effortLabel)
-                                .font(QMXTypography.caption)
-                                .foregroundStyle(QMXTheme.textTertiary)
-                        }
+                        Text(ident.name)
+                            .font(QMXTypography.rowTitle)
+                            .foregroundStyle(ident.enabled ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                            .lineLimit(1)
+                        Text(metaParts.joined(separator: " · "))
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     Spacer(minLength: 48)
                 }
 
+                // Layer 2: Clear 1–2 Line Purpose
                 Text(ident.description.isEmpty ? "暂无简介" : ident.description)
                     .font(QMXTypography.body)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .lineLimit(2)
-                    .lineSpacing(2.5)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
-
-                HStack(spacing: 5) {
-                    specBadge(
-                        shellLabel(item.spec.mandate.shellPolicy),
-                        fg: item.spec.mandate.shellPolicy == "deny" ? QMXTheme.danger : QMXTheme.warning,
-                        bg: item.spec.mandate.shellPolicy == "deny" ? QMXTheme.dangerSoft : QMXTheme.warningSoft
-                    )
-                    specBadge(
-                        writePolicyLabel(item.spec.mandate.surfaceWritePolicy),
-                        fg: QMXTheme.accent,
-                        bg: QMXTheme.accentSoft
-                    )
-                    ForEach(Array(item.spec.tools.allowedPacks.prefix(2)), id: \.self) {
-                        Text(WorkerOptions.packLabel($0))
-                            .font(QMXTypography.caption)
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.keycapRadius, style: .continuous)
-                                    .fill(QMXTheme.quickEntryKeycapFill)
-                            )
-                    }
-                    Spacer(minLength: 4)
-                    Text("\(item.resolvedTools.count) 工具")
-                        .font(QMXTypography.monoLabel)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                }
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
 
                 Rectangle()
-                    .fill(QMXTheme.driveListDivider)
+                    .fill(QMXTheme.hairline)
                     .frame(height: 0.75)
 
-                HStack(spacing: 14) {
-                    overviewStat("7天运行", "\(item.stats.runs7d)次")
+                // Layer 3: Compact Telemetry + Single Action Cue
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    overviewStat("7天", "\(item.stats.runs7d)次")
                     overviewStat("成功率", item.stats.successRateLabel)
                     overviewStat("均耗时", item.stats.avgDurationLabel)
-                    Spacer()
-                Text("进入工作室 →")
-                    .font(QMXTypography.label)
-                    .foregroundStyle(isHovered ? QMXTheme.accent : QMXTheme.textSecondary)
+                    Spacer(minLength: 6)
+                    Text("进入工作室 →")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(isHovered ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .fixedSize()
                 }
             }
         }
@@ -409,12 +414,13 @@ struct WorkersCenterView: View {
     }
 
     private func overviewStat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(label)
                 .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.textTertiary)
             Text(value)
-                .font(QMXTypography.monoValue)
+                .font(QMXTypography.label)
+                .fontWeight(.semibold)
                 .foregroundStyle(QMXTheme.textPrimary)
                 .monospacedDigit()
         }
@@ -424,12 +430,6 @@ struct WorkersCenterView: View {
 
     private var splitStudioView: some View {
         VStack(spacing: 0) {
-            studioToolbar
-                .popover(isPresented: $showInspectorSheet, arrowEdge: .trailing) {
-                    specInspector
-                        .frame(width: 380, height: 560)
-                }
-
             if let slug = store.editingSpec?.slug {
                 WorkerProposalBanner(
                     proposals: store.proposals(for: slug),
@@ -555,7 +555,7 @@ struct WorkersCenterView: View {
                     .padding(.horizontal, 8)
                     .frame(height: 26)
                     .background(
-                        Capsule(style: .continuous)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(store.composerMode == .dryRun ? QMXTheme.successSoft : QMXTheme.accentSoft)
                     )
                 }
@@ -746,16 +746,22 @@ struct WorkersCenterView: View {
                                     showInspectorSheet = true
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text(module.indexLabel)
+                                HStack(spacing: 5) {
+                                    Image(systemName: module.icon)
+                                        .font(QMXTypography.caption)
                                     Text(module.title)
                                     Image(systemName: "chevron.right")
+                                        .font(QMXTypography.caption)
+                                        .opacity(0.75)
                                 }
                                 .font(QMXTypography.label)
                                 .foregroundStyle(QMXTheme.accent)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(Capsule().fill(QMXTheme.accentSoft))
+                                .background(
+                                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                        .fill(QMXTheme.accentSoft)
+                                )
                             }
                             .buttonStyle(.plain)
                             .help("查看并修改\(module.title)")
@@ -929,10 +935,8 @@ struct WorkersCenterView: View {
                     }
                 }
             }
-            .font(QMXTypography.label)
-            .foregroundStyle(QMXTheme.textSecondary)
-            .buttonStyle(.plain)
-            .help("返回专职助手总览")
+            .buttonStyle(.qmxSecondary)
+            .help("返回专职助手总览 (⌘[)")
 
             workerSwitcherMenu
                 .frame(maxWidth: compact ? 132 : 220)
@@ -1087,12 +1091,12 @@ struct WorkersCenterView: View {
                     expandedModule = module
                     isInspectorVisible = true
                 } label: {
-                    Text(module.indexLabel)
-                        .font(QMXTypography.monoLabel)
+                    Image(systemName: module.icon)
+                        .font(QMXTypography.cardTitle)
                         .foregroundStyle(expandedModule == module ? QMXTheme.accent : QMXTheme.textTertiary)
                         .frame(width: 30, height: 30)
                         .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius)
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(expandedModule == module ? QMXTheme.accentSoft : Color.clear)
                         )
                 }
@@ -1156,10 +1160,11 @@ struct WorkersCenterView: View {
                     expandedModule = expanded ? nil : module
                 }
             } label: {
-                HStack(spacing: QMXSpacing.sm) {
-                    Text(module.indexLabel)
-                        .font(QMXTypography.monoLabel)
-                        .foregroundStyle(QMXTheme.accent)
+                HStack(spacing: 10) {
+                    Image(systemName: module.icon)
+                        .font(QMXTypography.cardTitle)
+                        .foregroundStyle(expanded ? QMXTheme.accent : QMXTheme.textSecondary)
+                        .frame(width: 20, height: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(module.title)
                             .font(QMXTypography.label)
@@ -1175,11 +1180,11 @@ struct WorkersCenterView: View {
                         Circle().fill(QMXTheme.success).frame(width: 5, height: 5)
                     }
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(QMXTypography.label)
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 .padding(.horizontal, 10)
-                .frame(minHeight: 52)
+                .frame(minHeight: 50)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1557,13 +1562,6 @@ struct WorkersCenterView: View {
         case .newBlank:
             store.openBlankCustom()
         }
-    }
-
-    private func specBadge(_ text: String, fg: Color, bg: Color, mono: Bool = false) -> some View {
-        Text(text)
-            .font(mono ? QMXTypography.bodyMono : QMXTypography.caption)
-            .foregroundStyle(fg)
-            .lineLimit(1)
     }
 
     private func shellLabel(_ policy: String) -> String {

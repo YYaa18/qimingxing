@@ -551,6 +551,13 @@ class UIConfig:
 
 
 @dataclass
+class ExperimentalFeaturesConfig:
+    # Opt-in only. Lean Harness narrows background Worker tools and disables
+    # automatic skill injection for eligible task packs.
+    lean_harness: bool = False
+
+
+@dataclass
 class BackgroundTaskConfig:
     enabled: bool = True
     max_concurrency: int = 2
@@ -647,6 +654,7 @@ class AppConfig:
     godot: GodotConfig = field(default_factory=GodotConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     background_tasks: BackgroundTaskConfig = field(default_factory=BackgroundTaskConfig)
+    experimental: ExperimentalFeaturesConfig = field(default_factory=ExperimentalFeaturesConfig)
     browser: BrowserAutomationConfig = field(default_factory=BrowserAutomationConfig)
     shortcuts: ShortcutsConfig = field(default_factory=ShortcutsConfig)
     deepseek: DeepSeekConfig = field(default_factory=DeepSeekConfig)

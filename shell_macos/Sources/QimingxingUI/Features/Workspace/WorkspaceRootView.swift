@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 
 enum WorkspaceFilter: String, CaseIterable, Identifiable {
     // 用户工作区
+    case veins = "脉络"
     case docs = "文档"
     case sheets = "表格"
     case artifacts = "产物"
@@ -32,7 +33,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
 
     /// Docs, Sheets, Conversations, and Artifacts all use the spacious 2-column Netdisk virtual folder browser.
     var usesDriveBrowser: Bool {
-        self != .today && self != .workers
+        self != .today && self != .workers && self != .veins
     }
 
     /// Sheets graduated from the placeholder in Phase 1b-2.
@@ -49,13 +50,14 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
 
     /// Primary spaces displayed in the Herdr Graphite sidebar.
     static let primarySidebarSpaces: [WorkspaceFilter] = [
-        .today, .docs, .sheets, .conversations, .artifacts, .workers
+        .today, .veins, .docs, .sheets, .conversations, .artifacts, .workers
     ]
 
     /// Maps sub-tab filters back to their parent primary sidebar space.
     var primarySpace: WorkspaceFilter {
         switch self {
         case .today: return .today
+        case .veins: return .veins
         case .docs, .journal, .topics: return .docs
         case .sheets: return .sheets
         case .conversations, .tasks: return .conversations
@@ -76,6 +78,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .veins: return "point.3.connected.trianglepath.dotted"
         case .docs: return "doc.text"
         case .sheets: return "tablecells"
         case .artifacts: return "doc.richtext"
@@ -92,6 +95,7 @@ enum WorkspaceFilter: String, CaseIterable, Identifiable {
     var accentColor: Color {
         switch primarySpace {
         case .today: return QMXTheme.spaceToday
+        case .veins: return QMXTheme.spaceVeins
         case .docs: return QMXTheme.spaceDocs
         case .sheets: return QMXTheme.spaceSheets
         case .conversations: return QMXTheme.spaceConversations
@@ -188,10 +192,32 @@ struct WorkspaceRootView: View {
     @State var trashItems: [BrainClient.WorkspaceTrashItem] = []
     @State var trashLoading = false
     @State var trashMessage = ""
+    @State var navBackStack: [WorkspaceRoute] = []
+    @State var navForwardStack: [WorkspaceRoute] = []
+    @State var lastRecordedRoute: WorkspaceRoute? = nil
+    @State var isApplyingNavHistory = false
+    @State var activeWorkerRoute: String? = nil
+    @State var activeVeinMapID: String? = nil
+    @StateObject var veinsStore: VeinsStore
+    @State var isEditingWikiTitle = false
+    @State var wikiTitleDraft = ""
+    @FocusState var isWikiTitleFocused: Bool
+    @State var isEditingSheetTitle = false
+    @State var sheetTitleDraft = ""
+    @FocusState var isSheetTitleFocused: Bool
     @FocusState var isSearchFocused: Bool
     @FocusState var isQuickJumpFocused: Bool
     @Namespace var driveToolbarNamespace
     @Namespace var tabBarNamespace
+
+    struct WorkspaceRoute: Equatable {
+        let filter: WorkspaceFilter
+        let selectedID: String?
+        let showDriveBrowser: Bool
+        let folderID: String?
+        let workerRoute: String?
+        let veinMapID: String?
+    }
 
     struct WorkspaceTab: Identifiable, Equatable {
         let id: String
@@ -232,6 +258,7 @@ struct WorkspaceRootView: View {
         self.brainClient = brainClient
         _filter = State(initialValue: initialFilter)
         _sidebarState = StateObject(wrappedValue: sidebarState ?? WorkspaceSidebarState(isCollapsed: previewSidebarCollapsed))
+        _veinsStore = StateObject(wrappedValue: VeinsStore(brainClient: brainClient))
     }
 
     var body: some View {
@@ -248,7 +275,7 @@ struct WorkspaceRootView: View {
             }
             let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             let isShowingDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
-            let showsTimeline = !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers
+            let showsTimeline = !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers && filter != .today && filter != .veins
             let showsTabBar = !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser)
             let collapsedClearance: CGFloat = isSidebarCollapsed ? QMXTheme.collapsedSidebarLeadingClearance : 0
             HStack(spacing: 0) {
@@ -335,6 +362,7 @@ struct WorkspaceRootView: View {
             Task {
                 await brainClient.refreshWorkerCount()
                 await store.loadWikiCounts()
+                await veinsStore.loadMaps()
                 if filter == .sheets {
                     await store.loadSheetIndex()
                     if let path = selectedID, !path.isEmpty {
@@ -362,8 +390,17 @@ struct WorkspaceRootView: View {
                     selectedID = filteredEntries.first?.id
                 }
             }
+            lastRecordedRoute = currentWorkspaceRoute
+        }
+        .onChange(of: currentWorkspaceRoute) { newRoute in
+            recordWorkspaceRouteTransition(newRoute)
         }
         .onChange(of: filter) { _ in
+            if filter == .journal || filter == .topics {
+                currentDocsFolderID = nil
+                driveSearch = ""
+                search = ""
+            }
             selectedOriginFilter = ""
             let preservedID = pendingSelectionID
             pendingSelectionID = nil
@@ -466,12 +503,20 @@ struct WorkspaceRootView: View {
             syncActiveTab()
         }
         .onChange(of: store.wikiPage?.path) { _ in
+            isEditingWikiTitle = false
+            syncActiveTab()
+        }
+        .onChange(of: store.wikiPage?.title) { _ in
             syncActiveTab()
         }
         .onChange(of: store.wikiPage?.isPrivate) { _ in
             syncActiveTab()
         }
         .onChange(of: store.sheetPayload?["sheet_path"] as? String) { _ in
+            isEditingSheetTitle = false
+            syncActiveTab()
+        }
+        .onChange(of: store.sheetPayload?["title"] as? String) { _ in
             syncActiveTab()
         }
         .onChange(of: showQuickJump) { opened in
@@ -660,15 +705,7 @@ struct WorkspaceRootView: View {
     }
 
     var tabContentTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        let insertEdge: Edge = tabSwitchForward ? .trailing : .leading
-        let removeEdge: Edge = tabSwitchForward ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertEdge).combined(with: .opacity),
-            removal: .move(edge: removeEdge).combined(with: .opacity)
-        )
+        .opacity
     }
 
     func activateTab(_ tab: WorkspaceTab) {
@@ -1106,6 +1143,113 @@ struct WorkspaceRootView: View {
         store.pendingTaskOpenRequest = nil
     }
 
+    var currentWorkspaceRoute: WorkspaceRoute {
+        let normalizedSelection: String? = (filter.usesDriveBrowser && showDriveBrowser) ? nil : selectedID
+        let folder: String? = filter.usesDriveBrowser ? currentDriveFolderID : nil
+        let worker: String? = filter == .workers ? activeWorkerRoute : nil
+        let veinID: String? = filter == .veins ? activeVeinMapID : nil
+        return WorkspaceRoute(
+            filter: filter,
+            selectedID: normalizedSelection,
+            showDriveBrowser: filter.usesDriveBrowser ? showDriveBrowser : false,
+            folderID: folder,
+            workerRoute: worker,
+            veinMapID: veinID
+        )
+    }
+
+    var canNavigateBack: Bool {
+        !navBackStack.isEmpty
+    }
+
+    var canNavigateForward: Bool {
+        !navForwardStack.isEmpty
+    }
+
+    func recordWorkspaceRouteTransition(_ newRoute: WorkspaceRoute) {
+        if isApplyingNavHistory {
+            lastRecordedRoute = newRoute
+            return
+        }
+        if let previous = lastRecordedRoute, previous != newRoute {
+            if navBackStack.last != previous {
+                navBackStack.append(previous)
+                if navBackStack.count > 50 {
+                    navBackStack.removeFirst(navBackStack.count - 50)
+                }
+            }
+            navForwardStack.removeAll()
+        }
+        lastRecordedRoute = newRoute
+    }
+
+    func navigateBack() {
+        guard let target = navBackStack.popLast() else { return }
+        let current = currentWorkspaceRoute
+        if navForwardStack.last != current {
+            navForwardStack.append(current)
+        }
+        applyWorkspaceRoute(target)
+    }
+
+    func navigateForward() {
+        guard let target = navForwardStack.popLast() else { return }
+        let current = currentWorkspaceRoute
+        if navBackStack.last != current {
+            navBackStack.append(current)
+        }
+        applyWorkspaceRoute(target)
+    }
+
+    func applyWorkspaceRoute(_ route: WorkspaceRoute) {
+        isApplyingNavHistory = true
+        lastRecordedRoute = route
+        let applyFolder = {
+            switch route.filter.primarySpace {
+            case .sheets: currentSheetsFolderID = route.folderID
+            case .conversations: currentConversationsFolderID = route.folderID
+            case .artifacts: currentArtifactsFolderID = route.folderID
+            case .docs: currentDocsFolderID = route.folderID
+            default: break
+            }
+        }
+        applyFolder()
+        if route.filter == .workers {
+            activeWorkerRoute = route.workerRoute
+        } else {
+            activeWorkerRoute = nil
+        }
+        if route.filter == .veins {
+            activeVeinMapID = route.veinMapID
+        }
+
+        if filter != route.filter {
+            pendingSelectionID = route.showDriveBrowser ? nil : route.selectedID
+            showDriveBrowser = route.showDriveBrowser
+            filter = route.filter
+            if route.filter == .today && route.selectedID == nil {
+                selectedID = Self.todayHubID
+            } else {
+                selectedID = route.selectedID
+            }
+        } else {
+            showDriveBrowser = route.showDriveBrowser
+            selectedID = route.selectedID
+            if !route.showDriveBrowser, let id = route.selectedID, !id.isEmpty {
+                if route.filter == .sheets {
+                    Task { await store.loadSheet(path: id) }
+                } else if route.filter.isDocumentBacked {
+                    Task { await store.openWikiPage(id) }
+                }
+            }
+        }
+
+        DispatchQueue.main.async {
+            isApplyingNavHistory = false
+            lastRecordedRoute = currentWorkspaceRoute
+        }
+    }
+
     func navigate(to targetFilter: WorkspaceFilter, selecting id: String) {
         if targetFilter.usesDriveBrowser {
             showDriveBrowser = false
@@ -1161,8 +1305,17 @@ struct WorkspaceRootView: View {
 
     @ViewBuilder
     var detail: some View {
-        if filter == .workers {
-            WorkersCenterView(brainClient: brainClient)
+        if filter == .veins {
+            VeinsCenterView(
+                store: veinsStore,
+                brainClient: brainClient,
+                externalActiveMapID: $activeVeinMapID
+            )
+        } else if filter == .workers {
+            WorkersCenterView(
+                brainClient: brainClient,
+                externalWorkerRoute: $activeWorkerRoute
+            )
         } else if filter.usesDriveBrowser && showDriveBrowser {
             driveBrowserView
         } else if filter == .sheets {
@@ -1200,12 +1353,12 @@ struct WorkspaceRootView: View {
 
 
     var detailNeedsTrafficLightClearance: Bool {
-        isSidebarCollapsed && (isListCollapsed || filter.usesDriveBrowser || filter.isPlaceholder || filter == .workers)
+        isSidebarCollapsed && (isListCollapsed || filter.usesDriveBrowser || filter.isPlaceholder || filter == .workers || filter == .today || filter == .veins)
     }
 
     @ViewBuilder
     var focusModeToggleButton: some View {
-        if !filter.isPlaceholder && !filter.usesDriveBrowser {
+        if !filter.isPlaceholder && !filter.usesDriveBrowser && filter != .today {
             Button {
                 isListCollapsed.toggle()
             } label: {
@@ -1261,7 +1414,7 @@ struct WorkspaceRootView: View {
                 .filter { $0.kind == .artifact }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .map(WorkspaceEntry.item)
-        case .docs, .sheets, .workers, .journal, .topics, .sources:
+        case .veins, .docs, .sheets, .workers, .journal, .topics, .sources:
             return []
         }
     }

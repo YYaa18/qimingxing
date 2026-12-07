@@ -193,7 +193,8 @@ export class InlineAIController {
     const wasWaiting = this.draftText.length === 0;
     this.draftText += delta;
     if (!wasWaiting && this.previewTextEl) {
-      this.previewTextEl.textContent = this.draftText;
+      this.previewTextEl.innerHTML = markdownToHtml(this.draftText);
+      this.previewTextEl.scrollTop = this.previewTextEl.scrollHeight;
     } else {
       this.render();
     }
@@ -271,7 +272,7 @@ export class InlineAIController {
     });
   }
 
-  private applyDraft(): void {
+  private applyDraft(insertBelow = false): void {
     const editor = this.getEditor();
     const text = this.draftText.trim();
     if (!editor || !text) return;
@@ -281,11 +282,32 @@ export class InlineAIController {
     const from = Math.max(0, Math.min(maxPos, this.anchorFrom));
     const to = Math.max(from, Math.min(maxPos, this.anchorTo));
 
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from, to }, html, { updateSelection: true })
-      .run();
+    // If the document is an empty/placeholder untitled canvas and AI produced a
+    // structured draft with its own heading, cleanly replace the empty/untitled H1
+    // so `# 未命名文档` is never left stranded above the new content.
+    const rawDocText = editor.state.doc.textBetween(0, maxPos, "\n").trim();
+    const isUntitledShell =
+      rawDocText === "" ||
+      rawDocText === "未命名文档" ||
+      rawDocText === "无标题文档";
+    const draftHasHeading = /^#{1,6}\s+\S/m.test(text);
+
+    if (!insertBelow && isUntitledShell && draftHasHeading) {
+      editor.chain().focus().setContent(html, true).run();
+    } else if (insertBelow && to > from) {
+      const insertPos = Math.min(maxPos, to);
+      editor
+        .chain()
+        .focus()
+        .insertContentAt(insertPos, `<p></p>${html}`, { updateSelection: true })
+        .run();
+    } else {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from, to }, html, { updateSelection: true })
+        .run();
+    }
 
     this.close();
     this.onApplied();
@@ -450,7 +472,7 @@ export class InlineAIController {
           body.className = `inline-ai-draft ${
             this.status === "streaming" ? "is-streaming" : ""
           }`;
-          body.textContent = this.draftText;
+          body.innerHTML = markdownToHtml(this.draftText);
           this.previewTextEl = body;
           stageBox.appendChild(body);
 
@@ -588,9 +610,18 @@ export class InlineAIController {
         applyBtn.type = "button";
         applyBtn.className = "inline-ai-btn inline-ai-btn-primary";
         applyBtn.textContent =
-          this.anchorTo > this.anchorFrom ? "替换选区 ↵" : "保留 ↵";
-        applyBtn.addEventListener("click", () => this.applyDraft());
+          this.anchorTo > this.anchorFrom ? "替换选区 ↵" : "插入正文 ↵";
+        applyBtn.addEventListener("click", () => this.applyDraft(false));
         actions.appendChild(applyBtn);
+
+        if (this.anchorTo > this.anchorFrom) {
+          const insertBelowBtn = document.createElement("button");
+          insertBelowBtn.type = "button";
+          insertBelowBtn.className = "inline-ai-btn inline-ai-btn-secondary";
+          insertBelowBtn.textContent = "插到下方";
+          insertBelowBtn.addEventListener("click", () => this.applyDraft(true));
+          actions.appendChild(insertBelowBtn);
+        }
       }
 
       if (this.lastInstruction) {

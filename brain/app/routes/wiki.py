@@ -43,6 +43,19 @@ def build_wiki_router(*, deps: RouteDeps) -> APIRouter:
         items = await _store().list_pages(kind=kind, tag=tag, limit=limit)
         return JSONResponse({"items": items})
 
+    @router.get("/api/wiki/organizer")
+    async def wiki_organizer_status(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(status_code=403, detail="Wiki is loopback-only.")
+        organizer = getattr(deps.hub, "wiki_organizer", None)
+        if organizer is None:
+            return JSONResponse({"status": "disabled"})
+        backend = getattr(organizer, "backend", None)
+        if backend is None or not hasattr(backend, "wiki_organize_status"):
+            return JSONResponse({"status": "unavailable"})
+        return JSONResponse(await backend.wiki_organize_status())
+
     @router.get("/api/wiki/page")
     async def wiki_page(request: Request) -> JSONResponse:
         client_host = request.client.host if request.client else ""
