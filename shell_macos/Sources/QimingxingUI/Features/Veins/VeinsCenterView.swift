@@ -211,10 +211,11 @@ struct VeinsCenterView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40, alignment: .bottom)
+            .qmxTopBarLeadingClearance(base: 12)
+            .padding(.trailing, 12)
+            .frame(height: QMXTheme.topbarHeight, alignment: .bottom)
         }
-        .frame(height: 40)
+        .frame(height: QMXTheme.topbarHeight)
         .background(QMXTheme.floatingSidebarFill)
     }
 

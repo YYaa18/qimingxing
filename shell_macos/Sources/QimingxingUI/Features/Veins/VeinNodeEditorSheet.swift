@@ -192,13 +192,18 @@ struct VeinNodeEditorSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Title input
+                    // Title input (generous Linear/Notion primary field)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("节点标题")
                             .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textSecondary)
-                        TextField("输入清晰、易检索的节点标题…", text: $title)
-                            .qmxField()
+                        QMXStyledTextField(
+                            placeholder: "输入清晰、易检索的节点标题…",
+                            text: $title,
+                            font: QMXTypography.cardTitle,
+                            height: 40,
+                            accentColor: badgeInfo.color
+                        )
                     }
 
                     // Role-specific attribute bar
@@ -215,28 +220,12 @@ struct VeinNodeEditorSheet: View {
                                 .font(QMXTypography.monoLabel)
                                 .foregroundStyle(QMXTheme.textTertiary)
                         }
-                        ZStack(alignment: .topLeading) {
-                            if content.isEmpty {
-                                Text(contentPlaceholder)
-                                    .font(QMXTypography.body)
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 9)
-                                    .allowsHitTesting(false)
-                            }
-                            TextEditor(text: $content)
-                                .font(QMXTypography.body)
-                                .scrollContentBackground(.hidden)
-                                .padding(6)
-                                .frame(minHeight: 108, maxHeight: 160)
-                        }
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
-                                .fill(QMXTheme.surfaceMuted.opacity(0.45))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
-                                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
+                        QMXStyledTextArea(
+                            placeholder: contentPlaceholder,
+                            text: $content,
+                            minHeight: 112,
+                            maxHeight: 168,
+                            accentColor: badgeInfo.color
                         )
                     }
 
@@ -256,28 +245,15 @@ struct VeinNodeEditorSheet: View {
                                     .foregroundStyle(QMXTheme.spaceToday.opacity(0.8))
                             }
                         }
-                        ZStack(alignment: .topLeading) {
-                            if note.isEmpty {
-                                Text("例如：有 2 笔机票改签费需补发票抬头；或在日常对话检索时自动提醒的注意点…")
-                                    .font(QMXTypography.body)
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 9)
-                                    .allowsHitTesting(false)
-                            }
-                            TextEditor(text: $note)
-                                .font(QMXTypography.body)
-                                .scrollContentBackground(.hidden)
-                                .padding(6)
-                                .frame(minHeight: 74, maxHeight: 112)
-                        }
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
-                                .fill(QMXTheme.spaceToday.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
-                                .strokeBorder(QMXTheme.spaceToday.opacity(0.42), lineWidth: 1)
+                        QMXStyledTextArea(
+                            placeholder: "例如：有 2 笔机票改签费需补发票抬头；或在日常对话检索时自动提醒的注意点…",
+                            text: $note,
+                            minHeight: 80,
+                            maxHeight: 120,
+                            accentColor: QMXTheme.spaceToday,
+                            fillColor: QMXTheme.spaceToday.opacity(0.055),
+                            focusedFillColor: QMXTheme.spaceToday.opacity(0.08),
+                            borderColor: QMXTheme.spaceToday.opacity(0.38)
                         )
                     }
                 }
@@ -426,14 +402,19 @@ struct VeinNodeEditorSheet: View {
     }
 
     private var branchAttributesRow: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 5) {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("分支标签（可选）")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
-                TextField("例如：财务、规划、素材", text: $tag)
-                    .qmxField()
-                    .frame(width: 170)
+                QMXStyledTextField(
+                    placeholder: "例如：财务、规划、素材",
+                    text: $tag,
+                    icon: "tag",
+                    height: 34,
+                    accentColor: accent.color
+                )
+                .frame(width: 210)
             }
             Spacer()
             accentSwatchRow

@@ -66,3 +66,37 @@ v2.3.0 交付四大核心升级：**「脉络（Veins）」工作区知识图谱
 - 安装位置：`/Applications/Qimingxing.app`
 - 现有配置、文档、智能表、Worker 配置与本地记忆完整保留；脉络数据自动存储于工作区根目录 `veins.db`。
 - 本版无 Protocol 破坏性变更；新增 `vein` / `vein_node` 上下文引用类型与工具接口均向后兼容。
+
+## 补记：v2.3.0 实机验收修复记录（2026-12-07）
+
+> 适用基线：`v2.3.0`（`906b11c`）→ `main` 后续体验精修与缺陷修复。
+
+### 1. 通用对话框与模型选择器全面升级
+
+- **多行自适应增高与 IME 安全换行**：`QMXChatComposer` 内置 AppKit `QMXAutoGrowingComposerInput`，支持 `⇧↩` / `⌥↩` / `⌃↩` 换行并随折行与容器宽度实时增高（`26pt`～`184pt`，超出后内部滚动），`↩` 提交且中文输入法组字态不误触发；支持直接粘贴剪贴板截图为附件。
+- **快捷键提示**：对话框右下角补充无冗述键帽提示（`⇧↩ 换行`、`↩ 发送`）。
+- **纯模型名与贴合胶囊**：强化 `ProfileMeta.displayModelName` 统一剥离中英文厂商前缀，下拉触发器与选项仅显示纯模型名；修复胶囊异常拉伸，微调下拉面板高度避免底部半行裁切。
+- **自适应宽度与可拖拽抽屉**：新增 `QMXDrawerResizeHandle` 支持智能表格与脉络右侧 AI 抽屉拖拽缩放（`320pt`～`640pt`，双击恢复默认并持久化）；主对话页随窗口宽度动态适配阅读栏边距与宽度。
+- **工作区 `@` 引用浮层放大**：`QMXChatComposer` 的 `@ 工作区上下文` 弹出框固定为 `440×420`，新增分类筛选胶囊（全部 / 脉络 / 智能表 / 活文档 / 主题库）、34pt 搜索栏与 48pt 两行候选项。
+
+### 2. 智能表格全链路逐按钮修复与原生 AI 协同
+
+- **新增列缺少 `column_id` 修复**：前端 `openAddFieldDrawer()` 与后端 `SheetStore.add_column` 双重补齐自动生成 `c_N`，并阻止删除表格最后 1 列（前端禁用 + 后端兜底）。
+- **原生 SwiftUI AI 协同抽屉**：替换原 Web 覆盖层，复用统一 `QMXChatComposer` 与 `QMXStandardChatMessageRow`，支持一键应用/拒绝待审核提案，并在嵌入态隐藏重复的 Web `⌘J 协同` 按钮。
+- **逐按钮交互打磨**：18 种字段类型、5 种聚合方式与 5 种视图名全量中文化；行详情抽屉支持直接编辑并纳入撤销栈；复选框单击即切、双击表头直接编辑列；`+ 新建行` 支持 `⌘Z` / `⇧⌘Z` 撤销重做并自动聚焦；视图抽屉按类型动态显隐专属字段；搜索框 `Esc` 一键清空；去除厚重灰框空态卡片并在副视图空态提供轻量化操作入口；原生顶栏删除表格时同步清理 `openTabs`。
+
+### 3. 脉络与顶栏视觉细节修复
+
+- **自定义非原生输入框**：新增 `QMXStyledTextField` / `QMXStyledTextArea` 替换脉络新建与节点编辑弹窗中的原生控件。
+- **折叠侧栏红绿灯避让**：`VeinsCenterView` 顶部标签栏应用 `.qmxTopBarLeadingClearance(base: 12)` 与 `44pt` 标准顶栏高度，消除侧栏折叠后被系统红绿灯遮挡的问题。
+- **顶栏去重与 `+` 按钮重构**：移除对话页顶栏重复的 `+ 新对话` 按钮，并将标签栏右侧 `+` 升级为统一 `QMXDropdownButton` 样式与语义配色菜单。
+
+### 补记验证
+
+| 验证维度 | 结果 |
+| :--- | :--- |
+| `sheet_web` 构建与 Vitest 回归（含逐按钮端到端交互测试） | `52 passed, 0 failed` |
+| Python 智能表写入路径回归（`tests/test_sheet*.py`） | `65 passed, 0 failed` |
+| macOS Swift `XCTest` 全量回归（含多行换行与窄宽容器适配测试） | `248 passed, 0 failed` |
+| UI Catalog 严格校验 | `65 entries`，`21 page contracts`，`0 drift`，`0 warning` |
+| 真机应用构建与运行验证 | `/Applications/Qimingxing.app` 签名有效，`/health`、`/api/veins`、`/api/sheet/index` 均 `200 OK` |

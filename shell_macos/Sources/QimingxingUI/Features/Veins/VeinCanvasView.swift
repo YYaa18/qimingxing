@@ -32,6 +32,7 @@ struct VeinCanvasView: View {
 
     // Right collapsible chat drawer state
     @State private var isChatDrawerOpen: Bool = false
+    @AppStorage("qmx.veins.chatDrawerWidth") private var chatDrawerWidth: Double = 368
     @State private var chatInputText: String = ""
     @State private var chatAttachments: [StagedAttachment] = []
     @State private var chatContextRefs: [QuickEntryContextRef] = []
@@ -61,15 +62,30 @@ struct VeinCanvasView: View {
             canvasTopBar
             Divider().opacity(0.45)
 
-            HStack(spacing: 0) {
-                canvasStage
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GeometryReader { proxy in
+                let maxDrawerWidth = min(640.0, max(320.0, Double(proxy.size.width) * 0.62))
+                let effectiveDrawerWidth = CGFloat(
+                    QMXChatComposerMetrics.clampedDrawerWidth(
+                        CGFloat(chatDrawerWidth),
+                        minWidth: 320,
+                        maxWidth: CGFloat(maxDrawerWidth)
+                    )
+                )
+                HStack(spacing: 0) {
+                    canvasStage
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if isChatDrawerOpen {
-                    Divider().opacity(0.55)
-                    veinChatDrawer
-                        .frame(width: 348)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if isChatDrawerOpen {
+                        QMXDrawerResizeHandle(
+                            width: $chatDrawerWidth,
+                            defaultWidth: 368,
+                            minWidth: 320,
+                            maxWidth: maxDrawerWidth
+                        )
+                        veinChatDrawer
+                            .frame(width: effectiveDrawerWidth)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
             }
         }
@@ -1350,36 +1366,15 @@ struct VeinCanvasView: View {
     }
 
     private func veinDrawerMessageBubble(_ msg: ChatEntry) -> some View {
-        let cleaned = qmxSanitizeDisplayMarkdown(msg.text)
-        return VStack(alignment: msg.isUser ? .trailing : .leading, spacing: 4) {
-            Text(msg.isUser ? "我" : "启明星")
-                .font(QMXTypography.monoLabel)
-                .foregroundStyle(QMXTheme.textTertiary)
-            if msg.isUser {
-                Text(cleaned)
-                    .font(QMXTypography.body)
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
-                            .fill(QMXTheme.spaceVeins.opacity(0.14))
-                    )
-            } else {
-                Text(LocalizedStringKey(cleaned.isEmpty ? "…" : cleaned))
-                    .font(QMXTypography.body)
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
-                            .fill(QMXTheme.surfaceMuted.opacity(0.42))
-                    )
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: msg.isUser ? .trailing : .leading)
+        let isStreaming = !msg.isUser && brainClient.isGenerating && msg.turnId == brainClient.currentTurnId
+        return QMXStandardChatMessageRow(
+            entry: msg,
+            isStreaming: isStreaming,
+            modeIcon: "point.3.connected.trianglepath.dotted",
+            modeLabel: "我",
+            accentColor: QMXTheme.spaceVeins,
+            busyStatusText: brainClient.toolStatusText.isEmpty ? "正在分析并同步脉络…" : brainClient.toolStatusText
+        )
     }
 
     private func openChatWithRoot() {

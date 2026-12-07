@@ -343,4 +343,161 @@ final class UXOverhaulTests: XCTestCase {
             0
         )
     }
+
+    func testChatComposerMetricsAndVendorFreeModelNames() {
+        // Vendor prefixes (Chinese & English, spaced or unspaced, slash-prefixed) are stripped cleanly
+        let stepfun = ProfileMeta(
+            name: "stepfun_router",
+            label: "阶跃星辰 Step Plan · step-router-v1",
+            provider: "openai",
+            model: "step-router-v1",
+            supportsVision: false
+        )
+        XCTAssertEqual(stepfun.displayModelName, "step-router-v1")
+
+        let openRouter = ProfileMeta(
+            name: "or_claude",
+            label: "OpenRouter · anthropic/claude-sonnet-4",
+            provider: "openai",
+            model: "anthropic/claude-sonnet-4",
+            supportsVision: true
+        )
+        XCTAssertEqual(openRouter.displayModelName, "claude-sonnet-4")
+
+        let compactDot = ProfileMeta(
+            name: "ds_r1",
+            label: "DeepSeek·deepseek-reasoner",
+            provider: "openai",
+            model: "deepseek-reasoner",
+            supportsVision: false
+        )
+        XCTAssertEqual(compactDot.displayModelName, "deepseek-reasoner")
+
+        // Auto-growing input height clamps cleanly between single-line min and scroll max
+        XCTAssertEqual(QMXChatComposerMetrics.clampedInputHeight(contentHeight: 14), QMXChatComposerMetrics.minInputHeight)
+        XCTAssertEqual(QMXChatComposerMetrics.clampedInputHeight(contentHeight: 72.2), 73)
+        XCTAssertEqual(QMXChatComposerMetrics.clampedInputHeight(contentHeight: 420), QMXChatComposerMetrics.maxInputHeight)
+
+        // Resizable drawer width clamps cleanly to safe bounds
+        XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(180), 320)
+        XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(480), 480)
+        XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(920), 640)
+    }
+
+    @MainActor
+    func testChatComposerFitsNarrowAndWideContainersWithoutOverflow() {
+        let client = BrainClient(
+            httpBase: "http://127.0.0.1:18790",
+            wsURLString: "ws://127.0.0.1:18790/ws",
+            appVersion: "2.3.0",
+            desktopActions: DesktopActions(),
+            audioPlayer: AudioStreamPlayer()
+        )
+        client.profiles = [
+            ProfileMeta(
+                name: "stepfun",
+                label: "阶跃星辰 Step Plan · step-router-v1",
+                provider: "openai",
+                model: "step-router-v1",
+                supportsVision: false
+            ),
+            ProfileMeta(
+                name: "gemini",
+                label: "Google Gemini · gemini-2.5-pro",
+                provider: "gemini",
+                model: "gemini-2.5-pro",
+                supportsVision: true
+            ),
+        ]
+        client.activeProfile = "stepfun"
+
+        for targetWidth in [CGFloat(320), CGFloat(520), CGFloat(880)] {
+            var text = "第一行测试内容\n第二行多行内容自适应增高验证"
+            var attachments: [StagedAttachment] = []
+            var refs: [QuickEntryContextRef] = []
+            let view = QMXChatComposer(
+                brainClient: client,
+                text: Binding(get: { text }, set: { text = $0 }),
+                attachments: Binding(get: { attachments }, set: { attachments = $0 }),
+                contextRefs: Binding(get: { refs }, set: { refs = $0 }),
+                placeholder: "输入消息…",
+                onSubmit: {}
+            )
+            .frame(width: targetWidth)
+
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: targetWidth, height: 260)
+            host.layoutSubtreeIfNeeded()
+
+            XCTAssertLessThanOrEqual(
+                host.fittingSize.width,
+                targetWidth + 2,
+                "QMXChatComposer overflowed container width \(targetWidth): \(host.fittingSize.width)"
+            )
+        }
+    }
+
+    @MainActor
+    func testComposerTextViewHandlesShiftEnterNewlineAndEnterSubmit() {
+        let tv = QMXComposerNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 28))
+        tv.string = "第一行"
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+
+        var submitCount = 0
+        var layoutRecalcCount = 0
+        tv.onSubmit = { submitCount += 1 }
+        tv.onLayoutWidthChange = { layoutRecalcCount += 1 }
+
+        if let shiftReturn = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.shift],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ) {
+            tv.keyDown(with: shiftReturn)
+        }
+        XCTAssertEqual(tv.string, "第一行\n")
+        XCTAssertEqual(submitCount, 0)
+        XCTAssertGreaterThanOrEqual(layoutRecalcCount, 1)
+
+        if let optionReturn = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.option],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ) {
+            tv.keyDown(with: optionReturn)
+        }
+        XCTAssertEqual(tv.string, "第一行\n\n")
+        XCTAssertEqual(submitCount, 0)
+
+        if let plainReturn = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ) {
+            tv.keyDown(with: plainReturn)
+        }
+        XCTAssertEqual(submitCount, 1)
+        XCTAssertEqual(tv.string, "第一行\n\n")
+    }
 }

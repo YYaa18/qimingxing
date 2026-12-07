@@ -84,6 +84,55 @@ export function formatCellValue(value: unknown, column: SheetColumn): string {
   }
 }
 
+export const FIELD_TYPE_LABELS: Record<string, string> = {
+  text: "文本",
+  long_text: "长文本",
+  select: "单选",
+  multi_select: "多选",
+  date: "日期",
+  number: "数字",
+  currency: "货币",
+  percent: "百分比",
+  checkbox: "复选框",
+  url: "链接",
+  email: "邮箱",
+  wikilink: "文档引用",
+  ai: "AI 生成",
+  formula: "公式",
+  relation: "关联表",
+  lookup: "查找引用",
+  rollup: "汇总",
+  attachment: "附件",
+};
+
+export function fieldTypeLabel(type: string): string {
+  return FIELD_TYPE_LABELS[String(type || "").trim()] ?? String(type || "文本");
+}
+
+export const VIEW_TYPE_LABELS: Record<string, string> = {
+  table: "主表格",
+  kanban: "看板泳道",
+  gantt: "甘特时间线",
+  dashboard: "汇总仪表盘",
+  gallery: "画廊与血缘",
+};
+
+export function viewTypeLabel(type: string): string {
+  return VIEW_TYPE_LABELS[String(type || "").trim()] ?? "主表格";
+}
+
+export const AGGREGATE_LABELS: Record<string, string> = {
+  sum: "求和",
+  avg: "平均值",
+  min: "最小值",
+  max: "最大值",
+  count: "计数",
+};
+
+export function aggregateLabel(aggregate: string): string {
+  return AGGREGATE_LABELS[String(aggregate || "").trim()] ?? String(aggregate || "求和");
+}
+
 export function columnWidth(column: SheetColumn): number {
   const width = Number(column.width ?? DEFAULT_WIDTHS[column.type] ?? 160);
   if (!Number.isFinite(width)) return 160;

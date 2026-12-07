@@ -593,24 +593,39 @@ struct VeinCreateSheet: View {
                     Text("根节点主题标题")
                         .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
-                    TextField("例如：Q4 业务收官与预算定盘、新产品发布会筹备", text: $title)
-                        .qmxField()
+                    QMXStyledTextField(
+                        placeholder: "例如：Q4 业务收官与预算定盘、新产品发布会筹备",
+                        text: $title,
+                        font: QMXTypography.cardTitle,
+                        height: 40,
+                        accentColor: accent.color
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("核心目标与说明（可选）")
                         .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
-                    TextField("简述这条脉络要串联的专题范围与目标", text: $desc)
-                        .qmxField()
+                    QMXStyledTextField(
+                        placeholder: "简述这条脉络要串联的专题范围与目标",
+                        text: $desc,
+                        icon: "text.alignleft",
+                        height: 36,
+                        accentColor: accent.color
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("初始分支（可选，逗号或换行分隔）")
                         .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
-                    TextField("例如：核心资料、需求约束、风险与待办", text: $starterBranchesText)
-                        .qmxField()
+                    QMXStyledTextField(
+                        placeholder: "例如：核心资料、需求约束、风险与待办",
+                        text: $starterBranchesText,
+                        icon: "point.topleft.down.curvedto.point.bottomright.up",
+                        height: 36,
+                        accentColor: accent.color
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {

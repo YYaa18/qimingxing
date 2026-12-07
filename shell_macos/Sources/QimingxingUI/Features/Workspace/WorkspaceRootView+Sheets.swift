@@ -230,6 +230,36 @@ extension WorkspaceRootView {
 
                     Spacer(minLength: 8)
 
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            isSheetAIDrawerOpen.toggle()
+                        }
+                        if isSheetAIDrawerOpen && !currentPath.isEmpty {
+                            Task { await refreshSheetDrawerProposals(path: currentPath) }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text("AI 协同")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(isSheetAIDrawerOpen ? QMXTheme.spaceSheets : QMXTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(isSheetAIDrawerOpen ? QMXTheme.spaceSheets.opacity(0.15) : QMXTheme.surfaceMuted.opacity(0.55))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .strokeBorder(isSheetAIDrawerOpen ? QMXTheme.spaceSheets.opacity(0.48) : QMXTheme.hairline, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("j", modifiers: .command)
+                    .help("打开 / 收起智能表 AI 协同栏 (⌘J)")
+
                     QMXDropdownButton(
                         variant: .icon,
                         options: sheetFileActionOptions,
@@ -252,148 +282,220 @@ extension WorkspaceRootView {
             }
 
             if let payload = store.sheetPayload {
-                WorkspaceSmartTablePane(
-                    payload: payload,
-                    bridge: brainClient.liveSheetBridge,
-                    onFetchProposals: { path in
-                        await brainClient.fetchSheetProposals(path: path)
-                    },
-                    onApplyProposal: { proposalId in
-                        await brainClient.applySheetProposal(proposalId: proposalId)
-                    },
-                    onRejectProposal: { proposalId in
-                        await brainClient.rejectSheetProposal(proposalId: proposalId)
-                    },
-                    onFetchScripts: { path in
-                        await brainClient.fetchSheetScripts(path: path)
-                    },
-                    onRunScript: { path, revision, scriptId, recipeSlug, parameters in
-                        await brainClient.runSheetScript(
-                            path: path,
-                            baseRevision: revision,
-                            scriptId: scriptId,
-                            recipeSlug: recipeSlug,
-                            parameters: parameters
+                GeometryReader { proxy in
+                    let maxDrawerWidth = min(640.0, max(320.0, Double(proxy.size.width) * 0.62))
+                    let effectiveDrawerWidth = CGFloat(
+                        QMXChatComposerMetrics.clampedDrawerWidth(
+                            CGFloat(sheetAIDrawerWidth),
+                            minWidth: 320,
+                            maxWidth: CGFloat(maxDrawerWidth)
                         )
-                    },
-                    onPromoteScript: { path, scriptId, recipeSlug, expectedColumns in
-                        await brainClient.promoteSheetScript(
-                            path: path,
-                            scriptId: scriptId,
-                            recipeSlug: recipeSlug,
-                            expectedColumns: expectedColumns
-                        )
-                    },
-                    onAskAI: { requestId, path, revision, prompt, selection, activeView, history in
-                        let bridge = brainClient.liveSheetBridge
-                        await brainClient.streamSheetAssist(
-                            sheetPath: path,
-                            baseRevision: revision,
-                            prompt: prompt,
-                            selection: selection,
-                            activeView: activeView,
-                            history: history,
-                            onMeta: { facts, memories, wiki, tools in
-                                bridge.sendAIMeta(
-                                    requestId: requestId,
-                                    factsCount: facts,
-                                    memoriesCount: memories,
-                                    wikiCount: wiki,
-                                    toolsEnabled: tools
-                                )
-                            },
-                            onStatus: { status, tool, label in
-                                bridge.sendAIStatus(
-                                    requestId: requestId,
-                                    status: status,
-                                    tool: tool,
-                                    label: label
-                                )
-                            },
-                            onChunk: { chunk in
-                                bridge.sendAIChunk(requestId: requestId, text: chunk)
-                            },
-                            onDone: { text, diffStaged in
-                                bridge.sendAIDone(
-                                    requestId: requestId,
-                                    text: text,
-                                    diffStaged: diffStaged
-                                )
-                            },
-                            onError: { message in
-                                bridge.sendAIError(requestId: requestId, message: message)
+                    )
+                    HStack(spacing: 0) {
+                        WorkspaceSmartTablePane(
+                        payload: payload,
+                        bridge: brainClient.liveSheetBridge,
+                        onFetchProposals: { path in
+                            await brainClient.fetchSheetProposals(path: path)
+                        },
+                        onApplyProposal: { proposalId in
+                            await brainClient.applySheetProposal(proposalId: proposalId)
+                        },
+                        onRejectProposal: { proposalId in
+                            await brainClient.rejectSheetProposal(proposalId: proposalId)
+                        },
+                        onFetchScripts: { path in
+                            await brainClient.fetchSheetScripts(path: path)
+                        },
+                        onRunScript: { path, revision, scriptId, recipeSlug, parameters in
+                            await brainClient.runSheetScript(
+                                path: path,
+                                baseRevision: revision,
+                                scriptId: scriptId,
+                                recipeSlug: recipeSlug,
+                                parameters: parameters
+                            )
+                        },
+                        onPromoteScript: { path, scriptId, recipeSlug, expectedColumns in
+                            await brainClient.promoteSheetScript(
+                                path: path,
+                                scriptId: scriptId,
+                                recipeSlug: recipeSlug,
+                                expectedColumns: expectedColumns
+                            )
+                        },
+                        onAskAI: { requestId, path, revision, prompt, selection, activeView, history in
+                            let bridge = brainClient.liveSheetBridge
+                            await brainClient.streamSheetAssist(
+                                sheetPath: path,
+                                baseRevision: revision,
+                                prompt: prompt,
+                                selection: selection,
+                                activeView: activeView,
+                                history: history,
+                                onMeta: { facts, memories, wiki, tools in
+                                    bridge.sendAIMeta(
+                                        requestId: requestId,
+                                        factsCount: facts,
+                                        memoriesCount: memories,
+                                        wikiCount: wiki,
+                                        toolsEnabled: tools
+                                    )
+                                },
+                                onStatus: { status, tool, label in
+                                    bridge.sendAIStatus(
+                                        requestId: requestId,
+                                        status: status,
+                                        tool: tool,
+                                        label: label
+                                    )
+                                },
+                                onChunk: { chunk in
+                                    bridge.sendAIChunk(requestId: requestId, text: chunk)
+                                },
+                                onDone: { text, diffStaged in
+                                    bridge.sendAIDone(
+                                        requestId: requestId,
+                                        text: text,
+                                        diffStaged: diffStaged
+                                    )
+                                },
+                                onError: { message in
+                                    bridge.sendAIError(requestId: requestId, message: message)
+                                }
+                            )
+                        },
+                        onSaveOps: { path, revision, ops in
+                            let result = await brainClient.writeSheet(
+                                path: path,
+                                baseRevision: revision,
+                                ops: ops
+                            )
+                            if result.ok {
+                                await store.loadSheet(path: path)
+                                await store.loadSheetIndex()
+                            } else if !result.revision.isEmpty {
+                                await store.loadSheet(path: path)
                             }
-                        )
-                    },
-                    onSaveOps: { path, revision, ops in
-                        let result = await brainClient.writeSheet(
-                            path: path,
-                            baseRevision: revision,
-                            ops: ops
-                        )
-                        if result.ok {
-                            await store.loadSheet(path: path)
-                            await store.loadSheetIndex()
-                        } else if !result.revision.isEmpty {
-                            await store.loadSheet(path: path)
+                            return (result.ok, result.message, result.revision)
+                        },
+                        onAIFill: { path, revision, columnId, rowIds, limit in
+                            let result = await brainClient.fillAIColumn(
+                                path: path,
+                                baseRevision: revision,
+                                columnId: columnId,
+                                rowIds: rowIds,
+                                limit: limit
+                            )
+                            return (
+                                result.ok,
+                                result.message,
+                                result.proposalId,
+                                result.filled
+                            )
+                        },
+                        onApproveScript: { path, scriptId, recipeSlug in
+                            await brainClient.approveSheetScript(
+                                path: path,
+                                scriptId: scriptId,
+                                recipeSlug: recipeSlug
+                            )
+                        },
+                        onSaveScript: { path, scriptId, name, code, description, expectedColumns in
+                            await brainClient.saveSheetScript(
+                                path: path,
+                                scriptId: scriptId,
+                                name: name,
+                                code: code,
+                                description: description,
+                                expectedColumns: expectedColumns
+                            )
+                        },
+                        onDeleteScript: { path, scriptId, recipeSlug in
+                            await brainClient.deleteSheetScript(
+                                path: path,
+                                scriptId: scriptId,
+                                recipeSlug: recipeSlug
+                            )
+                        },
+                        onUploadAttachment: { fileURL, path in
+                            await brainClient.uploadSheetAsset(
+                                fileURL: fileURL,
+                                sheetPath: path
+                            )
+                        },
+                        onDownloadAttachment: { assetId in
+                            await brainClient.downloadSheetAsset(assetId: assetId)
+                        },
+                        onProposalApplied: {
+                            guard let path = store.sheetPayload?["sheet_path"] as? String else {
+                                return
+                            }
+                            Task {
+                                await store.loadSheet(path: path)
+                                await store.loadSheetIndex()
+                                await refreshSheetDrawerProposals(path: path)
+                            }
+                        },
+                        onOpenAIDrawer: { prefill, toggle in
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if toggle && prefill == nil {
+                                    isSheetAIDrawerOpen.toggle()
+                                } else {
+                                    isSheetAIDrawerOpen = true
+                                }
+                            }
+                            if let prefill, !prefill.isEmpty {
+                                sheetAIChatText = prefill
+                            }
+                            if isSheetAIDrawerOpen && !currentPath.isEmpty {
+                                Task { await refreshSheetDrawerProposals(path: currentPath) }
+                            }
                         }
-                        return (result.ok, result.message, result.revision)
-                    },
-                    onAIFill: { path, revision, columnId, rowIds, limit in
-                        let result = await brainClient.fillAIColumn(
-                            path: path,
-                            baseRevision: revision,
-                            columnId: columnId,
-                            rowIds: rowIds,
-                            limit: limit
-                        )
-                        return (
-                            result.ok,
-                            result.message,
-                            result.proposalId,
-                            result.filled
-                        )
-                    },
-                    onApproveScript: { path, scriptId, recipeSlug in
-                        await brainClient.approveSheetScript(
-                            path: path,
-                            scriptId: scriptId,
-                            recipeSlug: recipeSlug
-                        )
-                    },
-                    onSaveScript: { path, scriptId, name, code, description, expectedColumns in
-                        await brainClient.saveSheetScript(
-                            path: path,
-                            scriptId: scriptId,
-                            name: name,
-                            code: code,
-                            description: description,
-                            expectedColumns: expectedColumns
-                        )
-                    },
-                    onDeleteScript: { path, scriptId, recipeSlug in
-                        await brainClient.deleteSheetScript(
-                            path: path,
-                            scriptId: scriptId,
-                            recipeSlug: recipeSlug
-                        )
-                    },
-                    onUploadAttachment: { fileURL, path in
-                        await brainClient.uploadSheetAsset(
-                            fileURL: fileURL,
-                            sheetPath: path
-                        )
-                    },
-                    onDownloadAttachment: { assetId in
-                        await brainClient.downloadSheetAsset(assetId: assetId)
-                    },
-                    onProposalApplied: {
-                        guard let path = store.sheetPayload?["sheet_path"] as? String else {
-                            return
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if isSheetAIDrawerOpen {
+                            QMXDrawerResizeHandle(
+                                width: $sheetAIDrawerWidth,
+                                defaultWidth: 380,
+                                minWidth: 320,
+                                maxWidth: maxDrawerWidth
+                            )
+                            sheetAIChatDrawer(
+                                sheetTitle: currentTitle,
+                                sheetPath: currentPath,
+                                sheetRevision: currentRev,
+                                isEmptyTable: rowCount == 0
+                            )
+                            .frame(width: effectiveDrawerWidth)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
-                        Task { await store.loadSheet(path: path) }
                     }
-                )
+                }
+                .onChange(of: currentPath) { nextPath in
+                    if sheetAIDrawerBoundPath != nextPath {
+                        sheetAIDrawerBoundPath = nextPath
+                        sheetAITurnIDs.removeAll()
+                        sheetAIPendingProposals.removeAll()
+                        sheetAIContextRefs.removeAll()
+                        if isSheetAIDrawerOpen && !nextPath.isEmpty {
+                            Task { await refreshSheetDrawerProposals(path: nextPath) }
+                        }
+                    }
+                }
+                .onChange(of: brainClient.isGenerating) { generating in
+                    if !generating, let pending = sheetAIPendingRefreshTurnID {
+                        sheetAIPendingRefreshTurnID = nil
+                        if sheetAITurnIDs.contains(pending), !currentPath.isEmpty {
+                            Task {
+                                await store.loadSheet(path: currentPath)
+                                await store.loadSheetIndex()
+                                await refreshSheetDrawerProposals(path: currentPath)
+                            }
+                        }
+                    }
+                }
             } else if store.sheetLoading {
                 ProgressView("正在读取智能表…")
                     .controlSize(.small)
@@ -412,6 +514,278 @@ extension WorkspaceRootView {
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+        }
+    }
+
+    // MARK: Unified Native Smart Table AI Co-Builder Drawer
+
+    private var sheetDrawerMessages: [ChatEntry] {
+        let turnSet = Set(sheetAITurnIDs)
+        guard !turnSet.isEmpty else { return [] }
+        return brainClient.messages.filter { turnSet.contains($0.turnId) }
+    }
+
+    private func sheetAIChatDrawer(
+        sheetTitle: String,
+        sheetPath: String,
+        sheetRevision: String,
+        isEmptyTable: Bool
+    ) -> some View {
+        VStack(spacing: 0) {
+            // Drawer Header
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.spaceSheets)
+                Text("AI 协同")
+                    .font(QMXTypography.cardTitle)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Text(sheetTitle)
+                    .font(QMXTypography.monoLabel)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !sheetAITurnIDs.isEmpty {
+                    Button("清空") {
+                        sheetAITurnIDs.removeAll()
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        isSheetAIDrawerOpen = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(QMXTypography.caption)
+                }
+                .buttonStyle(.qmxIcon)
+                .help("收起 AI 协同栏 (⌘J)")
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+
+            Divider().opacity(0.45)
+
+            // Message Stream (Unified QMXUserMessageBubble + StreamingAnswerContentView)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if sheetDrawerMessages.isEmpty {
+                            sheetAIDrawerQuickPrompts(
+                                sheetPath: sheetPath,
+                                sheetRevision: sheetRevision,
+                                isEmptyTable: isEmptyTable
+                            )
+                        } else {
+                            ForEach(sheetDrawerMessages) { msg in
+                                let isStreaming = !msg.isUser
+                                    && brainClient.isGenerating
+                                    && msg.turnId == brainClient.currentTurnId
+                                QMXStandardChatMessageRow(
+                                    entry: msg,
+                                    isStreaming: isStreaming,
+                                    modeIcon: "tablecells",
+                                    modeLabel: "我",
+                                    accentColor: QMXTheme.spaceSheets,
+                                    busyStatusText: brainClient.toolStatusText.isEmpty
+                                        ? "启明星正在读取表格并生成修改提案…"
+                                        : brainClient.toolStatusText
+                                )
+                                .id(msg.id)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+                .onChange(of: sheetDrawerMessages.last?.text) { _ in
+                    if let last = sheetDrawerMessages.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
+
+            // Native Pending Proposals Action Strip (1-click apply/reject right inside drawer)
+            if !sheetAIPendingProposals.isEmpty {
+                Divider().opacity(0.45)
+                sheetDrawerProposalsBanner(sheetPath: sheetPath)
+            }
+
+            Divider().opacity(0.45)
+
+            // Standard Global QMXChatComposer
+            QMXChatComposer(
+                brainClient: brainClient,
+                text: $sheetAIChatText,
+                attachments: $sheetAIAttachments,
+                contextRefs: $sheetAIContextRefs,
+                placeholder: "描述想对表格做的修改、字段设计或数据分析…",
+                isBusy: brainClient.isGenerating,
+                busyStatusText: brainClient.toolStatusText.isEmpty
+                    ? "启明星正在处理智能表请求…"
+                    : brainClient.toolStatusText,
+                onSubmit: {
+                    submitSheetAIChat(sheetPath: sheetPath, sheetRevision: sheetRevision)
+                },
+                onCancel: {
+                    brainClient.cancelActiveTurn(reason: "user_cancelled")
+                }
+            )
+            .padding(12)
+        }
+        .background(QMXTheme.surface)
+    }
+
+    private func sheetAIDrawerQuickPrompts(
+        sheetPath: String,
+        sheetRevision: String,
+        isEmptyTable: Bool
+    ) -> some View {
+        let prompts: [String] = isEmptyTable
+            ? [
+                "帮我为这张表格设计合理的字段列并生成 5 条示例数据",
+                "创建一个项目进度跟踪表结构（含负责人、优先级、状态、截止日期）",
+                "设计一份团队差旅报销台账模板并填入 4 条样例",
+            ]
+            : [
+                "总结当前表格的核心数据指标与异常项",
+                "新增「状态」和「优先级」两列并为现有行补全分类",
+                "按类别汇总统计数值并给出优化建议",
+            ]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("基于当前表格直接对话：支持设计字段结构、批量填充、生成变更提案与引用脉络/文档资料。")
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+
+            ForEach(prompts, id: \.self) { prompt in
+                Button {
+                    sheetAIChatText = prompt
+                    submitSheetAIChat(sheetPath: sheetPath, sheetRevision: sheetRevision)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.up.right.circle")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.spaceSheets)
+                        Text(prompt)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                            .fill(QMXTheme.surfaceMuted.opacity(0.45))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func sheetDrawerProposalsBanner(sheetPath: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "wand.and.stars")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.spaceSheets)
+                Text("待审核修改提案 (\(sheetAIPendingProposals.count))")
+                    .font(QMXTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+            }
+            ForEach(Array(sheetAIPendingProposals.prefix(3).enumerated()), id: \.offset) { _, proposal in
+                let proposalId = (proposal["proposal_id"] as? String) ?? ""
+                let summary = ((proposal["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? "表格结构与数据变更提案"
+                HStack(spacing: 8) {
+                    Text(summary)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("拒绝") {
+                        guard !proposalId.isEmpty else { return }
+                        Task {
+                            _ = await brainClient.rejectSheetProposal(proposalId: proposalId)
+                            await refreshSheetDrawerProposals(path: sheetPath)
+                        }
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    Button("应用") {
+                        guard !proposalId.isEmpty else { return }
+                        Task {
+                            let res = await brainClient.applySheetProposal(proposalId: proposalId)
+                            if res.0 {
+                                await store.loadSheet(path: sheetPath)
+                                await store.loadSheetIndex()
+                                showSheetTransfer("已应用 AI 表格提案", isError: false)
+                            } else {
+                                showSheetTransfer(res.1, isError: true)
+                            }
+                            await refreshSheetDrawerProposals(path: sheetPath)
+                        }
+                    }
+                    .buttonStyle(.qmxProminent)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(QMXTheme.spaceSheets.opacity(0.07))
+    }
+
+    private func submitSheetAIChat(sheetPath: String, sheetRevision: String) {
+        let trimmed = sheetAIChatText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !sheetAIAttachments.isEmpty else { return }
+
+        var refsPayload = sheetAIContextRefs.map(\.payload)
+        let hasSheetRef = sheetAIContextRefs.contains {
+            ($0.kind == "live_sheet" || $0.kind == "sheet") && $0.ref == sheetPath
+        }
+        if !hasSheetRef && !sheetPath.isEmpty {
+            var sheetRef: [String: Any] = [
+                "kind": "live_sheet",
+                "ref": sheetPath,
+                "mode": "explicit",
+            ]
+            if !sheetRevision.isEmpty {
+                sheetRef["revision"] = sheetRevision
+            }
+            refsPayload.insert(sheetRef, at: 0)
+        }
+
+        let stagedAttachments = sheetAIAttachments
+        sheetAIChatText = ""
+        sheetAIAttachments.removeAll()
+
+        if let turnId = brainClient.sendText(
+            trimmed,
+            attachments: stagedAttachments,
+            contextRefs: refsPayload
+        ) {
+            sheetAITurnIDs.append(turnId)
+            sheetAIPendingRefreshTurnID = turnId
+        }
+    }
+
+    @MainActor
+    private func refreshSheetDrawerProposals(path: String) async {
+        guard !path.isEmpty else {
+            sheetAIPendingProposals = []
+            return
+        }
+        let all = await brainClient.fetchSheetProposals(path: path)
+        brainClient.liveSheetBridge.sendProposals(all)
+        sheetAIPendingProposals = all.filter {
+            (($0["status"] as? String) ?? "pending") == "pending"
         }
     }
 
@@ -590,7 +964,9 @@ extension WorkspaceRootView {
         }
         await store.loadSheetIndex()
         selectedID = result.path
+        showDriveBrowser = false
         await store.loadSheet(path: result.path)
+        syncActiveTab()
         showSheetTransfer("已创建「\(title)」", isError: false)
     }
 
@@ -614,14 +990,20 @@ extension WorkspaceRootView {
             return
         }
         await store.loadSheetIndex()
-        if selectedID == path {
-            selectedID = store.sheetSummaries.first?.path
-        }
+        openTabs.removeAll { $0.selectionID == path }
         if (store.sheetPayload?["sheet_path"] as? String) == path {
             store.clearSheet()
         }
-        if let next = selectedID {
-            await store.loadSheet(path: next)
+        if selectedID == path {
+            if let fallback = openTabs.last(where: { $0.filter.primarySpace == .sheets }) {
+                selectedID = fallback.selectionID
+                showDriveBrowser = false
+                await store.loadSheet(path: fallback.selectionID)
+            } else {
+                selectedID = nil
+                showDriveBrowser = true
+                isSheetAIDrawerOpen = false
+            }
         }
         showSheetTransfer("已删除「\(title)」", isError: false)
     }
@@ -637,7 +1019,9 @@ extension WorkspaceRootView {
         await store.loadSheetIndex()
         if !result.path.isEmpty {
             selectedID = result.path
+            showDriveBrowser = false
             await store.loadSheet(path: result.path)
+            syncActiveTab()
         }
         showSheetTransfer("已导入「\(result.title)」", isError: false)
     }

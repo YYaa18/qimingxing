@@ -1,4 +1,4 @@
-import { columnWidth, formatCellValue, rawCellText } from "./format";
+import { columnWidth, fieldTypeLabel, formatCellValue, rawCellText } from "./format";
 import { normalizeTone } from "./views";
 import type {
   RelationTarget,
@@ -38,6 +38,7 @@ export interface GridCallbacks {
     label: string
   ) => void;
   onAddColumn?: () => void;
+  onEditColumn?: (columnId: string) => void;
   onAddRow?: () => void;
   onAskAI?: (prefill?: string) => void;
   onClearFilters?: () => void;
@@ -529,6 +530,19 @@ export class VirtualSheetGrid {
       this.apply(true);
     });
 
+    this.headerEl.addEventListener("dblclick", (event) => {
+      if (this.readOnly || !this.callbacks.onEditColumn) return;
+      const target = (event.target as HTMLElement).closest<HTMLElement>(
+        ".grid-header-cell[data-column-id]"
+      );
+      if (!target) return;
+      const columnId = target.dataset.columnId ?? "";
+      if (!columnId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.callbacks.onEditColumn(columnId);
+    });
+
     this.emptyEl.addEventListener("click", (event) => {
       const btn = (event.target as HTMLElement).closest<HTMLElement>("[data-empty-action]");
       if (!btn) return;
@@ -597,6 +611,15 @@ export class VirtualSheetGrid {
         this.setActiveCell(rowId, columnId, event.shiftKey);
       }
       this.emitSelection();
+      if (!this.readOnly && !event.shiftKey && this.callbacks.onEditCell) {
+        const column = this.columns.find((item) => item.column_id === columnId);
+        if (column?.type === "checkbox") {
+          const row = this.allRows.find((item) => item.row_id === rowId);
+          if (row) {
+            this.callbacks.onEditCell(rowId, columnId, !Boolean(row[columnId]));
+          }
+        }
+      }
     });
 
     this.scrollEl.addEventListener("copy", (event) => {
@@ -628,8 +651,14 @@ export class VirtualSheetGrid {
       const target = event.target as HTMLElement;
       const cell = target.closest<HTMLElement>(".grid-cell[data-column-id]");
       if (cell) {
+        const columnId = cell.dataset.columnId ?? "";
+        const column = this.columns.find((item) => item.column_id === columnId);
+        if (column?.type === "checkbox") {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
-        this.beginEdit(cell.dataset.rowId ?? "", cell.dataset.columnId ?? "");
+        this.beginEdit(cell.dataset.rowId ?? "", columnId);
         return;
       }
       const row = target.closest<HTMLElement>(".grid-row");
@@ -1070,7 +1099,9 @@ export class VirtualSheetGrid {
         return `<div class="grid-header-cell${sticky}" role="columnheader" data-column-id="${escapeHtml(
           column.column_id
         )}" style="width:${width}px" title="${escapeHtml(
-          `${column.name} · ${column.type}`
+          `${column.name} · ${fieldTypeLabel(column.type)}${
+            this.readOnly ? "" : "（单击排序，双击编辑）"
+          }`
         )}">
           <span class="header-name">${escapeHtml(column.name)}</span>
           <span class="sort-indicator">${marker}</span>

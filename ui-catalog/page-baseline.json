@@ -25,7 +25,7 @@
     },
     "STYLE-RADIUS-001": {
       "shell_macos/Sources/QimingxingUI/Features/Workers/WorkersCenterView.swift": 0,
-      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 7,
+      "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift": 5,
       "shell_macos/Sources/QimingxingUI/Features/Settings/SettingsRootView.swift": 13,
       "shell_macos/Sources/QimingxingUI/Features/QuickEntry/QuickEntryRootView.swift": 3,
       "shell_macos/Sources/QimingxingUI/Features/Onboarding/OnboardingWindowController.swift": 10,

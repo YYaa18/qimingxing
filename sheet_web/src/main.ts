@@ -1,7 +1,14 @@
 import "./styles.css";
 
 import { buildFixture } from "./fixtures";
-import { attachmentItems, formatCellValue, rawCellText } from "./format";
+import {
+  aggregateLabel,
+  attachmentItems,
+  fieldTypeLabel,
+  formatCellValue,
+  rawCellText,
+  viewTypeLabel,
+} from "./format";
 import { VirtualSheetGrid } from "./grid";
 import {
   proposalHighlights,
@@ -104,6 +111,7 @@ let dirty = false;
 let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
 let openDetailRowId = "";
+let pendingFocusRowId = "";
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
 let saveBusy = false;
@@ -203,13 +211,8 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
   },
   onBulkEdit: (updates, label) => applyBulkUpdates(updates, label),
   onAddColumn: () => openAddFieldDrawer(),
-  onAddRow: () => {
-    if (readOnly) {
-      toast("当前为只读视图");
-      return;
-    }
-    saveOps([{ op: "insert_rows", rows: [{}] }], "已新增一行");
-  },
+  onEditColumn: (columnId) => openEditFieldDrawer(columnId),
+  onAddRow: () => insertNewRow({}, true),
   onAskAI: (prefill) => openAiPanelWithPrefill(prefill),
   onClearFilters: () => {
     searchEl.value = "";
@@ -546,6 +549,18 @@ function loadPayload(next: SheetPayload): void {
   grid.setSort(view?.sort?.column ?? "", view?.sort?.direction ?? "asc");
   renderViewTabs();
   applyRenderMode(preservedMode ?? normalizeRenderMode(view?.type), true);
+  if (pendingFocusRowId && next.rows.some((row) => row.row_id === pendingFocusRowId)) {
+    const focusId = pendingFocusRowId;
+    pendingFocusRowId = "";
+    if (activeRenderMode === "table") {
+      grid.scrollToRow(focusId);
+    } else {
+      altSelectedRowId = focusId;
+      renderAltView();
+    }
+  } else {
+    pendingFocusRowId = "";
+  }
   maybeShowLargeTableNotice();
   hideLoading();
   updateUndoButtons();
@@ -572,11 +587,36 @@ function truncatedNote(text: string): string {
   return text ? `<div class="alt-note">${escapeText(text)}</div>` : "";
 }
 
-function renderEmptyView(title: string, reason: string): string {
+function renderEmptyView(
+  title: string,
+  reason: string,
+  options?: { suggestAddColumn?: boolean }
+): string {
+  const isEmptySheet = (payload?.rows.length ?? 0) === 0;
+  const actions: string[] = [];
+  if (!readOnly && isEmptySheet) {
+    actions.push(
+      `<button class="grid-empty-btn primary" type="button" data-alt-action="add-row">+ 添加第一行</button>`
+    );
+  }
+  if (!readOnly && options?.suggestAddColumn) {
+    actions.push(
+      `<button class="grid-empty-btn" type="button" data-alt-action="add-col">+ 新增字段列</button>`
+    );
+  }
+  actions.push(
+    `<button class="grid-empty-btn" type="button" data-alt-action="to-table">切换至主表格</button>`
+  );
+  if (!readOnly && isEmptySheet) {
+    actions.push(
+      `<button class="grid-empty-btn accent" type="button" data-alt-action="ask-ai">⌘J 让 AI 生成数据</button>`
+    );
+  }
   return `<section class="alt-empty-view">
     <div class="alt-empty-card">
       <span class="alt-empty-kicker">${escapeText(title)}</span>
       <p>${escapeText(reason)}</p>
+      <div class="alt-empty-actions">${actions.join("")}</div>
     </div>
   </section>`;
 }
@@ -584,7 +624,9 @@ function renderEmptyView(title: string, reason: string): string {
 function renderKanban(model: KanbanModel): string {
   if (model.lanes.length === 0) {
     setRenderContext(["看板泳道", "0 张卡片"]);
-    return renderEmptyView("看板泳道", "当前视图没有可用于分组的记录。");
+    return renderEmptyView("看板泳道", "当前视图没有可用于分组的记录。", {
+      suggestAddColumn: true,
+    });
   }
   setRenderContext([
     `泳道：${escapeText(model.groupColumn.name)} (${model.lanes.length})`,
@@ -655,7 +697,9 @@ function renderKanban(model: KanbanModel): string {
 function renderGantt(model: GanttModel): string {
   if (model.emptyReason) {
     setRenderContext(["甘特时间线", `${model.totalRows} 行`]);
-    return renderEmptyView("甘特时间线", model.emptyReason);
+    return renderEmptyView("甘特时间线", model.emptyReason, {
+      suggestAddColumn: true,
+    });
   }
   const singleDate = model.startColumn?.column_id === model.endColumn?.column_id;
   setRenderContext(
@@ -1014,6 +1058,108 @@ function renderAltView(): void {
   }
 }
 
+function isDerivedFieldType(type: string): boolean {
+  return ["formula", "lookup", "rollup", "ai"].includes(type);
+}
+
+function renderDetailFieldControl(
+  row: SheetRow,
+  column: SheetColumn,
+  rawValue: unknown
+): string {
+  const colIdAttr = escapeAttr(column.column_id);
+  const rowIdAttr = escapeAttr(row.row_id);
+  const numeric =
+    column.type === "number" ||
+    column.type === "currency" ||
+    column.type === "formula" ||
+    column.type === "rollup";
+  const derived = isDerivedFieldType(column.type);
+
+  if (readOnly || derived) {
+    const value = formatDetailValue(rawValue, column);
+    const badge = derived
+      ? `<span class="detail-readonly-badge">${column.type === "ai" ? "AI 列" : "自动计算"}</span>`
+      : "";
+    return `<div class="detail-value${numeric ? " is-number" : ""}">${escapeText(
+      value
+    )}${badge}</div>`;
+  }
+
+  if (column.type === "checkbox") {
+    const checked = Boolean(rawValue);
+    return `<label class="detail-checkbox-wrap">
+      <input type="checkbox" class="detail-checkbox" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}"${
+        checked ? " checked" : ""
+      } />
+      <span>${checked ? "已勾选" : "未勾选"}</span>
+    </label>`;
+  }
+
+  if (column.type === "select") {
+    const current = rawCellText(rawValue);
+    const options = Array.isArray(column.options) ? [...column.options] : [];
+    if (current && !options.includes(current)) options.unshift(current);
+    const optionHtml = [
+      `<option value="">未选择</option>`,
+      ...options.map(
+        (opt) =>
+          `<option value="${escapeAttr(opt)}"${
+            opt === current ? " selected" : ""
+          }>${escapeText(opt)}</option>`
+      ),
+    ].join("");
+    return `<select class="detail-input" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}">${optionHtml}</select>`;
+  }
+
+  if (column.type === "relation") {
+    const targets = payload?.relation_targets?.[column.column_id] ?? [];
+    const currentIds = Array.isArray(rawValue)
+      ? rawValue.map((item) => rawCellText(item))
+      : [rawCellText(rawValue)];
+    const currentId = currentIds[0] ?? "";
+    const visibleTargets = targets.slice(0, 500);
+    const optionHtml = [
+      `<option value="">未关联</option>`,
+      ...visibleTargets.map(
+        (target) =>
+          `<option value="${escapeAttr(target.row_id)}"${
+            target.row_id === currentId ? " selected" : ""
+          }>${escapeText(target.display || target.row_id)}</option>`
+      ),
+      ...(currentId && !visibleTargets.some((t) => t.row_id === currentId)
+        ? [`<option value="${escapeAttr(currentId)}" selected>${escapeText(currentId)}</option>`]
+        : []),
+    ].join("");
+    return `<select class="detail-input" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}">${optionHtml}</select>`;
+  }
+
+  if (column.type === "long_text") {
+    return `<textarea class="detail-textarea" rows="3" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" placeholder="输入内容…">${escapeText(
+      rawCellText(rawValue)
+    )}</textarea>`;
+  }
+
+  const rawText = rawCellText(rawValue);
+  const inputType = column.type === "date" ? "date" : "text";
+  const inputVal = column.type === "date" ? rawText.slice(0, 10) : rawText;
+  const inputMode =
+    column.type === "number" || column.type === "currency"
+      ? ' inputmode="decimal"'
+      : "";
+  const placeholder =
+    column.type === "multi_select"
+      ? "多个标签用逗号分隔"
+      : column.type === "url"
+        ? "https://..."
+        : "输入内容…";
+  return `<input type="${inputType}" class="detail-input${
+    numeric ? " is-number" : ""
+  }" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" value="${escapeAttr(
+    inputVal
+  )}"${inputMode} placeholder="${placeholder}" />`;
+}
+
 function openRowDetail(rowId: string): void {
   if (!payload) return;
   const row = payload.rows.find((item) => item.row_id === rowId);
@@ -1025,12 +1171,6 @@ function openRowDetail(rowId: string): void {
   const fields = payload.schema.columns
     .map((column) => {
       const rawValue = row[column.column_id];
-      const value = formatDetailValue(rawValue, column);
-      const numeric =
-        column.type === "number" ||
-        column.type === "currency" ||
-        column.type === "formula" ||
-        column.type === "rollup";
       if (column.type === "attachment") {
         const attachments = attachmentItems(rawValue);
         const items = attachments
@@ -1057,7 +1197,9 @@ function openRowDetail(rowId: string): void {
           )
           .join("");
         return `<div class="detail-row">
-          <div class="detail-label">${escapeText(column.name)}</div>
+          <div class="detail-label" title="${escapeAttr(fieldTypeLabel(column.type))}">${escapeText(
+            column.name
+          )}</div>
           <div class="detail-value">${
             items || `<span class="attachment-empty">未添加附件</span>`
           }</div>
@@ -1093,10 +1235,10 @@ function openRowDetail(rowId: string): void {
         )
         .join("");
       return `<div class="detail-row">
-        <div class="detail-label">${escapeText(column.name)}</div>
-        <div class="detail-value${numeric ? " is-number" : ""}">${escapeText(
-          value
+        <div class="detail-label" title="${escapeAttr(fieldTypeLabel(column.type))}">${escapeText(
+          column.name
         )}</div>
+        ${renderDetailFieldControl(row, column, rawValue)}
       </div>${annotations ? `<div class="detail-annotations">${annotations}</div>` : ""}`;
     })
     .join("");
@@ -1197,10 +1339,47 @@ function nextColumnId(): string {
   return `c_${index}`;
 }
 
+function nextRowId(): string {
+  const existing = new Set((payload?.rows ?? []).map((row) => row.row_id));
+  let index = (payload?.rows.length ?? 0) + 1;
+  while (existing.has(`row_${index}`)) index += 1;
+  return `row_${index}`;
+}
+
+function insertNewRow(
+  initialValues: Record<string, unknown> = {},
+  switchToTableIfEmpty = false
+): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  const rowId = nextRowId();
+  const row: Record<string, unknown> = { row_id: rowId, ...initialValues };
+  if (
+    switchToTableIfEmpty &&
+    activeRenderMode !== "table" &&
+    (payload.rows.length === 0 || activeRenderMode === "dashboard")
+  ) {
+    applyRenderMode("table");
+  }
+  pendingFocusRowId = rowId;
+  const redoOps = [{ op: "insert_rows", rows: [row] }];
+  const undoOps = [{ op: "delete_rows", row_ids: [rowId] }];
+  saveOps(redoOps, "已新增一行", {
+    label: "新增行",
+    undoOps,
+    redoOps,
+  });
+}
+
 function fieldTypeOptions(selected: string): string {
   return FIELD_TYPES.map(
     (type) =>
-      `<option value="${type}"${type === selected ? " selected" : ""}>${type}</option>`
+      `<option value="${type}"${type === selected ? " selected" : ""}>${escapeText(
+        fieldTypeLabel(type)
+      )}</option>`
   ).join("");
 }
 
@@ -1269,19 +1448,19 @@ function buildFieldsPanel(): void {
           <label for="field-options">选项</label>
           <input id="field-options" value="${escapeAttr(
             draftOptions
-          )}" placeholder="select / multi_select 用逗号分隔" />
+          )}" placeholder="多个选项用逗号或顿号分隔" />
         </div>
         <div class="field-form-row field-config${configClass(["formula"])}">
           <label for="field-formula">公式</label>
           <input id="field-formula" value="${escapeAttr(
             draftFormula
-          )}" placeholder="formula 类型可填写表达式" />
+          )}" placeholder="如 =单价 * 数量" />
         </div>
         <div class="field-form-row field-config${configClass(["ai"])}">
           <label for="field-ai">AI 提示</label>
           <input id="field-ai" value="${escapeAttr(
             draftAiPrompt
-          )}" placeholder="ai 类型填写生成规则/提示词" />
+          )}" placeholder="填写 AI 生成规则或提示词" />
         </div>
         <div class="field-form-row field-config${configClass([
           "relation",
@@ -1306,7 +1485,7 @@ function buildFieldsPanel(): void {
           <label for="field-relation-column">关联列</label>
           <input id="field-relation-column" value="${escapeAttr(
             relationColumn
-          )}" placeholder="relation column id" />
+          )}" placeholder="关联列 ID" />
         </div>
         <div class="field-form-row field-config${configClass([
           "lookup",
@@ -1315,7 +1494,7 @@ function buildFieldsPanel(): void {
           <label for="field-target-column">目标列</label>
           <input id="field-target-column" value="${escapeAttr(
             targetColumn
-          )}" placeholder="target column id/name" />
+          )}" placeholder="目标列 ID 或名称" />
         </div>
         <div class="field-form-row field-config${configClass(["rollup"])}">
           <label for="field-aggregate">聚合</label>
@@ -1324,7 +1503,7 @@ function buildFieldsPanel(): void {
               (item) =>
                 `<option value="${item}"${
                   item === aggregate ? " selected" : ""
-                }>${item}</option>`
+                }>${escapeText(aggregateLabel(item))}</option>`
             )
             .join("")}</select>
         </div>
@@ -1337,10 +1516,9 @@ function buildFieldsPanel(): void {
   const items = columns
     .map(
       (column) => `<div class="field-item">
-        <div class="field-item-main">
+        <div class="field-item-main" title="字段 ID: ${escapeAttr(column.column_id)}">
           <span class="field-name">${escapeText(column.name)}</span>
-          <span class="field-type">${escapeText(String(column.type))}</span>
-          <span class="field-id">${escapeText(column.column_id)}</span>
+          <span class="field-type">${escapeText(fieldTypeLabel(String(column.type)))}</span>
         </div>
         <div class="field-item-actions">
           ${
@@ -1357,7 +1535,7 @@ function buildFieldsPanel(): void {
           )}">编辑</button>
           <button type="button" data-field-delete="${escapeAttr(
             column.column_id
-          )}">删除</button>
+          )}"${columns.length <= 1 ? ' disabled title="表格至少保留一列"' : ""}>删除</button>
         </div>
       </div>`
     )
@@ -1461,6 +1639,8 @@ function buildViewsPanel(): void {
   const filters = Array.isArray(editing?.filters) ? editing.filters : [];
   const sortColumn = editing?.sort?.column ?? "";
   const sortDirection = editing?.sort?.direction ?? "asc";
+  const viewConfigClass = (modes: SheetRenderMode[]): string =>
+    modes.includes(viewType) ? " is-visible" : "";
   const form = draft
     ? `<div class="field-form">
         <div class="field-form-title">${draft.mode === "add" ? "新建视图" : "编辑视图"}</div>
@@ -1487,31 +1667,43 @@ function buildViewsPanel(): void {
               .join("")}
           </select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass([
+          "kanban",
+          "gantt",
+          "dashboard",
+          "gallery",
+        ])}">
           <label for="view-group">分组列</label>
           <select id="view-group">${viewColumnOptions(groupBy, "自动 / 不分组")}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass([
+          "kanban",
+          "gantt",
+          "gallery",
+        ])}">
           <label for="view-title">标题列</label>
           <select id="view-title">${viewColumnOptions(titleColumn, "自动")}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass(["gantt"])}">
           <label for="view-start">开始列</label>
           <select id="view-start">${viewColumnOptions(startColumn, "自动")}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass(["gantt"])}">
           <label for="view-end">结束列</label>
           <select id="view-end">${viewColumnOptions(endColumn, "自动")}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass(["dashboard"])}">
           <label for="view-measure">度量列</label>
           <select id="view-measure">${viewColumnOptions(measureColumn, "自动")}</select>
         </div>
-        <div class="field-form-row">
+        <div class="field-form-row view-config${viewConfigClass([
+          "kanban",
+          "gallery",
+        ])}">
           <label for="view-cards">卡片字段</label>
           <input id="view-cards" value="${escapeAttr(
             cardFields
-          )}" placeholder="column_id, column_id" />
+          )}" placeholder="字段名称或 ID，逗号分隔" />
         </div>
         <div class="view-filter-section">
           <div class="view-filter-heading">
@@ -1549,7 +1741,7 @@ function buildViewsPanel(): void {
         <div class="view-item-main">
           <span class="view-item-name">${escapeText(view.name)}</span>
           <span class="view-item-type">${escapeText(
-            normalizeRenderMode(view.type)
+            viewTypeLabel(normalizeRenderMode(view.type))
           )}${view.view_id === activeView ? " · 当前" : ""}</span>
         </div>
         <div class="view-item-actions">
@@ -1592,6 +1784,13 @@ function openViewPanel(mode: "manage" | "add" | "edit", viewId = ""): void {
         };
   buildViewsPanel();
   openDrawer("views");
+  if (mode !== "manage") {
+    window.setTimeout(() => {
+      const input = viewPanelEl.querySelector<HTMLInputElement>("#view-name");
+      input?.focus();
+      input?.select();
+    }, 40);
+  }
 }
 
 function stripAiBracketCitations(raw: string): string {
@@ -1754,16 +1953,40 @@ function openAddFieldDrawer(): void {
     toast("当前为只读视图");
     return;
   }
-  fieldDraft = { mode: "add", columnId: "" };
+  fieldDraft = { mode: "add", columnId: nextColumnId() };
   buildFieldsPanel();
   openDrawer("fields");
   window.setTimeout(() => {
-    fieldPanelEl.querySelector<HTMLInputElement>("input")?.focus();
+    fieldPanelEl.querySelector<HTMLInputElement>("#field-name")?.focus();
+  }, 40);
+}
+
+function openEditFieldDrawer(columnId: string): void {
+  if (!payload || !columnId) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  fieldDraft = { mode: "edit", columnId };
+  buildFieldsPanel();
+  openDrawer("fields");
+  window.setTimeout(() => {
+    const input = fieldPanelEl.querySelector<HTMLInputElement>("#field-name");
+    input?.focus();
+    input?.select();
   }, 40);
 }
 
 function openAiPanelWithPrefill(prefill?: string): void {
   if (!payload) return;
+  if (hostAvailable) {
+    postToHost({
+      type: "sheet.open_ai_drawer",
+      prompt: prefill ?? "",
+      toggle: false,
+    });
+    return;
+  }
   if (!aiPanelEl.querySelector("#ai-input")) buildAiPanel();
   openDrawer("ai");
   const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
@@ -2373,7 +2596,9 @@ function saveScriptDraft(): void {
   const name =
     scriptPanelEl.querySelector<HTMLInputElement>("#script-name")?.value.trim() ?? "";
   const scriptId =
-    scriptPanelEl.querySelector<HTMLInputElement>("#script-id")?.value.trim() ?? "";
+    (scriptPanelEl.querySelector<HTMLInputElement>("#script-id")?.value.trim() ?? "") ||
+    scriptDraft.scriptId ||
+    nextScriptId();
   const expectedColumns = (
     scriptPanelEl.querySelector<HTMLInputElement>("#script-columns")?.value ?? ""
   )
@@ -2385,8 +2610,8 @@ function saveScriptDraft(): void {
     "";
   const code =
     scriptPanelEl.querySelector<HTMLTextAreaElement>("#script-code")?.value ?? "";
-  if (!name || !scriptId || !code.trim()) {
-    toast("脚本名称、ID 和代码不能为空");
+  if (!name || !code.trim()) {
+    toast("脚本名称和代码不能为空");
     return;
   }
   scriptBusyKey = `save:${scriptId}`;
@@ -2654,6 +2879,14 @@ function toggleFieldsDrawer(): void {
 
 function toggleAiPanel(): void {
   if (!payload) return;
+  if (hostAvailable) {
+    postToHost({
+      type: "sheet.open_ai_drawer",
+      prompt: "",
+      toggle: true,
+    });
+    return;
+  }
   if (activeDrawer === "ai") {
     closeDrawers();
     return;
@@ -2699,6 +2932,20 @@ function bindToolbar(): void {
       updateStatus();
       scheduleContextChanged();
     }, 160);
+  });
+
+  searchEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (searchEl.value) {
+      event.preventDefault();
+      if (searchTimer) window.clearTimeout(searchTimer);
+      searchEl.value = "";
+      grid.setSearch("");
+      if (activeRenderMode !== "table") renderAltView();
+      updateStatus();
+      scheduleContextChanged();
+    }
+    searchEl.blur();
   });
 
   renderModeTabsEl.addEventListener("click", (event) => {
@@ -2949,6 +3196,17 @@ function bindToolbar(): void {
       if (rowId) openRowDetail(rowId);
       return;
     }
+    const altAction = target.closest<HTMLElement>("[data-alt-action]");
+    if (altAction) {
+      const action = altAction.dataset.altAction;
+      if (action === "to-table") applyRenderMode("table");
+      else if (action === "add-row") insertNewRow({}, true);
+      else if (action === "add-col") openAddFieldDrawer();
+      else if (action === "ask-ai") {
+        openAiPanelWithPrefill("请帮我为这张表格设计合理的字段列并生成 5 条示例数据");
+      }
+      return;
+    }
     const add = target.closest<HTMLElement>("[data-add-row]");
     if (add) {
       const row: Record<string, unknown> = {};
@@ -2965,7 +3223,7 @@ function bindToolbar(): void {
               ? [value]
               : value;
       }
-      saveOps([{ op: "insert_rows", rows: [row] }], "已新增一行");
+      insertNewRow(row, false);
       return;
     }
     const rowTarget = target.closest<HTMLElement>("[data-row-id]");
@@ -3020,12 +3278,22 @@ function bindToolbar(): void {
     if (add) {
       viewDraft = { mode: "add", viewId: nextViewId() };
       buildViewsPanel();
+      window.setTimeout(() => {
+        const input = viewPanelEl.querySelector<HTMLInputElement>("#view-name");
+        input?.focus();
+        input?.select();
+      }, 20);
       return;
     }
     const edit = target.closest<HTMLElement>("[data-view-edit]");
     if (edit) {
       viewDraft = { mode: "edit", viewId: edit.dataset.viewEdit ?? "" };
       buildViewsPanel();
+      window.setTimeout(() => {
+        const input = viewPanelEl.querySelector<HTMLInputElement>("#view-name");
+        input?.focus();
+        input?.select();
+      }, 20);
       return;
     }
     const cancel = target.closest<HTMLElement>("[data-view-cancel]");
@@ -3133,6 +3401,31 @@ function bindToolbar(): void {
     activeView = viewDraft.viewId;
     activeRenderMode = type;
     saveOps([{ op: "set_view", view }], "已保存视图");
+  });
+
+  viewPanelEl.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement) || target.id !== "view-type") return;
+    const mode = normalizeRenderMode(target.value);
+    const setVisible = (id: string, visible: boolean): void => {
+      const node = viewPanelEl.querySelector<HTMLElement>(`#${id}`);
+      node?.closest(".field-form-row")?.classList.toggle("is-visible", visible);
+    };
+    setVisible("view-group", ["kanban", "gantt", "dashboard", "gallery"].includes(mode));
+    setVisible("view-title", ["kanban", "gantt", "gallery"].includes(mode));
+    setVisible("view-start", mode === "gantt");
+    setVisible("view-end", mode === "gantt");
+    setVisible("view-measure", mode === "dashboard");
+    setVisible("view-cards", ["kanban", "gallery"].includes(mode));
+  });
+
+  viewPanelEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLInputElement && target.closest(".field-form")) {
+      event.preventDefault();
+      viewPanelEl.querySelector<HTMLButtonElement>("[data-view-save]")?.click();
+    }
   });
 
   fieldsButton.addEventListener("click", toggleFieldsDrawer);
@@ -3272,6 +3565,75 @@ function bindToolbar(): void {
     saveOps([{ op: "delete_rows", row_ids: [rowId] }], "已删除行");
   });
 
+  rowDetailEl.addEventListener("change", (event) => {
+    const control = (event.target as HTMLElement).closest<
+      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+    >("[data-detail-col]");
+    if (!control || !payload || readOnly) return;
+    const rowId = control.dataset.detailRow ?? "";
+    const columnId = control.dataset.detailCol ?? "";
+    const row = payload.rows.find((item) => item.row_id === rowId);
+    const column = payload.schema.columns.find((item) => item.column_id === columnId);
+    if (!row || !column || isDerivedFieldType(column.type)) return;
+
+    let next: unknown;
+    if (column.type === "checkbox" && control instanceof HTMLInputElement) {
+      next = control.checked;
+    } else {
+      const raw = control.value;
+      if (column.type === "number" || column.type === "currency") {
+        const cleaned = raw.replace(/[¥￥,\s]/g, "");
+        if (cleaned === "") {
+          next = "";
+        } else {
+          const parsed = Number(cleaned);
+          if (!Number.isFinite(parsed)) {
+            toast("请输入有效的数字");
+            control.value = rawCellText(row[columnId]);
+            return;
+          }
+          next = column.type === "currency" ? cleaned : parsed;
+        }
+      } else if (column.type === "multi_select") {
+        next = raw
+          .split(/[、,，]/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+      } else {
+        next = raw;
+      }
+    }
+
+    const oldValue = row[columnId];
+    if (JSON.stringify(oldValue) === JSON.stringify(next)) return;
+    const redoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: next }],
+      },
+    ];
+    const undoOps = [
+      {
+        op: "update_cells",
+        cells: [{ row_id: rowId, column_id: columnId, value: oldValue ?? "" }],
+      },
+    ];
+    saveOps(redoOps, "已更新字段值", {
+      label: "编辑行详情",
+      undoOps,
+      redoOps,
+    });
+  });
+
+  rowDetailEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLInputElement && target.hasAttribute("data-detail-col")) {
+      event.preventDefault();
+      target.blur();
+    }
+  });
+
   fieldPanelEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const add = target.closest<HTMLElement>("[data-field-add]");
@@ -3282,6 +3644,9 @@ function bindToolbar(): void {
       }
       fieldDraft = { mode: "add", columnId: nextColumnId() };
       buildFieldsPanel();
+      window.setTimeout(() => {
+        fieldPanelEl.querySelector<HTMLInputElement>("#field-name")?.focus();
+      }, 20);
       return;
     }
     const fill = target.closest<HTMLElement>("[data-ai-fill]");
@@ -3299,6 +3664,11 @@ function bindToolbar(): void {
       }
       fieldDraft = { mode: "edit", columnId };
       buildFieldsPanel();
+      window.setTimeout(() => {
+        const input = fieldPanelEl.querySelector<HTMLInputElement>("#field-name");
+        input?.focus();
+        input?.select();
+      }, 20);
       return;
     }
     const cancel = target.closest<HTMLElement>("[data-field-cancel]");
@@ -3309,6 +3679,10 @@ function bindToolbar(): void {
     }
     const remove = target.closest<HTMLElement>("[data-field-delete]");
     if (remove) {
+      if ((payload?.schema.columns.length ?? 0) <= 1) {
+        toast("表格至少保留一列");
+        return;
+      }
       const columnId = remove.dataset.fieldDelete ?? "";
       const column = payload?.schema.columns.find(
         (item) => item.column_id === columnId
@@ -3393,7 +3767,7 @@ function bindToolbar(): void {
         : null;
     if (fieldDraft.mode === "add") {
       const column: Record<string, unknown> = {
-        column_id: fieldDraft.columnId,
+        column_id: (fieldDraft.columnId || "").trim() || nextColumnId(),
         name,
         type,
       };
@@ -3447,6 +3821,15 @@ function bindToolbar(): void {
     setVisible("field-relation-column", type === "lookup" || type === "rollup");
     setVisible("field-target-column", type === "lookup" || type === "rollup");
     setVisible("field-aggregate", type === "rollup");
+  });
+
+  fieldPanelEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const target = event.target as HTMLElement;
+    if (target instanceof HTMLInputElement && target.closest(".field-form")) {
+      event.preventDefault();
+      fieldPanelEl.querySelector<HTMLButtonElement>("[data-field-save]")?.click();
+    }
   });
 
   scriptPanelEl.addEventListener("click", (event) => {
@@ -3546,11 +3929,7 @@ function bindToolbar(): void {
   });
 
   addRowButton.addEventListener("click", () => {
-    if (readOnly) {
-      toast("当前为只读视图");
-      return;
-    }
-    saveOps([{ op: "insert_rows", rows: [{}] }], "已新增一行");
+    insertNewRow({}, true);
   });
 
   document.addEventListener("click", (event) => {
