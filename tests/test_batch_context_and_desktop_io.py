@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from brain.config import AppConfig, BatchContextConfig, ProfileConfig
 from brain.hub import Hub
 from brain.main import create_app
+from brain.platform.adapters import build_desktop_action_command
 from brain.tools.base import ToolExecutionContext
 from brain.tools.desktop_io import (
     BatchPathContextStore,
@@ -189,20 +190,19 @@ def test_desktop_open_action_endpoints_and_safety(tmp_path: Path) -> None:
     with TestClient(app) as client:
         r1 = client.post("/api/desktop/open_action", json={"action": "quick_look", "path": str(target)})
         assert r1.status_code == 200
-        assert recorded_cmds[-1] == (["qlmanage", "-p", str(target)], True)
+        assert recorded_cmds[-1] == build_desktop_action_command("quick_look", str(target))
 
         r2 = client.post("/api/desktop/open_action", json={"action": "copy_file", "path": str(target)})
         assert r2.status_code == 200
-        assert recorded_cmds[-1][0][0] == "osascript"
-        assert '\\"' in recorded_cmds[-1][0][2]
+        assert recorded_cmds[-1] == build_desktop_action_command("copy_file", str(target))
 
         r3 = client.post("/api/desktop/open_action", json={"action": "reveal", "path": str(target)})
         assert r3.status_code == 200
-        assert recorded_cmds[-1] == (["open", "-R", str(target)], False)
+        assert recorded_cmds[-1] == build_desktop_action_command("reveal", str(target))
 
         r4 = client.post("/api/desktop/open_action", json={"action": "open_external", "path": str(target)})
         assert r4.status_code == 200
-        assert recorded_cmds[-1] == (["open", str(target)], True)
+        assert recorded_cmds[-1] == build_desktop_action_command("open_external", str(target))
 
         # Sensitive path rejected with 403; missing path 404; bad action 400
         assert client.post("/api/desktop/open_action", json={"action": "quick_look", "path": str(secret)}).status_code == 403
