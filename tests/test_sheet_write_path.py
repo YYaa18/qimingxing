@@ -215,3 +215,58 @@ def test_set_title_op_renames_table(tmp_path: Path) -> None:
             [{"op": "set_title", "title": "   "}],
             base_revision=saved.revision,
         )
+
+
+def test_add_column_auto_id_and_delete_last_column_guard(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path / "sheets")
+    created = store.create_empty_table("列边界测试")
+    assert len(created.columns) == 1
+
+    # Deleting the only column must be rejected
+    with pytest.raises(SheetStoreError, match="至少保留一列"):
+        store.apply_ops(
+            created.path,
+            [{"op": "delete_column", "column_id": created.columns[0]["column_id"]}],
+            base_revision=created.revision,
+        )
+
+    # Adding a column without column_id auto-generates c_N
+    added_raw, _ = store.apply_ops(
+        created.path,
+        [{"op": "add_column", "column": {"name": "预算", "type": "currency"}}],
+        base_revision=created.revision,
+    )
+    saved = store.save_table(created.path, added_raw, base_revision=created.revision)
+    assert len(saved.columns) == 2
+    new_col = saved.columns[1]
+    assert new_col["column_id"].startswith("c_")
+    assert new_col["name"] == "预算"
+
+    # Now deleting the added column succeeds while 1 column remains
+    removed_raw, _ = store.apply_ops(
+        created.path,
+        [{"op": "delete_column", "column_id": new_col["column_id"]}],
+        base_revision=saved.revision,
+    )
+    saved2 = store.save_table(created.path, removed_raw, base_revision=saved.revision)
+    assert len(saved2.columns) == 1
+
+
+def test_insert_rows_preserves_client_row_id_for_undo(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path / "sheets")
+    created = store.create_empty_table("撤销插入测试")
+    inserted_raw, _ = store.apply_ops(
+        created.path,
+        [{"op": "insert_rows", "rows": [{"row_id": "row_custom_1", "name": "首行"}]}],
+        base_revision=created.revision,
+    )
+    saved = store.save_table(created.path, inserted_raw, base_revision=created.revision)
+    assert [row["row_id"] for row in saved.rows] == ["row_custom_1"]
+
+    undone_raw, _ = store.apply_ops(
+        created.path,
+        [{"op": "delete_rows", "row_ids": ["row_custom_1"]}],
+        base_revision=saved.revision,
+    )
+    saved2 = store.save_table(created.path, undone_raw, base_revision=saved.revision)
+    assert saved2.rows == []

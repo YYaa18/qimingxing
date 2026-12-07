@@ -651,7 +651,7 @@ private struct QMXDropdownPanel: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     rowsContent
                 }
-                .frame(height: min(CGFloat(options.count) * 32 + 12, 320))
+                .frame(height: min(CGFloat(options.count) * 32 + 12, 332))
             } else {
                 rowsContent
             }
@@ -733,5 +733,133 @@ private struct QMXDropdownRow: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+// MARK: - Custom Styled Text Field & Multiline Text Area (Non-Native Linear/Notion Craft)
+
+/// Polished single-line custom input with `.plain` textFieldStyle, subtle hover elevation,
+/// optional leading icon, clear button, and soft custom focus ring (no ugly native macOS bezel/halo).
+struct QMXStyledTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var icon: String? = nil
+    var font: Font = QMXTypography.body
+    var height: CGFloat = 36
+    var accentColor: Color = QMXTheme.accent
+    var showClearButton: Bool = true
+
+    @FocusState private var isFocused: Bool
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let radius = QMXTheme.controlRadius + 2
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        HStack(spacing: 8) {
+            if let icon, !icon.isEmpty {
+                Image(systemName: icon)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(isFocused ? accentColor : QMXTheme.textTertiary)
+            }
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .focused($isFocused)
+            if showClearButton && !text.isEmpty && (isFocused || isHovered) {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .help("清空")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: height)
+        .background(
+            shape.fill(isFocused ? QMXTheme.surface : (isHovered ? QMXTheme.surfaceMuted.opacity(0.62) : QMXTheme.field))
+        )
+        .overlay(
+            shape.strokeBorder(
+                isFocused
+                    ? accentColor.opacity(0.75)
+                    : (isHovered ? QMXTheme.cardBorderHover : QMXTheme.borderSubtle),
+                lineWidth: isFocused ? 1.5 : 0.85
+            )
+        )
+        .shadow(color: isFocused ? accentColor.opacity(0.14) : .clear, radius: 5, y: 0)
+        .contentShape(shape)
+        .onTapGesture { isFocused = true }
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = inside
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
+    }
+}
+
+/// Polished multiline custom text area with pixel-aligned placeholder, custom surface tint,
+/// and smooth focus border glow (supports neutral and warm amber note variants).
+struct QMXStyledTextArea: View {
+    let placeholder: String
+    @Binding var text: String
+    var minHeight: CGFloat = 108
+    var maxHeight: CGFloat = 168
+    var accentColor: Color = QMXTheme.accent
+    var fillColor: Color = QMXTheme.field
+    var focusedFillColor: Color = QMXTheme.surface
+    var borderColor: Color = QMXTheme.borderSubtle
+
+    @FocusState private var isFocused: Bool
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let radius = QMXTheme.controlRadius + 2
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 10)
+                    .allowsHitTesting(false)
+            }
+            TextEditor(text: $text)
+                .font(QMXTypography.body)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .scrollContentBackground(.hidden)
+                .focused($isFocused)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(minHeight: minHeight, maxHeight: maxHeight)
+        }
+        .background(
+            shape.fill(isFocused ? focusedFillColor : fillColor)
+        )
+        .overlay(
+            shape.strokeBorder(
+                isFocused
+                    ? accentColor.opacity(0.75)
+                    : (isHovered ? accentColor.opacity(0.35) : borderColor),
+                lineWidth: isFocused ? 1.5 : 0.9
+            )
+        )
+        .shadow(color: isFocused ? accentColor.opacity(0.13) : .clear, radius: 5, y: 0)
+        .contentShape(shape)
+        .onTapGesture { isFocused = true }
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = inside
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
     }
 }

@@ -205,6 +205,15 @@ struct WorkspaceRootView: View {
     @State var isEditingSheetTitle = false
     @State var sheetTitleDraft = ""
     @FocusState var isSheetTitleFocused: Bool
+    @State var isSheetAIDrawerOpen = false
+    @AppStorage("qmx.sheet.aiDrawerWidth") var sheetAIDrawerWidth: Double = 380
+    @State var sheetAIChatText = ""
+    @State var sheetAIAttachments: [StagedAttachment] = []
+    @State var sheetAIContextRefs: [QuickEntryContextRef] = []
+    @State var sheetAITurnIDs: [String] = []
+    @State var sheetAIPendingRefreshTurnID: String? = nil
+    @State var sheetAIPendingProposals: [[String: Any]] = []
+    @State var sheetAIDrawerBoundPath: String = ""
     @FocusState var isSearchFocused: Bool
     @FocusState var isQuickJumpFocused: Bool
     @Namespace var driveToolbarNamespace
@@ -892,7 +901,6 @@ struct WorkspaceRootView: View {
 
     var workspaceTabBar: some View {
         let spaceTabs = currentSpaceTabs
-        let newTabHovered = hoveredTabID == "__new_tab__"
         let isDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
 
         return HStack(alignment: .bottom, spacing: 4) {
@@ -1077,44 +1085,50 @@ struct WorkspaceRootView: View {
 
             Spacer(minLength: 4)
 
-            Menu {
-                Button {
-                    startNewWorkspaceConversation()
-                } label: {
-                    Label("新对话", systemImage: "bubble.left.and.bubble.right")
-                }
-                Button {
-                    filter = .docs
-                    Task { @MainActor in await createDocInCurrentFolder() }
-                } label: {
-                    Label("新建文档 (⌘N)", systemImage: "doc.text")
-                }
-                Button {
-                    filter = .sheets
-                    Task { @MainActor in await createSheetInCurrentFolder() }
-                } label: {
-                    Label("新建空白表格", systemImage: "tablecells")
-                }
-            } label: {
+            QMXDropdownButton(
+                variant: .icon,
+                options: [
+                    QMXDropdownOption(
+                        id: "new_conversation",
+                        title: "新建对话",
+                        icon: "bubble.left.and.bubble.right",
+                        iconColor: QMXTheme.spaceConversations
+                    ) {
+                        startNewWorkspaceConversation()
+                    },
+                    QMXDropdownOption(
+                        id: "new_doc",
+                        title: "新建文档",
+                        icon: "doc.text",
+                        iconColor: QMXTheme.spaceDocs,
+                        shortcut: "⌘N"
+                    ) {
+                        filter = .docs
+                        Task { @MainActor in await createDocInCurrentFolder() }
+                    },
+                    QMXDropdownOption(
+                        id: "new_sheet",
+                        title: "新建空白表格",
+                        icon: "tablecells",
+                        iconColor: QMXTheme.spaceSheets
+                    ) {
+                        filter = .sheets
+                        Task { @MainActor in await createSheetInCurrentFolder() }
+                    },
+                ],
+                minMenuWidth: 196,
+                showChevron: false,
+                customTint: QMXTheme.textPrimary,
+                customFill: QMXTheme.surface
+            ) {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(newTabHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                    .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(newTabHovered ? QMXTheme.tabHoverFill : .clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .frame(width: 10, height: 12)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .shadow(color: QMXTheme.cardShadow.opacity(0.45), radius: 2, y: 1)
             .padding(.bottom, 6)
-            .onHover { inside in
-                hoveredTabID = inside ? "__new_tab__" : (hoveredTabID == "__new_tab__" ? nil : hoveredTabID)
-            }
-            .help("新建对话、文档或表格")
             .padding(.trailing, 10)
+            .help("新建对话、文档或表格")
         }
         .frame(height: 40, alignment: .bottom)
         .animation(

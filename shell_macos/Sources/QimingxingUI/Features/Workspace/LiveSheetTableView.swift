@@ -96,6 +96,7 @@ struct WorkspaceSmartTablePane: View {
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
+    var onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -121,7 +122,8 @@ struct WorkspaceSmartTablePane: View {
                 onDeleteScript: onDeleteScript,
                 onUploadAttachment: onUploadAttachment,
                 onDownloadAttachment: onDownloadAttachment,
-                onProposalApplied: onProposalApplied
+                onProposalApplied: onProposalApplied,
+                onOpenAIDrawer: onOpenAIDrawer
             )
         }
     }
@@ -181,6 +183,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
+    let onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -293,6 +296,11 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 requestScripts()
             case "sheet.context_changed":
                 parent.bridge.sendContextChanged(dict)
+            case "sheet.open_ai_drawer":
+                let prefill = (dict["prompt"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let toggle = (dict["toggle"] as? Bool) ?? false
+                parent.onOpenAIDrawer?(prefill?.isEmpty == false ? prefill : nil, toggle)
             case "sheet.ask_ai":
                 let requestId = (dict["request_id"] as? String) ?? ""
                 let prompt = ((dict["prompt"] as? String) ?? "")

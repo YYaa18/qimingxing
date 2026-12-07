@@ -187,4 +187,45 @@ describe("VirtualSheetGrid", () => {
     expect(onAddRow).toHaveBeenCalledTimes(1);
     expect(onAskAI).toHaveBeenCalledTimes(1);
   });
+
+  it("toggles checkbox on single click without double toggling on dblclick", () => {
+    const { root, grid, onEditCell } = mount();
+    const fixture = buildFixture(4, 9);
+    grid.setData(fixture);
+
+    const checkboxCell = root.querySelector<HTMLElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="done"]'
+    );
+    expect(checkboxCell).not.toBeNull();
+    const initial = Boolean(fixture.rows[0].done);
+
+    checkboxCell?.click();
+    expect(onEditCell).toHaveBeenCalledTimes(1);
+    expect(onEditCell).toHaveBeenCalledWith("r000001", "done", !initial);
+
+    checkboxCell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(onEditCell).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses Chinese field type labels in header tooltips and supports dblclick column edit", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const onEditColumn = vi.fn();
+    const grid = new VirtualSheetGrid(root, {
+      onSelectionChange: vi.fn(),
+      onOpenRow: vi.fn(),
+      onEditColumn,
+    });
+    grid.setData(buildFixture(3, 5));
+
+    const amountHeader = root.querySelector<HTMLElement>(
+      '.grid-header-cell[data-column-id="amount"]'
+    );
+    expect(amountHeader).not.toBeNull();
+    expect(amountHeader?.getAttribute("title")).toContain("货币");
+    expect(amountHeader?.getAttribute("title")).not.toContain("currency");
+
+    amountHeader?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(onEditColumn).toHaveBeenCalledWith("amount");
+  });
 });

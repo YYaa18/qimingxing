@@ -36,24 +36,31 @@ struct ProfileMeta: Identifiable, Hashable, Sendable {
 
     var id: String { name }
 
-    /// Concise model name without redundant vendor prefixes (e.g. "Google Gemini · ").
+    /// Concise model name without redundant vendor prefixes (e.g. "Google Gemini · ", "阶跃星辰 Step Plan · ").
     var displayModelName: String {
-        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let range = trimmedLabel.range(of: " · ") {
-            let suffix = trimmedLabel[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !suffix.isEmpty {
-                return suffix
-            }
-        }
-        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedModel.isEmpty {
-            if let slash = trimmedModel.lastIndex(of: "/") {
-                let tail = trimmedModel[trimmedModel.index(after: slash)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripSlashPrefix: (String) -> String = { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let slash = trimmed.lastIndex(of: "/") {
+                let tail = trimmed[trimmed.index(after: slash)...].trimmingCharacters(in: .whitespacesAndNewlines)
                 if !tail.isEmpty { return tail }
             }
+            return trimmed
+        }
+
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        for separator in [" · ", "·"] {
+            if let range = trimmedLabel.range(of: separator) {
+                let suffix = stripSlashPrefix(String(trimmedLabel[range.upperBound...]))
+                if !suffix.isEmpty {
+                    return suffix
+                }
+            }
+        }
+        let trimmedModel = stripSlashPrefix(model)
+        if !trimmedModel.isEmpty {
             return trimmedModel
         }
-        return trimmedLabel.isEmpty ? name : trimmedLabel
+        return trimmedLabel.isEmpty ? name : stripSlashPrefix(trimmedLabel)
     }
 
     /// Stitch Screen 17 compact right-aligned capability/origin meta tag (never raw internal profile IDs).

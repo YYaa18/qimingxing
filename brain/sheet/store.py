@@ -608,12 +608,19 @@ class SheetStore:
                 raise SheetStoreError(f"第 {index + 1} 个操作缺少 column")
             column = dict(column)
             column_id = str(column.get("column_id") or column.get("id") or "").strip()
+            col_name = str(column.get("name") or "").strip()
             if not column_id:
-                raise SheetStoreError("add_column 需要 column_id")
+                if not col_name:
+                    raise SheetStoreError("add_column 需要 column_id 或 name")
+                existing_ids = {str(c.get("column_id") or "") for c in columns}
+                next_idx = len(columns) + 1
+                while f"c_{next_idx}" in existing_ids:
+                    next_idx += 1
+                column_id = f"c_{next_idx}"
             if find_column(column_id):
                 raise SheetStoreError(f"列已存在: {column_id}")
             column["column_id"] = column_id
-            column["name"] = str(column.get("name") or column_id).strip()
+            column["name"] = col_name or column_id
             column["type"] = str(column.get("type") or "text").strip()
             columns.append(column)
             return f"新增列 {column.get('name')}"
@@ -647,6 +654,8 @@ class SheetStore:
             target = find_column(column_id)
             if target is None:
                 raise SheetStoreError(f"列不存在: {column_id}")
+            if len(columns) <= 1:
+                raise SheetStoreError("表格至少保留一列")
             columns.remove(target)
             for row in rows:
                 row.pop(column_id, None)

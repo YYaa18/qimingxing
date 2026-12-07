@@ -76,15 +76,6 @@ extension WorkspaceRootView {
                         .buttonStyle(.qmxIcon)
                         .help("复制整段对话")
                     }
-
-                    Button {
-                        startNewWorkspaceConversation()
-                    } label: {
-                        Label("新对话", systemImage: "plus")
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .buttonStyle(.qmxSecondary)
-                    .help("在工作区开启一段新的独立对话")
                 }
                 .padding(.horizontal, 20)
                 .frame(height: QMXTheme.topbarHeight)
@@ -93,56 +84,63 @@ extension WorkspaceRootView {
 
                 Divider().opacity(0.45)
 
-                // Traditional Chat Stream (Right-aligned user bubbles + Left-aligned AI prose)
-                ScrollView {
-                    if thread.turns.isEmpty {
-                        newThreadEmptyWelcome(thread)
-                            .padding(.horizontal, 36)
-                            .padding(.top, 72)
-                            .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .center)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 26) {
-                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
-                                let isLast = idx == thread.turns.count - 1
-                                turnView(turn, isLatestTurn: isLast)
-                                    .id(turn.id)
-                            }
+                // Traditional Chat Stream + Adaptive Floating Composer
+                GeometryReader { paneGeo in
+                    let paneWidth = paneGeo.size.width
+                    let lanePadding: CGFloat = paneWidth < 560 ? 14 : (paneWidth < 760 ? 22 : 32)
+                    let laneMaxWidth: CGFloat = min(920, max(QMXTheme.readingMaxWidth, paneWidth - lanePadding * 2))
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            if thread.turns.isEmpty {
+                                newThreadEmptyWelcome(thread)
+                                    .padding(.horizontal, lanePadding)
+                                    .padding(.top, 72)
+                                    .frame(maxWidth: laneMaxWidth, alignment: .center)
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                            } else {
+                                LazyVStack(alignment: .leading, spacing: 26) {
+                                    ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                                        let isLast = idx == thread.turns.count - 1
+                                        turnView(turn, isLatestTurn: isLast)
+                                            .id(turn.id)
+                                    }
 
-                            Color.clear
-                                .frame(height: 1)
-                                .id("workspace-thread-bottom")
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .id("workspace-thread-bottom")
+                                }
+                                .padding(.horizontal, lanePadding)
+                                .padding(.top, 24)
+                                .padding(.bottom, 20)
+                                .frame(maxWidth: laneMaxWidth, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                            }
                         }
-                        .padding(.horizontal, 36)
-                        .padding(.top, 24)
-                        .padding(.bottom, 20)
-                        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                        .scrollIndicators(.hidden)
+                        .clipped()
+                        .onAppear {
+                            scrollThreadToBottom(proxy)
+                        }
+                        .onChange(of: thread.id) { _ in
+                            scrollThreadToBottom(proxy)
+                        }
+                        .onChange(of: thread.turns.count) { _ in
+                            scrollThreadToBottom(proxy)
+                        }
+                        .onChange(of: thread.turns.last?.body) { _ in
+                            scrollThreadToBottom(proxy)
+                        }
+                        .onChange(of: thread.turns.last?.media?.count) { _ in
+                            scrollThreadToBottom(proxy)
+                        }
+                        .onChange(of: thread.updatedAt) { _ in
+                            scrollThreadToBottom(proxy)
+                        }
+
+                        // Floating Rounded Adaptive Chat Composer
+                        threadContinueDock(thread, lanePadding: lanePadding, laneMaxWidth: laneMaxWidth)
                     }
                 }
-                .scrollIndicators(.hidden)
-                .clipped()
-                .onAppear {
-                    scrollThreadToBottom(proxy)
-                }
-                .onChange(of: thread.id) { _ in
-                    scrollThreadToBottom(proxy)
-                }
-                .onChange(of: thread.turns.count) { _ in
-                    scrollThreadToBottom(proxy)
-                }
-                .onChange(of: thread.turns.last?.body) { _ in
-                    scrollThreadToBottom(proxy)
-                }
-                .onChange(of: thread.turns.last?.media?.count) { _ in
-                    scrollThreadToBottom(proxy)
-                }
-                .onChange(of: thread.updatedAt) { _ in
-                    scrollThreadToBottom(proxy)
-                }
-
-                // Floating Rounded Traditional Chat Composer
-                threadContinueDock(thread)
             }
             .background(QMXTheme.surface)
         }
@@ -196,7 +194,11 @@ extension WorkspaceRootView {
         }
     }
 
-    func threadContinueDock(_ thread: WorkspaceThread) -> some View {
+    func threadContinueDock(
+        _ thread: WorkspaceThread,
+        lanePadding: CGFloat = 28,
+        laneMaxWidth: CGFloat = QMXTheme.readingMaxWidth
+    ) -> some View {
         let isTodayThread = Calendar.current.isDateInToday(thread.day)
         return QMXChatComposer(
             brainClient: brainClient,
@@ -216,10 +218,10 @@ extension WorkspaceRootView {
                 brainClient.cancelActiveTurn(reason: "user_cancelled")
             }
         )
-        .padding(.horizontal, 36)
+        .padding(.horizontal, lanePadding)
         .padding(.top, 6)
         .padding(.bottom, 16)
-        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+        .frame(maxWidth: laneMaxWidth, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
