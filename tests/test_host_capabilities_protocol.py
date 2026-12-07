@@ -30,6 +30,8 @@ from protocol.models import (
     parse_payload,
 )
 
+pytestmark = pytest.mark.timeout(60)
+
 
 class _RecordingLocalAdapter(LocalPlatformAdapter):
     """Test double for the Local Platform Adapter seam."""
