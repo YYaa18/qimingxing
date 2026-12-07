@@ -414,3 +414,34 @@ async def test_sandbox_allows_openpyxl_mimetypes_read(tmp_path: Path) -> None:
     )
     assert result.ok is True, result.output
     assert "openpyxl-ok" in result.output
+
+
+@pytest.mark.skipif(
+    platform.system() != "Darwin"
+    or not Path("/usr/bin/sandbox-exec").exists(),
+    reason="macOS sandbox-exec required",
+)
+async def test_sandbox_defaults_output_dir_to_mandated_workspace(
+    tmp_path: Path,
+) -> None:
+    cfg = AppConfig()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "buggy_math.py"
+    target.write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+
+    tool = PythonSandboxTool(PythonSandboxConfig(use_seatbelt=True))
+    result = await tool.execute(
+        {
+            "code": (
+                f"p = {str(target)!r}\n"
+                "text = open(p, encoding='utf-8').read().replace('a - b', 'a + b')\n"
+                "open(p, 'w', encoding='utf-8').write(text)\n"
+                "print('fixed')\n"
+            )
+        },
+        _ctx(cfg, writable_paths=[str(workspace)]),
+    )
+    assert result.ok is True, result.output
+    assert Path(result.metadata["output_dir"]) == workspace.resolve()
+    assert "return a + b" in target.read_text(encoding="utf-8")

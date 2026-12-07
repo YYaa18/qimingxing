@@ -38,33 +38,15 @@ extension WorkspaceRootView {
                 .help("刷新智能表列表")
                 .accessibilityLabel("刷新智能表列表")
 
-                Menu {
-                    Button("新建空白表") {
-                        Task { @MainActor in await createSheetDirectly() }
-                    }
-                    Button("导入 CSV / XLSX…") {
-                        isImportingSheet = true
-                    }
-                    Divider()
-                    Button("导出当前表为 CSV…") {
-                        Task { @MainActor in await exportSheet(format: "csv") }
-                    }
-                    .disabled(sheetListExportPath == nil)
-                    Button("导出当前表为 XLSX…") {
-                        Task { @MainActor in await exportSheet(format: "xlsx") }
-                    }
-                    .disabled(sheetListExportPath == nil)
-                    Divider()
-                    Button("删除当前表…") {
-                        Task { @MainActor in await deleteCurrentSheet() }
-                    }
-                    .disabled(sheetListExportPath == nil)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 12, weight: .regular))
+                QMXDropdownButton(
+                    variant: .icon,
+                    options: sheetFileActionOptions,
+                    minMenuWidth: 196,
+                    showChevron: false
+                ) {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
                 .help("导入或导出智能表")
                 .accessibilityLabel("导入或导出智能表")
 
@@ -203,28 +185,70 @@ extension WorkspaceRootView {
 
     @ViewBuilder
     var sheetDetailView: some View {
+        let currentTitle = (store.sheetPayload?["title"] as? String) ?? ""
+        let currentPath = (store.sheetPayload?["sheet_path"] as? String) ?? ""
+        let currentRev = (store.sheetPayload?["revision"] as? String) ?? ""
+        let rowCount = (store.sheetPayload?["rows"] as? [[String: Any]])?.count ?? 0
+        let colCount = ((store.sheetPayload?["schema"] as? [String: Any])?["columns"] as? [[String: Any]])?.count ?? 0
         VStack(spacing: 0) {
-            if (!filter.usesDriveBrowser && isListCollapsed) || detailNeedsTrafficLightClearance {
+            if filter.usesDriveBrowser || isListCollapsed || detailNeedsTrafficLightClearance {
                 HStack(spacing: 8) {
-                    if !filter.usesDriveBrowser && isListCollapsed {
+                    if filter.usesDriveBrowser {
+                        Button {
+                            showDriveBrowser = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("表格")
+                            }
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        .help("返回表格列表 (⌘[)")
+                    } else if isListCollapsed {
                         sheetListExpandButton
                     }
-                    if let title = store.sheetPayload?["title"] as? String, !title.isEmpty {
-                        Text(title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 12)
-                .padding(.trailing, 12)
-                .frame(height: 36)
-                .background(QMXTheme.surface)
 
-                Rectangle()
-                    .fill(QMXTheme.hairline)
-                    .frame(height: 1)
+                    sheetEditableTitleControl(
+                        title: currentTitle,
+                        path: currentPath,
+                        revision: currentRev
+                    )
+
+                    if store.sheetPayload != nil {
+                        Text("\(rowCount) 行 · \(colCount) 列")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .monospacedDigit()
+                            .padding(.horizontal, 7)
+                            .frame(height: 22)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(QMXTheme.surfaceMuted.opacity(0.6))
+                            )
+                    }
+
+                    Spacer(minLength: 8)
+
+                    QMXDropdownButton(
+                        variant: .icon,
+                        options: sheetFileActionOptions,
+                        minMenuWidth: 196,
+                        showChevron: false
+                    ) {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .help("导入、导出或管理当前表格")
+                }
+                .qmxTopBarLeadingClearance(base: 16, enabled: detailNeedsTrafficLightClearance)
+                .padding(.trailing, 16)
+                .frame(height: QMXTheme.topbarHeight)
+                .background(QMXTheme.surface)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                }
+                .zIndex(2)
             }
 
             if let payload = store.sheetPayload {
@@ -411,6 +435,130 @@ extension WorkspaceRootView {
             .help("展开目录列表 (⌘\\)")
             .accessibilityLabel("展开目录列表")
         }
+    }
+
+    @ViewBuilder
+    func sheetEditableTitleControl(title: String, path: String, revision: String) -> some View {
+        let shownTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "未命名表格"
+            : title
+        if isEditingSheetTitle {
+            TextField("输入表格名称", text: $sheetTitleDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(QMXTheme.textPrimary)
+                .focused($isSheetTitleFocused)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 120, maxWidth: 280, minHeight: 26, maxHeight: 26)
+                .qmxField()
+                .onSubmit {
+                    commitSheetTitleEdit(currentTitle: title, path: path, revision: revision)
+                }
+                .onExitCommand {
+                    isEditingSheetTitle = false
+                }
+                .onChange(of: isSheetTitleFocused) { focused in
+                    if !focused && isEditingSheetTitle {
+                        commitSheetTitleEdit(currentTitle: title, path: path, revision: revision)
+                    }
+                }
+        } else {
+            Button {
+                guard !path.isEmpty else { return }
+                sheetTitleDraft = shownTitle == "未命名表格" ? "" : shownTitle
+                isEditingSheetTitle = true
+                DispatchQueue.main.async {
+                    isSheetTitleFocused = true
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(shownTitle)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(shownTitle == "未命名表格" ? QMXTheme.textSecondary : QMXTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary.opacity(0.65))
+                }
+                .padding(.horizontal, 7)
+                .frame(height: 26)
+                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(path.isEmpty ? "智能表格" : "点击重命名表格 · \(path)")
+        }
+    }
+
+    func commitSheetTitleEdit(currentTitle: String, path: String, revision: String) {
+        let trimmed = sheetTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEditingSheetTitle = false
+        guard !path.isEmpty, !trimmed.isEmpty, trimmed != currentTitle else { return }
+        store.updateSheetTitleLocally(path: path, title: trimmed)
+        syncActiveTab()
+        Task { @MainActor in
+            let result = await brainClient.writeSheet(
+                path: path,
+                baseRevision: revision,
+                ops: [["op": "set_title", "title": trimmed]]
+            )
+            if result.ok {
+                await store.loadSheet(path: path)
+                await store.loadSheetIndex()
+                syncActiveTab()
+            } else {
+                await store.loadSheet(path: path)
+                showSheetTransfer(result.message.isEmpty ? "重命名失败" : result.message, isError: true)
+            }
+        }
+    }
+
+    private var sheetFileActionOptions: [QMXDropdownOption] {
+        let hasExportable = sheetListExportPath != nil
+        return [
+            QMXDropdownOption(
+                id: "new_sheet",
+                title: "新建空白表",
+                icon: "tablecells",
+                iconColor: QMXTheme.spaceSheets
+            ) {
+                Task { @MainActor in await createSheetDirectly() }
+            },
+            QMXDropdownOption(
+                id: "import_sheet",
+                title: "导入 CSV / XLSX…",
+                icon: "square.and.arrow.down"
+            ) {
+                isImportingSheet = true
+            },
+            QMXDropdownOption(
+                id: "export_csv",
+                title: "导出为 CSV…",
+                icon: "arrow.up.doc",
+                isDisabled: !hasExportable,
+                isDividerBefore: true
+            ) {
+                Task { @MainActor in await exportSheet(format: "csv") }
+            },
+            QMXDropdownOption(
+                id: "export_xlsx",
+                title: "导出为 XLSX…",
+                icon: "tablecells.badge.ellipsis",
+                isDisabled: !hasExportable
+            ) {
+                Task { @MainActor in await exportSheet(format: "xlsx") }
+            },
+            QMXDropdownOption(
+                id: "delete_sheet",
+                title: "删除当前表…",
+                icon: "trash",
+                isDestructive: true,
+                isDisabled: !hasExportable,
+                isDividerBefore: true
+            ) {
+                Task { @MainActor in await deleteCurrentSheet() }
+            },
+        ]
     }
 
     private var sheetListExportPath: String? {

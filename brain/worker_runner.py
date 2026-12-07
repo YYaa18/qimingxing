@@ -39,6 +39,7 @@ from brain.worker_bundle import (
     write_report_artifact,
 )
 from brain.worker_context import build_worker_context
+from brain.worker_harness import apply_lean_tool_policy
 from brain.worker_plan import (
     PlanUpdateTool,
     WorkerPlan,
@@ -213,6 +214,8 @@ class WorkerRunMixin:
         manager = getattr(self, "skill_manager", None)
         if manager is None:
             return
+        if str((record.checkpoint or {}).get("harness_policy") or "control") == "lean":
+            return
         try:
             manager.schedule_learn_from_trace(
                 user_text=record.goal_prompt,
@@ -232,6 +235,8 @@ class WorkerRunMixin:
     ) -> None:
         manager = getattr(self, "skill_manager", None)
         if manager is None:
+            return
+        if str((record.checkpoint or {}).get("harness_policy") or "control") == "lean":
             return
         try:
             manager.schedule_learn_pitfall(
@@ -316,6 +321,9 @@ class WorkerRunMixin:
     ) -> None:
         task_id = record.task_id
         base_mandate = WorkerMandate.from_dict(record.mandate)
+        harness_policy = str((record.checkpoint or {}).get("harness_policy") or "control")
+        if harness_policy not in ("control", "lean"):
+            harness_policy = "control"
         profile_projection: Optional[ProfileProjection] = None
         profile_config = getattr(self.config.tools, "worker_profiles", None)
         if profile_config is not None and getattr(profile_config, "enabled", False):
@@ -490,6 +498,19 @@ class WorkerRunMixin:
                 if prep_rec is not None:
                     await self._emit_status(prep_rec)
 
+                skill_visibility = (
+                    profile_projection.skill_visibility
+                    if profile_projection is not None
+                    else "inherit"
+                )
+                pinned_skill_ids = (
+                    profile_projection.pinned_skill_ids
+                    if profile_projection is not None
+                    else None
+                )
+                if harness_policy == "lean":
+                    skill_visibility = "strict"
+                    pinned_skill_ids = []
                 context_bundle = await build_worker_context(
                     goal_prompt=record.goal_prompt,
                     backend=self.backend,
@@ -508,21 +529,13 @@ class WorkerRunMixin:
                     external_skill_store=getattr(
                         self, "external_skill_store", None
                     ),
-                    skill_visibility=(
-                        profile_projection.skill_visibility
-                        if profile_projection is not None
-                        else "inherit"
-                    ),
+                    skill_visibility=skill_visibility,
                     allowed_skill_tags=(
                         profile_projection.allowed_skill_tags
                         if profile_projection is not None
                         else None
                     ),
-                    pinned_skill_ids=(
-                        profile_projection.pinned_skill_ids
-                        if profile_projection is not None
-                        else None
-                    ),
+                    pinned_skill_ids=pinned_skill_ids,
                 )
                 if context_bundle.decision_usages:
                     usages.extend(context_bundle.decision_usages)
@@ -654,6 +667,21 @@ class WorkerRunMixin:
                         else None
                     ),
                 )
+                if harness_policy == "lean":
+                    apply_lean_tool_policy(sub_registry, mandate.allowed_packs)
+                await _checkpoint_with(
+                    {
+                        "harness_visible_tools": sorted(
+                            tool.name for tool in sub_registry.list_tools()
+                        )
+                    }
+                )
+                await self.backend.update_background_task(
+                    task_id,
+                    checkpoint=context_checkpoint,
+                    last_heartbeat_at=time.time(),
+                )
+                checkpoint = dict(context_checkpoint)
 
                 def _profile_for_step(step_idx: int) -> Optional[str]:
                     if watchdog_replan_step["value"] == step_idx:
@@ -1229,12 +1257,27 @@ class WorkerRunMixin:
                         summary_text,
                         "task_failure",
                     )
-                await self._maybe_archive_wiki(
-                    record,
-                    summary_text,
-                    trace_steps,
-                    verify_ok=verify_ok,
-                )
+                organizer = getattr(self, "wiki_organizer", None)
+                if organizer is not None:
+                    if verify_ok:
+                        try:
+                            await organizer.enqueue(
+                                event_key=f"worker:{record.task_id}",
+                                kind="worker",
+                                ref_id=record.task_id,
+                                session_id=record.source_session_id,
+                                occurred_at=record.finished_at or time.time(),
+                                run_mode=str((record.checkpoint or {}).get("run_mode") or "prod"),
+                            )
+                        except Exception:
+                            logger.warning("Wiki organize enqueue failed for task %s", record.task_id, exc_info=True)
+                else:
+                    await self._maybe_archive_wiki(
+                        record,
+                        summary_text,
+                        trace_steps,
+                        verify_ok=verify_ok,
+                    )
 
                 async with self._ticket_transition_lock:
                     if (

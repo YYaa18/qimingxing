@@ -178,6 +178,9 @@ def test_tasks_api_exposes_phase_telemetry_and_block_reason(tmp_path: Path) -> N
             "sandbox_used": True,
             "wiki_topic_path": "topics/data.md",
             "wiki_topic_title": "数据分析",
+            "harness_policy": "lean",
+            "harness_visible_tools": ["doc_generate", "memory_search"],
+            "injected_skill_ids": [],
         },
         watchdog_state={
             "block_reason": "全局超时未获进展",
@@ -194,5 +197,8 @@ def test_tasks_api_exposes_phase_telemetry_and_block_reason(tmp_path: Path) -> N
         assert item["block_reason"] == "全局超时未获进展"
         assert item["watchdog_reason"] == "连续重复同一工具"
         assert item["wiki_topic_path"] == "topics/data.md"
+        assert item["harness_policy"] == "lean"
+        assert item["harness_visible_tools"] == ["doc_generate", "memory_search"]
+        assert item["injected_skill_ids"] == []
     finally:
         asyncio.run(backend.close())

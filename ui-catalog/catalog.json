@@ -212,6 +212,84 @@
       },
       "status": "custom-shell",
       "reason": "智能表是工作区详情中的可编辑 WebView Pane，由表格路由与 bridge 管理。"
+    },
+    {
+      "id": "page.veins-center",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
+        "symbol": "VeinsCenterView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView.swift",
+        "symbol": "WorkspaceRootView"
+      },
+      "status": "custom-shell",
+      "reason": "脉络多标签容器承载脉络库与多条空间拓扑画布标签页，拥有专用浏览器式标签条。"
+    },
+    {
+      "id": "page.veins-library",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift",
+        "symbol": "VeinsLibraryView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
+        "symbol": "VeinsCenterView"
+      },
+      "status": "custom-shell",
+      "reason": "脉络库提供微缩拓扑卡片画布预览与精简列表双视图，复用 QMXSearchField 与 QMXSegmentedControl。"
+    },
+    {
+      "id": "page.vein-canvas",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinCanvasView.swift",
+        "symbol": "VeinCanvasView"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
+        "symbol": "VeinsCenterView"
+      },
+      "status": "custom-shell",
+      "reason": "脉络详细画布是可平移缩放的空间关系图谱与右侧可折叠 QMXChatComposer 对话抽屉。"
+    },
+    {
+      "id": "page.vein-create-sheet",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift",
+        "symbol": "VeinCreateSheet"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsLibraryView.swift",
+        "symbol": "VeinsLibraryView"
+      },
+      "status": "custom-shell",
+      "reason": "新建脉络模态框用于定义根节点主题、初始分支与语义色标。"
+    },
+    {
+      "id": "page.vein-node-editor-sheet",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinNodeEditorSheet.swift",
+        "symbol": "VeinNodeEditorSheet"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
+        "symbol": "VeinsCenterView"
+      },
+      "status": "custom-shell",
+      "reason": "脉络通用节点内容与独立琥珀色备注编辑模态框，按节点角色动态切换属性栏。"
+    },
+    {
+      "id": "page.vein-resource-picker-sheet",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinResourcePickerSheet.swift",
+        "symbol": "VeinResourcePickerSheet"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
+        "symbol": "VeinsCenterView"
+      },
+      "status": "custom-shell",
+      "reason": "冷启动工作区资源多选挂载模态框，锁定目标分支并展示已挂载徽标。"
     }
   ],
   "entries": [
@@ -845,7 +923,8 @@
         "markdown",
         "metrics",
         "timeline",
-        "comparison"
+        "comparison",
+        "interactive_html"
       ],
       "states": [
         "expanded",
@@ -856,7 +935,8 @@
       "dependencies": [
         "OutputCardItem",
         "CardActionItem",
-        "Markdown 渲染"
+        "Markdown 渲染",
+        "QMXInteractiveHTMLView"
       ],
       "accessibility": [
         "折叠按钮暴露展开状态",
@@ -877,12 +957,80 @@
       },
       "related": [
         "swift.structured-cards",
-        "swift.markdown-table"
+        "swift.markdown-table",
+        "swift.interactive-html-card"
       ],
       "notes": [
         "dismiss action 的实际语义是折叠卡片，不是退出应用。"
       ],
       "verifiedAt": "2026-12-05"
+    },
+    {
+      "id": "swift.interactive-html-card",
+      "title": "交互式 HTML 沙箱卡片",
+      "category": "cards",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Cards/QMXInteractiveHTMLView.swift",
+        "symbol": "QMXInteractiveHTMLView / QMXInteractiveHTMLDocumentBuilder / QMXInteractiveSurfaceStateStore"
+      },
+      "usage": {
+        "when": "渲染 qmx.interactive_html 的离线交互计算器、筛选器、可点击 SVG 或小型工具。",
+        "notWhen": "静态指标、时间线和简单对比；这些继续使用原生结构化卡片。",
+        "example": "QMXInteractiveHTMLView(cardId: card.cardId, htmlContent: card.htmlContent, dataModelJSON: card.dataModelJSON, heightHint: card.heightHint)"
+      },
+      "tokens": [
+        "semantic.light.surface.elevated",
+        "semantic.dark.surface.elevated",
+        "semantic.light.text.primary",
+        "semantic.dark.text.primary",
+        "semantic.light.accent.default",
+        "semantic.dark.accent.default",
+        "primitive.radius.card",
+        "primitive.space.md"
+      ],
+      "variants": [
+        "calculator",
+        "filterable-list",
+        "interactive-diagram"
+      ],
+      "states": [
+        "loading",
+        "interactive",
+        "state-restored",
+        "height-clamped",
+        "markdown-fallback",
+        "navigation-blocked"
+      ],
+      "dependencies": [
+        "WebKit",
+        "OutputCardItem",
+        "QMXTheme",
+        "BrainClient CardAction"
+      ],
+      "accessibility": [
+        "HTML 内容需提供语义化控件与键盘操作路径",
+        "沙箱崩溃或无内容时保留可读 Markdown 兜底",
+        "颜色状态同时提供文本或形状提示"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Features/Cards/QMXInteractiveHTMLView.swift",
+          "label": "沙箱运行时源码参考；真实 WKWebView 视觉与交互尚待真机验收",
+          "fidelity": "reference"
+        }
+      ],
+      "related": [
+        "swift.output-card",
+        "swift.structured-cards"
+      ],
+      "notes": [
+        "headless Swift dump 不渲染真实 WKWebView，不能据此判定视觉或交互通过。",
+        "当前 HTML 允许内联脚本；安全边界依赖断网 CSP、导航拦截、服务端过滤与动作白名单。"
+      ],
+      "verifiedAt": "2026-12-06"
     },
     {
       "id": "swift.structured-cards",

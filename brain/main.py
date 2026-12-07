@@ -27,6 +27,7 @@ from brain.app.routes.sheet import build_sheet_router
 from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
 from brain.app.routes.traces import build_traces_router
+from brain.app.routes.veins import build_veins_router
 from brain.app.routes.worker_profiles import build_worker_profiles_router
 from brain.app.routes.workers import build_workers_router
 from brain.app.routes.wiki import build_wiki_router
@@ -144,6 +145,9 @@ def create_app(
         if cfg.wiki.enabled
         else None
     )
+    from brain.veins import VeinStore, resolve_veins_db_path
+
+    vein_store = VeinStore(resolve_veins_db_path(cfg))
     if memory_backend is None:
         # Production SQLite backend runs on its own loop thread so synchronous
         # queries never block streaming/TTS/approvals. Injected test backends
@@ -167,6 +171,16 @@ def create_app(
     from brain.memory.skills import SkillManager
 
     skill_manager = SkillManager(backend, router, cfg.tools.skills)
+    wiki_organizer = None
+    if not _config_injected and wiki_store is not None and cfg.wiki.enabled:
+        from brain.wiki.organizer import WikiOrganizerService
+
+        wiki_organizer = WikiOrganizerService(
+            backend=backend,
+            llm_router=router,
+            wiki_store=wiki_store,
+            config=cfg,
+        )
     from brain.skills.external_store import ExternalSkillStore
 
     external_skill_store = (
@@ -188,6 +202,7 @@ def create_app(
         intent_detector=intent_detector,
         screen_router=screen_router,
         skill_manager=skill_manager,
+        wiki_organizer=wiki_organizer,
         asr_provider=asr_provider,
         tts_provider=tts_provider,
         local_platform_adapter=local_platform_adapter,
@@ -237,6 +252,7 @@ def create_app(
         context_builder=context_builder,
         wiki_store=wiki_store,
         external_skill_store=external_skill_store,
+        wiki_organizer=wiki_organizer,
     )
     hub.task_runner = task_runner
 
@@ -290,6 +306,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await backend.initialize()
+        if wiki_organizer is not None:
+            try:
+                await wiki_organizer.start()
+            except Exception:
+                logger.warning("Wiki organizer startup degraded", exc_info=True)
         try:
             await trace_emitter.start()
         except Exception:
@@ -355,6 +376,11 @@ def create_app(
         try:
             yield
         finally:
+            if wiki_organizer is not None:
+                try:
+                    await wiki_organizer.stop()
+                except Exception:
+                    logger.debug("Wiki organizer shutdown degraded", exc_info=True)
             await task_runner.shutdown()
             try:
                 await proposal_service.stop()
@@ -532,6 +558,7 @@ def create_app(
         probe_transport=probe_transport,
         wiki_store=wiki_store,
         external_skill_store=external_skill_store,
+        vein_store=vein_store,
     )
     app.include_router(build_memory_router(deps=deps))
 
@@ -564,6 +591,8 @@ def create_app(
     app.include_router(build_wiki_router(deps=deps))
 
     app.include_router(build_sheet_router(deps=deps))
+
+    app.include_router(build_veins_router(deps=deps))
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

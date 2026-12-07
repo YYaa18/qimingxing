@@ -221,6 +221,7 @@ class ToolExecutionContext:
         on_ui_command: Optional[UICommandSender] = None,
         on_host_capability: Optional[HostCapabilityInvoker] = None,
         on_surface_action: Optional[SurfaceActionInvoker] = None,
+        on_emit_card: Optional[Callable[[Any], Awaitable[None]]] = None,
         on_screen_understand: Optional[ScreenUnderstandInvoker] = None,
         permission_mode: str = "confirm",
         usage_collector: Optional[List[LLMUsage]] = None,
@@ -259,6 +260,7 @@ class ToolExecutionContext:
         self._on_ui_command = on_ui_command
         self._on_host_capability = on_host_capability
         self._on_surface_action = on_surface_action
+        self._on_emit_card = on_emit_card
         self._on_screen_understand = on_screen_understand
         self.permission_mode = normalize_permission_mode(permission_mode)
         self._default_host_broker: Optional[HostCapabilityBroker] = None

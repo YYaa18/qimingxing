@@ -425,14 +425,13 @@ struct QuickEntryRootView: View {
     // MARK: Input (Stitch Screen 15 · 64pt Header + Subtle esc Keycap)
 
     private var inputRow: some View {
-        HStack(spacing: 14) {
-            MorningStarMark(size: 20, color: QMXTheme.textPrimary)
-                .padding(.leading, 2)
+        HStack(alignment: .center, spacing: 12) {
+            MorningStarMark(size: 19, color: QMXTheme.textPrimary)
 
             ChineseIMETextView(
                 text: $inputState.text,
                 focusToken: inputState.focusRequestToken,
-                fontSize: 20,
+                fontSize: 17,
                 placeholder: "问启明星任何问题，或输入内容协同当前文档…",
                 onSubmit: { submitMessage() },
                 onEscape: { handleEscapeAction() },
@@ -446,7 +445,7 @@ struct QuickEntryRootView: View {
                 maxHeight: QuickEntryLayout.inputHeight + inputExtraHeight
             )
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     if isContextPickerVisible {
                         closeContextPicker()
@@ -454,24 +453,35 @@ struct QuickEntryRootView: View {
                         openContextPicker()
                     }
                 } label: {
-                    Text("@")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(
-                            isContextPickerVisible || isAtButtonHovered
-                                ? QMXTheme.textPrimary
-                                : QMXTheme.textSecondary
-                        )
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(
-                                    isContextPickerVisible
-                                        ? QMXTheme.quickEntryPillFillActive
-                                        : (isAtButtonHovered ? QMXTheme.quickEntryPillFill : QMXTheme.quickEntryKeycapFill)
-                                )
-                        )
-                        .contentShape(Rectangle())
+                    HStack(spacing: 4) {
+                        Image(systemName: "at")
+                            .font(QMXTypography.label)
+                        if !inputState.contextRefs.isEmpty {
+                            Text("\(inputState.contextRefs.count)")
+                                .font(QMXTypography.caption)
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(
+                        isContextPickerVisible || isAtButtonHovered || !inputState.contextRefs.isEmpty
+                            ? QMXTheme.textPrimary
+                            : QMXTheme.textSecondary
+                    )
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(
+                                isContextPickerVisible
+                                    ? QMXTheme.quickEntryPillFillActive
+                                    : (isAtButtonHovered ? QMXTheme.quickEntryPillFill : QMXTheme.quickEntryKeycapFill)
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { isAtButtonHovered = $0 }
@@ -479,21 +489,25 @@ struct QuickEntryRootView: View {
 
                 Button(action: handleEscapeAction) {
                     Text("esc")
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
                         .padding(.horizontal, 8)
-                        .frame(height: 24)
+                        .frame(height: 26)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(QMXTheme.quickEntryKeycapFill)
                         )
-                        .contentShape(Rectangle())
+                        .overlay(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .help("关闭 (Esc)")
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .frame(height: QuickEntryLayout.inputHeight + inputExtraHeight)
     }
 
@@ -969,6 +983,7 @@ struct QuickEntryRootView: View {
         case "journal": return "calendar"
         case "source": return "link"
         case "recipe": return "terminal"
+        case "vein", "vein_node": return "point.3.connected.trianglepath.dotted"
         case "worker": return "person.crop.circle.badge.checkmark"
         default: return "at"
         }
@@ -981,6 +996,7 @@ struct QuickEntryRootView: View {
         case "topic": return QMXTheme.spaceConversations
         case "journal": return QMXTheme.spaceToday
         case "source": return QMXTheme.spaceArtifacts
+        case "vein", "vein_node": return QMXTheme.spaceVeins
         case "worker": return QMXTheme.accent
         default: return QMXTheme.textPrimary
         }
@@ -1052,11 +1068,12 @@ struct QuickEntryRootView: View {
     private func loadContextCandidates() async {
         contextPickerLoading = true
         defer { contextPickerLoading = false }
+        async let veins = brainClient.fetchVeinsList()
         async let sheets = brainClient.fetchSheetIndex()
         async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
         async let workers = brainClient.fetchWorkers()
-        let (sheetItems, docItems, topicItems, workerItems) = await (sheets, docs, topics, workers)
+        let (veinItems, sheetItems, docItems, topicItems, workerItems) = await (veins, sheets, docs, topics, workers)
 
         contextCandidates = workerItems
             .filter(\.spec.identity.enabled)
@@ -1066,6 +1083,15 @@ struct QuickEntryRootView: View {
                     ref: item.slug,
                     title: item.spec.identity.name,
                     subtitle: "专职助手 · \(WorkersStore.callAlias(for: item.spec))",
+                    revision: nil
+                )
+            }
+            + veinItems.map { item in
+                QuickEntryContextCandidate(
+                    kind: "vein",
+                    ref: item.id,
+                    title: item.title,
+                    subtitle: "脉络 · \(item.stats.branchCount) 分支 · \(item.stats.nodeCount) 节点",
                     revision: nil
                 )
             }
@@ -1752,23 +1778,32 @@ struct QuickEntryRootView: View {
                                 turnPeakHeight = naturalAnswerChatHeight
                                 onDesiredHeightChange(chatHeight, true)
                             }
-                        }
-                    ) { action in
-                        switch CardActionRouter.route(action.id) {
-                        case .remote:
+                        },
+                        onAction: { action in
+                            switch CardActionRouter.route(action.id) {
+                            case .remote:
+                                brainClient.sendCardAction(
+                                    cardId: card.cardId,
+                                    action: action.id,
+                                    turnId: turn.id
+                                )
+                            case .local:
+                                if action.id == "copy" {
+                                    copyText(card.contentMarkdown)
+                                }
+                            case .ignore:
+                                break
+                            }
+                        },
+                        onSurfaceAction: { actionId, data in
                             brainClient.sendCardAction(
                                 cardId: card.cardId,
-                                action: action.id,
-                                turnId: turn.id
+                                action: actionId,
+                                turnId: turn.id,
+                                data: data
                             )
-                        case .local:
-                            if action.id == "copy" {
-                                copyText(card.contentMarkdown)
-                            }
-                        case .ignore:
-                            break
                         }
-                    }
+                    )
                 }
             }
             .background(
@@ -2466,123 +2501,139 @@ struct QuickEntryRootView: View {
 
             Spacer(minLength: 8)
 
-            // Right: Streamlined controls (Thinking mode + Model switcher + Attachments/Tools menu + New chat + Send/Stop)
-            permissionModeButton
-            if brainClient.profiles.isEmpty {
-                Button {
-                    NotificationCenter.default.post(name: .qmxOpenSettings, object: "routing")
-                } label: {
-                    Text("配置模型")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.accent)
-                }
-                .buttonStyle(.plain)
-                .help("先连接模型服务商并选择对话模型")
-            } else {
-                Button {
-                    let opening = !showModelDrawer
-                    withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
-                        showModelDrawer.toggle()
-                        if showModelDrawer { showFilesDrawer = false }
+            // Right: Aligned precision control bar matching QMXChatComposer (Permission + Model + Tools + New + Send/Stop)
+            HStack(spacing: 6) {
+                permissionModeButton
+
+                if brainClient.profiles.isEmpty {
+                    Button {
+                        NotificationCenter.default.post(name: .qmxOpenSettings, object: "routing")
+                    } label: {
+                        Text("配置模型")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.accent)
                     }
-                } label: {
-                    let isOpen = showModelDrawer || previewShowModelDrawer
-                    Text("\(activeModelLabel) \(isOpen ? "▴" : "▾")")
-                        .font(.system(size: 12, weight: isOpen ? .medium : .regular))
-                        .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textTertiary)
+                    .buttonStyle(.plain)
+                    .help("先连接模型服务商并选择对话模型")
+                } else {
+                    Button {
+                        let opening = !showModelDrawer
+                        withAnimation(QMXMotion.animation(opening ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
+                            showModelDrawer.toggle()
+                            if showModelDrawer { showFilesDrawer = false }
+                        }
+                    } label: {
+                        let isOpen = showModelDrawer || previewShowModelDrawer
+                        HStack(spacing: 4) {
+                            Text(activeModelLabel)
+                                .font(QMXTypography.label)
+                                .lineLimit(1)
+                            Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .opacity(0.75)
+                        }
+                        .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textSecondary)
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .background(
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(isOpen ? QMXTheme.accentSoft : .clear)
                         )
-                        .contentShape(Rectangle())
+                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("切换推理模型")
                 }
-                .buttonStyle(.plain)
-                .help("切换推理模型")
-            }
 
-            Menu {
-                Button {
-                    pickAttachmentFile()
-                } label: {
-                    Label("添加本地文件…", systemImage: "paperclip")
+                QMXDropdownButton(
+                    variant: .icon,
+                    options: [
+                        QMXDropdownOption(
+                            id: "attach_file",
+                            title: "添加本地文件…",
+                            icon: "paperclip"
+                        ) {
+                            pickAttachmentFile()
+                        },
+                        QMXDropdownOption(
+                            id: "spatial_lasso",
+                            title: "屏幕圈选问答",
+                            icon: "viewfinder",
+                            isDividerBefore: true
+                        ) {
+                            NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
+                        },
+                        QMXDropdownOption(
+                            id: "voice_input",
+                            title: "语音输入",
+                            subtitle: "或长按 ⌥Space",
+                            icon: "mic",
+                            isDividerBefore: true
+                        ) {
+                            NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
+                        },
+                        QMXDropdownOption(
+                            id: "toggle_tts",
+                            title: brainClient.ttsEnabled ? "关闭朗读回答" : "开启朗读回答",
+                            icon: brainClient.ttsEnabled ? "speaker.wave.2.fill" : "speaker.slash"
+                        ) {
+                            brainClient.setTTSEnabled(!brainClient.ttsEnabled)
+                        },
+                    ],
+                    arrowEdge: .top,
+                    minMenuWidth: 196,
+                    showChevron: false
+                ) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 13, weight: .regular))
                 }
-                Divider()
-                Button {
-                    NotificationCenter.default.post(name: .qmxStartSpatialLasso, object: nil)
-                } label: {
-                    Label("屏幕圈选问答", systemImage: "viewfinder")
-                }
-                Divider()
-                Button {
-                    NotificationCenter.default.post(name: .qmxToggleWalkieTalkie, object: nil)
-                } label: {
-                    Label("语音输入（或长按 ⌥Space）", systemImage: "mic")
-                }
-                Button {
-                    brainClient.setTTSEnabled(!brainClient.ttsEnabled)
-                } label: {
-                    Label(
-                        brainClient.ttsEnabled ? "关闭朗读回答" : "开启朗读回答",
-                        systemImage: brainClient.ttsEnabled ? "speaker.wave.2.fill" : "speaker.slash"
-                    )
-                }
-            } label: {
-                Image(systemName: "paperclip")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 28, height: 28)
-            .help("添加文件、屏幕圈选或切换语音工具")
+                .help("添加文件、屏幕圈选或切换语音工具")
 
-            Button(action: startNewConversation) {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .regular))
-            }
-            .buttonStyle(.qmxIcon)
-            .keyboardShortcut("n", modifiers: .command)
-            .help("新对话 (⌘N)")
+                Button(action: startNewConversation) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 12.5, weight: .regular))
+                }
+                .buttonStyle(.qmxIcon)
+                .keyboardShortcut("n", modifiers: .command)
+                .help("新对话 (⌘N)")
 
-            if brainClient.isGenerating {
-                Button {
-                    brainClient.cancelActiveTurn()
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(QMXTheme.dangerSoft)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .strokeBorder(QMXTheme.danger.opacity(0.35), lineWidth: 0.75)
-                        )
-                        .foregroundStyle(QMXTheme.danger)
+                if brainClient.isGenerating {
+                    Button {
+                        brainClient.cancelActiveTurn()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(QMXTheme.dangerSoft)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .strokeBorder(QMXTheme.danger.opacity(0.35), lineWidth: 0.75)
+                            )
+                            .foregroundStyle(QMXTheme.danger)
+                    }
+                    .buttonStyle(TactileButtonStyle(haptic: .generic))
+                    .help("停止生成")
+                } else {
+                    Button(action: submitMessage) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .frame(width: 28, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .fill(canSend ? QMXTheme.primaryFill : QMXTheme.surfaceRaised)
+                            )
+                            .foregroundStyle(canSend ? QMXTheme.primaryText : QMXTheme.textTertiary)
+                    }
+                    .buttonStyle(TactileButtonStyle(haptic: .generic))
+                    .disabled(!canSend)
+                    .help("发送 (⏎)")
                 }
-                .buttonStyle(TactileButtonStyle(haptic: .generic))
-                .help("停止生成")
-            } else if canSend {
-                Button(action: submitMessage) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(QMXTheme.primaryFill)
-                        )
-                        .foregroundStyle(QMXTheme.primaryText)
-                }
-                .buttonStyle(TactileButtonStyle(haptic: .generic))
-                .help("发送 (⏎)")
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 20)
         .frame(height: QuickEntryLayout.footerHeight)
     }
 
@@ -2593,42 +2644,38 @@ struct QuickEntryRootView: View {
         switch mode {
         case .plan:
             tint = QMXTheme.warning
-            fill = QMXTheme.warning.opacity(0.12)
+            fill = QMXTheme.warningSoft
         case .confirm:
-            tint = QMXTheme.accent
-            fill = QMXTheme.accentSoft
+            tint = QMXTheme.textSecondary
+            fill = QMXTheme.quickEntryKeycapFill
         case .autonomous, .full:
             tint = QMXTheme.success
-            fill = QMXTheme.success.opacity(0.12)
+            fill = QMXTheme.successSoft
         }
-        return Menu {
-            ForEach(AgentPermissionMode.allCases, id: \.self) { option in
-                Button {
+        return QMXDropdownButton(
+            variant: .secondary,
+            options: AgentPermissionMode.allCases.map { option in
+                QMXDropdownOption(
+                    id: option.rawValue,
+                    title: option.label,
+                    icon: option.icon,
+                    isSelected: mode == option
+                ) {
                     brainClient.setPermissionMode(option)
-                } label: {
-                    Label(option.label, systemImage: option.icon)
-                    if mode == option { Image(systemName: "checkmark") }
                 }
-            }
-        } label: {
-            HStack(spacing: 4) {
+            },
+            arrowEdge: .top,
+            minMenuWidth: 176,
+            customTint: tint,
+            customFill: fill
+        ) {
+            HStack(spacing: 5) {
                 Image(systemName: mode.icon)
-                    .font(.system(size: 10.5, weight: .medium))
-                Text(mode.label)
                     .font(QMXTypography.caption)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .medium))
-                    .opacity(0.7)
+                Text(mode.label)
+                    .font(QMXTypography.label)
             }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(Capsule().fill(fill))
-            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
         .help("Agent 权限范围：计划模式、变更前确认、自主模式或完全访问")
         .accessibilityLabel("Agent 权限范围")
     }

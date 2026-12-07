@@ -95,6 +95,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "shortcuts": return .shortcuts
         case "browser": return .browser
         case "mcp": return .mcp
+        case "experimental", "labs": return .experimental
         default: return nil
         }
     }

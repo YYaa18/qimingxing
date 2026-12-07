@@ -16,6 +16,21 @@ enum DriveSortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum DriveFolderFilterPolicy {
+    static func effectiveID(
+        filter: WorkspaceFilter,
+        storedID: String?,
+        isValid: (String) -> Bool
+    ) -> String? {
+        guard filter != .journal,
+              filter != .topics,
+              let storedID,
+              isValid(storedID)
+        else { return nil }
+        return storedID
+    }
+}
+
 struct DriveCardFramePreferenceKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -94,7 +109,8 @@ struct DogEarFlapShape: Shape {
     }
 }
 
-/// Option 3 + 2: Swiss crosshair architectural blueprint backdrop with studio-grade top semantic glow.
+/// Quiet precision surface backdrop for Drive spaces: neutral matte canvas bed
+/// with whisper-quiet micro-crosshair texture (no heavy colored radial glow).
 struct DriveBlueprintBackdrop: View {
     let accentColor: Color
     @Environment(\.colorScheme) private var colorScheme
@@ -104,51 +120,19 @@ struct DriveBlueprintBackdrop: View {
         ZStack {
             QMXTheme.driveCanvasBed
 
-            // Soft top studio horizon wash (matches Blueprint Option 3)
+            // Whisper-quiet top tonal tint so space identity stays restrained (90/8/2)
             LinearGradient(
                 colors: [
-                    accentColor.opacity(isDark ? 0.16 : 0.08),
-                    accentColor.opacity(isDark ? 0.05 : 0.025),
+                    accentColor.opacity(isDark ? 0.035 : 0.025),
                     Color.clear
                 ],
                 startPoint: .top,
-                endPoint: UnitPoint(x: 0.5, y: 0.42)
-            )
-
-            // Focused elliptical ambient glow near top-center
-            RadialGradient(
-                colors: [
-                    accentColor.opacity(isDark ? 0.24 : 0.11),
-                    accentColor.opacity(isDark ? 0.08 : 0.03),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.45, y: -0.08),
-                startRadius: 16,
-                endRadius: 520
+                endPoint: UnitPoint(x: 0.5, y: 0.24)
             )
 
             Canvas { context, size in
                 let step: CGFloat = 64
-                let arm: CGFloat = 3.5
-
-                var guidePath = Path()
-                var x: CGFloat = step
-                while x < size.width {
-                    guidePath.move(to: CGPoint(x: x, y: 0))
-                    guidePath.addLine(to: CGPoint(x: x, y: size.height))
-                    x += step * 2
-                }
-                var y: CGFloat = step
-                while y < size.height {
-                    guidePath.move(to: CGPoint(x: 0, y: y))
-                    guidePath.addLine(to: CGPoint(x: size.width, y: y))
-                    y += step * 2
-                }
-                context.stroke(
-                    guidePath,
-                    with: .color(QMXTheme.textPrimary.opacity(isDark ? 0.038 : 0.045)),
-                    style: StrokeStyle(lineWidth: 0.5, dash: [3, 6])
-                )
+                let arm: CGFloat = 2.5
 
                 var crossPath = Path()
                 var cx: CGFloat = step
@@ -165,7 +149,7 @@ struct DriveBlueprintBackdrop: View {
                 }
                 context.stroke(
                     crossPath,
-                    with: .color(QMXTheme.textPrimary.opacity(isDark ? 0.11 : 0.12)),
+                    with: .color(QMXTheme.textPrimary.opacity(isDark ? 0.045 : 0.055)),
                     lineWidth: 0.75
                 )
             }
@@ -188,12 +172,18 @@ extension WorkspaceRootView {
 
     var currentDriveFolderID: String? {
         get {
+            let storedID: String?
             switch activeDriveSpace {
-            case .sheets: return currentSheetsFolderID
-            case .conversations: return currentConversationsFolderID
-            case .artifacts: return currentArtifactsFolderID
-            case .docs: return currentDocsFolderID
+            case .sheets: storedID = currentSheetsFolderID
+            case .conversations: storedID = currentConversationsFolderID
+            case .artifacts: storedID = currentArtifactsFolderID
+            case .docs: storedID = currentDocsFolderID
             }
+            return DriveFolderFilterPolicy.effectiveID(
+                filter: filter,
+                storedID: storedID,
+                isValid: { folderStore.folder(id: $0)?.space == activeDriveSpace }
+            )
         }
         nonmutating set {
             switch activeDriveSpace {
@@ -418,6 +408,22 @@ extension WorkspaceRootView {
                 } else if folders.isEmpty && files.isEmpty {
                     driveEmptyState
                 } else {
+                    let listPageSize = 12
+                    let totalListPages = max(1, (files.count + listPageSize - 1) / listPageSize)
+                    let safeListPage = min(max(driveListPage, 1), totalListPages)
+                    let pageStart = (safeListPage - 1) * listPageSize
+                    let pageEnd = min(pageStart + listPageSize, files.count)
+                    let pagedFiles: [DriveFileItem] = pageStart < pageEnd ? Array(files[pageStart..<pageEnd]) : []
+                    let showPinnedPagination = driveViewMode == .list && !files.isEmpty && totalListPages > 1
+                    let inspectedFile: DriveFileItem? = {
+                        guard driveViewMode == .list,
+                              selectedBrowserItemPaths.count <= 1,
+                              let targetPath = selectedBrowserItemPath
+                        else { return nil }
+                        return files.first(where: { $0.path == targetPath })
+                    }()
+
+                    HStack(alignment: .top, spacing: 0) {
                     ZStack(alignment: .bottom) {
 
                     ScrollView {
@@ -442,22 +448,7 @@ extension WorkspaceRootView {
                                         }
                                 )
 
-                            let listPageSize = 12
-                            let totalListPages = max(1, (files.count + listPageSize - 1) / listPageSize)
-                            let safeListPage = min(max(driveListPage, 1), totalListPages)
-                            let pageStart = (safeListPage - 1) * listPageSize
-                            let pageEnd = min(pageStart + listPageSize, files.count)
-                            let pagedFiles: [DriveFileItem] = pageStart < pageEnd ? Array(files[pageStart..<pageEnd]) : []
-                            let inspectedFile: DriveFileItem? = {
-                                guard driveViewMode == .list,
-                                      selectedBrowserItemPaths.count <= 1,
-                                      let targetPath = selectedBrowserItemPath
-                                else { return nil }
-                                return files.first(where: { $0.path == targetPath })
-                            }()
-
-                            HStack(alignment: .top, spacing: 18) {
-                                VStack(alignment: .leading, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 20) {
                                     if !folders.isEmpty || driveViewMode == .grid {
                                         VStack(alignment: .leading, spacing: 10) {
                                             driveSectionHeader("文件夹", count: folders.count)
@@ -505,26 +496,16 @@ extension WorkspaceRootView {
                                                     }
                                                 }
                                             } else {
-                                                VStack(spacing: 14) {
-                                                    driveUnifiedListContainer {
-                                                        VStack(spacing: 0) {
-                                                            ForEach(Array(pagedFiles.enumerated()), id: \.element.id) { idx, file in
-                                                                driveFileRow(file)
-                                                                if idx < pagedFiles.count - 1 {
-                                                                    Rectangle()
-                                                                        .fill(QMXTheme.driveListDivider)
-                                                                        .frame(height: 0.75)
-                                                                }
+                                                driveUnifiedListContainer {
+                                                    VStack(spacing: 0) {
+                                                        ForEach(Array(pagedFiles.enumerated()), id: \.element.id) { idx, file in
+                                                            driveFileRow(file)
+                                                            if idx < pagedFiles.count - 1 {
+                                                                Rectangle()
+                                                                    .fill(QMXTheme.driveListDivider)
+                                                                    .frame(height: 0.75)
                                                             }
                                                         }
-                                                    }
-
-                                                    if totalListPages > 1 {
-                                                        driveListPaginationBar(
-                                                            currentPage: safeListPage,
-                                                            totalPages: totalListPages,
-                                                            totalCount: files.count
-                                                        )
                                                     }
                                                 }
                                             }
@@ -532,17 +513,10 @@ extension WorkspaceRootView {
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-
-                                if let inspectedFile {
-                                    driveQuickPreviewInspector(inspectedFile)
-                                        .padding(.top, 28)
-                                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                                }
-                            }
-                            .animation(reduceMotion ? nil : .qmxGlide, value: inspectedFile?.path)
-                            .padding(.horizontal, 26)
+                            .padding(.leading, 26)
+                            .padding(.trailing, inspectedFile == nil ? 26 : 16)
                             .padding(.top, 22)
-                            .padding(.bottom, selectedBrowserItemPaths.count > 1 ? 82 : 28)
+                            .padding(.bottom, (selectedBrowserItemPaths.count > 1 || showPinnedPagination) ? 78 : 28)
                             .frame(maxWidth: .infinity, minHeight: 520, alignment: .topLeading)
 
                             if let rect = currentMarqueeRect {
@@ -569,17 +543,44 @@ extension WorkspaceRootView {
                         driveBatchActionBar(files: files)
                             .padding(.bottom, 16)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if showPinnedPagination {
+                        driveListPaginationBar(
+                            currentPage: safeListPage,
+                            totalPages: totalListPages,
+                            totalCount: files.count
+                        )
+                        .shadow(color: QMXTheme.cardShadow.opacity(1.2), radius: 10, y: 3)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                }
-                .clipped()
-                .animation(
-                    QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion),
-                    value: drivePageTransitionKey
-                )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                    if let inspectedFile {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            driveQuickPreviewInspector(inspectedFile)
+                                .padding(.top, 22)
+                                .padding(.bottom, 24)
+                                .padding(.leading, 6)
+                                .padding(.trailing, 22)
+                        }
+                        .frame(width: 324)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .clipped()
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                    }
+                    .animation(reduceMotion ? nil : .qmxGlide, value: inspectedFile?.path)
+                    .clipped()
+                    .animation(
+                        QMXMotion.animation(.qmxFlow, reduceMotion: reduceMotion),
+                        value: drivePageTransitionKey
+                    )
             }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: filter.primarySpace)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: filter.primarySpace)
         .onChange(of: filter) { _ in driveListPage = 1 }
         .onChange(of: driveSearch) { _ in driveListPage = 1 }
         .onChange(of: driveSortMode) { _ in driveListPage = 1 }
@@ -601,28 +602,36 @@ extension WorkspaceRootView {
         .sheet(item: $renamingFolder) { target in
             VStack(alignment: .leading, spacing: 14) {
                 Text("重命名文件夹")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(QMXTypography.rowTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
                 TextField("文件夹名称", text: $renameFolderText)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .qmxField()
                     .onSubmit {
                         folderStore.renameFolder(id: target.id, name: renameFolderText)
                         renamingFolder = nil
                     }
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
                     Button("取消") {
                         renamingFolder = nil
                     }
+                    .buttonStyle(.qmxSecondary)
                     Button("保存") {
                         folderStore.renameFolder(id: target.id, name: renameFolderText)
                         renamingFolder = nil
                     }
+                    .buttonStyle(.qmxProminent)
                     .keyboardShortcut(.defaultAction)
                 }
             }
-            .padding(18)
-            .frame(width: 320)
+            .padding(20)
+            .frame(width: 340)
+            .background(QMXTheme.surface)
         }
     }
 
@@ -655,24 +664,17 @@ extension WorkspaceRootView {
         let crumbs = folderStore.breadcrumbs(for: currentDriveFolderID)
         let subTabs = driveSubTabsForCurrentSpace
 
-        return QMXResponsiveBar(height: 52, leadingBase: 22, trailingPadding: 22) { widthClass in
-            HStack(spacing: widthClass == .compact ? 8 : 12) {
-            // Left: Option 3 Precision Frosted Glow Capsule Switcher at root, or Glass Breadcrumbs inside folders
+        return QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+            HStack(spacing: widthClass == .compact ? 8 : 10) {
+            // Left: Unified 8pt segmented switcher at root, or breadcrumb track inside folders
             if crumbs.isEmpty && !subTabs.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(subTabs, id: \.target.id) { item in
                         driveFrostedSubTab(item.label, target: item.target, showCount: widthClass == .wide)
                     }
                 }
-                .padding(3)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(QMXTheme.driveGlassTrack)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
-                )
+                .padding(2)
+                .qmxGlassCapsule(height: 30)
             } else {
                 HStack(spacing: 4) {
                     Button {
@@ -693,7 +695,7 @@ extension WorkspaceRootView {
                         .padding(.horizontal, 8)
                         .frame(height: 26)
                         .background(
-                            Capsule(style: .continuous)
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(dropTargetFolderID == "__root__" ? QMXTheme.accentSoft : .clear)
                         )
                     }
@@ -710,7 +712,7 @@ extension WorkspaceRootView {
                     ForEach(Array(crumbs.enumerated()), id: \.element.id) { idx, folder in
                         let isLast = idx == crumbs.count - 1
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(QMXTheme.textTertiary)
                         Button {
                             drivePageForward = false
@@ -721,7 +723,7 @@ extension WorkspaceRootView {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: folder.icon)
-                                    .font(.system(size: 11))
+                                    .font(QMXTypography.caption)
                                     .foregroundStyle(folder.color.swiftUIColor)
                                 Text(folder.name)
                                     .font(.system(size: 13, weight: isLast ? .semibold : .medium))
@@ -731,7 +733,7 @@ extension WorkspaceRootView {
                             .padding(.horizontal, 8)
                             .frame(height: 26)
                             .background(
-                                Capsule(style: .continuous)
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                     .fill(dropTargetFolderID == "crumb:\(folder.id)" ? QMXTheme.accentSoft : .clear)
                             )
                         }
@@ -747,16 +749,9 @@ extension WorkspaceRootView {
                         }
                     }
                 }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(QMXTheme.driveGlassTrack)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
-                )
+                .padding(.horizontal, 3)
+                .padding(.vertical, 2)
+                .qmxGlassCapsule(height: 30)
             }
 
             Spacer(minLength: 6)
@@ -770,7 +765,7 @@ extension WorkspaceRootView {
                 )
             }
 
-            // Right: Option B Merged Frosted Glass Utility Island (Search | Sort | Grid & List Dual Toggle)
+            // Right: Merged Precision Utility Bar (Search | Sort | Grid & List Toggle)
             HStack(spacing: 0) {
                 if widthClass != .compact {
                     // Search
@@ -793,46 +788,41 @@ extension WorkspaceRootView {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.leading, 12)
+                    .padding(.leading, 10)
                     .padding(.trailing, 8)
-                    .frame(width: widthClass == .wide ? 164 : 108, height: 32)
+                    .frame(width: widthClass == .wide ? 164 : 108, height: 30)
 
                     Rectangle()
                         .fill(QMXTheme.driveGlassDivider)
-                        .frame(width: 0.75, height: 15)
+                        .frame(width: 0.75, height: 14)
                 }
 
-                // Sort menu
-                Menu {
-                    ForEach(DriveSortMode.allCases) { mode in
-                        Button {
+                // Sort dropdown
+                QMXDropdownButton(
+                    variant: .icon,
+                    options: DriveSortMode.allCases.map { mode in
+                        QMXDropdownOption(
+                            id: mode.id,
+                            title: mode.rawValue,
+                            icon: mode == .updatedDesc ? "clock" : "textformat.abc",
+                            isSelected: driveSortMode == mode
+                        ) {
                             driveSortMode = mode
-                        } label: {
-                            HStack {
-                                Text(mode.rawValue)
-                                if driveSortMode == mode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
                         }
-                    }
-                } label: {
+                    },
+                    minMenuWidth: 164,
+                    showChevron: false
+                ) {
                     Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+                        .font(QMXTypography.label)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .help("排序方式：\(driveSortMode.rawValue)")
 
                 Rectangle()
                     .fill(QMXTheme.driveGlassDivider)
-                    .frame(width: 0.75, height: 15)
+                    .frame(width: 0.75, height: 14)
 
-                // Grid / List Dual-Type Toggle (Option A inside Option B Island)
+                // Grid / List Toggle
                 HStack(spacing: 2) {
                     Button {
                         withAnimation(reduceMotion ? nil : .qmxSnap) {
@@ -840,14 +830,14 @@ extension WorkspaceRootView {
                         }
                     } label: {
                         Image(systemName: "square.grid.2x2")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(QMXTypography.label)
                             .foregroundStyle(driveViewMode == .grid ? QMXTheme.textPrimary : QMXTheme.textTertiary)
                             .frame(width: 26, height: 24)
                             .background(
-                                Capsule(style: .continuous)
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous)
                                     .fill(driveViewMode == .grid ? QMXTheme.driveGlassControlActive : .clear)
                             )
-                            .contentShape(Capsule())
+                            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .help("网格视图")
@@ -858,31 +848,23 @@ extension WorkspaceRootView {
                         }
                     } label: {
                         Image(systemName: "list.bullet")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(QMXTypography.label)
                             .foregroundStyle(driveViewMode == .list ? QMXTheme.textPrimary : QMXTheme.textTertiary)
                             .frame(width: 26, height: 24)
                             .background(
-                                Capsule(style: .continuous)
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous)
                                     .fill(driveViewMode == .list ? QMXTheme.driveGlassControlActive : .clear)
                             )
-                            .contentShape(Capsule())
+                            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .help("列表视图")
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 3)
             }
-            .frame(height: 32)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(QMXTheme.driveGlassTrack)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
-            )
+            .qmxGlassCapsule(height: 30)
 
-            // Far Right: Unified "+ 新建 ⌄" Frosted Glass Pill
+            // Far Right: Single Unified Primary CTA ("+ 新建") matching Today & Workers
             if filter.primarySpace == .artifacts {
                 Button {
                     newFolderName = ""
@@ -897,66 +879,17 @@ extension WorkspaceRootView {
                                 .font(QMXTypography.label)
                         }
                     }
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, widthClass == .compact ? 10 : 13)
-                    .qmxGlassCapsule(height: 32)
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.qmxProminent)
                 .popover(isPresented: $showNewFolderPopover, arrowEdge: .bottom) {
                     newFolderPopoverContent
                 }
             } else {
-                Menu {
-                    if filter.primarySpace == .docs {
-                        Button {
-                            Task { @MainActor in await createDocInCurrentFolder() }
-                        } label: {
-                            Label("新建文档", systemImage: "doc.badge.plus")
-                        }
-                        Button {
-                            showDriveBrowser = false
-                            Task { await createOrOpenTodayJournal() }
-                        } label: {
-                            Label("今日日记", systemImage: "calendar")
-                        }
-                    } else if filter == .sheets {
-                        Button {
-                            Task { @MainActor in await createSheetInCurrentFolder() }
-                        } label: {
-                            Label("新建空白表格", systemImage: "tablecells")
-                        }
-                        Button {
-                            isImportingSheet = true
-                        } label: {
-                            Label("导入 CSV / XLSX…", systemImage: "square.and.arrow.down")
-                        }
-                    } else if filter.primarySpace == .conversations {
-                        Button {
-                            startNewWorkspaceConversation()
-                        } label: {
-                            Label("新对话", systemImage: "bubble.left.and.text.bubble.right")
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        newFolderName = ""
-                        newFolderColor = .blue
-                        showNewFolderPopover = true
-                    } label: {
-                        Label("新建文件夹", systemImage: "folder.badge.plus")
-                    }
-
-                    if filter == .sheets {
-                        Button {
-                            Task { await store.loadSheetIndex() }
-                        } label: {
-                            Label("刷新表格列表", systemImage: "arrow.clockwise")
-                        }
-                    }
-                } label: {
+                QMXDropdownButton(
+                    variant: .prominent,
+                    options: driveNewActionOptions,
+                    minMenuWidth: 196
+                ) {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
                             .font(QMXTypography.label)
@@ -964,18 +897,8 @@ extension WorkspaceRootView {
                             Text("新建")
                                 .font(QMXTypography.label)
                         }
-                        Image(systemName: "chevron.down")
-                            .font(QMXTypography.caption)
-                            .foregroundStyle(QMXTheme.textSecondary)
                     }
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .padding(.horizontal, widthClass == .compact ? 10 : 13)
-                    .qmxGlassCapsule(height: 32)
-                    .contentShape(Capsule())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .popover(isPresented: $showNewFolderPopover, arrowEdge: .bottom) {
                     newFolderPopoverContent
                 }
@@ -983,7 +906,11 @@ extension WorkspaceRootView {
             }
             }
         }
-        .background(Color.clear)
+        .background(QMXTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+        }
+        .zIndex(2)
     }
 
     private var drivePageTransitionKey: String {
@@ -994,16 +921,7 @@ extension WorkspaceRootView {
         if reduceMotion {
             return .opacity
         }
-        let insertEdge: Edge = drivePageForward ? .trailing : .leading
-        let removeEdge: Edge = drivePageForward ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertEdge)
-                .combined(with: .opacity)
-                .combined(with: .scale(scale: 0.985, anchor: drivePageForward ? .leading : .trailing)),
-            removal: .move(edge: removeEdge)
-                .combined(with: .opacity)
-                .combined(with: .scale(scale: 0.985, anchor: drivePageForward ? .trailing : .leading))
-        )
+        return .opacity.combined(with: .scale(scale: 0.992, anchor: .top))
     }
 
     private func driveFrostedSubTab(_ label: String, target: WorkspaceFilter, showCount: Bool = true) -> some View {
@@ -1027,38 +945,34 @@ extension WorkspaceRootView {
             HStack(spacing: 5) {
                 if active {
                     Image(systemName: target.icon)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(QMXTypography.label)
                         .foregroundStyle(accent)
                 }
                 Text(label)
-                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                    .font(QMXTypography.label)
+                    .fontWeight(active ? .semibold : .medium)
                     .foregroundStyle(active ? QMXTheme.textPrimary : (isHovered ? QMXTheme.textPrimary.opacity(0.88) : QMXTheme.textSecondary))
                 if showCount && active && count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, active ? 11 : 10)
+            .padding(.horizontal, 10)
             .frame(height: 26)
             .background {
                 if active {
-                    Capsule(style: .continuous)
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                         .fill(QMXTheme.driveGlassControlActive)
                         .overlay(
-                            Capsule(style: .continuous)
-                                .fill(accent.opacity(0.11))
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                         )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(accent.opacity(0.52), lineWidth: 0.9)
-                        )
-                        .shadow(color: accent.opacity(0.22), radius: 6, y: 1)
                         .matchedGeometryEffect(id: "driveActiveSubTab", in: driveToolbarNamespace)
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -1066,20 +980,89 @@ extension WorkspaceRootView {
         }
     }
 
+    private var driveNewActionOptions: [QMXDropdownOption] {
+        var opts: [QMXDropdownOption] = []
+        if filter.primarySpace == .docs {
+            opts.append(QMXDropdownOption(
+                id: "new_doc",
+                title: "新建文档",
+                icon: "doc.badge.plus",
+                iconColor: QMXTheme.spaceDocs,
+                shortcut: "⌘N"
+            ) {
+                Task { @MainActor in await createDocInCurrentFolder() }
+            })
+        } else if filter == .sheets {
+            opts.append(QMXDropdownOption(
+                id: "new_sheet",
+                title: "新建空白表格",
+                icon: "tablecells",
+                iconColor: QMXTheme.spaceSheets,
+                shortcut: "⌘N"
+            ) {
+                Task { @MainActor in await createSheetInCurrentFolder() }
+            })
+            opts.append(QMXDropdownOption(
+                id: "import_sheet",
+                title: "导入 CSV / XLSX…",
+                icon: "square.and.arrow.down"
+            ) {
+                isImportingSheet = true
+            })
+        } else if filter.primarySpace == .conversations {
+            opts.append(QMXDropdownOption(
+                id: "new_chat",
+                title: "发起新对话",
+                icon: "bubble.left.and.text.bubble.right",
+                iconColor: QMXTheme.spaceConversations
+            ) {
+                startNewWorkspaceConversation()
+            })
+        }
+
+        opts.append(QMXDropdownOption(
+            id: "new_folder",
+            title: "新建文件夹",
+            icon: "folder.badge.plus",
+            isDividerBefore: !opts.isEmpty
+        ) {
+            newFolderName = ""
+            newFolderColor = .blue
+            showNewFolderPopover = true
+        })
+
+        if filter == .sheets {
+            opts.append(QMXDropdownOption(
+                id: "refresh_sheets",
+                title: "刷新表格列表",
+                icon: "arrow.clockwise"
+            ) {
+                Task { await store.loadSheetIndex() }
+            })
+        }
+        return opts
+    }
+
     private var newFolderPopoverContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("新建虚拟文件夹")
-                .font(.system(size: 13.5, weight: .semibold))
+        VStack(alignment: .leading, spacing: 14) {
+            Text("新建文件夹")
+                .font(QMXTypography.rowTitle)
                 .foregroundStyle(QMXTheme.textPrimary)
 
             TextField("输入文件夹名称，如「项目推进」", text: $newFolderName)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .font(QMXTypography.body)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .qmxField()
                 .onSubmit { commitNewFolder() }
 
             HStack(spacing: 8) {
-                Text("颜色")
-                    .font(.system(size: 12))
+                Text("标识色")
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
+                Spacer(minLength: 4)
                 ForEach(FolderColorToken.allCases) { token in
                     Button {
                         newFolderColor = token
@@ -1090,7 +1073,7 @@ extension WorkspaceRootView {
                             .overlay(
                                 Circle()
                                     .strokeBorder(QMXTheme.textPrimary, lineWidth: newFolderColor == token ? 2 : 0)
-                                    .padding(-2)
+                                    .padding(-2.5)
                             )
                     }
                     .buttonStyle(.plain)
@@ -1098,19 +1081,22 @@ extension WorkspaceRootView {
                 }
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("取消") {
                     showNewFolderPopover = false
                 }
+                .buttonStyle(.qmxSecondary)
                 Button("创建") {
                     commitNewFolder()
                 }
+                .buttonStyle(.qmxProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(14)
-        .frame(width: 280)
+        .padding(16)
+        .frame(width: 296)
+        .background(QMXTheme.cardSurface)
     }
 
     private func commitNewFolder() {
@@ -1147,51 +1133,79 @@ extension WorkspaceRootView {
     }
 
     private var driveEmptyState: some View {
-        VStack(spacing: 12) {
+        let emptyTitle: String
+        let emptyMessage: String
+        let primaryAction: String
+        if !driveSearch.isEmpty {
+            emptyTitle = "没有匹配结果"
+            emptyMessage = "试试更短的关键词，或清除搜索查看全部内容。"
+            primaryAction = "清除搜索"
+        } else if filter == .journal {
+            emptyTitle = "还没有日记"
+            emptyMessage = "启明星会根据有效对话与任务自动整理每日日记，无需手写。"
+            primaryAction = "写今日日记"
+        } else if filter == .topics {
+            emptyTitle = "还没有主题"
+            emptyMessage = "主题会从对话与任务中自动提炼、合并，无需手动创建。"
+            primaryAction = "新建主题"
+        } else if currentDriveFolderID == nil {
+            emptyTitle = "暂无内容"
+            emptyMessage = "创建虚拟文件夹整理你的资料，或直接新建文件。"
+            primaryAction = filter == .sheets ? "新建表格" : filter.primarySpace == .conversations ? "发起新对话" : "新建文档"
+        } else {
+            emptyTitle = "此文件夹为空"
+            emptyMessage = "把文件拖拽到文件夹卡片上，或直接在此新建。"
+            primaryAction = filter == .sheets ? "新建表格" : filter.primarySpace == .conversations ? "发起新对话" : "新建文档"
+        }
+        return VStack(spacing: 12) {
             Image(systemName: currentDriveFolderID == nil ? "tray" : "folder")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(QMXTheme.textTertiary)
-            Text(driveSearch.isEmpty
-                ? (currentDriveFolderID == nil ? "暂无内容" : "此文件夹为空")
-                : "没有匹配的文件夹或文件")
+            Text(emptyTitle)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(QMXTheme.textPrimary)
-            Text(currentDriveFolderID == nil
-                ? "创建虚拟文件夹整理你的资料，或直接新建文件。"
-                : "把文件拖拽到文件夹卡片上，或直接在此新建。")
+            Text(emptyMessage)
                 .font(.system(size: 12.5))
                 .foregroundStyle(QMXTheme.textSecondary)
 
             HStack(spacing: 8) {
-                if currentDriveFolderID != nil {
-                    Button("返回上一级") {
-                        if let current = folderStore.folder(id: currentDriveFolderID) {
-                            currentDriveFolderID = current.parentID
-                        } else {
-                            currentDriveFolderID = nil
-                        }
+                if !driveSearch.isEmpty {
+                    Button("清除搜索") {
+                        driveSearch = ""
                     }
-                    .buttonStyle(.bordered)
-                }
-                Button("新建文件夹") {
-                    newFolderName = ""
-                    showNewFolderPopover = true
-                }
-                .buttonStyle(.bordered)
-                if filter.primarySpace != .artifacts {
-                    Button(
-                        filter == .sheets ? "新建表格" :
-                        filter.primarySpace == .conversations ? "发起新对话" : "新建文档"
-                    ) {
-                        if filter == .sheets {
-                            Task { @MainActor in await createSheetInCurrentFolder() }
-                        } else if filter.primarySpace == .conversations {
-                            startNewWorkspaceConversation()
-                        } else {
-                            Task { @MainActor in await createDocInCurrentFolder() }
+                    .buttonStyle(.qmxSecondary)
+                } else {
+                    if currentDriveFolderID != nil {
+                        Button("返回上一级") {
+                            if let current = folderStore.folder(id: currentDriveFolderID) {
+                                currentDriveFolderID = current.parentID
+                            } else {
+                                currentDriveFolderID = nil
+                            }
                         }
+                        .buttonStyle(.qmxSecondary)
                     }
-                    .buttonStyle(.borderedProminent)
+                    if filter != .journal && filter != .topics {
+                        Button("新建文件夹") {
+                            newFolderName = ""
+                            showNewFolderPopover = true
+                        }
+                        .buttonStyle(.qmxSecondary)
+                    }
+                    if filter.primarySpace != .artifacts {
+                        Button(primaryAction) {
+                            if filter == .journal {
+                                Task { await createOrOpenTodayJournal() }
+                            } else if filter == .sheets {
+                                Task { @MainActor in await createSheetInCurrentFolder() }
+                            } else if filter.primarySpace == .conversations {
+                                startNewWorkspaceConversation()
+                            } else {
+                                Task { @MainActor in await createDocInCurrentFolder() }
+                            }
+                        }
+                        .buttonStyle(.qmxProminent)
+                    }
                 }
             }
             .padding(.top, 4)
@@ -1545,28 +1559,40 @@ extension WorkspaceRootView {
                 .frame(height: 16)
                 .opacity(0.5)
 
-            Menu {
-                Button(driveRootTitle) {
-                    folderStore.assignItems(selectedPaths, toFolder: nil)
-                    clearDriveSelection()
-                }
-                if !allFolders.isEmpty {
-                    Divider()
-                    ForEach(allFolders) { folder in
-                        let indent = String(repeating: "  ", count: folderStore.folderDepth(id: folder.id))
-                        Button("\(indent)\(folder.name)") {
-                            folderStore.assignItems(selectedPaths, toFolder: folder.id)
-                            clearDriveSelection()
-                        }
+            QMXDropdownButton(
+                variant: .secondary,
+                options: [
+                    QMXDropdownOption(
+                        id: "root",
+                        title: driveRootTitle,
+                        icon: filter.icon
+                    ) {
+                        folderStore.assignItems(selectedPaths, toFolder: nil)
+                        clearDriveSelection()
                     }
+                ] + allFolders.enumerated().map { idx, folder in
+                    let indent = String(repeating: "  ", count: folderStore.folderDepth(id: folder.id))
+                    return QMXDropdownOption(
+                        id: folder.id,
+                        title: "\(indent)\(folder.name)",
+                        icon: folder.icon,
+                        iconColor: folder.color.swiftUIColor,
+                        isDividerBefore: idx == 0
+                    ) {
+                        folderStore.assignItems(selectedPaths, toFolder: folder.id)
+                        clearDriveSelection()
+                    }
+                },
+                arrowEdge: .top,
+                minMenuWidth: 180
+            ) {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                        .font(QMXTypography.caption)
+                    Text("移入文件夹")
+                        .font(QMXTypography.label)
                 }
-            } label: {
-                Label("移入文件夹", systemImage: "folder")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.textPrimary)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
 
             Button {
                 folderStore.setItemsLocked(selectedPaths, locked: !allLocked)
@@ -2157,33 +2183,33 @@ extension WorkspaceRootView {
                 }
                 .buttonStyle(.plain)
 
-                Menu {
-                    Button(driveRootTitle) {
-                        folderStore.assignItems([file.path], toFolder: nil)
-                    }
-                    if !allFolders.isEmpty {
-                        Divider()
-                        ForEach(allFolders) { folder in
-                            let indent = String(repeating: "  ", count: folderStore.folderDepth(id: folder.id))
-                            Button("\(indent)\(folder.name)") {
-                                folderStore.assignItems([file.path], toFolder: folder.id)
-                            }
+                QMXDropdownButton(
+                    variant: .secondary,
+                    options: [
+                        QMXDropdownOption(
+                            id: "root",
+                            title: driveRootTitle,
+                            icon: filter.icon
+                        ) {
+                            folderStore.assignItems([file.path], toFolder: nil)
                         }
-                    }
-                } label: {
+                    ] + allFolders.enumerated().map { idx, folder in
+                        let indent = String(repeating: "  ", count: folderStore.folderDepth(id: folder.id))
+                        return QMXDropdownOption(
+                            id: folder.id,
+                            title: "\(indent)\(folder.name)",
+                            icon: folder.icon,
+                            iconColor: folder.color.swiftUIColor,
+                            isDividerBefore: idx == 0
+                        ) {
+                            folderStore.assignItems([file.path], toFolder: folder.id)
+                        }
+                    },
+                    minMenuWidth: 180
+                ) {
                     Text("移入文件夹")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(QMXTheme.surfaceRaised)
-                        )
+                        .font(QMXTypography.label)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
             }
 
             HStack(spacing: 6) {

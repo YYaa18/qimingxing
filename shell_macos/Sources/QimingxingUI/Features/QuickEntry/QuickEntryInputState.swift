@@ -47,6 +47,8 @@ struct QuickEntryContextRef: Identifiable, Equatable, Sendable {
         case "journal": return "日记"
         case "source": return "来源库"
         case "recipe": return "配方"
+        case "vein": return "脉络"
+        case "vein_node": return "脉络节点"
         default: return kind
         }
     }

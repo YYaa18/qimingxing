@@ -354,13 +354,72 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    func saveWikiPage(path: String, markdown: String) async {
+    func updateSheetTitleLocally(path: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if var payload = sheetPayload,
+           (payload["sheet_path"] as? String) == path {
+            payload["title"] = trimmed
+            sheetPayload = payload
+        }
+        if let idx = sheetSummaries.firstIndex(where: { $0.path == path }),
+           sheetSummaries[idx].title != trimmed {
+            let existing = sheetSummaries[idx]
+            sheetSummaries[idx] = SheetSummary(
+                path: existing.path,
+                title: trimmed,
+                revision: existing.revision,
+                rowCount: existing.rowCount,
+                columnCount: existing.columnCount
+            )
+        }
+    }
+
+    func updateWikiTitleLocally(path: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let current = wikiPage, current.path == path, current.title != trimmed {
+            wikiPage = WikiPageDetail(
+                path: current.path,
+                title: trimmed,
+                kind: current.kind,
+                origin: current.origin,
+                summary: current.summary,
+                tags: current.tags,
+                markdown: current.markdown,
+                revision: current.revision,
+                isPrivate: current.isPrivate,
+                fileURL: current.fileURL,
+                topics: current.topics,
+                sources: current.sources,
+                pitfalls: current.pitfalls
+            )
+        }
+        if let idx = wikiPages.firstIndex(where: { $0.path == path }),
+           wikiPages[idx].title != trimmed {
+            let existing = wikiPages[idx]
+            wikiPages[idx] = WikiPageSummary(
+                path: existing.path,
+                title: trimmed,
+                kind: existing.kind,
+                origin: existing.origin,
+                summary: existing.summary,
+                tags: existing.tags,
+                updatedAt: existing.updatedAt,
+                isPrivate: existing.isPrivate,
+                linkCount: existing.linkCount
+            )
+        }
+    }
+
+    func saveWikiPage(path: String, markdown: String, title: String? = nil) async {
         guard let brainClient, let current = wikiPage, current.path == path else { return }
         wikiSaveState = .saving
         let result = await brainClient.saveWikiPage(
             path: path,
             markdown: markdown,
-            baseRevision: current.revision
+            baseRevision: current.revision,
+            title: title
         )
         switch result {
         case .saved(let updated):

@@ -85,6 +85,12 @@ from brain.tools.skill_tools import (
 from brain.tools.surface_tools import DocProposeDiffTool
 from brain.tools.trace_tools import TraceInspectTool
 from brain.tools.ui_control import OpenQimingxingUITool
+from brain.tools.ui_surface_tool import RenderUISurfaceTool
+from brain.tools.vein_tools import (
+    VeinMutateNodeTool,
+    VeinResourceContextTool,
+    VeinSearchTool,
+)
 from brain.tools.wiki_tools import (
     JournalAppendTool,
     WikiCompileTool,
@@ -169,6 +175,7 @@ def build_default_tool_registry(
     registry.register(BrowserHandoffTool())
     registry.register(AskUserTool())
     registry.register(OpenQimingxingUITool())
+    registry.register(RenderUISurfaceTool())
     registry.register(ScheduleTaskTool())
     registry.register(ListTasksTool())
     registry.register(CancelTaskTool())
@@ -191,6 +198,9 @@ def build_default_tool_registry(
     registry.register(MacOSMailSearchTool())
     registry.register(MacOSMailDraftTool())
     registry.register(DocProposeDiffTool())
+    registry.register(VeinSearchTool())
+    registry.register(VeinResourceContextTool())
+    registry.register(VeinMutateNodeTool())
     return registry
 
 
@@ -238,6 +248,7 @@ __all__ = [
     "MacOSRemindersCreateTool",
     "MacOSRemindersListTool",
     "OpenQimingxingUITool",
+    "RenderUISurfaceTool",
     "PDFOpsTool",
     "ScheduleTaskTool",
     "ScreenUnderstandTool",
@@ -259,6 +270,9 @@ __all__ = [
     "WikiNeighborsTool",
     "JournalAppendTool",
     "WikiCompileTool",
+    "VeinSearchTool",
+    "VeinResourceContextTool",
+    "VeinMutateNodeTool",
     "Tool",
     "ToolExecutionContext",
     "ToolExecutor",

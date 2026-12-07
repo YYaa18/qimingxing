@@ -1,8 +1,8 @@
 # 启明星文档中心
 
-> 最后核对：2026-12-06
-> 最新发布版：**v2.2.0**
-> 当前代码基线：**V2.2.0**，包含 Worker 执行与进化闭环、Stitch v3.0 统一外壳与 UI Catalog。
+> 最后核对：2026-12-07
+> 最新发布版：**v2.3.0**
+> 当前代码基线：**v2.3.0**，包含脉络（Veins）知识图谱工作区、活文档与智能表深度升级、交互式 UI Surface 及统一原生控件体系。
 
 本目录同时服务两类读者：
 
@@ -33,6 +33,7 @@
 | :--- | :--- | :--- | :--- |
 | [当前架构](current/architecture.md) | Reference | current | 模块边界、数据流与权威优先级 |
 | [Worker / Trace 当前行为](current/workers-and-trace.md) | Reference | current | Worker v2、Trace、Evolution 的当前契约 |
+| [脉络（Veins）设计与架构](current/vein_workspace_design_spec.md) | Reference | current | 脉络库、多标签空间画布与全局检索 1-Hop 扩散契约 |
 | [Trace & Evolution 规格](current/trace-observability-evolution-spec.md) | Spec | current | 已实施，附性能与真实模型验收证据 |
 | [Host Capabilities](current/protocol-host-capabilities.md) | Protocol | current | 宿主能力桥接契约 |
 | [Surface](current/protocol-surface.md) | Protocol | current | Live Document / Surface 协同契约 |

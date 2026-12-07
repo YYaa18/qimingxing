@@ -15,6 +15,9 @@ from brain.memory.models import tokenize_query_for_fts
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
+_AUTO_DOC_STEM_RE = re.compile(r"^doc-\d{8}-\d{6}(?:-[0-9a-f]{4,8})?$", re.IGNORECASE)
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_UNTITLED_LABELS = frozenset({"未命名文档", "无标题文档", "untitled"})
 _SAFE_PAGE_ROOTS = ("docs", "topics", "Journal", "sources")
 _ASSET_EXT_TYPES: Dict[str, str] = {
     ".png": "image",
@@ -101,14 +104,70 @@ def render_frontmatter(meta: Dict[str, Any], body: str) -> str:
     return f"---\n{dumped}\n---\n\n{body.strip()}\n"
 
 
+def _clean_heading_or_line(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _LINK_RE.sub(lambda m: m.group(1).split("|")[-1].strip(), text)
+    text = re.sub(r"^[\s>#*\-+•\d.)]+", "", text)
+    text = re.sub(r"[`*_~]+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def _derive_body_title(body: str) -> str:
+    text = str(body or "")
+    if not text.strip():
+        return ""
+
+    # 1. Prefer the first meaningful Markdown heading (skip placeholder "未命名文档" if content follows)
+    headings = [m.group(1).strip() for m in _HEADING_RE.finditer(text)]
+    non_placeholder_heading = next(
+        (h for h in headings if h and h.lower() not in _UNTITLED_LABELS),
+        "",
+    )
+    if non_placeholder_heading:
+        return _clean_heading_or_line(non_placeholder_heading)[:120]
+
+    # 2. Fall back to the first meaningful prose line (skip code fences, hr, bare images)
+    in_fence = False
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if stripped in ("---", "***", "___") or stripped.startswith("!["):
+            continue
+        if stripped.startswith("#"):
+            cand = _clean_heading_or_line(stripped)
+            if cand and cand.lower() not in _UNTITLED_LABELS:
+                return cand[:120]
+            continue
+        cleaned = _clean_heading_or_line(stripped)
+        if cleaned and cleaned.lower() not in _UNTITLED_LABELS:
+            return cleaned[:36]
+
+    if headings:
+        return headings[0][:120]
+    return ""
+
+
 def _title(meta: Dict[str, Any], body: str, fallback: str) -> str:
-    title = str(meta.get("title") or "").strip()
-    if title:
-        return title
-    heading = _HEADING_RE.search(body or "")
-    if heading:
-        return heading.group(1).strip()[:120]
-    return fallback
+    body_title = _derive_body_title(body)
+    meta_title = str((meta or {}).get("title") or "").strip()
+    if meta_title and (meta_title.lower() not in _UNTITLED_LABELS or not body_title):
+        return meta_title[:120]
+    if body_title:
+        return body_title
+    clean_fallback = str(fallback or "").strip()
+    if not clean_fallback or _AUTO_DOC_STEM_RE.match(clean_fallback):
+        return "未命名文档"
+    return clean_fallback
 
 
 def _summary(meta: Dict[str, Any], body: str) -> str:
@@ -469,6 +528,19 @@ class WikiStore:
             clean_title = str(title).strip()
             if clean_title:
                 updated_meta["title"] = clean_title
+            else:
+                updated_meta.pop("title", None)
+        else:
+            # If user edited or removed the document's heading in body, don't let a stale
+            # frontmatter title (like "未命名文档" or the previous heading) lock the title.
+            old_meta_title = str(updated_meta.get("title") or "").strip()
+            old_body_title = _derive_body_title(existing_body)
+            new_body_title = _derive_body_title(markdown)
+            if old_meta_title and (
+                old_meta_title.lower() in _UNTITLED_LABELS
+                or (old_body_title and old_meta_title == old_body_title and new_body_title != old_body_title)
+            ):
+                updated_meta.pop("title", None)
         if tags is not None:
             clean_tags = [str(t).strip() for t in tags if str(t).strip()]
             if clean_tags:
@@ -545,8 +617,15 @@ class WikiStore:
             suffix = hashlib.sha1(f"{slug_base}-{time.time_ns()}".encode("utf-8")).hexdigest()[:6]
             candidate = f"{prefix}/{slug_base}-{suffix}.md"
 
-        heading = clean_title or "未命名文档"
-        body = str(markdown or "").strip() or f"# {heading}\n\n"
+        raw_markdown = str(markdown or "").strip()
+        if raw_markdown:
+            body = raw_markdown
+        elif clean_title:
+            body = f"# {clean_title}\n\n"
+        else:
+            # Leave blank docs body-empty so Live Word renders a placeholder H1
+            # without forcing users to backspace literal "未命名文档" text.
+            body = "\n"
         meta = {"origin": clean_origin}
         clean_tags = [str(t).strip() for t in (tags or ()) if str(t).strip()]
         if clean_tags:

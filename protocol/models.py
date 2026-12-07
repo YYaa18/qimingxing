@@ -423,6 +423,8 @@ class ToolApprovalResponsePayload(ProtocolModel):
 class CardAction(ProtocolModel):
     id: str
     label: str
+    kind: Literal["prompt", "copy", "dismiss"] = "prompt"
+    prompt: str = ""
 
 
 class OutputCardPayload(ProtocolModel):
@@ -430,6 +432,11 @@ class OutputCardPayload(ProtocolModel):
     card_type: str = "markdown"
     title: str
     content_markdown: str
+    # Additive A2UI-aligned Card Surface v2 metadata (ignored by older clients).
+    catalog_id: str = ""
+    surface_version: int = 1
+    props: Dict[str, Any] = Field(default_factory=dict)
+    data_model: Dict[str, Any] = Field(default_factory=dict)
     actions: List[CardAction] = Field(default_factory=list)
 
 

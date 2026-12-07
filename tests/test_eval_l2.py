@@ -16,6 +16,7 @@ from brain.eval_l2_runner import (
     _model_label,
     _parse_judge_json,
     dry_run_report,
+    judge_case,
     load_eval_config,
     load_l2_cases,
     prepare_workspace,
@@ -23,7 +24,7 @@ from brain.eval_l2_runner import (
     run_deterministic_checks,
     run_l2_case,
 )
-from brain.llm_router import LLMRouter
+from brain.llm_router import LLMCompletionResult, LLMRouter, LLMUsage
 from brain.memory.models import BackgroundTaskRecord
 from brain.model_config_store import ModelConfigStore
 
@@ -370,6 +371,74 @@ def test_judge_json_parser_accepts_fenced_output() -> None:
     )
     assert parsed["score"] == 0.8
     assert parsed["issues"] == ["minor"]
+
+
+def test_judge_json_parser_accepts_prose_and_trailing_objects() -> None:
+    parsed = _parse_judge_json(
+        '评审如下：{"score": 0.91, "passed": true, "issues": []}\n'
+        '补充说明：{"note": "done"}'
+    )
+    assert parsed["score"] == 0.91
+    assert parsed["passed"] is True
+
+
+def test_judge_json_parser_handles_braces_inside_strings() -> None:
+    parsed = _parse_judge_json(
+        '{"score": 0.7, "passed": false, "issues": ["缺少 { 和 }"]}'
+    )
+    assert parsed["score"] == 0.7
+    assert parsed["issues"] == ["缺少 { 和 }"]
+
+
+def test_judge_json_parser_salvages_explicit_malformed_verdict() -> None:
+    parsed = _parse_judge_json('score: 0.86, passed: true, issues: []')
+    assert parsed == {"score": 0.86, "passed": True}
+
+
+def test_judge_json_parser_rejects_output_without_verdict() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="no score or passed"):
+        _parse_judge_json('{"note": "评审完成，但没有给出结论"}')
+
+
+async def test_judge_case_accepts_verdict_with_trailing_json(tmp_path: Path) -> None:
+    cfg = AppConfig(
+        default_profile="mock_local",
+        profiles={
+            "mock_local": ProfileConfig(
+                name="mock_local", label="Mock", provider="mock", model="mock-v1"
+            )
+        },
+    )
+
+    class TrailingJSONRouter(LLMRouter):
+        async def complete_with_tools(self, messages, tools, *, profile_name=None, on_text_delta=None):
+            return LLMCompletionResult(
+                content='{"score": 0.93, "passed": true, "issues": []}\n{"note":"done"}',
+                finish_reason="stop",
+                usage=LLMUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            )
+
+    case = L2Case(
+        case_id="judge_case",
+        category="office_verify",
+        title="Judge 容错",
+        goal_prompt="完成任务",
+        rubric=["结果正确"],
+    )
+    score, issues, error, usage = await judge_case(
+        case,
+        router=TrailingJSONRouter(cfg),
+        record=None,
+        summary="已完成",
+        workspace=tmp_path,
+        deterministic_issues=[],
+    )
+    assert error == ""
+    assert score == 0.93
+    assert issues == []
+    assert usage.total_tokens == 15
 
 
 def test_dry_run_covers_all_cases(tmp_path: Path) -> None:

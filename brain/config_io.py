@@ -44,6 +44,7 @@ from brain.config_models import (
     GodotConfig,
     UIConfig,
     BackgroundTaskConfig,
+    ExperimentalFeaturesConfig,
     BrowserAutomationConfig,
     ShortcutsConfig,
     DeepSeekConfig,
@@ -621,6 +622,13 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         parallel_readonly_tools=bool(bg_raw.get("parallel_readonly_tools", True)),
     )
 
+    experimental_raw = raw.get("experimental") or {}
+    if not isinstance(experimental_raw, dict):
+        experimental_raw = {}
+    experimental = ExperimentalFeaturesConfig(
+        lean_harness=bool(experimental_raw.get("lean_harness", False)),
+    )
+
     browser_raw = raw.get("browser") or {}
     if not isinstance(browser_raw, dict):
         browser_raw = {}
@@ -881,6 +889,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         godot=godot,
         ui=ui,
         background_tasks=background_tasks,
+        experimental=experimental,
         browser=browser_cfg,
         shortcuts=shortcuts,
         deepseek=deepseek,
@@ -1059,6 +1068,9 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "plan_enabled": cfg.background_tasks.plan_enabled,
             "critic_enabled": cfg.background_tasks.critic_enabled,
             "parallel_readonly_tools": cfg.background_tasks.parallel_readonly_tools,
+        },
+        "experimental": {
+            "lean_harness": cfg.experimental.lean_harness,
         },
         "decision": {
             "enabled": cfg.decision.enabled,
@@ -1573,6 +1585,12 @@ def save_settings_to_yaml(
             ):
                 if flag in bg_up:
                     bg_sec[flag] = bool(bg_up[flag])
+
+    experimental_up = updates.get("experimental")
+    if isinstance(experimental_up, dict):
+        experimental_sec = raw.setdefault("experimental", {})
+        if isinstance(experimental_sec, dict) and "lean_harness" in experimental_up:
+            experimental_sec["lean_harness"] = bool(experimental_up["lean_harness"])
 
     # 6b-2. System One / Wiki / sandbox / skill learning toggles
     decision_up = updates.get("decision")

@@ -5,7 +5,9 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import sys
+import tempfile
 from typing import Any, Dict, Optional
 
 from brain.config import ShellToolConfig
@@ -215,6 +217,7 @@ class ShellTool(Tool):
         cwd: str,
         timeout: int,
         ctx: ToolExecutionContext,
+        temp_dir: Optional[str] = None,
     ) -> SandboxPolicy:
         mandate = ctx.worker_mandate
         if mandate is not None:
@@ -229,12 +232,22 @@ class ShellTool(Tool):
             allow_network = True
             strict = sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec")
 
+        env_overrides: tuple[tuple[str, str], ...] = ()
+        if temp_dir and writable_paths:
+            writable_paths = (*writable_paths, temp_dir)
+            env_overrides = (
+                ("TMPDIR", temp_dir),
+                ("TEMP", temp_dir),
+                ("TMP", temp_dir),
+            )
+
         return SandboxPolicy(
             cwd=cwd,
             mode="shell",
             writable_paths=writable_paths,
             denied_paths=default_denied_paths(),
             allow_network=allow_network,
+            env_overrides=env_overrides,
             timeout_sec=timeout,
             max_output_bytes=_MAX_CAPTURE_BYTES,
             strict_enforcement=strict,
@@ -269,8 +282,15 @@ class ShellTool(Tool):
             )
 
         timeout = max(1, int(arguments.get("timeout_sec") or self.config.timeout_sec))
-        policy = self._build_sandbox_policy(cwd=cwd, timeout=timeout, ctx=ctx)
+        shell_tmp: Optional[str] = None
         try:
+            shell_tmp = os.path.realpath(tempfile.mkdtemp(prefix="qmx_shell_tmp_"))
+            policy = self._build_sandbox_policy(
+                cwd=cwd,
+                timeout=timeout,
+                ctx=ctx,
+                temp_dir=shell_tmp,
+            )
             provider = resolve_sandbox_provider(policy)
             exec_res = await provider.execute_shell(cmd, policy)
         except SandboxUnavailableError as exc:
@@ -290,6 +310,9 @@ class ShellTool(Tool):
                 summary="命令启动失败",
                 status="error",
             )
+        finally:
+            if shell_tmp:
+                shutil.rmtree(shell_tmp, ignore_errors=True)
 
         if exec_res.timed_out:
             return ToolResult(

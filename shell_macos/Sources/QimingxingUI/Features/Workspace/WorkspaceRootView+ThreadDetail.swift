@@ -32,32 +32,27 @@ extension WorkspaceRootView {
                     Spacer(minLength: 8)
 
                     if thread.turnCount > 1 {
-                        Menu {
-                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                        QMXDropdownButton(
+                            variant: .secondary,
+                            options: Array(thread.turns.enumerated()).map { idx, turn in
                                 let label = turnSummaryTitle(turn, index: idx + 1)
-                                Button("\(idx + 1). \(timeLabel(turn.createdAt))  \(label)") {
+                                return QMXDropdownOption(
+                                    id: turn.id,
+                                    title: "\(idx + 1). \(label)",
+                                    subtitle: timeLabel(turn.createdAt)
+                                ) {
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                                         withAnimation(.easeOut(duration: 0.2)) {
                                             proxy.scrollTo(turn.id, anchor: .top)
                                         }
                                     }
                                 }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("目录 (\(thread.turnCount) 轮)")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                            }
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-                            .contentShape(Rectangle())
+                            },
+                            minMenuWidth: 240
+                        ) {
+                            Text("目录 (\(thread.turnCount) 轮)")
+                                .font(QMXTypography.label)
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
                     }
 
                     if !thread.turns.isEmpty {
@@ -93,6 +88,8 @@ extension WorkspaceRootView {
                 }
                 .padding(.horizontal, 20)
                 .frame(height: QMXTheme.topbarHeight)
+                .background(QMXTheme.surface)
+                .zIndex(2)
 
                 Divider().opacity(0.45)
 
@@ -124,6 +121,7 @@ extension WorkspaceRootView {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .clipped()
                 .onAppear {
                     scrollThreadToBottom(proxy)
                 }
@@ -364,7 +362,9 @@ extension WorkspaceRootView {
 
     func threadDisplayTitle(_ thread: WorkspaceThread) -> String {
         if let firstPrompt = thread.turns.first(where: { !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.prompt {
-            let cleaned = firstPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsed = qmxExtractUserPromptMetadata(firstPrompt)
+            let cleaned = (parsed.body.isEmpty ? firstPrompt : parsed.body)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             if cleaned.count <= 36 { return cleaned }
             return String(cleaned.prefix(36)) + "…"
         }
@@ -372,7 +372,9 @@ extension WorkspaceRootView {
     }
 
     func turnSummaryTitle(_ turn: WorkspaceItem, index: Int) -> String {
-        let prompt = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawPrompt = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = qmxExtractUserPromptMetadata(rawPrompt)
+        let prompt = parsed.body.isEmpty ? rawPrompt : parsed.body
         if !prompt.isEmpty {
             return prompt.count <= 28 ? prompt : String(prompt.prefix(28)) + "…"
         }
@@ -392,24 +394,55 @@ extension WorkspaceRootView {
         return VStack(alignment: .leading, spacing: 16) {
             // 1. User Message: Right-aligned rounded bubble (Screenshot 2 style)
             if !turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let parsedPrompt = qmxExtractUserPromptMetadata(turn.prompt)
                 HStack {
                     Spacer(minLength: 72)
-                    Text(turn.prompt)
-                        .font(.system(size: 14.5, weight: .regular))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(QMXTheme.surfaceRaised)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .strokeBorder(QMXTheme.borderSubtle.opacity(0.65), lineWidth: 0.75)
-                        )
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if !parsedPrompt.badges.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(parsedPrompt.badges) { badge in
+                                    HStack(spacing: 4) {
+                                        Image(systemName: badge.icon)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                        Text(badge.label)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 22)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(QMXTheme.surfaceMuted.opacity(0.7))
+                                    )
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                                    )
+                                }
+                            }
+                        }
+
+                        if !parsedPrompt.body.isEmpty {
+                            Text(parsedPrompt.body)
+                                .font(.system(size: 14.5, weight: .regular))
+                                .foregroundStyle(QMXTheme.textPrimary)
+                                .lineSpacing(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 11)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(QMXTheme.surfaceRaised)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(QMXTheme.borderSubtle.opacity(0.65), lineWidth: 0.75)
+                                )
+                        }
+                    }
                 }
             }
 

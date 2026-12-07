@@ -14,7 +14,7 @@ import time
 import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
@@ -29,6 +29,9 @@ from brain.utils import truncate_head_tail
 from brain.wiki.store import WikiStore
 
 logger = logging.getLogger("qimingxing.eval.l2")
+
+if TYPE_CHECKING:
+    from brain.eval_harness_ab import HarnessArm
 
 _TERMINAL_STATUSES = frozenset(
     {"completed", "failed", "cancelled", "interrupted", "stalled"}
@@ -120,6 +123,19 @@ class L2CaseResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cost_cny: float = 0.0
+    variant: str = ""
+    repeat_index: int = 0
+    injected_skill_ids: List[str] = field(default_factory=list)
+    visible_tool_names: List[str] = field(default_factory=list)
+    execution_elapsed_sec: float = 0.0
+    execution_cost_cny: float = 0.0
+    judge_cost_cny: float = 0.0
+    judge_prompt_tokens: int = 0
+    judge_completion_tokens: int = 0
+    cached_input_tokens: int = 0
+    cache_hit_ratio: float = 0.0
+    repeat_tool_calls: int = 0
+    rework_count: int = 0
     summary: str = ""
     error: str = ""
     workspace: str = ""
@@ -413,9 +429,19 @@ async def _task_usage(backend: Any, task_id: str) -> Tuple[int, int, float, List
                 total_tokens=int(record.prompt_tokens or 0)
                 + int(record.completion_tokens or 0),
                 estimated_cost_cny=float(record.estimated_cost_cny or 0.0),
+                prompt_cache_hit_tokens=int(record.prompt_cache_hit_tokens or 0),
+                cached_input_tokens=int(record.cached_input_tokens or 0),
             )
         )
     return prompt, completion, cost, usages
+
+
+def _count_repeat_tool_calls(trace: Sequence[Dict[str, Any]]) -> int:
+    signatures = [
+        (str(step.get("tool")), json.dumps(step.get("args") or {}, ensure_ascii=False, sort_keys=True))
+        for step in trace
+    ]
+    return len(signatures) - len(set(signatures))
 
 
 def _check_path(
@@ -798,21 +824,44 @@ def _artifact_preview(
 
 def _parse_judge_json(raw: str) -> Dict[str, Any]:
     text = (raw or "").strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("judge output contains no JSON object")
-    value = json.loads(text[start : end + 1])
-    if not isinstance(value, dict):
-        raise ValueError("judge output is not a JSON object")
-    return value
+    if not text:
+        raise ValueError("judge output is empty")
+
+    # Providers occasionally wrap the object in prose or emit a second JSON
+    # object after the verdict. raw_decode stops at the first complete object,
+    # so trailing text no longer turns a valid verdict into a JSONDecodeError.
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text[index:])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict) and ("score" in value or "passed" in value):
+            return value
+
+    # Conservative salvage for malformed JSON that still contains an explicit
+    # verdict field. Require a recognizable score or boolean passed value; never
+    # invent a score from arbitrary prose.
+    score_matches = re.findall(
+        r'''(?:"score"|score)\s*:\s*(-?(?:\d+(?:\.\d+)?|\.\d+))''',
+        text,
+        flags=re.IGNORECASE,
+    )
+    passed_matches = re.findall(
+        r'''(?:"passed"|passed)\s*:\s*(true|false)''',
+        text,
+        flags=re.IGNORECASE,
+    )
+    if score_matches or passed_matches:
+        value: Dict[str, Any] = {}
+        if score_matches:
+            value["score"] = float(score_matches[-1])
+        if passed_matches:
+            value["passed"] = passed_matches[-1].lower() == "true"
+        return value
+    raise ValueError("judge output contains no score or passed verdict")
 
 
 async def judge_case(
@@ -987,6 +1036,8 @@ async def run_l2_case(
     judge_profile: str = "",
     approve_writes: bool = True,
     allow_mock: bool = False,
+    harness_arm: Optional["HarnessArm"] = None,
+    repeat_index: int = 0,
 ) -> L2CaseResult:
     started = time.perf_counter()
     case_root = (output_root / case.case_id).resolve()
@@ -1035,6 +1086,14 @@ async def run_l2_case(
 
     backend = create_memory_backend(case_cfg.memory)
     await backend.initialize()
+    skill_manager = None
+    if harness_arm is not None:
+        from brain.eval_harness_ab import seed_harness_skills
+
+        if not hasattr(backend, "upsert_pitfall_skill"):
+            raise ValueError("Harness A/B requires the SQLite memory backend")
+        await seed_harness_skills(backend, case)
+        case_cfg.tools.skills.auto_learn = False
     wiki_store = WikiStore(case_cfg.wiki, backend)
     external_skill_store = None
     if case.external_skills:
@@ -1078,6 +1137,10 @@ async def run_l2_case(
             await external_skill_store.commit(staged, scan)
             shutil.rmtree(source, ignore_errors=True)
     router = LLMRouter(case_cfg)
+    if harness_arm is not None:
+        from brain.memory.skills import SkillManager
+
+        skill_manager = SkillManager(backend, router, case_cfg.tools.skills)
     runner: Optional[BackgroundTaskRunner] = None
     task_id = ""
     prelude_usage: Tuple[int, int, float] = (0, 0, 0.0)
@@ -1087,6 +1150,8 @@ async def run_l2_case(
         title=case.title,
         status="error",
         workspace=str(workspace),
+        variant=harness_arm.name if harness_arm is not None else "",
+        repeat_index=repeat_index,
     )
     asked: List[str] = []
 
@@ -1133,6 +1198,7 @@ async def run_l2_case(
             on_ask_user=_ask,
             wiki_store=wiki_store,
             external_skill_store=external_skill_store,
+            skill_manager=skill_manager,
         )
         goal = (
             case.goal_prompt.replace("{workspace}", str(workspace))
@@ -1269,9 +1335,38 @@ async def run_l2_case(
         result.summary = summary[:3000]
         result.artifact_path = final.artifact_path if final is not None else ""
 
-        prompt_tokens, completion_tokens, cost, _usages = await _task_usage(
+        prompt_tokens, completion_tokens, cost, usages = await _task_usage(
             backend, task_id
         )
+        execution_finished = time.perf_counter()
+        result.execution_elapsed_sec = execution_finished - started
+        result.execution_cost_cny = cost + prelude_usage[2]
+        result.cached_input_tokens = sum(int(usage.cached_input_tokens or 0) for usage in usages)
+        cache_denominator = prompt_tokens + prelude_usage[0]
+        result.cache_hit_ratio = (
+            result.cached_input_tokens / cache_denominator if cache_denominator else 0.0
+        )
+        result.repeat_tool_calls = _count_repeat_tool_calls(trace)
+        if final is not None:
+            result.rework_count = int((final.checkpoint or {}).get("rework_count") or 0)
+            result.injected_skill_ids = [
+                str(item)
+                for item in (final.checkpoint or {}).get("injected_skill_ids") or []
+            ]
+        if runner is not None:
+            projected = runner._build_sub_registry(record)
+            if harness_arm is not None:
+                from brain.skills.profile_merge import apply_tool_policy
+                from brain.skills.profile_store import WorkerProfileStore
+                from brain.worker import WorkerMandate
+
+                projection = WorkerProfileStore(
+                    case_cfg.tools.worker_profiles
+                ).resolve(WorkerMandate.from_dict(record.mandate))
+                apply_tool_policy(projected, projection, runner.tool_registry)
+            result.visible_tool_names = sorted(
+                tool.name for tool in projected.list_tools()
+            )
         result.prompt_tokens = prompt_tokens + prelude_usage[0]
         result.completion_tokens = completion_tokens + prelude_usage[1]
         result.cost_cny = cost + prelude_usage[2]
@@ -1296,6 +1391,9 @@ async def run_l2_case(
             result.prompt_tokens += int(judge_usage.prompt_tokens or 0)
             result.completion_tokens += int(judge_usage.completion_tokens or 0)
             result.cost_cny += float(judge_usage.estimated_cost_cny or 0.0)
+            result.judge_cost_cny = float(judge_usage.estimated_cost_cny or 0.0)
+            result.judge_prompt_tokens = int(judge_usage.prompt_tokens or 0)
+            result.judge_completion_tokens = int(judge_usage.completion_tokens or 0)
 
         if (
             deterministic_passed
@@ -1325,6 +1423,11 @@ async def run_l2_case(
         if runner is not None:
             try:
                 await runner.shutdown()
+            except Exception:
+                pass
+        if skill_manager is not None:
+            try:
+                await skill_manager.wait_for_idle()
             except Exception:
                 pass
         try:

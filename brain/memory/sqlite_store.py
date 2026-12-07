@@ -10,6 +10,27 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
+SqliteConnection = sqlite3.Connection
+SqliteRow = sqlite3.Row
+SqliteOperationalError = sqlite3.OperationalError
+
+
+def open_sqlite_connection(
+    db_path: Path | str,
+    *,
+    timeout: float = 15.0,
+    wal: bool = True,
+    foreign_keys: bool = True,
+) -> sqlite3.Connection:
+    """Centralized SQLite connection helper keeping sqlite3 imports inside sqlite_store."""
+    conn = sqlite3.connect(str(db_path), timeout=timeout)
+    conn.row_factory = sqlite3.Row
+    if foreign_keys:
+        conn.execute("PRAGMA foreign_keys = ON;")
+    if wal:
+        conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
+
 if TYPE_CHECKING:
     from brain.telemetry.models import PitfallCode, TraceSpan, TraceSummary
 
@@ -37,6 +58,7 @@ from brain.memory.sheet_index import SheetIndexMixin
 from brain.memory.sheet_proposals import SheetProposalMixin
 from brain.memory.snapshot import SnapshotMixin
 from brain.memory.wiki_index import WikiIndexMixin
+from brain.memory.wiki_outbox import WikiOutboxMixin
 from brain.memory.backend import SNAPSHOT_SCHEMA_VERSION, MemoryBackend
 from brain.memory.models import (
     DEFAULT_MEMORY_CATEGORIES,
@@ -204,6 +226,7 @@ class SQLiteMemoryStore(
     TasksStoreMixin,
     SnapshotMixin,
     WikiIndexMixin,
+    WikiOutboxMixin,
     SheetProposalMixin,
     SheetIndexMixin,
     MemoryBackend

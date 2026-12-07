@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// Frosted glass capsule chrome aligned with Docs/Sheets browse toolbars.
+/// Quiet precision toolbar chrome aligned across all workbench spaces (concentric 8pt container around 6pt controls).
 extension View {
-    func qmxGlassCapsule(height: CGFloat = 32) -> some View {
-        self
+    func qmxGlassCapsule(height: CGFloat = 30) -> some View {
+        let radius = QMXTheme.controlRadius + 2
+        return self
             .frame(height: height)
             .background(
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(QMXTheme.driveGlassTrack)
             )
             .overlay(
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
             )
     }
@@ -35,7 +36,7 @@ struct QMXAdaptiveSearchControl: View {
                     Image(systemName: "magnifyingglass")
                         .font(QMXTypography.caption)
                         .foregroundStyle(text.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 30)
                     if !text.isEmpty {
                         Circle()
                             .fill(QMXTheme.accent)
@@ -43,10 +44,10 @@ struct QMXAdaptiveSearchControl: View {
                             .offset(x: -5, y: 6)
                     }
                 }
-                .contentShape(Circle())
+                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous))
             }
             .buttonStyle(.plain)
-            .qmxGlassCapsule(height: 32)
+            .qmxGlassCapsule(height: 30)
             .help(placeholder)
             .accessibilityLabel(placeholder)
             .popover(isPresented: $showPopover, arrowEdge: .bottom) {
@@ -93,9 +94,9 @@ struct QMXAdaptiveSearchControl: View {
                     .accessibilityLabel("清空搜索")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .frame(width: targetWidth)
-            .qmxGlassCapsule(height: 32)
+            .qmxGlassCapsule(height: 30)
         }
     }
 }
@@ -189,8 +190,8 @@ struct QMXSegmentedControl<Value: Hashable>: View {
                 optionButton(option, activeStyle: .toolbar)
             }
         }
-        .padding(3)
-        .qmxGlassCapsule(height: 32)
+        .padding(2)
+        .qmxGlassCapsule(height: 30)
     }
 
     private func optionButton(_ option: (value: Value, title: String), activeStyle: Style) -> some View {
@@ -203,24 +204,22 @@ struct QMXSegmentedControl<Value: Hashable>: View {
             Text(option.title)
                 .font(QMXTypography.label)
                 .foregroundStyle(active ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                .padding(.horizontal, active ? 11 : 10)
+                .padding(.horizontal, 10)
                 .frame(height: 26)
                 .background {
                     if active && activeStyle == .toolbar {
-                        Capsule(style: .continuous)
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(QMXTheme.driveGlassControlActive)
-                            .overlay(Capsule().fill(QMXTheme.accent.opacity(0.11)))
                             .overlay(
-                                Capsule()
-                                    .strokeBorder(QMXTheme.accent.opacity(0.52), lineWidth: 0.9)
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
                             )
-                            .shadow(color: QMXTheme.accent.opacity(0.22), radius: 6, y: 1)
                     } else if active {
                         RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                             .fill(QMXTheme.driveGlassControlActive)
                     }
                 }
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -433,5 +432,306 @@ struct QMXCardContainer<Content: View>: View {
                     isHovered = hovering
                 }
             }
+    }
+}
+
+// MARK: - Unified Custom Dropdown Button & Popover Panel
+
+struct QMXDropdownOption: Identifiable {
+    let id: String
+    let title: String
+    var subtitle: String? = nil
+    var icon: String? = nil
+    var iconColor: Color? = nil
+    var shortcut: String? = nil
+    var isSelected: Bool = false
+    var isDestructive: Bool = false
+    var isDisabled: Bool = false
+    var isDividerBefore: Bool = false
+    let action: () -> Void
+}
+
+/// Custom QMX-styled trigger button with a crisp bespoke dropdown popover,
+/// avoiding macOS SwiftUI `Menu` falling back to unstyled system AppKit bezels.
+struct QMXDropdownButton<Label: View>: View {
+    let variant: QMXButtonVariant
+    let options: [QMXDropdownOption]
+    var arrowEdge: Edge = .bottom
+    var minMenuWidth: CGFloat = 188
+    var showChevron: Bool = true
+    var customTint: Color? = nil
+    var customFill: Color? = nil
+    @ViewBuilder let label: () -> Label
+
+    @State private var isPresented = false
+    @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let customTint, let customFill {
+                Button {
+                    isPresented.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        label()
+                        if showChevron {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .opacity(0.72)
+                                .rotationEffect(.degrees(isPresented ? 180 : 0))
+                        }
+                    }
+                    .foregroundStyle(customTint)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(isHovering || isPresented ? QMXTheme.surfaceMuted.opacity(0.78) : customFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(isPresented ? QMXTheme.cardBorderHover : QMXTheme.hairline, lineWidth: 0.75)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                }
+                .buttonStyle(TactileButtonStyle(haptic: nil))
+                .onHover { hovering in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        isHovering = hovering
+                    }
+                }
+            } else {
+                Button {
+                    isPresented.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        label()
+                        if showChevron && variant != .icon {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .opacity(variant == .prominent ? 0.75 : 0.65)
+                                .rotationEffect(.degrees(isPresented ? 180 : 0))
+                        }
+                    }
+                }
+                .buttonStyle(QMXButtonStyle(variant: variant, isActive: isPresented && variant == .icon))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPresented)
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+            QMXDropdownPanel(
+                options: options,
+                minWidth: minMenuWidth,
+                onSelect: { option in
+                    isPresented = false
+                    option.action()
+                }
+            )
+        }
+    }
+}
+
+/// Full-width form select dropdown backed by the unified QMXDropdownPanel popover.
+/// Replaces macOS native blue-chevron `Picker(.menu)` in settings and configuration forms.
+struct QMXSelectField<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(value: Value, title: String)]
+    var placeholder: String = "请选择"
+    var arrowEdge: Edge = .bottom
+    var minMenuWidth: CGFloat = 180
+    var height: CGFloat = 30
+
+    @State private var isPresented = false
+    @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectedTitle: String {
+        options.first(where: { $0.value == selection })?.title ?? placeholder
+    }
+
+    private var isPlaceholder: Bool {
+        options.first(where: { $0.value == selection }) == nil
+    }
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(selectedTitle)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(
+                        !isEnabled
+                            ? QMXTheme.textTertiary
+                            : (isPlaceholder ? QMXTheme.textTertiary : QMXTheme.textPrimary)
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isEnabled ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                    .rotationEffect(.degrees(isPresented ? 180 : 0))
+            }
+            .padding(.horizontal, 10)
+            .frame(height: height)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(isHovering && isEnabled ? QMXTheme.surfaceMuted.opacity(0.65) : QMXTheme.field)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(
+                        isPresented
+                            ? QMXTheme.accent
+                            : (isHovering && isEnabled ? QMXTheme.cardBorderHover : QMXTheme.borderSubtle),
+                        lineWidth: isPresented ? 1 : 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.55)
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovering = hovering
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPresented)
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
+            let mapped = options.enumerated().map { idx, item in
+                QMXDropdownOption(
+                    id: "opt-\(idx)",
+                    title: item.title,
+                    isSelected: item.value == selection,
+                    action: { selection = item.value }
+                )
+            }
+            QMXDropdownPanel(
+                options: mapped,
+                minWidth: minMenuWidth,
+                onSelect: { option in
+                    isPresented = false
+                    option.action()
+                }
+            )
+        }
+    }
+}
+
+private struct QMXDropdownPanel: View {
+    let options: [QMXDropdownOption]
+    let minWidth: CGFloat
+    let onSelect: (QMXDropdownOption) -> Void
+
+    private var rowsContent: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(options) { option in
+                if option.isDividerBefore {
+                    Rectangle()
+                        .fill(QMXTheme.hairline)
+                        .frame(height: 0.75)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                QMXDropdownRow(option: option) {
+                    onSelect(option)
+                }
+            }
+        }
+        .padding(6)
+    }
+
+    var body: some View {
+        Group {
+            if options.count > 10 {
+                ScrollView(.vertical, showsIndicators: true) {
+                    rowsContent
+                }
+                .frame(height: min(CGFloat(options.count) * 32 + 12, 320))
+            } else {
+                rowsContent
+            }
+        }
+        .frame(minWidth: minWidth)
+        .background(QMXTheme.cardSurface)
+    }
+}
+
+private struct QMXDropdownRow: View {
+    let option: QMXDropdownOption
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                if let icon = option.icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(
+                            option.isDisabled
+                                ? QMXTheme.textTertiary
+                                : (option.isDestructive
+                                    ? QMXTheme.danger
+                                    : (option.iconColor ?? (option.isSelected ? QMXTheme.accent : QMXTheme.textSecondary)))
+                        )
+                        .frame(width: 17, height: 17)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title)
+                        .font(QMXTypography.body)
+                        .fontWeight(option.isSelected ? .semibold : .medium)
+                        .foregroundStyle(
+                            option.isDisabled
+                                ? QMXTheme.textTertiary
+                                : (option.isDestructive ? QMXTheme.danger : QMXTheme.textPrimary)
+                        )
+                        .lineLimit(1)
+                    if let subtitle = option.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 12)
+
+                if option.isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(QMXTheme.accent)
+                } else if let shortcut = option.shortcut, !shortcut.isEmpty {
+                    Text(shortcut)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, option.subtitle == nil ? 7 : 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(
+                        !option.isDisabled && isHovered
+                            ? (option.isDestructive ? QMXTheme.dangerSoft : QMXTheme.sidebarHoverRow)
+                            : .clear
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(option.isDisabled)
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }

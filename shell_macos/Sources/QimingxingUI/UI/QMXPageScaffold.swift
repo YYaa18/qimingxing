@@ -100,60 +100,125 @@ struct QMXPageScaffold<Header: View, Content: View>: View {
             QMXTheme.surface
             VStack(spacing: 0) {
                 header
+                    .zIndex(2)
                 content
+                    .clipped()
             }
         }
         .clipped()
     }
 }
 
-/// Standard workbench page header: one title, optional status, and page-level actions.
-struct QMXPageHeader<Trailing: View>: View {
+/// Standard workbench page header: one title, optional status, optional inline
+/// filter/search controls (which collapse cleanly into a sub-row on narrow widths),
+/// and page-level actions.
+struct QMXPageHeader<InlineControls: View, Trailing: View>: View {
     let title: String
     let statusText: String?
     let statusIsError: Bool
+    private let hasInlineControls: Bool
+    private let inlineControls: (QMXWidthClass) -> InlineControls
     private let trailing: Trailing
+    @Environment(\.qmxTopLeadingClearance) private var clearance
 
     init(
         title: String,
         statusText: String? = nil,
         statusIsError: Bool = false,
         @ViewBuilder trailing: () -> Trailing
+    ) where InlineControls == EmptyView {
+        self.title = title
+        self.statusText = statusText
+        self.statusIsError = statusIsError
+        self.hasInlineControls = false
+        self.inlineControls = { _ in EmptyView() }
+        self.trailing = trailing()
+    }
+
+    init(
+        title: String,
+        statusText: String? = nil,
+        statusIsError: Bool = false,
+        @ViewBuilder inlineControls: @escaping (QMXWidthClass) -> InlineControls,
+        @ViewBuilder trailing: () -> Trailing
     ) {
         self.title = title
         self.statusText = statusText
         self.statusIsError = statusIsError
+        self.hasInlineControls = true
+        self.inlineControls = inlineControls
         self.trailing = trailing()
     }
 
     var body: some View {
-        QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
-            HStack(alignment: .center, spacing: QMXSpacing.ms) {
-                HStack(spacing: QMXSpacing.sm) {
-                    Text(title)
-                        .font(QMXTypography.pageTitle)
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .lineLimit(1)
-                    if let statusText, widthClass != .compact {
-                        HStack(spacing: QMXSpacing.xs) {
-                            Circle()
-                                .fill(statusIsError ? QMXTheme.danger : QMXTheme.success)
-                                .frame(width: 5, height: 5)
-                            Text(statusText)
-                                .font(QMXTypography.caption)
-                                .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                    }
+        if hasInlineControls {
+            let leading = max(20, clearance)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: QMXSpacing.ms) {
+                    titleBlock(showStatus: false)
+                    inlineControls(.wide)
+                    trailing
+                }
+                .padding(.leading, leading)
+                .padding(.trailing, 20)
+                .frame(minWidth: 680 + leading + 20, maxWidth: .infinity, minHeight: QMXTheme.topbarHeight, maxHeight: QMXTheme.topbarHeight, alignment: .leading)
+                .background(QMXTheme.surface)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
                 }
 
-                Spacer(minLength: QMXSpacing.sm)
-                trailing
+                VStack(spacing: 0) {
+                    QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+                        HStack(alignment: .center, spacing: QMXSpacing.ms) {
+                            titleBlock(showStatus: widthClass != .compact)
+                            Spacer(minLength: QMXSpacing.sm)
+                            trailing
+                        }
+                    }
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.5)
+                    QMXResponsiveBar(height: 42, leadingBase: 20, trailingPadding: 20, appliesClearance: false) { widthClass in
+                        inlineControls(widthClass)
+                    }
+                }
+                .background(QMXTheme.surface)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                }
+            }
+        } else {
+            QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
+                HStack(alignment: .center, spacing: QMXSpacing.ms) {
+                    titleBlock(showStatus: widthClass != .compact)
+                    Spacer(minLength: QMXSpacing.sm)
+                    trailing
+                }
+            }
+            .background(QMXTheme.surface)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
             }
         }
-        .background(QMXTheme.surface)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+    }
+
+    @ViewBuilder
+    private func titleBlock(showStatus: Bool) -> some View {
+        HStack(spacing: QMXSpacing.sm) {
+            Text(title)
+                .font(QMXTypography.pageTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if let statusText, showStatus {
+                HStack(spacing: QMXSpacing.xs) {
+                    Circle()
+                        .fill(statusIsError ? QMXTheme.danger : QMXTheme.success)
+                        .frame(width: 5, height: 5)
+                    Text(statusText)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(statusIsError ? QMXTheme.danger : QMXTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
         }
     }
 }

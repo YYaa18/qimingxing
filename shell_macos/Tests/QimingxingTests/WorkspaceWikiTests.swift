@@ -5,7 +5,7 @@ final class WorkspaceWikiTests: XCTestCase {
     func testKnowledgeFiltersAndKinds() {
         XCTAssertEqual(
             WorkspaceFilter.primarySidebarSpaces,
-            [.today, .docs, .sheets, .conversations, .artifacts, .workers]
+            [.today, .veins, .docs, .sheets, .conversations, .artifacts, .workers]
         )
         XCTAssertEqual(WorkspaceFilter.journal.primarySpace, .docs)
         XCTAssertEqual(WorkspaceFilter.topics.primarySpace, .docs)
@@ -132,7 +132,7 @@ final class WorkspaceWikiTests: XCTestCase {
         XCTAssertTrue(SettingsSection.allCases.contains(.knowledge))
         XCTAssertEqual(
             SettingsSection.primaryPreferenceTabs,
-            [.general, .routing, .shortcuts, .voicePrivacy, .knowledge]
+            [.general, .routing, .shortcuts, .voicePrivacy, .knowledge, .experimental]
         )
         XCTAssertEqual(SettingsSection.skills.primaryPreferenceTab, .knowledge)
         XCTAssertEqual(SettingsSection.browser.primaryPreferenceTab, .knowledge)

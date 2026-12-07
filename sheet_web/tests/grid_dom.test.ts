@@ -156,4 +156,35 @@ describe("VirtualSheetGrid", () => {
     expect(root.querySelector(".cell-editor")).toBeNull();
     expect(onEditCell).not.toHaveBeenCalled();
   });
+
+  it("renders + 添加列 header button and interactive empty-table actions", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const onAddColumn = vi.fn();
+    const onAddRow = vi.fn();
+    const onAskAI = vi.fn();
+    const grid = new VirtualSheetGrid(root, {
+      onSelectionChange: vi.fn(),
+      onOpenRow: vi.fn(),
+      onAddColumn,
+      onAddRow,
+      onAskAI,
+    });
+    const emptyPayload = { ...buildFixture(1, 3), rows: [] };
+    grid.setData(emptyPayload);
+
+    const addColBtn = root.querySelector<HTMLButtonElement>(".grid-header-add-col");
+    expect(addColBtn).not.toBeNull();
+    addColBtn?.click();
+    expect(onAddColumn).toHaveBeenCalledTimes(1);
+
+    const addRowBtn = root.querySelector<HTMLButtonElement>('[data-empty-action="add-row"]');
+    const aiBtn = root.querySelector<HTMLButtonElement>('[data-empty-action="ask-ai"]');
+    expect(addRowBtn).not.toBeNull();
+    expect(aiBtn).not.toBeNull();
+    addRowBtn?.click();
+    aiBtn?.click();
+    expect(onAddRow).toHaveBeenCalledTimes(1);
+    expect(onAskAI).toHaveBeenCalledTimes(1);
+  });
 });

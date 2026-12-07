@@ -168,6 +168,19 @@ final class LiveDocSurfaceBridge: ObservableObject {
         sendToEditor(payload)
     }
 
+    func setTitle(_ title: String) {
+        sendToEditor([
+            "type": "editor.set_title",
+            "title": title,
+        ])
+    }
+
+    func flushSave() {
+        sendToEditor([
+            "type": "editor.flush_save",
+        ])
+    }
+
     func registerInlineAITask(requestId: String, task: Task<Void, Never>) {
         inlineAITasks[requestId]?.cancel()
         inlineAITasks[requestId] = task

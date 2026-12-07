@@ -49,6 +49,8 @@ extension WorkspaceRootView {
                     }
                 }
             }
+            .background(QMXTheme.surface)
+            .zIndex(2)
 
             Divider().opacity(0.6)
 
@@ -68,6 +70,7 @@ extension WorkspaceRootView {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .scrollIndicators(.hidden)
+            .clipped()
         }
     }
 

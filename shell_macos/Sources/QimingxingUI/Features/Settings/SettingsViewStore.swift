@@ -46,6 +46,19 @@ final class SettingsViewStore: ObservableObject {
     @Published var criticEnabled = true
     @Published var parallelReadonlyTools = true
     @Published var watchdogEnabled = true
+    @Published var leanHarnessEnabled = false
+
+    var experimentalSettingsPayload: [String: Any] {
+        ["experimental": ["lean_harness": leanHarnessEnabled]]
+    }
+
+    func applyExperimentalSettings(_ raw: Any?) {
+        guard let experimental = raw as? [String: Any] else {
+            leanHarnessEnabled = false
+            return
+        }
+        leanHarnessEnabled = (experimental["lean_harness"] as? Bool) ?? false
+    }
 
     @Published var wikiEnabled = true
     @Published var wikiAutoCompile = true
@@ -179,6 +192,7 @@ final class SettingsViewStore: ObservableObject {
                 parallelReadonlyTools = (bg["parallel_readonly_tools"] as? Bool) ?? true
                 watchdogEnabled = (bg["watchdog_enabled"] as? Bool) ?? true
             }
+            applyExperimentalSettings(settings["experimental"])
             if let d = settings["decision"] as? [String: Any] {
                 decisionTimeout = Self.doubleValue(d["timeout_sec"]) ?? 8
                 watchdogMinConfidence = Self.doubleValue(d["watchdog_min_confidence"]) ?? 0.70
@@ -438,69 +452,16 @@ struct ProviderFeedback: Equatable {
 struct RouteModelMenu: View {
     @Binding var selection: String
     let options: [String]
-    @State private var isPresented = false
 
     var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Text(selection.isEmpty ? "选择模型" : selection)
-                    .font(.system(size: 12))
-                    .foregroundStyle(selection.isEmpty ? QMXTheme.textTertiary : QMXTheme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textTertiary)
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 22)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(QMXTheme.surfaceMuted)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        QMXSelectField(
+            selection: $selection,
+            options: options.map { ($0, $0) },
+            placeholder: "选择模型",
+            arrowEdge: .top,
+            minMenuWidth: 260
+        )
         .accessibilityLabel("选择模型")
         .accessibilityValue(selection)
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            let listHeight = min(CGFloat(options.count) * 27 + 8, 320)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(options, id: \.self) { model in
-                        Button {
-                            selection = model
-                            isPresented = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(model)
-                                    .font(.system(size: 12))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                if selection == model {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(QMXTheme.accent)
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(4)
-            }
-            .frame(width: 280, height: listHeight)
-        }
     }
 }

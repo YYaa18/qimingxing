@@ -24,3 +24,4 @@ class RouteDeps:
     probe_transport: Any
     wiki_store: Any = None
     external_skill_store: Any = None
+    vein_store: Any = None

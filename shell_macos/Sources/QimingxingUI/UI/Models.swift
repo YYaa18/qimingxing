@@ -363,8 +363,19 @@ struct OutputCardItem: Codable, Identifiable, Equatable, Sendable {
     let title: String
     let contentMarkdown: String
     let actions: [CardActionItem]
+    let catalogId: String
+    let surfaceVersion: Int
+    let htmlContent: String
+    let heightHint: Double
+    let dataModelJSON: String
 
     var id: String { cardId }
+
+    var isInteractiveHTML: Bool {
+        let lowerType = cardType.lowercased()
+        return (lowerType == "interactive_html" || catalogId == "qmx.interactive_html")
+            && !htmlContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     enum CodingKeys: String, CodingKey {
         case cardId = "card_id"
@@ -372,6 +383,11 @@ struct OutputCardItem: Codable, Identifiable, Equatable, Sendable {
         case title
         case contentMarkdown = "content_markdown"
         case actions
+        case catalogId = "catalog_id"
+        case surfaceVersion = "surface_version"
+        case htmlContent = "html_content"
+        case heightHint = "height_hint"
+        case dataModelJSON = "data_model_json"
     }
 
     init(
@@ -379,23 +395,70 @@ struct OutputCardItem: Codable, Identifiable, Equatable, Sendable {
         cardType: String,
         title: String,
         contentMarkdown: String,
-        actions: [CardActionItem]
+        actions: [CardActionItem],
+        catalogId: String = "",
+        surfaceVersion: Int = 1,
+        htmlContent: String = "",
+        heightHint: Double = 320,
+        dataModelJSON: String = "{}"
     ) {
         self.cardId = cardId
         self.cardType = cardType
         self.title = title
         self.contentMarkdown = contentMarkdown
         self.actions = actions
+        self.catalogId = catalogId
+        self.surfaceVersion = surfaceVersion
+        self.htmlContent = htmlContent
+        self.heightHint = heightHint
+        self.dataModelJSON = dataModelJSON
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cardId = try c.decode(String.self, forKey: .cardId)
+        self.cardType = try c.decodeIfPresent(String.self, forKey: .cardType) ?? "markdown"
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.contentMarkdown = try c.decodeIfPresent(String.self, forKey: .contentMarkdown) ?? ""
+        self.actions = try c.decodeIfPresent([CardActionItem].self, forKey: .actions) ?? []
+        self.catalogId = try c.decodeIfPresent(String.self, forKey: .catalogId) ?? ""
+        self.surfaceVersion = try c.decodeIfPresent(Int.self, forKey: .surfaceVersion) ?? 1
+        self.htmlContent = try c.decodeIfPresent(String.self, forKey: .htmlContent) ?? ""
+        self.heightHint = try c.decodeIfPresent(Double.self, forKey: .heightHint) ?? 320
+        self.dataModelJSON = try c.decodeIfPresent(String.self, forKey: .dataModelJSON) ?? "{}"
     }
 
     init?(dict: [String: Any]) {
         guard let cardId = dict["card_id"] as? String, !cardId.isEmpty else { return nil }
         let rawActions = (dict["actions"] as? [[String: Any]]) ?? []
+        let props = (dict["props"] as? [String: Any]) ?? [:]
+        let html = (props["html"] as? String) ?? (dict["html_content"] as? String) ?? ""
+        let rawHeight = (props["height_hint"] as? Double)
+            ?? Double((props["height_hint"] as? Int) ?? 0)
+        let effectiveHeight = rawHeight >= 100 ? min(680, rawHeight) : 320
+        let dataModelStr: String = {
+            if let dm = dict["data_model"] as? [String: Any],
+               !dm.isEmpty,
+               let encoded = try? JSONSerialization.data(withJSONObject: dm, options: [.sortedKeys]),
+               let text = String(data: encoded, encoding: .utf8) {
+                return text
+            }
+            if let text = dict["data_model_json"] as? String, !text.isEmpty {
+                return text
+            }
+            return "{}"
+        }()
+
         self.cardId = cardId
         self.cardType = (dict["card_type"] as? String) ?? "markdown"
         self.title = (dict["title"] as? String) ?? ""
         self.contentMarkdown = (dict["content_markdown"] as? String) ?? ""
         self.actions = rawActions.compactMap(CardActionItem.init(dict:))
+        self.catalogId = (dict["catalog_id"] as? String) ?? ""
+        self.surfaceVersion = (dict["surface_version"] as? Int) ?? 1
+        self.htmlContent = html
+        self.heightHint = effectiveHeight
+        self.dataModelJSON = dataModelStr
     }
 }
 
@@ -673,7 +736,8 @@ enum JSONHelper {
 
 
 /// Removes control tags that the model uses internally but that should never
-/// appear in the rendered answer (e.g. a leading `[EMOTION:happy]`).
+/// appear in the rendered answer (e.g. `[EMOTION:happy]`, bare `[neutral]`/`[thinking]`,
+/// or leaked `[Advisor consultation #1]...[End of advisor consultation #1]` blocks).
 func qmxCleanAssistantText(_ raw: String) -> String {
     var text = raw
     // Models occasionally emit zero-width characters inside the control tag,
@@ -684,7 +748,262 @@ func qmxCleanAssistantText(_ raw: String) -> String {
     }
     text = text.replacingOccurrences(of: "\u{200B}", with: "")
     text = text.replacingOccurrences(of: "\u{FEFF}", with: "")
+    text = qmxStripLeakedInternalTags(text)
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private let qmxLeadingEmotionTags: Set<String> = [
+    "neutral", "thinking", "happy", "curious", "serious", "excited",
+    "confused", "surprised", "empathetic", "focused", "calm", "sad", "angry", "warm"
+]
+
+private func qmxStripLeakedInternalTags(_ input: String) -> String {
+    var text = input.replacingOccurrences(of: "\r\n", with: "\n")
+
+    // 1. Strip multiline `[Advisor consultation #N] ... [End of advisor consultation #N]` blocks
+    if text.contains("[Advisor consultation") {
+        if let regex = try? NSRegularExpression(
+            pattern: #"\[Advisor consultation[^\]]*\][\s\S]*?\[End of advisor consultation[^\]]*\]\s*"#,
+            options: [.caseInsensitive]
+        ) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        }
+        if let lineRegex = try? NSRegularExpression(
+            pattern: #"(?m)^\s*\[(?:Advisor consultation|Advisor review|End of advisor consultation)[^\]]*\]\s*$\n?"#,
+            options: [.caseInsensitive]
+        ) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = lineRegex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        }
+    }
+
+    // 2. Strip bare leading emotion markers like `[neutral]` or `[thinking]`
+    while true {
+        let trimmed = text.drop(while: { $0 == " " || $0 == "\t" || $0 == "\n" })
+        guard trimmed.first == "[",
+              let close = trimmed.firstIndex(of: "]")
+        else { break }
+        let inner = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard qmxLeadingEmotionTags.contains(inner) else { break }
+        let afterClose = trimmed.index(after: close)
+        text = String(trimmed[afterClose...]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    return text
+}
+
+/// Cleans raw bracket search citations (`[1]`, `[2.1]`, `[1.2.2, 2.2]`, `[1.4.6, 2.1, ...]`,
+/// `【1†source】`, `[cite: ...]`) and leaked internal control tags from prose and table cells
+/// while strictly preserving fenced code blocks, inline code spans, Markdown links `[t](url)`,
+/// array subscripts `arr[0]`, and task list checkboxes `- [ ]`.
+func qmxSanitizeDisplayMarkdown(_ raw: String) -> String {
+    let cleaned = qmxCleanAssistantText(raw)
+    guard cleaned.contains("[") || cleaned.contains("【") else { return cleaned }
+
+    let lines = cleaned.components(separatedBy: "\n")
+    var outLines: [String] = []
+    outLines.reserveCapacity(lines.count)
+    var inFence = false
+    var fenceMarker = ""
+
+    for line in lines {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+            let marker = String(trimmed.prefix(3))
+            if !inFence {
+                inFence = true
+                fenceMarker = marker
+            } else if marker == fenceMarker {
+                inFence = false
+                fenceMarker = ""
+            }
+            outLines.append(line)
+            continue
+        }
+        if inFence {
+            outLines.append(line)
+        } else {
+            outLines.append(qmxStripInlineCitationsPreservingCode(line))
+        }
+    }
+    return outLines.joined(separator: "\n")
+}
+
+/// Strips inline bracket citations from a single non-fenced Markdown line (or table cell),
+/// skipping inline `` `code` `` spans.
+func qmxStripInlineCitationsPreservingCode(_ line: String) -> String {
+    guard line.contains("[") || line.contains("【") else { return line }
+    // Split by inline backtick spans so `cptable[874]` or `a[0]` is never altered.
+    var result = ""
+    result.reserveCapacity(line.count)
+    var i = line.startIndex
+    var segmentStart = i
+
+    while i < line.endIndex {
+        if line[i] == "`" {
+            if segmentStart < i {
+                result.append(qmxStripCitationsFromProseFragment(String(line[segmentStart..<i])))
+            }
+            let tickStart = i
+            var tickCount = 0
+            while i < line.endIndex && line[i] == "`" {
+                tickCount += 1
+                i = line.index(after: i)
+            }
+            let delimiter = String(repeating: "`", count: tickCount)
+            if let closeRange = line.range(of: delimiter, range: i..<line.endIndex) {
+                result.append(contentsOf: line[tickStart..<closeRange.upperBound])
+                i = closeRange.upperBound
+            } else {
+                result.append(contentsOf: line[tickStart..<line.endIndex])
+                i = line.endIndex
+            }
+            segmentStart = i
+            continue
+        }
+        i = line.index(after: i)
+    }
+    if segmentStart < line.endIndex {
+        result.append(qmxStripCitationsFromProseFragment(String(line[segmentStart..<line.endIndex])))
+    }
+    return result
+}
+
+private func qmxStripCitationsFromProseFragment(_ fragment: String) -> String {
+    guard fragment.contains("[") || fragment.contains("【") else { return fragment }
+    var out = ""
+    out.reserveCapacity(fragment.count)
+    var i = fragment.startIndex
+
+    while i < fragment.endIndex {
+        let ch = fragment[i]
+
+        // 1. Handle `[...]` citation markers like `[1]`, `[2.1]`, `[1.2.2, 2.2]`, `[cite: 1]`
+        if ch == "[" {
+            if let close = fragment[fragment.index(after: i)...].firstIndex(of: "]") {
+                let afterClose = fragment.index(after: close)
+                let isMarkdownLink = (afterClose < fragment.endIndex && fragment[afterClose] == "(")
+                let prevChar: Character? = i > fragment.startIndex ? fragment[fragment.index(before: i)] : nil
+                let isSubscript: Bool = {
+                    guard let p = prevChar else { return false }
+                    return p.isASCII && (p.isLetter || p.isNumber || p == "_" || p == ")" || p == "]")
+                }()
+
+                if !isMarkdownLink && !isSubscript {
+                    let inner = String(fragment[fragment.index(after: i)..<close])
+                    if qmxIsBracketCitationContent(inner) {
+                        // Trim a single space immediately preceding the removed citation
+                        if out.last == " " {
+                            out.removeLast()
+                        }
+                        i = afterClose
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 2. Handle OpenAI/search fullwidth citation markers like `【1†source】` or `【1】`
+        if ch == "【" {
+            if let close = fragment[fragment.index(after: i)...].firstIndex(of: "】") {
+                let inner = String(fragment[fragment.index(after: i)..<close])
+                if qmxIsFullwidthCitationContent(inner) {
+                    if out.last == " " {
+                        out.removeLast()
+                    }
+                    i = fragment.index(after: close)
+                    continue
+                }
+            }
+        }
+
+        out.append(ch)
+        i = fragment.index(after: i)
+    }
+
+    // Clean up any stray space right before Chinese punctuation left after stripping
+    out = out
+        .replacingOccurrences(of: " 。", with: "。")
+        .replacingOccurrences(of: " ，", with: "，")
+        .replacingOccurrences(of: " ；", with: "；")
+        .replacingOccurrences(of: " ：", with: "：")
+        .replacingOccurrences(of: " ）", with: "）")
+        .replacingOccurrences(of: " 、", with: "、")
+    return out
+}
+
+private func qmxIsBracketCitationContent(_ raw: String) -> Bool {
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty, trimmed.count <= 64 else { return false }
+
+    let lower = trimmed.lowercased()
+    if lower.hasPrefix("cite:") || lower.hasPrefix("citation:") || lower.hasPrefix("source:") || lower.hasPrefix("ref:") {
+        return true
+    }
+
+    // Pure numeric / hierarchical citation lists: "1", "2.1", "1.2.2, 2.2", "1-3", "1, 2–4"
+    var hasDigit = false
+    for scalar in trimmed.unicodeScalars {
+        if CharacterSet.decimalDigits.contains(scalar) {
+            hasDigit = true
+            continue
+        }
+        switch scalar {
+        case ".", ",", ";", "-", "–", "—", " ", "、", "，":
+            continue
+        default:
+            return false
+        }
+    }
+    return hasDigit
+}
+
+private func qmxIsFullwidthCitationContent(_ raw: String) -> Bool {
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty, trimmed.count <= 48 else { return false }
+    if trimmed.contains("†") {
+        let head = trimmed.split(separator: "†", maxSplits: 1).first ?? ""
+        return head.allSatisfy { $0.isNumber || $0 == ":" || $0 == "-" || $0 == "." || $0 == "," || $0 == " " }
+    }
+    return qmxIsBracketCitationContent(trimmed)
+}
+
+struct QMXUserPromptBadge: Identifiable, Equatable {
+    let id: String
+    let icon: String
+    let label: String
+}
+
+/// Extracts leading `[附带屏幕]` and `[附件:filename]` metadata brackets from a user
+/// prompt so bubbles and thread titles display clean badges instead of raw brackets.
+func qmxExtractUserPromptMetadata(_ raw: String) -> (badges: [QMXUserPromptBadge], body: String) {
+    var remaining = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    var badges: [QMXUserPromptBadge] = []
+    var idx = 0
+
+    while remaining.hasPrefix("["),
+          let close = remaining.firstIndex(of: "]") {
+        let inner = String(remaining[remaining.index(after: remaining.startIndex)..<close])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if inner == "附带屏幕" {
+            badges.append(QMXUserPromptBadge(id: "b-\(idx)", icon: "display", label: "附带屏幕"))
+        } else if inner.hasPrefix("附件:") || inner.hasPrefix("附件：") {
+            let name = String(inner.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                badges.append(QMXUserPromptBadge(id: "b-\(idx)", icon: "paperclip", label: name))
+            }
+        } else {
+            break
+        }
+        idx += 1
+        remaining = String(remaining[remaining.index(after: close)...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    return (badges, remaining)
 }
 
 /// Rewrite turns should return the replacement text itself. If a model still

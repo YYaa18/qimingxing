@@ -181,6 +181,20 @@ async def test_shell_tool_with_worker_mandate_enforces_seatbelt(tmp_path: Path) 
     assert res_ok.metadata["sandbox_enforcement"] == "os_enforced"
     assert (allowed / "note.txt").read_text(encoding="utf-8").strip() == "hi"
 
+    res_heredoc = await shell.execute(
+        {
+            "command": (
+                f'cat > "{allowed / "buggy_math.py"}" << \'EOF\'\n'
+                "def add(a, b):\n"
+                "    return a + b\n"
+                "EOF"
+            )
+        },
+        ctx,
+    )
+    assert res_heredoc.ok is True, res_heredoc.output
+    assert "return a + b" in (allowed / "buggy_math.py").read_text(encoding="utf-8")
+
     res_escape = await shell.execute(
         {"command": f'echo bad > "{outside / "bad.txt"}"'}, ctx
     )

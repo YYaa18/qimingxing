@@ -165,6 +165,7 @@ let aiBusy = false;
 let aiRequestId = "";
 let aiBubbleEl: HTMLElement | null = null;
 let aiStreamEl: HTMLElement | null = null;
+let aiStreamBuffer = "";
 let aiStatusEl: HTMLElement | null = null;
 let aiHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
 let contextTimer: number | undefined;
@@ -201,6 +202,21 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
     });
   },
   onBulkEdit: (updates, label) => applyBulkUpdates(updates, label),
+  onAddColumn: () => openAddFieldDrawer(),
+  onAddRow: () => {
+    if (readOnly) {
+      toast("当前为只读视图");
+      return;
+    }
+    saveOps([{ op: "insert_rows", rows: [{}] }], "已新增一行");
+  },
+  onAskAI: (prefill) => openAiPanelWithPrefill(prefill),
+  onClearFilters: () => {
+    searchEl.value = "";
+    grid.setSearch("");
+    updateStatus();
+    scheduleContextChanged();
+  },
 });
 
 function postToHost(message: OutgoingBridgeMessage): void {
@@ -1578,33 +1594,186 @@ function openViewPanel(mode: "manage" | "add" | "edit", viewId = ""): void {
   openDrawer("views");
 }
 
+function stripAiBracketCitations(raw: string): string {
+  return raw
+    .replace(/^\s*\[(neutral|thinking|happy|curious|serious|excited|confused|surprised|empathetic|focused|calm|sad|angry|warm)\]\s*/i, "")
+    .replace(/\[EMOTION[^\]]*\]\s*/gi, "")
+    .replace(/(?<![a-zA-Z0-9_)\]])\s*\[(?:\d+(?:\.\d+)*(?:\s*[,;、，\-–—]\s*\d+(?:\.\d+)*)*)\](?!\()/g, "")
+    .replace(/\s*【\d+†[^】]+】/g, "")
+    .replace(/ ([。，；：）、])/g, "$1");
+}
+
+function renderInlineAiMarkdown(raw: string): string {
+  const escaped = escapeText(raw);
+  return escaped
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+}
+
+function renderAiMarkdown(raw: string): string {
+  const text = stripAiBracketCitations(raw || "").replace(/\r\n/g, "\n").trim();
+  if (!text) return "";
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  let inCode = false;
+  let codeLines: string[] = [];
+  let listItems: string[] = [];
+  let paraLines: string[] = [];
+
+  const flushPara = () => {
+    if (paraLines.length === 0) return;
+    blocks.push(`<p>${paraLines.map((l) => renderInlineAiMarkdown(l)).join("<br/>")}</p>`);
+    paraLines = [];
+  };
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blocks.push(`<ul>${listItems.map((i) => `<li>${renderInlineAiMarkdown(i)}</li>`).join("")}</ul>`);
+    listItems = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      if (!inCode) {
+        flushPara();
+        flushList();
+        inCode = true;
+        codeLines = [];
+      } else {
+        blocks.push(`<pre><code>${escapeText(codeLines.join("\n"))}</code></pre>`);
+        inCode = false;
+        codeLines = [];
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushPara();
+      flushList();
+      blocks.push(`<h4>${renderInlineAiMarkdown(headingMatch[2])}</h4>`);
+      continue;
+    }
+    const listMatch = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+    if (listMatch) {
+      flushPara();
+      listItems.push(listMatch[1]);
+      continue;
+    }
+    flushList();
+    paraLines.push(line);
+  }
+  if (inCode && codeLines.length > 0) {
+    blocks.push(`<pre><code>${escapeText(codeLines.join("\n"))}</code></pre>`);
+  }
+  flushPara();
+  flushList();
+  return blocks.join("");
+}
+
+const AI_QUICK_PROMPTS = [
+  { label: "设计表头与示例数据", prompt: "请帮我为这张表格设计合理的字段列，并生成 5 条高质量示例数据" },
+  { label: "按关键列汇总分析", prompt: "请按当前表格的关键维度做一份简明汇总分析，指出核心趋势" },
+  { label: "检查缺失与异常值", prompt: "请检查当前表格中的缺失值、重复项或明显异常数据，并给出修复建议" },
+];
+
 function buildAiPanel(): void {
   aiPanelEl.innerHTML = `
     <div class="sheet-drawer-header">
       <span class="sheet-drawer-title">协同 ⌘J</span>
       <span class="sheet-drawer-subtitle" id="ai-context-label">未选择</span>
+      <button class="ai-clear-btn hidden" id="ai-clear-button" type="button" title="清空当前会话">清空</button>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>
     <div class="ai-messages" id="ai-messages">
-      <div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>
+      <div class="ai-empty">
+        <div>选中单元格或整行，描述你想做的修改。AI 会先给出回答；表结构与数据变更会进入提案队列，确认后落盘。</div>
+        <div class="ai-empty-chips">
+          ${AI_QUICK_PROMPTS.map(
+            (item, idx) =>
+              `<button class="ai-chip-btn" type="button" data-ai-quick="${idx}">${escapeText(item.label)}</button>`
+          ).join("")}
+        </div>
+      </div>
     </div>
     <div class="ai-composer">
-      <textarea id="ai-input" rows="1" placeholder="描述你想做的修改…"></textarea>
+      <textarea id="ai-input" rows="1" placeholder="描述你想做的修改… (Enter 发送，Shift+Enter 换行)"></textarea>
       <button class="ai-send" id="ai-send" type="button">发送</button>
     </div>
   `;
   const sendButton = aiPanelEl.querySelector<HTMLButtonElement>("#ai-send");
+  const clearButton = aiPanelEl.querySelector<HTMLButtonElement>("#ai-clear-button");
   const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
   if (sendButton) sendButton.addEventListener("click", sendAiPrompt);
+  if (clearButton) {
+    clearButton.addEventListener("click", () => {
+      if (aiBusy) return;
+      aiHistory = [];
+      aiBubbleEl = null;
+      aiStreamEl = null;
+      aiStreamBuffer = "";
+      aiStatusEl = null;
+      buildAiPanel();
+    });
+  }
+  aiPanelEl.querySelectorAll<HTMLButtonElement>("[data-ai-quick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.aiQuick ?? -1);
+      const item = AI_QUICK_PROMPTS[idx];
+      if (!item || !input) return;
+      input.value = item.prompt;
+      input.focus();
+      if (hostAvailable && !aiBusy) {
+        sendAiPrompt();
+      }
+    });
+  });
   if (input) {
     input.addEventListener("keydown", (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         sendAiPrompt();
       }
     });
   }
   updateAiContextLabel();
+}
+
+function openAddFieldDrawer(): void {
+  if (!payload) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  fieldDraft = { mode: "add", columnId: "" };
+  buildFieldsPanel();
+  openDrawer("fields");
+  window.setTimeout(() => {
+    fieldPanelEl.querySelector<HTMLInputElement>("input")?.focus();
+  }, 40);
+}
+
+function openAiPanelWithPrefill(prefill?: string): void {
+  if (!payload) return;
+  if (!aiPanelEl.querySelector("#ai-input")) buildAiPanel();
+  openDrawer("ai");
+  const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
+  if (input) {
+    if (prefill) input.value = prefill;
+    window.setTimeout(() => {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, 40);
+  }
 }
 
 function aiMessagesEl(): HTMLElement | null {
@@ -1619,6 +1788,7 @@ function appendAiMessage(
   if (!messages) return null;
   const empty = messages.querySelector(".ai-empty");
   if (empty) empty.remove();
+  aiPanelEl.querySelector<HTMLElement>("#ai-clear-button")?.classList.remove("hidden");
   const item = document.createElement("div");
   item.className = `ai-message ${role}`;
   item.textContent = text;
@@ -1662,23 +1832,42 @@ function startAssistantBubble(): void {
   aiBubbleEl = bubble;
   aiStatusEl = status;
   aiStreamEl = text;
+  aiStreamBuffer = "";
 }
 
-function finishAssistantBubble(message: string, ok: boolean): void {
+function finishAssistantBubble(message: string, ok: boolean, diffStaged = false): void {
   if (!aiBubbleEl) startAssistantBubble();
   if (!aiBubbleEl) return;
   if (aiStatusEl) {
     aiStatusEl.remove();
     aiStatusEl = null;
   }
+  const finalRaw = (message || aiStreamBuffer).trim();
   if (aiStreamEl) {
-    aiStreamEl.textContent = message || aiStreamEl.textContent;
-    if (!aiStreamEl.textContent) aiStreamEl.textContent = ok ? "已完成。" : "生成失败。";
+    if (!finalRaw) {
+      aiStreamEl.textContent = ok ? "已完成。" : "生成失败。";
+    } else if (ok) {
+      aiStreamEl.innerHTML = renderAiMarkdown(finalRaw);
+    } else {
+      aiStreamEl.textContent = finalRaw;
+    }
+  }
+  if (ok && diffStaged) {
+    const cta = document.createElement("button");
+    cta.type = "button";
+    cta.className = "ai-proposal-cta";
+    cta.textContent = "查看并应用提案 →";
+    cta.addEventListener("click", () => {
+      openDrawer("proposals");
+      requestProposals();
+    });
+    aiBubbleEl.appendChild(cta);
   }
   aiBubbleEl.classList.remove("is-streaming");
   aiBubbleEl.classList.toggle("is-error", !ok);
   aiBubbleEl = null;
   aiStreamEl = null;
+  aiStreamBuffer = "";
 }
 
 function sendAiPrompt(): void {
@@ -3566,7 +3755,8 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       if (!aiStreamEl) startAssistantBubble();
       if (aiStatusEl) aiStatusEl.textContent = "正在生成…";
       if (aiStreamEl) {
-        aiStreamEl.textContent += message.text;
+        aiStreamBuffer += message.text;
+        aiStreamEl.innerHTML = renderAiMarkdown(aiStreamBuffer);
         const messages = aiMessagesEl();
         if (messages) messages.scrollTop = messages.scrollHeight;
       }
@@ -3575,12 +3765,13 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
     case "sheet.ai_done": {
       if (message.request_id !== aiRequestId) break;
       const text = String(message.text || "").trim();
-      finishAssistantBubble(text, true);
+      const diffStaged = Boolean(message.diff_staged);
+      finishAssistantBubble(text, true, diffStaged);
       aiHistory.push({ role: "assistant", content: text || "已完成。" });
       aiHistory = aiHistory.slice(-12);
       aiRequestId = "";
       setAiBusy(false);
-      if (message.diff_staged) {
+      if (diffStaged) {
         toast("已生成智能表提案，可在 AI 提案中审阅");
         requestProposals();
       } else {
@@ -3722,6 +3913,9 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
 
 function bootstrap(): void {
   window.QMXSheet = { receive: handleHostMessage };
+  if (hostAvailable) {
+    document.getElementById("app")?.classList.add("is-embedded");
+  }
   bindToolbar();
   renderModeBar();
   setTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");

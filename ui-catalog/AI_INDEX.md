@@ -24,6 +24,7 @@
 | `swift.compact-controls` | 工作区紧凑控件与卡片容器 | swiftui | stable | 工作区工具栏需要搜索与分段筛选，紧凑表单需要输入与步进，或页面需要统一的静态/可点击卡片表面。 |
 | `swift.chat-composer` | 统一聊天输入器 | swiftui | stable | 主会话、Worker 共创等需要模型、附件、工作区引用和发送/停止能力的多行输入区。 |
 | `swift.output-card` | 协议结果卡片 | swiftui | stable | 渲染 output.card 协议结果，包含标题、Markdown/结构化正文、动作和折叠状态。 |
+| `swift.interactive-html-card` | 交互式 HTML 沙箱卡片 | swiftui | experimental | 渲染 qmx.interactive_html 的离线交互计算器、筛选器、可点击 SVG 或小型工具。 |
 | `swift.structured-cards` | 结构化卡片正文 | swiftui | stable | 在结果卡片内呈现指标、任务时间线或 2–3 列对比。 |
 | `swift.markdown-table` | Markdown 表格与行内预览 | swiftui | stable | 扫描 Markdown 表格并生成窄表行内预览，支持复制 TSV、拖出和放大查看。 |
 | `swift.native-table-grid` | 原生只读表格网格 | swiftui | stable | 宽表或长表需要双向滚动、粘性表头、列宽测量、交替行和单元格 tooltip。 |
@@ -194,11 +195,27 @@ content.qmxCard()
 - Example: `QMXOutputCardView(card: item, isBusy: false, onOpenTable: openTable, onAction: handleAction)`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.space.lg`
 - States: expanded, collapsed, action-busy, parse-fallback
-- Variants: markdown, metrics, timeline, comparison
-- Dependencies: OutputCardItem, CardActionItem, Markdown 渲染
+- Variants: markdown, metrics, timeline, comparison, interactive_html
+- Dependencies: OutputCardItem, CardActionItem, Markdown 渲染, QMXInteractiveHTMLView
 - Accessibility: 折叠按钮暴露展开状态; 动作按钮使用明确文案; 解析失败仍保留可读 Markdown
 - Preview (headless): `ui-catalog/previews/swift-structured-cards.png` — 真实场景：指标、时间线、对比三类结构化卡片
 - Note: dismiss action 的实际语义是折叠卡片，不是退出应用。
+
+## swift.interactive-html-card — 交互式 HTML 沙箱卡片
+
+- Category: `cards` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Cards/QMXInteractiveHTMLView.swift:QMXInteractiveHTMLView / QMXInteractiveHTMLDocumentBuilder / QMXInteractiveSurfaceStateStore`
+- Use when: 渲染 qmx.interactive_html 的离线交互计算器、筛选器、可点击 SVG 或小型工具。
+- Do not use when: 静态指标、时间线和简单对比；这些继续使用原生结构化卡片。
+- Example: `QMXInteractiveHTMLView(cardId: card.cardId, htmlContent: card.htmlContent, dataModelJSON: card.dataModelJSON, heightHint: card.heightHint)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.text.primary`, `semantic.dark.text.primary`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `primitive.radius.card`, `primitive.space.md`
+- States: loading, interactive, state-restored, height-clamped, markdown-fallback, navigation-blocked
+- Variants: calculator, filterable-list, interactive-diagram
+- Dependencies: WebKit, OutputCardItem, QMXTheme, BrainClient CardAction
+- Accessibility: HTML 内容需提供语义化控件与键盘操作路径; 沙箱崩溃或无内容时保留可读 Markdown 兜底; 颜色状态同时提供文本或形状提示
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Cards/QMXInteractiveHTMLView.swift` — 沙箱运行时源码参考；真实 WKWebView 视觉与交互尚待真机验收
+- Note: headless Swift dump 不渲染真实 WKWebView，不能据此判定视觉或交互通过。
+- Note: 当前 HTML 允许内联脚本；安全边界依赖断网 CSP、导航拦截、服务端过滤与动作白名单。
 
 ## swift.structured-cards — 结构化卡片正文
 

@@ -293,6 +293,18 @@ def test_http_put_wiki_page_optimistic_lock(tmp_path: Path) -> None:
     assert renamed.status_code == 200
     assert renamed.json()["title"] == "我的产品路线图"
 
+    # Deleting H1 and leaving only prose derives title from first prose line (not raw timestamp stem)
+    prose_only = client.put(
+        "/api/wiki/page",
+        json={
+            "path": doc1["path"],
+            "markdown": "从前有一座靠海的古老灯塔，每到雨夜就会亮起。",
+            "base_revision": renamed.json()["revision"],
+        },
+    )
+    assert prose_only.status_code == 200
+    assert prose_only.json()["title"].startswith("从前有一座靠海的古老灯塔")
+
     # Journal creation is idempotent for today
     j1 = client.post("/api/wiki/page", json={"kind": "journal"})
     j2 = client.post("/api/wiki/page", json={"kind": "journal"})

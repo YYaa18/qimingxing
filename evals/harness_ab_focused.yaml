@@ -1,0 +1,17 @@
+version: 1
+# Focused validation: control vs minimal_no_skills across all 6 local L2 cases (n=4).
+arms:
+  - name: control
+    minimal_tools: false
+    no_skills: false
+  - name: minimal_no_skills
+    minimal_tools: true
+    no_skills: true
+case_ids:
+  - l2_office_01
+  - l2_office_02
+  - l2_office_03
+  - l2_code_01
+  - l2_browser_01
+  - l2_missing_01
+repeats: 4

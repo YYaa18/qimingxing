@@ -7,6 +7,7 @@ from typing import Any, List, Optional, Sequence
 
 from brain.context_builder import truncate_to_tokens
 from brain.sheet.store import SheetStore
+from brain.veins.store import VeinStore, resolve_veins_db_path
 from brain.wiki.store import WikiStore
 from protocol.models import WorkspaceContextRef
 
@@ -21,6 +22,7 @@ _MAX_RECIPE_CHARS = 1000
 _SHEET_KINDS = {"live_sheet", "sheet"}
 _DOC_KINDS = {"live_doc", "doc"}
 _WIKI_KINDS = {"topic", "journal", "source"}
+_VEIN_KINDS = {"vein", "vein_node"}
 
 
 class WorkspaceContextAssembler:
@@ -102,15 +104,19 @@ class WorkspaceContextAssembler:
         kind = ref.kind
         label = self._mode_label(ref.mode)
         if kind in _SHEET_KINDS:
-            return self._render_sheet(ref, label)
+            rendered = self._render_sheet(ref, label)
+            return self._append_vein_1hop(rendered, ref.ref)
         if kind in _DOC_KINDS or kind in _WIKI_KINDS:
-            return await self._render_wiki(ref, label)
+            rendered = await self._render_wiki(ref, label)
+            return self._append_vein_1hop(rendered, ref.ref)
+        if kind in _VEIN_KINDS:
+            return self._render_vein(ref, label)
         if kind == "recipe":
             return self._render_recipe(ref, label)
         return (
             f"【工作区上下文 · {kind}】\n"
             f"- 引用: {ref.ref}\n"
-            f"- 该上下文类型暂未接入（支持 live_sheet / live_doc / topic / journal / source / recipe）。"
+            f"- 该上下文类型暂未接入（支持 live_sheet / live_doc / topic / journal / source / recipe / vein / vein_node）。"
         )
 
     def _render_sheet(self, ref: WorkspaceContextRef, label: str) -> str:
@@ -201,6 +207,61 @@ class WorkspaceContextAssembler:
             f"- 路径: {ref.ref}\n"
             f"- 元数据:\n```json\n{self.redact(payload)}\n```"
         )
+
+    def _render_vein(self, ref: WorkspaceContextRef, label: str) -> str:
+        db_path = resolve_veins_db_path(self.config)
+        if not db_path.exists():
+            raise ValueError(f"脉络数据库尚未初始化: {ref.ref}")
+        store = VeinStore(db_path)
+        raw_ref = str(ref.ref or "").strip()
+        if ref.kind == "vein_node" and ":" in raw_ref:
+            map_id, node_id = raw_ref.split(":", 1)
+            skeleton = store.render_map_skeleton(
+                map_id.strip(),
+                focus_node_ids=[node_id.strip()],
+            )
+        else:
+            skeleton = store.render_map_skeleton(raw_ref)
+        return f"【工作区上下文 · 脉络】({label})\n{self.redact(skeleton)}"
+
+    def _append_vein_1hop(self, base_rendered: str, resource_ref: str) -> str:
+        """Append bounded 1-hop vein context when a referenced resource is mounted in Veins."""
+        try:
+            db_path = resolve_veins_db_path(self.config)
+            if not db_path.exists():
+                return base_rendered
+            contexts = VeinStore(db_path).get_resource_vein_context(resource_ref)
+        except Exception as exc:
+            logger.debug("vein 1-hop lookup skipped for %s: %s", resource_ref, exc)
+            return base_rendered
+        if not contexts:
+            return base_rendered
+
+        lines: List[str] = ["\n- 脉络 1-Hop 关联上下文（顺藤摸瓜）:"]
+        for ctx in contexts[:3]:
+            lines.append(f"  • 脉络路径: {self.redact(str(ctx.get('path') or ''))}")
+            node = ctx.get("node") or {}
+            if node.get("note"):
+                lines.append(f"    - 节点备注: {self.redact(str(node['note']))[:180]}")
+            if node.get("content_summary"):
+                lines.append(f"    - 节点摘要: {self.redact(str(node['content_summary']))[:180]}")
+            sibs = ctx.get("siblings") or []
+            if sibs:
+                sib_desc = "、".join(
+                    f"[{s.get('kind')}] {s.get('title')}"
+                    + (f"(备注:{str(s.get('note'))[:40]})" if s.get("note") else "")
+                    for s in sibs[:5]
+                )
+                lines.append(f"    - 同分支节点: {self.redact(sib_desc)}")
+            conns = ctx.get("connected") or []
+            if conns:
+                conn_desc = "、".join(
+                    f"[{c.get('node_role')}] {c.get('title')}"
+                    + (f"(备注:{str(c.get('note'))[:40]})" if c.get("note") else "")
+                    for c in conns[:4]
+                )
+                lines.append(f"    - 跨分支/自由连线: {self.redact(conn_desc)}")
+        return base_rendered + "\n".join(lines)
 
     def _clip(self, value: Any) -> Any:
         if isinstance(value, str):

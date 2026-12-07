@@ -204,6 +204,7 @@ enum QMXTheme {
     static let spaceSheets = dynamic(light: hex(0x16A34A), dark: hex(0x34D399))
     static let spaceConversations = dynamic(light: hex(0x7C3AED), dark: hex(0xA78BFA))
     static let spaceArtifacts = dynamic(light: hex(0xEA580C), dark: hex(0xFB923C))
+    static let spaceVeins = dynamic(light: hex(0x0284C7), dark: hex(0x38BDF8))
 
     // MARK: Radii & Layout constants (design-tokens.json v3.0.0)
 
@@ -845,46 +846,46 @@ struct EmotionBadge: View {
     }
 }
 
-// MARK: - Motion tokens (oil-motion-effect / spring.mjs calibrated)
+// MARK: - Motion tokens (brisk desktop instrument calibration: 120–240ms)
 
 extension Animation {
-    /// 开关、选中滑块、勾选、小控件换位（卡扣吸合）
+    /// 开关、选中滑块、勾选、小控件换位（干脆吸合）
     static var qmxSnap: Animation {
         if #available(macOS 14.0, *) {
-            return .spring(duration: 0.28, bounce: 0.12)
+            return .spring(duration: 0.20, bounce: 0.06)
         }
-        return .spring(response: 0.28, dampingFraction: 0.88)
+        return .spring(response: 0.20, dampingFraction: 0.92)
     }
 
-    /// 面板、抽屉、气泡、展开收起（带阻尼顺滑停稳，零过冲）
+    /// 面板、抽屉、气泡、展开收起（利落阻尼停稳，零过冲）
     static var qmxGlide: Animation {
         if #available(macOS 14.0, *) {
-            return .spring(duration: 0.42, bounce: 0)
+            return .spring(duration: 0.24, bounce: 0)
         }
-        return .spring(response: 0.42, dampingFraction: 1.0)
+        return .spring(response: 0.24, dampingFraction: 1.0)
     }
 
-    /// 视图切换、大面积位移（缓缓流过，零过冲）
+    /// 视图切换、标签页与目录跳转（轻快跟手，不拖泥带水）
     static var qmxFlow: Animation {
         if #available(macOS 14.0, *) {
-            return .spring(duration: 0.50, bounce: 0)
+            return .spring(duration: 0.20, bounce: 0)
         }
-        return .spring(response: 0.50, dampingFraction: 1.0)
+        return .spring(response: 0.20, dampingFraction: 1.0)
     }
 
     /// 小物件微弹（仅徽章、成功标记）
     static var qmxPop: Animation {
         if #available(macOS 14.0, *) {
-            return .spring(duration: 0.32, bounce: 0.32)
+            return .spring(duration: 0.24, bounce: 0.20)
         }
-        return .spring(response: 0.32, dampingFraction: 0.68)
+        return .spring(response: 0.24, dampingFraction: 0.78)
     }
 
-    /// 离场加速曲线（约为进场体感时长的 60–70%）
-    static let qmxExit = Animation.easeIn(duration: 0.13)
+    /// 离场曲线（快速平滑 ease-out）
+    static let qmxExit = Animation.easeOut(duration: 0.12)
 
     /// 按下即刻缩放
-    static let qmxPress = Animation.easeOut(duration: 0.09)
+    static let qmxPress = Animation.easeOut(duration: 0.08)
 }
 
 enum QMXMotion {
@@ -971,7 +972,7 @@ struct QMXButtonStyle: ButtonStyle {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 0.5)
+                    .strokeBorder(borderColor, lineWidth: variant == .secondary ? 0.75 : 0.5)
             )
             .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
             .scaleEffect(reduceMotion ? 1.0 : (pressed ? 0.97 : 1.0))
@@ -1007,7 +1008,9 @@ struct QMXButtonStyle: ButtonStyle {
     private func backgroundColor(pressed: Bool) -> Color {
         switch variant {
         case .prominent:
-            return pressed ? QMXTheme.primaryFill.opacity(0.82) : QMXTheme.primaryFill
+            if pressed { return QMXTheme.primaryFill.opacity(0.80) }
+            if isHovering { return QMXTheme.primaryFill.opacity(0.88) }
+            return QMXTheme.primaryFill
         case .destructive:
             if pressed { return QMXTheme.danger.opacity(0.20) }
             if isHovering { return QMXTheme.danger.opacity(0.14) }
@@ -1015,7 +1018,7 @@ struct QMXButtonStyle: ButtonStyle {
         case .secondary, .icon:
             if isActive { return QMXTheme.accent.opacity(pressed ? 0.18 : 0.10) }
             if pressed { return QMXTheme.surfaceMuted }
-            if isHovering { return QMXTheme.surfaceMuted.opacity(0.72) }
+            if isHovering { return QMXTheme.surfaceMuted.opacity(0.78) }
             return variant == .icon ? .clear : QMXTheme.surfaceRaised
         }
     }
@@ -1027,7 +1030,9 @@ struct QMXButtonStyle: ButtonStyle {
         case .destructive:
             return QMXTheme.danger.opacity(0.24)
         case .secondary, .icon:
-            return isActive ? QMXTheme.accent.opacity(0.28) : (variant == .icon ? .clear : QMXTheme.hairline)
+            return isActive
+                ? QMXTheme.accent.opacity(0.32)
+                : (variant == .icon ? .clear : (isHovering ? QMXTheme.cardBorderHover : QMXTheme.borderSubtle))
         }
     }
 }
@@ -1139,13 +1144,18 @@ private enum QMXInlineMarkdownCache {
         if let hit = cache.object(forKey: key) {
             return hit.value
         }
-        guard let parsed = try? AttributedString(
+        guard var parsed = try? AttributedString(
             markdown: text,
             options: AttributedString.MarkdownParsingOptions(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace
             )
         ) else {
             return nil
+        }
+        for run in parsed.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                parsed[run.range].backgroundColor = QMXTheme.quickEntryKeycapFill
+            }
         }
         cache.setObject(Box(parsed), forKey: key)
         return parsed
@@ -1228,7 +1238,7 @@ struct MarkdownMessageView: View {
     var onOpenTable: ((QMXMarkdownTable) -> Void)? = nil
 
     var body: some View {
-        let blocks = Self.parseBlocks(QMXCardMarkers.strip(text))
+        let blocks = Self.parseBlocks(qmxSanitizeDisplayMarkdown(QMXCardMarkers.strip(text)))
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 switch block {

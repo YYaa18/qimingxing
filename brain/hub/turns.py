@@ -102,13 +102,21 @@ def provider_allows_client_tools(profile: Any, thinking_effort: str) -> bool:
 class TurnStreamMixin:
     """Turn streaming emit helpers (moved verbatim from Hub)."""
 
-    def _register_card_actions(self, card_id: str, action_ids: List[str]) -> None:
+    def _register_card_actions(
+        self,
+        card_id: str,
+        action_ids: List[str],
+        action_prompts: Optional[Dict[str, str]] = None,
+    ) -> None:
         if not card_id:
             return
         self._card_actions[card_id] = set(action_ids)
+        if action_prompts:
+            self._card_action_prompts[card_id] = dict(action_prompts)
         while len(self._card_actions) > self._card_action_limit:
             oldest = next(iter(self._card_actions))
             self._card_actions.pop(oldest, None)
+            self._card_action_prompts.pop(oldest, None)
 
     async def _send_with_mirrors(
         self, origin_conn: ClientConnection, envelope: Envelope
@@ -988,7 +996,7 @@ class TurnStreamMixin:
                                 inspected = await asyncio.to_thread(
                                     inspect_document, rec.path, max_rows=20
                                 )
-                                extra_l3_sections.append(
+                                priority_l3_sections.append(
                                     f"【用户直投文件附件 ({rec.filename})，本地路径: {rec.path}】\n"
                                     + inspect_text_summary(inspected, max_chars=6000)
                                 )
@@ -999,11 +1007,11 @@ class TurnStreamMixin:
                             aid, max_chars=8000, redact_fn=self.config.redact_secrets
                         )
                         if err_msg:
-                            extra_l3_sections.append(
+                            priority_l3_sections.append(
                                 f"【附件解析失败 ({rec.filename})】\n{err_msg}"
                             )
                         else:
-                            extra_l3_sections.append(
+                            priority_l3_sections.append(
                                 f"【用户直投附件 ({rec.kind}: {rec.filename})】\n{extracted}"
                             )
 
@@ -1149,6 +1157,27 @@ class TurnStreamMixin:
                         )
                     lines.append("需要细节时调用 task_inspect；追加要求调用 task_followup。")
                     extra_l3_sections.append("\n".join(lines)[:700])
+
+            # Passive Veins (脉络) global recall: surface matching node content & notes in normal chat.
+            try:
+                from brain.veins.store import VeinStore, resolve_veins_db_path
+
+                vein_db = resolve_veins_db_path(self.config)
+                if vein_db.exists() and len(user_text.strip()) >= 3:
+                    vein_hits = VeinStore(vein_db).search_veins(user_text, limit=4)
+                    if vein_hits:
+                        v_lines = ["【脉络被动召回（工作区知识脉络与备注）】"]
+                        for hit in vein_hits:
+                            item_line = f"- {hit['path']} ({hit['node_role']}/{hit['kind']})"
+                            if hit.get("content"):
+                                item_line += f" | 内容: {str(hit['content'])[:120]}"
+                            if hit.get("note"):
+                                item_line += f" | 备注: {str(hit['note'])[:120]}"
+                            v_lines.append(item_line)
+                        v_lines.append("如需进一步查看脉络或文件关联，可调用 search_veins 或 get_resource_vein_context。")
+                        extra_l3_sections.append("\n".join(v_lines)[:850])
+            except Exception:
+                logger.debug("Passive vein recall skipped", exc_info=True)
 
             tool_bucket = select_router_bucket(
                 user_text,
@@ -1416,6 +1445,31 @@ class TurnStreamMixin:
                         timeout_sec=timeout_sec,
                     )
 
+                async def _on_emit_card(card_payload: OutputCardPayload) -> None:
+                    await _drain_text_delta_buffer()
+                    collected_card_payloads.append(card_payload.model_dump())
+                    if card_payload.content_markdown:
+                        collected_cards.append(str(card_payload.content_markdown))
+                    action_prompts = {
+                        act.id: act.prompt
+                        for act in card_payload.actions
+                        if act.prompt and act.kind == "prompt"
+                    }
+                    self._register_card_actions(
+                        card_payload.card_id,
+                        [act.id for act in card_payload.actions],
+                        action_prompts=action_prompts,
+                    )
+                    await self._send_with_mirrors(
+                        conn,
+                        make_envelope(
+                            "brain",
+                            "output.card",
+                            card_payload,
+                            turn_id=turn_id,
+                        ),
+                    )
+
                 tool_ctx = ToolExecutionContext(
                     turn_id=turn_id,
                     session_id=active_session_id,
@@ -1432,6 +1486,7 @@ class TurnStreamMixin:
                     on_ui_command=_on_ui_command,
                     on_host_capability=_on_host_capability,
                     on_surface_action=_on_surface_action,
+                    on_emit_card=_on_emit_card,
                     on_screen_understand=_on_screen_understand,
                     permission_mode=permission_mode,
                     usage_collector=turn_usages,
@@ -1735,7 +1790,7 @@ class TurnStreamMixin:
                         turn_usages=turn_usages,
                     )
                     actionable_steps = [
-                        s for s in trace_steps if s.tool_name not in ("work_history_inspect", "memory_search")
+                        s for s in trace_steps if s.tool_name not in ("work_history_inspect", "memory_search", "render_ui_surface")
                     ]
                     if actionable_steps:
                         import json as _json
@@ -1820,6 +1875,19 @@ class TurnStreamMixin:
                             context_store=self.context_store,
                             recent_budget=built.stats.recent_budget,
                         )
+                    organizer = getattr(self, "wiki_organizer", None)
+                    if organizer is not None and len(user_text + stored_assistant_content) >= 20:
+                        try:
+                            await organizer.enqueue(
+                                event_key=f"turn:{turn_id}",
+                                kind="turn",
+                                ref_id=turn_id,
+                                session_id=active_session_id,
+                                occurred_at=time.time(),
+                                run_mode="prod",
+                            )
+                        except Exception:
+                            logger.warning("Wiki organize enqueue failed for turn %s", turn_id, exc_info=True)
                 else:
                     self.memory_store.append_turn(
                         conn.client_id, "user", user_text, scene_summary=scene_summary
