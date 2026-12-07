@@ -430,9 +430,14 @@ class SurfaceBroker:
                     "- 已绑定脚本: " + "、".join(clean(name) for name in script_names[:10])
                 )
 
-        lines.append(
-            "（当用户要求修改、补充、批量填充或清洗上述智能表时，应优先调用 `sheet_propose_diff` 并携带上面的 `sheet_path` 与 `base_revision`；变更会以 Inline Diff 审阅层呈现在表格内由用户确认。）"
-        )
+        if snap.sheet_path.lower().endswith(".qsheet.json"):
+            lines.append(
+                "（当前打开的是**自由电子表格 `.qsheet.json`**，支持合并单元格、多工作表与 A1 坐标公式。操作指引：1）先用 `workbook_inspect_layout` 理解版式与合并表头，再用 `workbook_read_range` 按 A1 区域读取明细；2）需要定位/标出异常单元格时调用 `workbook_highlight`；3）需要修改单元格/公式、合并或拆分单元格、增删行列或新增 Sheet 时，调用 `workbook_propose_edits` 提交待审阅提案。）"
+            )
+        else:
+            lines.append(
+                "（操作指引：1）当用户要求临时只展示指定数据、筛选、过滤、排序、切换视图/看板/甘特/仪表盘、聚焦某行或恢复全部数据时，先用 `sheet_query` 查清目标行（含 `row_id`），再调用 `sheet_control_view` 直接操作左侧表格界面（无需在聊天里粘贴大段 Markdown 表格）；2）当用户要求新建/保存持久化筛选视图（方便后续重复查看）或删除已有视图时，调用 `sheet_save_view` 落盘并自动切换；3）当用户要求修改、补充、批量填充或清洗单元格/列数据时，调用 `sheet_propose_diff` 并携带上面的 `sheet_path` 与 `base_revision`，变更会以 Inline Diff 审阅层呈现在表格内由用户确认。）"
+            )
         return "\n".join(lines)
 
     def select_host(

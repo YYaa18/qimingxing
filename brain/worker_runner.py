@@ -511,6 +511,12 @@ class WorkerRunMixin:
                 if harness_policy == "lean":
                     skill_visibility = "strict"
                     pinned_skill_ids = []
+                selected_skill_ids = [
+                    str(item) for item in (checkpoint.get("selected_skill_ids") or [])
+                    if str(item).strip()
+                ]
+                if harness_policy == "lean":
+                    selected_skill_ids = []
                 context_bundle = await build_worker_context(
                     goal_prompt=record.goal_prompt,
                     backend=self.backend,
@@ -536,6 +542,8 @@ class WorkerRunMixin:
                         else None
                     ),
                     pinned_skill_ids=pinned_skill_ids,
+                    selected_skill_ids=selected_skill_ids,
+                    client_skill_catalog=getattr(self, "client_skill_catalog", None),
                 )
                 if context_bundle.decision_usages:
                     usages.extend(context_bundle.decision_usages)
@@ -563,6 +571,10 @@ class WorkerRunMixin:
                 if injected_external_ids:
                     context_checkpoint["injected_external_skill_ids"] = (
                         injected_external_ids
+                    )
+                if context_bundle.injected_client_skill_ids:
+                    context_checkpoint["injected_client_skill_ids"] = list(
+                        context_bundle.injected_client_skill_ids
                     )
                 record.checkpoint = context_checkpoint
                 checkpoint = dict(context_checkpoint)

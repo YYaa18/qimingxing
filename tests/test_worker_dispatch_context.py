@@ -7,10 +7,11 @@ from typing import Any, Dict, List
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from brain.app.routes._deps import RouteDeps
-from brain.app.routes.workers import build_workers_router
+from brain.app.routes.workers import _render_request_context, build_workers_router
+from brain.context_builder import TokenMeter
 from brain.config import AppConfig, ProfileConfig
 from brain.config_models import WikiConfig
 from brain.hub.core import Hub
@@ -68,10 +69,15 @@ def test_protocol_worker_fields_are_optional_and_status_origin_round_trips() -> 
     assert InputActionPayload(action="ask_with_screen").allow_worker_mention_fallback is True
     assert TaskStatusPayload(task_id="bg_1", status="queued").origin_turn_id == ""
 
-    payload = InputTextPayload(text="@周报 汇总", worker_slug="weekly_reporter")
+    payload = InputTextPayload(
+        text="@周报 汇总",
+        worker_slug="weekly_reporter",
+        selected_skill_ids=["compat:agents:weekly"],
+    )
     env = make_envelope("body", "input.text", payload)
     raw = json.loads(env.model_dump_json())
     assert raw["payload"]["worker_slug"] == "weekly_reporter"
+    assert raw["payload"]["selected_skill_ids"] == ["compat:agents:weekly"]
     status = TaskStatusPayload(
         task_id="bg_1", status="running", origin_turn_id="turn_1"
     )
@@ -81,6 +87,8 @@ def test_protocol_worker_fields_are_optional_and_status_origin_round_trips() -> 
         (Path(__file__).resolve().parents[1] / "protocol.schema.json").read_text()
     )
     for name in ("InputTextPayload", "InputActionPayload"):
+        assert "selected_skill_ids" in schema["$defs"][name]["properties"]
+        assert "selected_skill_ids" not in schema["$defs"][name]["required"]
         assert "worker_slug" in schema["$defs"][name]["properties"]
         assert "worker_slug" not in schema["$defs"][name]["required"]
         fallback = schema["$defs"][name]["properties"]["allow_worker_mention_fallback"]
@@ -135,6 +143,7 @@ async def test_input_text_explicit_worker_wins_and_freezes_rendered_refs(tmp_pat
     payload = InputTextPayload(
         text="请 @周报 整理这份简报",
         worker_slug="research",
+        selected_skill_ids=["compat:claude:weekly"],
         allow_worker_mention_fallback=False,
         context_refs=[WorkspaceContextRef(kind="topic", ref="topics/brief.md")],
     )
@@ -145,6 +154,7 @@ async def test_input_text_explicit_worker_wins_and_freezes_rendered_refs(tmp_pat
     assert len(runner.submitted) == 1
     submitted = runner.submitted[0]
     assert submitted["worker_slug"] == "research"
+    assert submitted["selected_skill_ids"] == ["compat:claude:weekly"]
     assert submitted["origin"] == "mention_worker"
     assert submitted["origin_turn_id"] == "turn_test"
     assert submitted["context_refs"][0]["ref"] == "topics/brief.md"
@@ -232,14 +242,21 @@ async def test_action_worker_slug_reaches_direct_dispatch(tmp_path: Path) -> Non
     runner = _Runner()
     hub = Hub(llm_router=LLMRouter(cfg), config=cfg, task_runner=runner)
     conn = hub.register(SimpleNamespace())
-    payload = InputTextPayload(
-        text="看屏幕并整理",
+    hub._register_card_actions("card_action", ["ask_with_worker"])
+    hub._card_action_prompts["card_action"] = {"ask_with_worker": "执行技能任务"}
+    payload = InputActionPayload(
+        action="ask_with_worker",
+        card_id="card_action",
         worker_slug="weekly",
+        selected_skill_ids=["compat:agents:weekly"],
+        context_refs=[WorkspaceContextRef(kind="topic", ref="topics/action.md")],
     )
-    await hub._dispatch(conn, make_envelope("body", "input.text", payload), payload)
+    await hub._dispatch(conn, make_envelope("body", "input.action", payload), payload)
     await conn.active_task
 
     assert runner.submitted[0]["worker_slug"] == "weekly"
+    assert runner.submitted[0]["selected_skill_ids"] == ["compat:agents:weekly"]
+    assert runner.submitted[0]["context_refs"][0]["ref"] == "topics/action.md"
 
 
 @pytest.mark.asyncio
@@ -273,6 +290,7 @@ async def test_submit_checkpoint_freezes_refs_and_renders_worker_context(tmp_pat
             worker_slug="general",
             origin_turn_id="turn_origin",
             context_refs=[ref],
+            selected_skill_ids=["compat:claude:report"],
         )
         ref.ref = "topics/changed.md"
         source.write_text("# 新产品\n\n后来的内容\n", encoding="utf-8")
@@ -290,6 +308,7 @@ async def test_submit_checkpoint_freezes_refs_and_renders_worker_context(tmp_pat
         assert "冻结时的资料原文" in checkpoint["context_text"]
         assert "后来的内容" not in checkpoint["context_text"]
         assert checkpoint["context_text"] in record.goal_prompt
+        assert checkpoint["selected_skill_ids"] == ["compat:claude:report"]
         assert statuses[0].origin_turn_id == "turn_origin"
     finally:
         await backend.close()
@@ -384,6 +403,10 @@ async def test_dry_run_api_renders_refs_into_test_prompt(
         "brain.app.routes.workers.run_worker_dry_run", _fake_dry_run
     )
     hub = SimpleNamespace(config=cfg, llm_router=object(), tool_registry=object())
+    skill = SimpleNamespace(
+        body="临时专员技能正文。", name="临时专员", source="claude",
+        allowed_tools=["shell"], has_scripts=True,
+    )
     deps = RouteDeps(
         hub=hub,
         config=cfg,
@@ -391,6 +414,7 @@ async def test_dry_run_api_renders_refs_into_test_prompt(
         mcp=None,
         oauth=None,
         backend=None,
+        client_skill_catalog=SimpleNamespace(load=lambda skill_id: skill),
         task_runner=None,
         loopback_hosts={"127.0.0.1", "testclient"},
         settings_config_path=None,
@@ -407,6 +431,7 @@ async def test_dry_run_api_renders_refs_into_test_prompt(
             "/api/workers/research_analyst/dry-run",
             json={
                 "prompt": "根据资料整理结论",
+                "selected_skill_ids": ["compat:claude:temporary"],
                 "context_refs": [
                     {"kind": "topic", "ref": "topics/brief.md", "mode": "explicit"}
                 ],
@@ -416,6 +441,37 @@ async def test_dry_run_api_renders_refs_into_test_prompt(
     assert response.status_code == 200
     assert "试运行原料 DRY-456" in captured["test_prompt"]
     assert "【用户引用的工作区资料】" in captured["test_prompt"]
+    assert "临时专员技能正文" in captured["test_prompt"]
+    assert "<untrusted_external_skill" in captured["test_prompt"]
+    assert "allowed-tools: shell" in captured["test_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_worker_request_context_bounds_explicit_skills(
+    tmp_path: Path,
+) -> None:
+    cfg = _config(tmp_path)
+    cfg.context_budget.l3_context_refs_tokens = 300
+    cfg.context_budget.l3_skills_tokens = 200
+    skill = SimpleNamespace(
+        body="技能正文" * 1000, name="边界技能", source="agents",
+        allowed_tools=[], has_scripts=False,
+    )
+    deps = RouteDeps(
+        hub=SimpleNamespace(config=cfg), config=cfg, model_store=None,
+        mcp=None, oauth=None, backend=None, task_runner=None,
+        loopback_hosts={"testclient"}, settings_config_path=None,
+        config_injected=True, desktop_command_runner=None, probe_transport=None,
+        client_skill_catalog=SimpleNamespace(load=lambda skill_id: skill),
+    )
+    context = await _render_request_context(
+        {"selected_skill_ids": ["compat:agents:bounded"]}, deps
+    )
+    assert TokenMeter().count(context) <= 300
+    assert context.endswith("</untrusted_external_skill>")
+    with pytest.raises(HTTPException) as exc_info:
+        await _render_request_context({"selected_skill_ids": "not-a-list"}, deps)
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.parametrize("failure_mode", ["mock", "llm_error"])

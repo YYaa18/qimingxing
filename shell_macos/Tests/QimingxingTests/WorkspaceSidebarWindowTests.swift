@@ -4,6 +4,20 @@ import XCTest
 
 @MainActor
 final class WorkspaceSidebarWindowTests: XCTestCase {
+    func testNarrowWindowMarksSidebarForAutoCollapseWithoutMutatingManualState() {
+        let state = WorkspaceSidebarState(isCollapsed: false)
+        state.updateWindowWidth(1200)
+        XCTAssertFalse(state.isNarrow)
+
+        state.updateWindowWidth(WorkspaceSidebarState.narrowWindowThreshold - 1)
+        XCTAssertTrue(state.isNarrow)
+        XCTAssertFalse(state.isCollapsed)
+
+        state.updateWindowWidth(1200)
+        XCTAssertFalse(state.isNarrow)
+        XCTAssertFalse(state.isCollapsed)
+    }
+
     func testNativeToolbarSidebarButtonReopensCollapsedSidebar() throws {
         let client = BrainClient(
             httpBase: "http://127.0.0.1:18790",

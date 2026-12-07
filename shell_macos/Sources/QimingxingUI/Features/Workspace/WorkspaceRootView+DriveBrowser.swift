@@ -533,6 +533,7 @@ extension WorkspaceRootView {
                         }
                         .coordinateSpace(name: "driveCanvas")
                         .onPreferenceChange(DriveCardFramePreferenceKey.self) { frames in
+                            guard frames != driveCardFrames else { return }
                             driveCardFrames = frames
                         }
                     }
@@ -2133,7 +2134,7 @@ extension WorkspaceRootView {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(QMXTheme.driveCanvasBed.opacity(0.75))
+                    .fill(QMXTheme.listSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)

@@ -109,6 +109,47 @@ export function fieldTypeLabel(type: string): string {
   return FIELD_TYPE_LABELS[String(type || "").trim()] ?? String(type || "文本");
 }
 
+export const FIELD_TYPE_ICONS: Record<string, string> = {
+  text: "T",
+  long_text: "¶",
+  select: "▾",
+  multi_select: "▤",
+  date: "◷",
+  number: "#",
+  currency: "¥",
+  percent: "%",
+  checkbox: "☑",
+  url: "↗",
+  email: "@",
+  wikilink: "📄",
+  doc: "📄",
+  ai: "✦",
+  formula: "fx",
+  relation: "⇄",
+  lookup: "⌕",
+  rollup: "∑",
+  attachment: "📎",
+};
+
+export function fieldTypeIcon(type: string): string {
+  return FIELD_TYPE_ICONS[String(type || "").trim()] ?? "T";
+}
+
+export function pillPaletteTone(label: string): string {
+  const s = String(label || "").trim().toLowerCase();
+  if (!s) return "neutral";
+  if (/完成|通过|已支付|正常|高分|done|pass|ok|approved/.test(s)) return "good";
+  if (/进行中|处理中|排队|审核|in.?progress|active|running/.test(s)) return "active";
+  if (/待审|待确认|警告|中|pending|review|warn/.test(s)) return "warn";
+  if (/失败|阻塞|延期|高|紧急|风险|fail|block|urgent|risk|error/.test(s)) return "risk";
+  let hash = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  const palette = ["blue", "purple", "cyan", "teal", "amber", "rose"];
+  return palette[hash % palette.length];
+}
+
 export const VIEW_TYPE_LABELS: Record<string, string> = {
   table: "主表格",
   kanban: "看板泳道",

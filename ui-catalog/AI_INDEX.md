@@ -22,7 +22,7 @@
 | `swift.glass-toolbar-controls` | 磨砂玻璃胶囊与自适应搜索控件 | swiftui | stable | 按文档/表格基准构建浏览栏磨砂玻璃胶囊按钮/分段轨，或在 compact 窄宽下将行内搜索自动收起为 32×32 放大镜弹窗按钮。 |
 | `swift.feedback` | 页面状态与行内反馈 | swiftui | stable | 页面需要 loading、empty、error、no-results，或操作后需要可关闭的成功/失败反馈。 |
 | `swift.compact-controls` | 工作区紧凑控件与卡片容器 | swiftui | stable | 工作区工具栏需要搜索与分段筛选，紧凑表单需要输入与步进，或页面需要统一的静态/可点击卡片表面。 |
-| `swift.chat-composer` | 统一聊天输入器 | swiftui | stable | 主会话、Worker 共创等需要模型、附件、工作区引用和发送/停止能力的多行输入区。 |
+| `swift.chat-composer` | 统一聊天输入器 | swiftui | stable | 主会话、Worker 共创等需要模型、附件、工作区引用、技能调用和发送/停止能力的多行输入区。 |
 | `swift.output-card` | 协议结果卡片 | swiftui | stable | 渲染 output.card 协议结果，包含标题、Markdown/结构化正文、动作和折叠状态。 |
 | `swift.interactive-html-card` | 交互式 HTML 沙箱卡片 | swiftui | experimental | 渲染 qmx.interactive_html 的离线交互计算器、筛选器、可点击 SVG 或小型工具。 |
 | `swift.structured-cards` | 结构化卡片正文 | swiftui | stable | 在结果卡片内呈现指标、任务时间线或 2–3 列对比。 |
@@ -171,19 +171,22 @@ content.qmxCard()
 
 - Category: `input` / `component`
 - Source: `shell_macos/Sources/QimingxingUI/UI/QMXChatComposer.swift:QMXChatComposer<LeadingAccessory: View>`
-- Use when: 主会话、Worker 共创等需要模型、附件、工作区引用和发送/停止能力的多行输入区。
+- Use when: 主会话、Worker 共创等需要模型、附件、工作区引用、技能调用和发送/停止能力的多行输入区。
 - Do not use when: 单行搜索框、无模型服务的通用输入区，或不需要工作区上下文的轻量聊天壳。
-- Example: `QMXChatComposer(brainClient: client, text: $text, attachments: $attachments, contextRefs: $contextRefs, isBusy: isBusy, onSubmit: submit)`
+- Example: `QMXChatComposer(brainClient: client, text: $text, attachments: $attachments, contextRefs: $contextRefs, selectedSkillIDs: $selectedSkillIDs, isBusy: isBusy, onSubmit: submit)`
 - Tokens: `semantic.light.surface.canvas`, `semantic.dark.surface.canvas`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.radius.card`
-- States: empty, ready-to-send, with-attachment, with-context-ref, uploading, busy
+- States: empty, ready-to-send, with-attachment, with-context-ref, uploading, busy, with-context-refs, with-selected-skill, resource-palette-open, skill-palette-open
 - Variants: plain, with-leading-accessory, busy, with-context-refs
-- Dependencies: BrainClient, WorkspaceStore, MediaItem, QuickEntryContextRef, NSOpenPanel, 语音通知
-- Accessibility: 输入框与发送/停止按钮需要明确 label; busy 状态同时使用文字与图标; 附件和引用支持删除
+- Dependencies: BrainClient, WorkspaceStore, MediaItem, QuickEntryContextRef, DiscoverableSkill, ComposerPaletteModel, NSOpenPanel, 语音通知
+- Accessibility: 输入框与发送/停止按钮需要明确 label; busy 状态同时使用文字与图标; 附件、引用和技能均支持删除; 技能候选支持键盘 ↑↓ 循环、Enter 选择与 Esc 关闭
 - Preview (headless): `ui-catalog/previews/swift-chat-composer.png` — QuickEntry 真实场景：回答、引用、附件与输入器
 - Preview (headless): `ui-catalog/previews/swift-context-refs.png` — QuickEntry 真实场景：文档与表格上下文引用
 - Preview (headless): `ui-catalog/previews/swift-context-picker-workers.png` — QuickEntry @ 选择器：专职代理与工作区资料分组
 - Note: 输入上限 7 行，上下文引用上限 8 个，候选最多展示 20 个。
 - Note: @ 选择器区分专职代理目标与工作区资料引用。
+- Note: @ 与 / 使用独立资源/技能选择器，仅在词首或空白后触发，避免邮箱、URL 与路径误触。
+- Note: 技能按启明星/经验/Claude Code/Agent Skills/其他来源分组；仅展示 active、integrity_ok、未安全阻断且 user_invocable 的条目。
+- Note: allowed-tools 仅为来源元数据，不授予任何权限；read_only 外部技能以只读标签展示。
 - Note: 服务耦合较强；独立组件测试需要 mock BrainClient。
 
 ## swift.output-card — 协议结果卡片

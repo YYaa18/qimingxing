@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./embeds/styles.css";
 
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
@@ -14,6 +15,9 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { common, createLowlight } from "lowlight";
 
 import { Callout, DocImage, MediaEmbed, WikiLink } from "./extensions";
+import { SheetEmbedNode } from "./embeds/sheetEmbedNode";
+import { MetricPillNode } from "./embeds/metricPillNode";
+import { fetchSheetIndex, sheetIndexPath, type SheetIndexItem } from "./embeds/embedClient";
 import { docToMarkdown, markdownToHtml } from "./markdownCodec";
 import {
   acceptAllHunksInEditor,
@@ -29,6 +33,7 @@ import {
 import {
   BubbleMenuController,
   SlashMenuController,
+  type EmbedInsertKind,
   type MediaInsertKind,
 } from "./menus";
 import { InlineAIController, type InlineAIPreset } from "./inlineAI";
@@ -50,6 +55,11 @@ declare global {
     };
     QMXEditor?: {
       receive: (message: IncomingBridgeMessage) => void;
+      requestAPI?: (request: {
+        url: string;
+        method?: string;
+        body?: string;
+      }) => Promise<{ ok: boolean; status: number; data: unknown }>;
     };
   }
 }
@@ -105,7 +115,15 @@ type IncomingBridgeMessage =
       text: string;
       diff_staged?: boolean;
     }
-  | { type: "editor.inline_ai_error"; request_id: string; message: string };
+  | { type: "editor.inline_ai_error"; request_id: string; message: string }
+  | {
+      type: "editor.api_response";
+      request_id: string;
+      ok: boolean;
+      status: number;
+      data?: unknown;
+      error?: string;
+    };
 
 const lowlight = createLowlight(common);
 
@@ -128,6 +146,14 @@ class LiveDocApp {
   private suppressUpdates = false;
   private contextTimer: number | null = null;
   private saveTimer: number | null = null;
+  private readonly apiRequests = new Map<
+    string,
+    {
+      resolve: (value: { ok: boolean; status: number; data: unknown }) => void;
+      reject: (reason?: unknown) => void;
+      timeout: number;
+    }
+  >();
 
   private readonly diffBannerEl = document.getElementById("diff-banner")!;
   private readonly editorShellEl = document.getElementById("editor-shell")!;
@@ -182,7 +208,8 @@ class LiveDocApp {
       this.slashMenuEl,
       () => this.editor,
       () => this.inlineAI.open(),
-      (kind) => this.openMediaPopover(kind)
+      (kind) => this.openMediaPopover(kind),
+      (kind) => void this.openEmbedPopover(kind)
     );
     this.bubbleMenu = new BubbleMenuController(
       this.bubbleMenuEl,
@@ -196,8 +223,31 @@ class LiveDocApp {
 
     window.QMXEditor = {
       receive: (msg) => this.handleHostMessage(msg),
+      requestAPI: (request) => this.requestAPI(request),
     };
     postToHost({ type: "editor.ready" });
+  }
+
+  private requestAPI(request: {
+    url: string;
+    method?: string;
+    body?: string;
+  }): Promise<{ ok: boolean; status: number; data: unknown }> {
+    const requestId = `api_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        this.apiRequests.delete(requestId);
+        reject(new Error("本地表格请求超时"));
+      }, 15000);
+      this.apiRequests.set(requestId, { resolve, reject, timeout });
+      postToHost({
+        type: "editor.api_request",
+        request_id: requestId,
+        url: request.url,
+        method: request.method || "GET",
+        body: request.body || "",
+      });
+    });
   }
 
   private mountEditor(): void {
@@ -255,11 +305,35 @@ class LiveDocApp {
           },
         }),
         Callout,
+        SheetEmbedNode.configure({
+          getAssetBaseUrl: () => this.assetBaseUrl,
+          onOpenSheet: (sheetPath, viewId) => {
+            postToHost({
+              type: "editor.open_sheet",
+              sheet_path: sheetPath,
+              view_id: viewId || "",
+            });
+          },
+        }),
+        MetricPillNode.configure({
+          getAssetBaseUrl: () => this.assetBaseUrl,
+          onOpenSheet: (sheetPath, viewId) => {
+            postToHost({
+              type: "editor.open_sheet",
+              sheet_path: sheetPath,
+              view_id: viewId || "",
+            });
+          },
+        }),
         inlineDiff,
       ],
       content: "<p></p>",
       editorProps: {
         handleKeyDown: (_view, event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest?.(".qmx-embed-cell-input")) {
+            return true;
+          }
           if (this.slashMenu.handleKeyDown(event)) {
             return true;
           }
@@ -402,6 +476,19 @@ class LiveDocApp {
   private handleHostMessage(msg: IncomingBridgeMessage): void {
     if (!msg || typeof msg !== "object") return;
     switch (msg.type) {
+      case "editor.api_response": {
+        const pending = this.apiRequests.get(msg.request_id);
+        if (!pending) return;
+        this.apiRequests.delete(msg.request_id);
+        window.clearTimeout(pending.timeout);
+        if (msg.ok) {
+          pending.resolve({ ok: true, status: msg.status, data: msg.data });
+        } else {
+          pending.reject(new Error(msg.error || `本地表格请求失败 (${msg.status})`));
+        }
+        return;
+      }
+
       case "editor.set_theme":
         this.applyTheme(msg.theme);
         return;
@@ -827,6 +914,134 @@ class LiveDocApp {
       this.mediaPopoverEl.style.top = "64px";
     }
     window.setTimeout(() => urlInput.focus(), 20);
+  }
+
+  private async openEmbedPopover(kind: EmbedInsertKind): Promise<void> {
+    if (!this.editor || !this.editor.isEditable) return;
+    this.inlineAI.close();
+    this.slashMenu.hide();
+    this.bubbleMenu.hide();
+
+    this.mediaPopoverEl.innerHTML = "";
+    const header = document.createElement("div");
+    header.className = "inline-ai-header";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "inline-ai-anchor-text";
+    titleSpan.textContent = kind === "sheet" ? "嵌入实时智能表格" : "插入行内动态指标";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "inline-ai-esc";
+    closeBtn.textContent = "Esc";
+    closeBtn.addEventListener("click", () => {
+      this.hideMediaPopover();
+      this.editor?.commands.focus();
+    });
+    header.append(titleSpan, closeBtn);
+    this.mediaPopoverEl.appendChild(header);
+
+    const body = document.createElement("div");
+    body.className = "media-popover-body";
+    const select = document.createElement("select");
+    select.className = "media-popover-input";
+    select.innerHTML = `<option value="">正在加载工作区表格…</option>`;
+    body.appendChild(select);
+
+    const extraInput = document.createElement("input");
+    extraInput.type = "text";
+    extraInput.className = "media-popover-input";
+    extraInput.placeholder =
+      kind === "sheet"
+        ? "可选：视图 ID 或自由表范围（如 A1:G20）"
+        : "指标表达式后缀（如 agg=count 或 agg=sum&col=amount 或 cell=E18）";
+    if (kind === "metric") {
+      extraInput.value = "agg=count";
+    }
+    body.appendChild(extraInput);
+
+    const footer = document.createElement("div");
+    footer.className = "media-popover-actions";
+    const insertBtn = document.createElement("button");
+    insertBtn.type = "button";
+    insertBtn.className = "inline-ai-btn inline-ai-btn-primary";
+    insertBtn.textContent = kind === "sheet" ? "插入实时表格" : "插入指标芯片";
+    footer.appendChild(insertBtn);
+    body.appendChild(footer);
+
+    this.mediaPopoverEl.appendChild(body);
+    this.mediaPopoverEl.classList.remove("hidden");
+
+    try {
+      const shellRect = this.editorColumnEl.getBoundingClientRect();
+      const coords = this.editor.view.coordsAtPos(this.editor.state.selection.from);
+      this.mediaPopoverEl.style.top = `${Math.max(12, coords.bottom - shellRect.top + 10)}px`;
+    } catch {
+      this.mediaPopoverEl.style.top = "64px";
+    }
+
+    let items: SheetIndexItem[] = [];
+    try {
+      items = await fetchSheetIndex(this.assetBaseUrl);
+    } catch {
+      items = [];
+    }
+    select.innerHTML = "";
+    if (items.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "工作区暂无可嵌入表格";
+      select.appendChild(opt);
+    } else {
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = sheetIndexPath(item);
+        const badge = item.kind === "workbook" ? "[自由表]" : "[智能表]";
+        opt.textContent = `${badge} ${item.title || item.sheet_path}`;
+        select.appendChild(opt);
+      }
+    }
+
+    const commit = () => {
+      const path = select.value.trim();
+      if (!path || !this.editor) return;
+      const extra = extraInput.value.trim();
+      this.hideMediaPopover();
+      if (kind === "sheet") {
+        const attrs: Record<string, unknown> = { path, height: 320 };
+        if (path.endsWith(".qsheet.json")) {
+          if (extra) attrs.range = extra;
+        } else {
+          attrs.mode = "table";
+          if (extra) attrs.view = extra;
+        }
+        this.editor
+          .chain()
+          .focus()
+          .insertContent([{ type: "sheetEmbed", attrs }, { type: "paragraph" }])
+          .run();
+      } else {
+        const expr = extra ? `${path}#${extra}` : `${path}#agg=count`;
+        this.editor
+          .chain()
+          .focus()
+          .insertContent({ type: "metricPill", attrs: { expr } })
+          .run();
+      }
+      this.refreshRevisionAndScheduleSave(true);
+      this.scheduleContextPush(80);
+    };
+
+    insertBtn.addEventListener("click", commit);
+    extraInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        commit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.hideMediaPopover();
+        this.editor?.commands.focus();
+      }
+    });
+    window.setTimeout(() => select.focus(), 20);
   }
 
   private setSourceMode(enabled: boolean): void {

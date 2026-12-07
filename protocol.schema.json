@@ -849,6 +849,13 @@
           "default": null,
           "title": "Worker Slug"
         },
+        "selected_skill_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Selected Skill Ids",
+          "type": "array"
+        },
         "allow_worker_mention_fallback": {
           "default": true,
           "title": "Allow Worker Mention Fallback",
@@ -951,6 +958,13 @@
           ],
           "default": null,
           "title": "Worker Slug"
+        },
+        "selected_skill_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Selected Skill Ids",
+          "type": "array"
         },
         "allow_worker_mention_fallback": {
           "default": true,

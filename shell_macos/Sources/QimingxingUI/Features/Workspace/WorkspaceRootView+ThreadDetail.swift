@@ -205,9 +205,10 @@ extension WorkspaceRootView {
             text: $threadFollowUpText,
             attachments: $threadAttachments,
             contextRefs: $threadContextRefs,
+            selectedSkillIDs: $threadSelectedSkillIDs,
             placeholder: thread.turns.isEmpty
-                ? "输入消息，或输入 @ / 引用智能表、文档与主题…"
-                : (isTodayThread ? "继续对话，或输入 @ / 引用工作区上下文…" : "基于这段历史对话继续延伸…"),
+                ? "输入消息；@ 引用资料，/ 使用技能…"
+                : (isTodayThread ? "继续对话；@ 引用资料，/ 使用技能…" : "基于这段历史对话继续延伸；@ 引用资料，/ 使用技能…"),
             isBusy: brainClient.isGenerating,
             busyStatusText: brainClient.toolStatusText.isEmpty ? "启明星正在思考与生成…" : brainClient.toolStatusText,
             contextHint: (!isTodayThread && !thread.turns.isEmpty) ? "延续 \(dayLabel(thread.day)) 上下文" : nil,
@@ -321,13 +322,15 @@ extension WorkspaceRootView {
 
     func submitThreadFollowUp(_ raw: String, from thread: WorkspaceThread) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!trimmed.isEmpty || !threadAttachments.isEmpty || !threadContextRefs.isEmpty), !brainClient.isGenerating else { return }
+        guard (!trimmed.isEmpty || !threadAttachments.isEmpty || !threadContextRefs.isEmpty
+                || !threadSelectedSkillIDs.isEmpty), !brainClient.isGenerating else { return }
 
         let staged = threadAttachments
         let stagedRefs = threadContextRefs
+        let stagedSkills = threadSelectedSkillIDs
         let displayPrompt: String = {
             if !trimmed.isEmpty { return trimmed }
-            let parts = stagedRefs.map { "@\($0.displayLabel)" } + staged.map { "[附件:\($0.filename)]" }
+            let parts = stagedRefs.map { "@\($0.displayLabel)" } + stagedSkills.map { "/\($0)" } + staged.map { "[附件:\($0.filename)]" }
             return parts.joined(separator: " ")
         }()
         let needsHistoryContext = !thread.turns.isEmpty
@@ -349,12 +352,14 @@ extension WorkspaceRootView {
         threadFollowUpText = ""
         threadAttachments = []
         threadContextRefs = []
+        threadSelectedSkillIDs = []
         showThreadRefPopover = false
 
         if let turnId = brainClient.sendText(
             outgoing,
             attachments: staged,
-            contextRefs: stagedRefs.map(\.payload)
+            contextRefs: stagedRefs.map(\.payload),
+            skillIDs: stagedSkills
         ) {
             store.registerTurn(turnId, inThread: thread.id, displayPrompt: displayPrompt)
             selectedID = thread.id

@@ -149,6 +149,7 @@ final class WorkersStore: ObservableObject {
     @Published var composerText = ""
     @Published var composerAttachments: [StagedAttachment] = []
     @Published var composerContextRefs: [QuickEntryContextRef] = []
+    @Published var composerSelectedSkillIDs: [String] = []
     @Published var composerMode: WorkerCoBuildMode = .build
     @Published var recentlyUpdatedModules: Set<WorkerModuleID> = []
 
@@ -311,7 +312,8 @@ final class WorkersStore: ObservableObject {
         let rawText = (overridePrompt ?? composerText).trimmingCharacters(in: .whitespacesAndNewlines)
         let stagedRefs = composerContextRefs
         let stagedFiles = composerAttachments
-        guard !rawText.isEmpty || !stagedRefs.isEmpty || !stagedFiles.isEmpty else { return }
+        let stagedSkills = composerSelectedSkillIDs
+        guard !rawText.isEmpty || !stagedRefs.isEmpty || !stagedFiles.isEmpty || !stagedSkills.isEmpty else { return }
 
         let effectiveMode: WorkerCoBuildMode = {
             if let overrideMode { return overrideMode }
@@ -325,6 +327,7 @@ final class WorkersStore: ObservableObject {
         if overridePrompt == nil {
             composerText = ""
             composerContextRefs = []
+            composerSelectedSkillIDs = []
             composerAttachments = []
         }
 
@@ -344,7 +347,7 @@ final class WorkersStore: ObservableObject {
         }()
         let displayUserText: String = {
             if !rawText.isEmpty && contextNotes.isEmpty { return rawText }
-            var chips: [String] = stagedRefs.map { "@\($0.displayLabel)" } + stagedFiles.map { "[附件:\($0.filename)]" }
+            var chips: [String] = stagedRefs.map { "@\($0.displayLabel)" } + stagedSkills.map { "/\($0)" } + stagedFiles.map { "[附件:\($0.filename)]" }
             if !rawText.isEmpty { chips.append(rawText) }
             return chips.joined(separator: " ")
         }()
@@ -365,7 +368,8 @@ final class WorkersStore: ObservableObject {
             let res = await brainClient.draftWorker(
                 prompt: enrichedPrompt,
                 currentSpec: shouldRefine ? editingSpec : nil,
-                contextRefs: stagedRefs
+                contextRefs: stagedRefs,
+                skillIDs: stagedSkills
             )
             if res.ok, let spec = res.spec {
                 let modules = res.changedModules.compactMap(WorkerModuleID.init(rawValue:))
@@ -427,7 +431,8 @@ final class WorkersStore: ObservableObject {
                 slug: spec.slug,
                 prompt: enrichedPrompt,
                 spec: spec,
-                contextRefs: stagedRefs
+                contextRefs: stagedRefs,
+                skillIDs: stagedSkills
             )
             dryRunReport = res.report
             if let report = res.report, report.ok {

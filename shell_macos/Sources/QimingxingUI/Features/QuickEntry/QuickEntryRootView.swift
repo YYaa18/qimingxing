@@ -45,6 +45,12 @@ struct QuickEntryRootView: View {
     @State private var showSourcesDrawer = false
     @State private var showReasoningDetail = false
     @State private var showContextPicker = false
+    @State private var showSkillDrawer = false
+    @State private var skillQuery = ""
+    @State private var skillCandidates: [DiscoverableSkill] = []
+    @State private var skillSelectedIndex = 0
+    @State private var isLoadingSkills = false
+    @State private var isSkillButtonHovered = false
     @State private var contextPickerQuery = ""
     @State private var contextCandidates: [QuickEntryContextCandidate] = []
     @State private var contextPickerLoading = false
@@ -298,9 +304,14 @@ struct QuickEntryRootView: View {
             turnPeakHeight = 0
         }
         .onChange(of: inputState.text) { newValue in
-            if newValue.hasSuffix("@"), !isContextPickerVisible {
-                inputState.text.removeLast()
-                openContextPicker()
+            if let trigger = ComposerPaletteModel.trigger(in: newValue, mode: .resourceMention),
+               !isContextPickerVisible {
+                inputState.text = trigger.textByRemoving(from: newValue)
+                openContextPicker(query: trigger.query)
+            } else if let trigger = ComposerPaletteModel.trigger(in: newValue, mode: .skillInvocation),
+                      !showSkillDrawer {
+                inputState.text = trigger.textByRemoving(from: newValue)
+                openSkillDrawer(query: trigger.query)
             }
             onDesiredHeightChange(chatHeight, false)
         }
@@ -311,6 +322,9 @@ struct QuickEntryRootView: View {
             onDesiredHeightChange(chatHeight, true)
         }
         .onChange(of: showContextPicker) { _ in
+            onDesiredHeightChange(chatHeight, true)
+        }
+        .onChange(of: showSkillDrawer) { _ in
             onDesiredHeightChange(chatHeight, true)
         }
         .onChange(of: showPromoteDrawer) { _ in
@@ -376,6 +390,13 @@ struct QuickEntryRootView: View {
                     .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
+            if showSkillDrawer {
+                Divider().opacity(0.6)
+                skillDrawer
+                    .layoutPriority(2)
+                    .transition(QMXMotion.drawerTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
             if errorBannerHeight > 0 {
                 errorBanner
                     .layoutPriority(2)
@@ -432,9 +453,10 @@ struct QuickEntryRootView: View {
                 text: $inputState.text,
                 focusToken: inputState.focusRequestToken,
                 fontSize: 17,
-                placeholder: "问启明星任何问题，或输入内容协同当前文档…",
+                placeholder: "问启明星任何问题；@ 引用资料，/ 使用技能…",
                 onSubmit: { submitMessage() },
                 onEscape: { handleEscapeAction() },
+                onKeyCommand: { key in handlePaletteKey(key) },
                 onPasteImage: { data in
                     Task { await uploadPastedImage(data) }
                 }
@@ -487,6 +509,44 @@ struct QuickEntryRootView: View {
                 .onHover { isAtButtonHovered = $0 }
                 .help("引用工作区上下文 (@)")
 
+                Button {
+                    if showSkillDrawer { closeSkillDrawer() } else { openSkillDrawer() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("/")
+                            .font(QMXTypography.monoLabel)
+                            .fontWeight(.semibold)
+                        if !inputState.selectedSkillIDs.isEmpty {
+                            Text("\(inputState.selectedSkillIDs.count)")
+                                .font(QMXTypography.caption)
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(
+                        showSkillDrawer || isSkillButtonHovered || !inputState.selectedSkillIDs.isEmpty
+                            ? QMXTheme.textPrimary
+                            : QMXTheme.textSecondary
+                    )
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(
+                                showSkillDrawer
+                                    ? QMXTheme.quickEntryPillFillActive
+                                    : (isSkillButtonHovered ? QMXTheme.quickEntryPillFill : QMXTheme.quickEntryKeycapFill)
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { isSkillButtonHovered = $0 }
+                .help("选择技能 (/)")
+
                 Button(action: handleEscapeAction) {
                     Text("esc")
                         .font(QMXTypography.monoLabel)
@@ -512,6 +572,10 @@ struct QuickEntryRootView: View {
     }
 
     private func handleEscapeAction() {
+        if showSkillDrawer {
+            closeSkillDrawer()
+            return
+        }
         if showContextPicker {
             closeContextPicker()
             return
@@ -543,6 +607,7 @@ struct QuickEntryRootView: View {
 
     private var hasContextStrip: Bool {
         !inputState.contextRefs.isEmpty
+            || !inputState.selectedSkillIDs.isEmpty
             || inputState.linkedLiveDoc != nil
             || inputState.capturedSelection != nil
             || showsInsertChip
@@ -578,6 +643,10 @@ struct QuickEntryRootView: View {
 
     private var silentContextStrip: some View {
         HStack(spacing: 10) {
+            if !inputState.selectedSkillIDs.isEmpty {
+                skillChips
+            }
+
             if let slug = inputState.targetWorkerSlug,
                let worker = contextCandidates.first(where: { $0.kind == "worker" && $0.ref == slug }) {
                 HStack(spacing: 6) {
@@ -727,6 +796,42 @@ struct QuickEntryRootView: View {
         .background(QMXTheme.quickEntryStripSurface)
     }
 
+    private var skillChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(inputState.selectedSkillIDs, id: \.self) { skillID in
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.accent)
+                        Text("/ \(skillCandidates.first { $0.skillId == skillID }?.name ?? skillID)")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                        Button {
+                            inputState.selectedSkillIDs.removeAll { $0 == skillID }
+                            onDesiredHeightChange(chatHeight, true)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(QMXTypography.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除技能")
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.accentSoft)
+                    )
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var contextRefsChip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -774,12 +879,238 @@ struct QuickEntryRootView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var skillDrawer: some View {
+        let groups = ComposerPaletteModel.skillGroups(filteredSkills)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.accent)
+                Text("/ 使用技能")
+                    .font(QMXTypography.label)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Spacer()
+                Text("↑↓ 选择 · ↵ 使用 · 已选 \(inputState.selectedSkillIDs.count)")
+                    .font(QMXTypography.monoLabel)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                Button {
+                    Task { await loadSkills(forceRefresh: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .help("刷新技能列表")
+                Button {
+                    closeSkillDrawer()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(QMXTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 34)
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                TextField("搜索技能、用途或来源…", text: $skillQuery)
+                    .textFieldStyle(.plain)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .focused($isContextPickerFocused)
+                    .onChange(of: skillQuery) { _ in skillSelectedIndex = 0 }
+                    .onSubmit { toggleHighlightedSkill() }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(QMXTheme.quickEntryKeycapFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+            )
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+
+            if isLoadingSkills {
+                ProgressView().controlSize(.small).padding(.vertical, 28)
+                Spacer(minLength: 0)
+            } else if groups.isEmpty {
+                Text("没有匹配的可调用技能")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .padding(.vertical, 28)
+                Spacer(minLength: 0)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(groups, id: \.source) { group in
+                            Text(group.source)
+                                .font(QMXTypography.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 24)
+                                .padding(.top, 4)
+                            ForEach(group.items) { skill in
+                                skillDrawerRow(skill)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 10)
+                }
+                .frame(maxHeight: 176)
+            }
+        }
+        .background(QMXTheme.quickEntryStripSurface)
+    }
+
+    private var filteredSkills: [DiscoverableSkill] {
+        ComposerPaletteModel.skills(skillCandidates, query: skillQuery)
+    }
+
+    private func skillDrawerRow(_ skill: DiscoverableSkill) -> some View {
+        let selected = inputState.selectedSkillIDs.contains(skill.skillId)
+        let highlighted = filteredSkills.indices.contains(skillSelectedIndex)
+            && filteredSkills[skillSelectedIndex].skillId == skill.skillId
+        return Button {
+            toggleSkill(skill)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(selected || highlighted ? QMXTheme.accent : QMXTheme.textTertiary)
+                    .frame(width: 16)
+                Text(skill.name)
+                    .font(QMXTypography.body)
+                    .fontWeight(selected ? .medium : .regular)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Text(skill.displayDescription)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+                if skill.readOnly {
+                    Text("只读")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(QMXTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                }
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(selected ? QMXTheme.quickEntryRowSelected : (highlighted ? QMXTheme.quickEntryRowHover : .clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func handlePaletteKey(_ key: ComposerPaletteKey) -> Bool {
+        if showSkillDrawer {
+            switch key {
+            case .up, .down:
+                skillSelectedIndex = ComposerPaletteModel.movedHighlight(
+                    skillSelectedIndex, delta: key == .up ? -1 : 1, count: filteredSkills.count
+                )
+                return true
+            case .enter:
+                toggleHighlightedSkill()
+                return true
+            case .escape:
+                closeSkillDrawer()
+                return true
+            }
+        }
+        if isContextPickerVisible {
+            switch key {
+            case .up, .down:
+                contextPickerSelectedIndex = ComposerPaletteModel.movedHighlight(
+                    contextPickerSelectedIndex, delta: key == .up ? -1 : 1, count: filteredContextCandidates.count
+                )
+                return true
+            case .enter:
+                toggleHighlightedContextCandidate()
+                return true
+            case .escape:
+                closeContextPicker()
+                return true
+            }
+        }
+        return false
+    }
+
+    private func openSkillDrawer(query: String = "") {
+        guard !QMXTheme.isHeadlessDump else { return }
+        showContextPicker = false
+        removeContextPickerKeyMonitor()
+        showFilesDrawer = false
+        showModelDrawer = false
+        skillQuery = query
+        skillSelectedIndex = 0
+        showSkillDrawer = true
+        isContextPickerFocused = true
+        onDesiredHeightChange(chatHeight, true)
+        Task { await loadSkills() }
+    }
+
+    private func closeSkillDrawer() {
+        showSkillDrawer = false
+        isContextPickerFocused = false
+        onDesiredHeightChange(chatHeight, true)
+        inputState.focusRequestToken = UUID()
+    }
+
+    private func loadSkills(forceRefresh: Bool = false) async {
+        if !forceRefresh && !skillCandidates.isEmpty { return }
+        isLoadingSkills = true
+        defer { isLoadingSkills = false }
+        skillCandidates = await brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
+    }
+
+    private func toggleHighlightedSkill() {
+        guard filteredSkills.indices.contains(skillSelectedIndex) else { return }
+        toggleSkill(filteredSkills[skillSelectedIndex])
+    }
+
+    private func toggleSkill(_ skill: DiscoverableSkill) {
+        if let index = inputState.selectedSkillIDs.firstIndex(of: skill.skillId) {
+            inputState.selectedSkillIDs.remove(at: index)
+        } else {
+            inputState.selectedSkillIDs.append(skill.skillId)
+        }
+        onDesiredHeightChange(chatHeight, true)
+    }
+
     private var isContextPickerVisible: Bool {
         showContextPicker || previewShowContextPicker
     }
 
     private var contextPickerDrawerHeight: CGFloat {
         isContextPickerVisible ? 248 : 0
+    }
+
+    private var skillDrawerHeight: CGFloat {
+        showSkillDrawer ? 248 : 0
     }
 
     private var promoteDrawerHeight: CGFloat {
@@ -1002,10 +1333,11 @@ struct QuickEntryRootView: View {
         }
     }
 
-    private func openContextPicker() {
+    private func openContextPicker(query: String = "") {
         guard !QMXTheme.isHeadlessDump else { return }
+        showSkillDrawer = false
         showContextPicker = true
-        contextPickerQuery = ""
+        contextPickerQuery = query
         contextPickerSelectedIndex = 0
         showFilesDrawer = false
         showModelDrawer = false
@@ -2501,9 +2833,10 @@ struct QuickEntryRootView: View {
 
             Spacer(minLength: 8)
 
-            // Right: Aligned precision control bar matching QMXChatComposer (Permission + Model + Tools + New + Send/Stop)
+            // Right: Aligned precision control bar matching QMXChatComposer (Permission + Thinking + Model + Tools + New + Send/Stop)
             HStack(spacing: 6) {
                 permissionModeButton
+                thinkingModeButton
 
                 if brainClient.profiles.isEmpty {
                     Button {
@@ -2680,6 +3013,78 @@ struct QuickEntryRootView: View {
         .accessibilityLabel("Agent 权限范围")
     }
 
+    private var thinkingModeButton: some View {
+        let mode = brainClient.thinkingMode.lowercased()
+        let label: String
+        let icon: String
+        let tint: Color
+        let fill: Color
+        switch mode {
+        case "off":
+            label = "极速"
+            icon = "bolt.fill"
+            tint = QMXTheme.warning
+            fill = QMXTheme.warningSoft
+        case "deep":
+            label = "思考"
+            icon = "brain"
+            tint = QMXTheme.accent
+            fill = QMXTheme.accentSoft
+        default:
+            label = "自动"
+            icon = "sparkles"
+            tint = QMXTheme.textSecondary
+            fill = QMXTheme.quickEntryKeycapFill
+        }
+        let options: [QMXDropdownOption] = [
+            QMXDropdownOption(
+                id: "off",
+                title: "极速",
+                subtitle: "关闭深度思考，最快响应",
+                icon: "bolt.fill",
+                isSelected: mode == "off"
+            ) {
+                brainClient.setThinkingMode("off")
+            },
+            QMXDropdownOption(
+                id: "auto",
+                title: "自动",
+                subtitle: "按问题复杂度自动平衡",
+                icon: "sparkles",
+                isSelected: mode != "off" && mode != "deep"
+            ) {
+                brainClient.setThinkingMode("auto")
+            },
+            QMXDropdownOption(
+                id: "deep",
+                title: "思考",
+                subtitle: "深度推理，适合复杂任务",
+                icon: "brain",
+                isSelected: mode == "deep"
+            ) {
+                brainClient.setThinkingMode("deep")
+            },
+        ]
+        return QMXDropdownButton(
+            variant: .secondary,
+            options: options,
+            arrowEdge: .top,
+            minMenuWidth: 204,
+            customTint: tint,
+            customFill: fill
+        ) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(QMXTypography.caption)
+                Text(label)
+                    .font(QMXTypography.label)
+                    .lineLimit(1)
+            }
+        }
+        .help("切换推理速度与思考深度：极速、自动或思考")
+        .accessibilityLabel("思考模式")
+    }
+
     // MARK: Data
 
     private struct LiveTurn {
@@ -2751,7 +3156,7 @@ struct QuickEntryRootView: View {
         )
         let answerBlock: CGFloat = answerContentHeight > 0 ? (min(answerContentHeight, answerCap) + 10) : 0
         let budget = visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight
-            - contextStripHeight - filesDrawerHeight - contextPickerDrawerHeight
+            - contextStripHeight - filesDrawerHeight - contextPickerDrawerHeight - skillDrawerHeight
             - promoteDrawerHeight - modelDrawerHeight - errorBannerHeight
             - 40 - prompt - promptSpacing - foldedStatusHeight - answerBlock
             - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap
@@ -2798,7 +3203,7 @@ struct QuickEntryRootView: View {
         let screenCap = max(
             160,
             visibleHeight - 24 - QuickEntryLayout.panelChrome - inputExtraHeight - 40 - prompt - promptSpacing
-                - foldedStatusHeight - contextStripHeight - filesDrawerHeight - contextPickerDrawerHeight
+                - foldedStatusHeight - contextStripHeight - filesDrawerHeight - contextPickerDrawerHeight - skillDrawerHeight
                 - promoteDrawerHeight - modelDrawerHeight
                 - sourceBarHeight - sourceGap - mediaBarHeight - mediaGap - cardsBarHeight - cardsGap
                 - resultActionBarHeight - errorBannerHeight
@@ -2807,7 +3212,7 @@ struct QuickEntryRootView: View {
     }
 
     private var drawerChromeHeight: CGFloat {
-        filesDrawerHeight + contextPickerDrawerHeight + promoteDrawerHeight
+        filesDrawerHeight + contextPickerDrawerHeight + skillDrawerHeight + promoteDrawerHeight
             + modelDrawerHeight + (showSourcesDrawer ? max(0, sourceBarHeight - 34) : 0)
     }
 
@@ -2956,7 +3361,8 @@ struct QuickEntryRootView: View {
         !brainClient.profiles.isEmpty &&
         inputState.uploadingNames.isEmpty &&
         (!inputState.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-         !inputState.stagedAttachments.isEmpty)
+         !inputState.stagedAttachments.isEmpty ||
+         !inputState.selectedSkillIDs.isEmpty)
     }
 
     private func copyAnswer(_ text: String) {
@@ -3008,10 +3414,8 @@ struct QuickEntryRootView: View {
         copiedAnswer = false
         answerRating = nil
         inputState.forceExpanded = false
-        inputState.stagedAttachments = []
+        inputState.resetForNewMessage()
         inputState.uploadingNames = []
-        inputState.capturedSelection = nil
-        inputState.contextRefs = []
         inputState.ghostWriteTurnId = nil
         inputState.activeTurnMode = nil
         inputState.activeSourceText = nil
@@ -3029,8 +3433,10 @@ struct QuickEntryRootView: View {
     private func submitMessage() {
         let text = inputState.text
         let attachments = inputState.stagedAttachments
+        let selectedSkillIDs = inputState.selectedSkillIDs
         let selectionContext = inputState.capturedSelection
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !attachments.isEmpty || !selectedSkillIDs.isEmpty else {
             return
         }
         // The send button honors canSend, but Enter must too: without a
@@ -3100,11 +3506,8 @@ struct QuickEntryRootView: View {
             outgoingPrompt = text
         }
         inputState.forceExpanded = true
-        inputState.text = ""
-        inputState.stagedAttachments = []
-        inputState.capturedSelection = nil
-        inputState.linkedLiveDoc = nil
-        inputState.contextRefs = []
+        inputState.resetForNewMessage()
+        closeSkillDrawer()
         showContextPicker = false
         let workerSlug = inputState.targetWorkerSlug
         let isWorkerTest = inputState.isWorkerTest
@@ -3115,6 +3518,7 @@ struct QuickEntryRootView: View {
             turnMode: effectiveMode,
             sourceText: effectiveSource,
             contextRefs: contextRefsPayload,
+            skillIDs: selectedSkillIDs,
             workerSlug: workerSlug,
             allowWorkerMentionFallback: allowWorkerMentionFallback
         )

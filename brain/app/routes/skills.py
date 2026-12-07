@@ -40,6 +40,15 @@ def _skill_payload(skill: MemorySkill) -> Dict[str, Any]:
         "updated_at": float(skill.updated_at),
         "source": "learned",
         "source_tier": "",
+        "read_only": False,
+        "user_invocable": skill.status == "active",
+        "argument_hint": "",
+        "compatibility": "managed",
+        "fingerprint": "",
+        "integrity_ok": True,
+        "security_risk_level": "low",
+        "security_blocked": False,
+        "path": "",
         "overlay": {},
     }
 
@@ -88,6 +97,17 @@ def _external_payload(item: Dict[str, Any]) -> Dict[str, Any]:
         },
         "path": item.get("path") or "",
         "integrity_ok": bool(item.get("integrity_ok")),
+        "read_only": False,
+        "user_invocable": status == "active",
+        "argument_hint": "",
+        "compatibility": "external",
+        "fingerprint": "",
+        "security_risk_level": str(scan.get("risk_level") or "low"),
+        "security_blocked": bool(
+            scan.get("blocked")
+            or str(scan.get("risk_level") or "") == "blocked"
+            or not scan.get("passed", True)
+        ),
     }
 
 
@@ -107,6 +127,8 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
             )
 
     async def _get_skill(skill_id: str) -> MemorySkill:
+        if skill_id.startswith("compat:"):
+            raise HTTPException(status_code=409, detail="Client skills are read-only.")
         if not skill_id or len(skill_id) > 200:
             raise HTTPException(status_code=400, detail="skill_id is required.")
         skill = await deps.backend.get_skill(skill_id)
@@ -145,9 +167,51 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
             }
         )
 
+    @router.get("/api/skills/discover")
+    async def discover_client_skills(request: Request) -> JSONResponse:
+        _check_loopback(request)
+        catalog = getattr(deps, "client_skill_catalog", None)
+        client_items: List[Dict[str, Any]] = []
+        if catalog is not None:
+            try:
+                client_items = catalog.list_metadata(force=True)
+            except Exception:
+                client_items = []
+        skills = await deps.backend.list_skills(status=None, limit=200)
+        managed = [
+            {
+                **_skill_payload(skill),
+                "source": "local",
+                "read_only": False,
+                "user_invocable": skill.status == "active",
+                "argument_hint": "",
+                "compatibility": "managed",
+                "fingerprint": "",
+                "path": "",
+            }
+            for skill in skills
+            if not skill.skill_id.startswith("ext_")
+        ]
+        store = _external_store(deps)
+        external = []
+        if store is not None:
+            try:
+                external = [
+                    {**_external_payload(item), "source": "managed", "read_only": False,
+                     "user_invocable": item.get("status") == "active",
+                     "argument_hint": "", "compatibility": "external", "fingerprint": "",
+                     "path": item.get("path") or ""}
+                    for item in store.list_installed(limit=200)
+                ]
+            except Exception:
+                external = []
+        return JSONResponse({"status": "ok", "items": [*managed, *external, *client_items]})
+
     @router.post("/api/skills/{skill_id}/toggle")
     async def toggle_skill(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
+        if skill_id.startswith("compat:"):
+            raise HTTPException(status_code=409, detail="Client skills are read-only.")
         try:
             body = await request.json()
         except Exception:
@@ -195,6 +259,8 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
     @router.delete("/api/skills/{skill_id}")
     async def delete_skill(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
+        if skill_id.startswith("compat:"):
+            raise HTTPException(status_code=409, detail="Client skills are read-only.")
         store = _external_store(deps)
         if store is not None and skill_id.startswith("ext_"):
             try:
@@ -210,6 +276,8 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
     @router.post("/api/skills/{skill_id}/revalidate")
     async def revalidate_skill(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
+        if skill_id.startswith("compat:"):
+            raise HTTPException(status_code=409, detail="Client skills are read-only.")
         store = _external_store(deps)
         if store is None or not skill_id.startswith("ext_"):
             raise HTTPException(status_code=404, detail="External skill not found.")
@@ -224,6 +292,8 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
     @router.post("/api/skills/{skill_id}/overlay/reset")
     async def reset_skill_overlay(skill_id: str, request: Request) -> JSONResponse:
         _check_loopback(request)
+        if skill_id.startswith("compat:"):
+            raise HTTPException(status_code=409, detail="Client skills are read-only.")
         store = _external_store(deps)
         if store is None or not skill_id.startswith("ext_"):
             raise HTTPException(status_code=404, detail="External skill not found.")

@@ -5,11 +5,13 @@ struct SheetOpenRequest: Equatable, Sendable {
     let id: UUID
     let sheetPath: String
     let focusRowId: String
+    let viewId: String
 
-    init(sheetPath: String, focusRowId: String = "") {
+    init(sheetPath: String, focusRowId: String = "", viewId: String = "") {
         self.id = UUID()
         self.sheetPath = sheetPath
         self.focusRowId = focusRowId
+        self.viewId = viewId
     }
 }
 
@@ -18,6 +20,7 @@ struct SheetOpenRequest: Equatable, Sendable {
 final class LiveSheetSurfaceBridge: ObservableObject {
     @Published var pendingOpenRequest: SheetOpenRequest?
     @Published private(set) var activeSheetPath: String = ""
+    @Published var toolbarState = SheetToolbarState()
 
     private weak var webView: WKWebView?
     private var sheetReady = false
@@ -71,6 +74,50 @@ final class LiveSheetSurfaceBridge: ObservableObject {
             "type": "sheet.focus_row",
             "row_id": rowId,
         ])
+    }
+
+    func setView(_ viewId: String) {
+        guard !viewId.isEmpty else { return }
+        sendToSheet([
+            "type": "sheet.set_view",
+            "view_id": viewId,
+        ])
+    }
+
+    func sendToolbarAction(_ action: String, data: [String: Any] = [:]) {
+        var message = data
+        message["type"] = "sheet.toolbar_action"
+        message["action"] = action
+        sendToSheet(message)
+    }
+
+    func updateToolbarState(_ raw: [String: Any]) {
+        var next = toolbarState
+        if let kind = raw["kind"] as? String, !kind.isEmpty { next.kind = kind }
+        if let vId = raw["active_view_id"] as? String { next.activeViewId = vId }
+        if let vName = raw["active_view_name"] as? String, !vName.isEmpty { next.activeViewName = vName }
+        if let rawViews = raw["views"] as? [[String: Any]] {
+            let parsed = rawViews.compactMap { item -> SheetToolbarViewItem? in
+                guard let id = item["view_id"] as? String, !id.isEmpty else { return nil }
+                let name = (item["name"] as? String) ?? id
+                return SheetToolbarViewItem(id: id, name: name)
+            }
+            if !parsed.isEmpty { next.views = parsed }
+        }
+        if let mode = raw["render_mode"] as? String, !mode.isEmpty { next.renderMode = mode }
+        if let modeLabel = raw["render_mode_label"] as? String, !modeLabel.isEmpty { next.renderModeLabel = modeLabel }
+        if let cols = raw["column_count"] as? Int { next.columnCount = cols }
+        if let props = raw["proposal_count"] as? Int { next.proposalCount = props }
+        if let scripts = raw["script_count"] as? Int { next.scriptCount = scripts }
+        if let canUndo = raw["can_undo"] as? Bool { next.canUndo = canUndo }
+        if let canRedo = raw["can_redo"] as? Bool { next.canRedo = canRedo }
+        if let aiFilter = raw["ai_filter_active"] as? Bool { next.aiFilterActive = aiFilter }
+        if let aiLabel = raw["ai_filter_label"] as? String { next.aiFilterLabel = aiLabel }
+        if let ro = raw["read_only"] as? Bool { next.readOnly = ro }
+        if let mergeLabel = raw["merge_label"] as? String, !mergeLabel.isEmpty { next.mergeLabel = mergeLabel }
+        if next != toolbarState {
+            toolbarState = next
+        }
     }
 
     func setReadOnly(_ readOnly: Bool) {
@@ -238,6 +285,57 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         timeoutMs: Int
     ) async -> SurfaceActionOutcome {
         _ = timeoutMs
+        if action.hasPrefix("sheet.") {
+            return handleSheetAction(action, args: args)
+        }
+        if action.hasPrefix("workbook.") {
+            return handleWorkbookAction(action, args: args)
+        }
+        return .failure(
+            errorCode: "not_supported",
+            message: "不支持的智能表动作：\(action)"
+        )
+    }
+
+    private func handleWorkbookAction(
+        _ action: String,
+        args: [String: Any]
+    ) -> SurfaceActionOutcome {
+        switch action {
+        case "workbook.highlight":
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开自由电子表格。")
+            }
+            var message = args
+            message["type"] = "workbook.highlight"
+            sendToSheet(message)
+            return .success(
+                status: "highlighted",
+                data: ["sheet_path": .string(activeSheetPath)]
+            )
+
+        case "workbook.clear_highlight":
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开自由电子表格。")
+            }
+            sendToSheet(["type": "workbook.clear_highlight"])
+            return .success(
+                status: "cleared",
+                data: ["sheet_path": .string(activeSheetPath)]
+            )
+
+        default:
+            return .failure(
+                errorCode: "not_supported",
+                message: "不支持的自由表格动作：\(action)"
+            )
+        }
+    }
+
+    private func handleSheetAction(
+        _ action: String,
+        args: [String: Any]
+    ) -> SurfaceActionOutcome {
         switch action {
         case "sheet.open":
             let sheetPath = ((args["sheet_path"] as? String) ?? "")
@@ -247,14 +345,39 @@ final class LiveSheetSurfaceBridge: ObservableObject {
             }
             let focusRowId = ((args["focus_row_id"] as? String) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            let viewId = ((args["view_id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
             pendingOpenRequest = SheetOpenRequest(
                 sheetPath: sheetPath,
-                focusRowId: focusRowId
+                focusRowId: focusRowId,
+                viewId: viewId
             )
             return .success(
                 status: "opened",
                 data: ["sheet_path": .string(sheetPath)]
+            )
+
+        case "sheet.reload":
+            let requestedPath = ((args["sheet_path"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let sheetPath = requestedPath.isEmpty ? activeSheetPath : requestedPath
+            guard !sheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前没有激活的智能表。")
+            }
+            let viewId = ((args["view_id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            pendingOpenRequest = SheetOpenRequest(
+                sheetPath: sheetPath,
+                focusRowId: "",
+                viewId: viewId
+            )
+            return .success(
+                status: "reloaded",
+                data: [
+                    "sheet_path": .string(sheetPath),
+                    "view_id": .string(viewId),
+                ]
             )
 
         case "sheet.focus_row":
@@ -263,16 +386,65 @@ final class LiveSheetSurfaceBridge: ObservableObject {
             guard !rowId.isEmpty else {
                 return .failure(errorCode: "invalid_args", message: "row_id 不能为空。")
             }
-            guard webView != nil, sheetReady else {
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
                 return .failure(errorCode: "not_open", message: "当前未打开智能表格，请先打开目标表格。")
-            }
-            guard !activeSheetPath.isEmpty else {
-                return .failure(errorCode: "not_open", message: "当前没有激活的智能表。")
             }
             focusRow(rowId)
             return .success(
                 status: "focused",
                 data: ["row_id": .string(rowId)]
+            )
+
+        case "sheet.apply_filter":
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开智能表格，请先打开目标表格。")
+            }
+            var message = args
+            message["type"] = "sheet.apply_filter"
+            sendToSheet(message)
+            return .success(
+                status: "applied",
+                data: ["sheet_path": .string(activeSheetPath)]
+            )
+
+        case "sheet.clear_filter":
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开智能表格，请先打开目标表格。")
+            }
+            sendToSheet(["type": "sheet.clear_filter"])
+            return .success(
+                status: "cleared",
+                data: ["sheet_path": .string(activeSheetPath)]
+            )
+
+        case "sheet.set_view":
+            let viewId = ((args["view_id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !viewId.isEmpty else {
+                return .failure(errorCode: "invalid_args", message: "view_id 不能为空。")
+            }
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开智能表格，请先打开目标表格。")
+            }
+            setView(viewId)
+            return .success(
+                status: "switched",
+                data: ["sheet_path": .string(activeSheetPath), "view_id": .string(viewId)]
+            )
+
+        case "sheet.set_render_mode":
+            let renderMode = ((args["render_mode"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !renderMode.isEmpty else {
+                return .failure(errorCode: "invalid_args", message: "render_mode 不能为空。")
+            }
+            guard webView != nil, sheetReady, !activeSheetPath.isEmpty else {
+                return .failure(errorCode: "not_open", message: "当前未打开智能表格，请先打开目标表格。")
+            }
+            sendToSheet(["type": "sheet.set_render_mode", "render_mode": renderMode])
+            return .success(
+                status: "switched",
+                data: ["sheet_path": .string(activeSheetPath), "render_mode": .string(renderMode)]
             )
 
         case "sheet.propose_diff":

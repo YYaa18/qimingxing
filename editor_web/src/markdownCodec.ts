@@ -6,6 +6,10 @@ import {
   isDirectVideoUrl,
   normalizeCalloutKind,
 } from "./extensions";
+import {
+  parseEmbedAttrString,
+  serializeSheetEmbedMarkdown,
+} from "./embeds/sheetEmbedNode";
 import { normalizeLineEndings } from "./revision";
 
 const md = new MarkdownIt({
@@ -65,15 +69,35 @@ export function markdownToHtml(markdown: string): string {
     }
   );
 
+  // Extract live sheet embed directives (`:::sheet-embed{...}:::`).
+  const embedPlaceholders: string[] = [];
+  const withEmbedsProtected = withCalloutsProtected.replace(
+    /^[ \t]*:::sheet-embed\{([^}\n]*)\}:::[ \t]*$/gm,
+    (_full, rawAttrs: string) => {
+      const attrs = parseEmbedAttrString(rawAttrs);
+      const path = (attrs.path || "").trim();
+      if (!path) return _full;
+      const htmlAttrs = [`data-type="sheet-embed"`, `data-path="${escapeHtml(path)}"`];
+      if (attrs.view) htmlAttrs.push(`data-view="${escapeHtml(attrs.view)}"`);
+      if (attrs.mode) htmlAttrs.push(`data-mode="${escapeHtml(attrs.mode)}"`);
+      if (attrs.sheet) htmlAttrs.push(`data-sheet="${escapeHtml(attrs.sheet)}"`);
+      if (attrs.range) htmlAttrs.push(`data-range="${escapeHtml(attrs.range)}"`);
+      if (attrs.height) htmlAttrs.push(`data-height="${escapeHtml(attrs.height)}"`);
+      const idx = embedPlaceholders.length;
+      embedPlaceholders.push(`<div ${htmlAttrs.join(" ")}></div>`);
+      return `\n\n@@QMX_SHEET_EMBED_${idx}@@\n\n`;
+    }
+  );
+
   // Restore fenced code blocks before markdown-it rendering
-  const restored = withCalloutsProtected.replace(
+  const restored = withEmbedsProtected.replace(
     /@@QMX_CODE_BLOCK_(\d+)@@/g,
     (_m, i) => codePlaceholders[Number(i)] || ""
   );
 
   let html = renderStandardMarkdown(restored);
 
-  // Restore callout HTML blocks (markdown-it wraps placeholders in <p>...</p>)
+  // Restore callout and sheet-embed HTML blocks (markdown-it wraps placeholders in <p>...</p>)
   html = html.replace(
     /<p>@@QMX_CALLOUT_(\d+)@@<\/p>/g,
     (_m, i) => calloutPlaceholders[Number(i)] || ""
@@ -81,6 +105,14 @@ export function markdownToHtml(markdown: string): string {
   html = html.replace(
     /@@QMX_CALLOUT_(\d+)@@/g,
     (_m, i) => calloutPlaceholders[Number(i)] || ""
+  );
+  html = html.replace(
+    /<p>@@QMX_SHEET_EMBED_(\d+)@@<\/p>/g,
+    (_m, i) => embedPlaceholders[Number(i)] || ""
+  );
+  html = html.replace(
+    /@@QMX_SHEET_EMBED_(\d+)@@/g,
+    (_m, i) => embedPlaceholders[Number(i)] || ""
   );
 
   return html;
@@ -169,8 +201,13 @@ function transformWikiLinksHtml(html: string): string {
     .map((seg, idx) => {
       if (idx % 2 === 1) return seg;
       return seg.replace(/\[\[([^\]\n]+)\]\]/g, (_m, inner: string) => {
-        const raw = inner.trim();
+        const raw = unescapeHtml(inner).trim();
         if (!raw) return _m;
+        if (raw.toLowerCase().startsWith("metric:")) {
+          const expr = raw.slice(7).trim();
+          if (!expr) return _m;
+          return `<span data-metric-expr="${escapeHtml(expr)}">…</span>`;
+        }
         const pipeIdx = raw.indexOf("|");
         const target = pipeIdx >= 0 ? raw.slice(0, pipeIdx).trim() : raw;
         const label =
@@ -271,6 +308,10 @@ function serializeBlock(node: JSONContent, indent: number): string | null {
       if (!src) return null;
       return `![${kind}:${title}](${src})`;
     }
+    case "sheetEmbed": {
+      const out = serializeSheetEmbedMarkdown(node.attrs || {});
+      return out || null;
+    }
     case "table": {
       return serializeTable(node);
     }
@@ -350,6 +391,10 @@ function serializeInline(nodes: JSONContent[]): string {
   return nodes
     .map((node) => {
       if (node.type === "hardBreak") return "  \n";
+      if (node.type === "metricPill") {
+        const expr = String(node.attrs?.expr || "").trim();
+        return expr ? `[[metric:${expr}]]` : "";
+      }
       if (node.type === "wikiLink") {
         const target = String(node.attrs?.target || "").trim();
         const label = String(node.attrs?.label || "").trim();

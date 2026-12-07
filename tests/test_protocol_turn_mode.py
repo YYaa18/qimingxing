@@ -15,6 +15,7 @@ def test_input_text_keeps_legacy_payload_valid() -> None:
         "text": "hello",
         "attachments": [],
         "context_refs": [],
+        "selected_skill_ids": [],
         "allow_worker_mention_fallback": True,
         "permission_mode": "confirm",
     }

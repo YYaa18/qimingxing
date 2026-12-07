@@ -33,6 +33,12 @@ def _task_payload(t: Any) -> Dict[str, Any]:
         "injected_skill_ids": [
             str(item) for item in (checkpoint.get("injected_skill_ids") or []) if str(item)
         ],
+        "injected_external_skill_ids": [
+            str(item) for item in (checkpoint.get("injected_external_skill_ids") or []) if str(item)
+        ],
+        "injected_client_skill_ids": [
+            str(item) for item in (checkpoint.get("injected_client_skill_ids") or []) if str(item)
+        ],
         "block_reason": str(
             watchdog.get("block_reason")
             or (

@@ -31,6 +31,7 @@ from brain.config_models import (
     WikiConfig,
     ShellToolConfig,
     SkillsConfig,
+    CompatSkillsConfig,
     TelemetryConfig,
     UsageAlertConfig,
     ToolsConfig,
@@ -297,6 +298,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     if not isinstance(telemetry_raw, dict):
         telemetry_raw = {}
     skills_raw = tools_raw.get("skills") or {}
+    compat_raw = tools_raw.get("compat_skills") or {}
+    if not isinstance(compat_raw, dict):
+        compat_raw = {}
     external_raw = tools_raw.get("external_skills") or {}
     if not isinstance(external_raw, dict):
         external_raw = {}
@@ -416,6 +420,18 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             learn_profile=learn_prof,
             min_score=max(0.0, float(skills_raw.get("min_score", 0.05))),
             pack_filter_enabled=bool(skills_raw.get("pack_filter_enabled", True)),
+        ),
+        compat_skills=CompatSkillsConfig(
+            enabled=bool(compat_raw.get("enabled", True)),
+            max_skills=max(1, min(2000, int(compat_raw.get("max_skills", 200)))),
+            max_depth=max(0, min(20, int(compat_raw.get("max_depth", 6)))),
+            max_file_bytes=max(1024, int(compat_raw.get("max_file_bytes", 128 * 1024))),
+            ttl_seconds=max(0.0, float(compat_raw.get("ttl_seconds", 30.0))),
+            extra_readonly_roots=[
+                str(item).strip()
+                for item in (compat_raw.get("extra_readonly_roots") or [])
+                if str(item).strip()
+            ],
         ),
         external_skills=ExternalSkillsConfig(
             enabled=bool(external_raw.get("enabled", True)),
@@ -1103,6 +1119,14 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "learn_profile": cfg.tools.skills.learn_profile,
             "min_score": cfg.tools.skills.min_score,
             "pack_filter_enabled": cfg.tools.skills.pack_filter_enabled,
+        },
+        "compat_skills": {
+            "enabled": cfg.tools.compat_skills.enabled,
+            "max_skills": cfg.tools.compat_skills.max_skills,
+            "max_depth": cfg.tools.compat_skills.max_depth,
+            "max_file_bytes": cfg.tools.compat_skills.max_file_bytes,
+            "ttl_seconds": cfg.tools.compat_skills.ttl_seconds,
+            "extra_readonly_roots": list(cfg.tools.compat_skills.extra_readonly_roots),
         },
         "external_skills": {
             "enabled": cfg.tools.external_skills.enabled,

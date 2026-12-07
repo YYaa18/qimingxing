@@ -88,6 +88,9 @@ final class BrainClient: ObservableObject {
     @Published var workspaceHotkey: String = UserDefaults.standard.string(forKey: ShortcutFormatter.workspaceDefaultsKey) ?? "option+w"
     private var terminalTaskStatuses: [String: String] = [:]
     private var pendingWorkerTestTurnID: String?
+    private var discoverableSkillsCache: [DiscoverableSkill] = []
+    private var discoverableSkillsCachedAt: Date?
+    private static let discoverableSkillsTTL: TimeInterval = 30
 
     var onShortcutsSynced: ((String, String, String) -> Void)?
     var onPendingApprovalsUpdated: (([PendingApprovalItem]) -> Void)?
@@ -301,17 +304,30 @@ final class BrainClient: ObservableObject {
         turnMode: TurnMode? = nil,
         sourceText: String? = nil,
         contextRefs: [[String: Any]] = [],
+        skillIDs: [String] = [],
         thinkingMode overrideThinkingMode: String? = nil,
         workerSlug: String? = nil,
         allowWorkerMentionFallback: Bool = true
     ) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return nil }
+        guard !trimmed.isEmpty || !attachments.isEmpty || !skillIDs.isEmpty else { return nil }
         if isGenerating {
             cancelActiveTurn(reason: "superseded")
         }
-        let effectiveText = trimmed.isEmpty ? "请分析并总结我发送的附件内容。" : trimmed
+        let effectiveText = trimmed.isEmpty ? "请使用所选技能处理这项任务。" : trimmed
         let effectiveThinkingMode = overrideThinkingMode ?? self.thinkingMode
+        let payload = Self.makeTextPayload(
+            text: effectiveText,
+            attachments: attachments,
+            turnMode: turnMode,
+            sourceText: sourceText,
+            contextRefs: contextRefs,
+            skillIDs: skillIDs,
+            thinkingMode: effectiveThinkingMode,
+            permissionMode: permissionMode.rawValue,
+            workerSlug: workerSlug,
+            allowWorkerMentionFallback: allowWorkerMentionFallback
+        )
         let turnId = "turn_\(UUID().uuidString.prefix(12).lowercased())"
         currentTurnId = turnId
         isGenerating = true
@@ -326,24 +342,37 @@ final class BrainClient: ObservableObject {
         )
         trimMessagesIfNeeded()
 
-        var p: [String: Any] = [
-            "text": effectiveText,
-            "thinking_mode": effectiveThinkingMode,
-            "permission_mode": permissionMode.rawValue,
-        ]
-        if !attachments.isEmpty {
-            p["attachments"] = attachments.map(\.artifactId)
-        }
-        if let turnMode { p["turn_mode"] = turnMode.rawValue }
-        if let sourceText { p["source_text"] = sourceText }
-        if let workerSlug { p["worker_slug"] = workerSlug }
-        if !allowWorkerMentionFallback { p["allow_worker_mention_fallback"] = false }
-        if !contextRefs.isEmpty {
-            p["context_refs"] = contextRefs
-        }
-        sendEnvelope(type: "input.text", payload: p, turnId: turnId)
+        sendEnvelope(type: "input.text", payload: payload, turnId: turnId)
         scheduleTurnAckWatchdog(turnId)
         return turnId
+    }
+
+    static func makeTextPayload(
+        text: String,
+        attachments: [StagedAttachment],
+        turnMode: TurnMode?,
+        sourceText: String?,
+        contextRefs: [[String: Any]],
+        skillIDs: [String],
+        thinkingMode: String,
+        permissionMode: String,
+        workerSlug: String?,
+        allowWorkerMentionFallback: Bool
+    ) -> [String: Any] {
+        var payload: [String: Any] = [
+            "text": text,
+            "thinking_mode": thinkingMode,
+            "permission_mode": permissionMode,
+        ]
+        if !attachments.isEmpty { payload["attachments"] = attachments.map(\.artifactId) }
+        if let turnMode { payload["turn_mode"] = turnMode.rawValue }
+        if let sourceText { payload["source_text"] = sourceText }
+        if let workerSlug { payload["worker_slug"] = workerSlug }
+        if !allowWorkerMentionFallback { payload["allow_worker_mention_fallback"] = false }
+        if !contextRefs.isEmpty { payload["context_refs"] = contextRefs }
+        let selected = Array(Set(skillIDs.filter { !$0.isEmpty })).sorted()
+        if !selected.isEmpty { payload["selected_skill_ids"] = selected }
+        return payload
     }
 
     func armWorkerTestTurn(_ turnId: String?) {
@@ -1398,7 +1427,8 @@ final class BrainClient: ObservableObject {
     }
 
     static func sheetSummary(from obj: [String: Any]) -> SheetSummary? {
-        guard let path = obj["path"] as? String, !path.isEmpty else { return nil }
+        let path = (obj["path"] as? String) ?? (obj["sheet_path"] as? String) ?? ""
+        guard !path.isEmpty else { return nil }
         return SheetSummary(
             path: path,
             title: (obj["title"] as? String) ?? path,
@@ -2621,6 +2651,46 @@ final class BrainClient: ObservableObject {
             securityRiskLevel: (security["risk_level"] as? String) ?? "low",
             securityBlocked: (security["blocked"] as? Bool) ?? false,
             securityFindingsCount: (security["findings_count"] as? Int) ?? 0
+        )
+    }
+
+    func fetchDiscoverableSkills(forceRefresh: Bool = false) async -> [DiscoverableSkill] {
+        if !forceRefresh,
+           let cachedAt = discoverableSkillsCachedAt,
+           Date().timeIntervalSince(cachedAt) < Self.discoverableSkillsTTL {
+            return discoverableSkillsCache
+        }
+        guard let url = URL(string: "\(httpBase)/api/skills/discover") else { return discoverableSkillsCache }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = JSONHelper.dict(from: data),
+              let rawItems = object["items"] as? [[String: Any]] else {
+            return discoverableSkillsCache
+        }
+        let items = rawItems.compactMap(Self.discoverableSkill)
+        discoverableSkillsCache = items
+        discoverableSkillsCachedAt = Date()
+        return items
+    }
+
+    private static func discoverableSkill(_ raw: [String: Any]) -> DiscoverableSkill? {
+        guard let skillId = raw["skill_id"] as? String, !skillId.isEmpty else { return nil }
+        return DiscoverableSkill(
+            skillId: skillId,
+            name: (raw["name"] as? String) ?? skillId,
+            description: (raw["description"] as? String) ?? "",
+            source: (raw["source"] as? String) ?? "managed",
+            readOnly: (raw["read_only"] as? Bool) ?? false,
+            userInvocable: (raw["user_invocable"] as? Bool) ?? true,
+            argumentHint: (raw["argument_hint"] as? String) ?? "",
+            compatibility: (raw["compatibility"] as? String) ?? "",
+            fingerprint: (raw["fingerprint"] as? String) ?? "",
+            kind: (raw["kind"] as? String) ?? "procedure",
+            status: (raw["status"] as? String) ?? "active",
+            integrityOK: (raw["integrity_ok"] as? Bool) ?? true,
+            securityRiskLevel: (raw["security_risk_level"] as? String) ?? "low",
+            securityBlocked: (raw["security_blocked"] as? Bool) ?? false,
+            path: (raw["path"] as? String) ?? ""
         )
     }
 

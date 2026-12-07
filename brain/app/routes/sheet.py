@@ -23,6 +23,27 @@ from brain.sheet.indexer import SheetIndexer
 from brain.sheet.scripts import SheetScriptError, SheetScriptStore
 from brain.tools.base import ToolExecutionContext
 from brain.tools.sheet_tools import SheetRunScriptTool, SheetScriptSaveTool
+from brain.app.routes.phase3_helpers import (
+    handle_sheet_convert,
+    handle_sheet_lineage,
+    handle_sheet_link_doc,
+)
+from brain.sheet.embed_service import (
+    resolve_inline_metric,
+    resolve_sheet_embed,
+    update_embed_cell,
+)
+from brain.app.routes.workbook_helpers import (
+    handle_workbook_create,
+    handle_workbook_detail,
+    handle_workbook_export,
+    handle_workbook_import_xlsx,
+    handle_workbook_save,
+    is_workbook_path,
+    merge_unified_sheet_index,
+    should_route_xlsx_to_workbook,
+    workbook_store_for_root,
+)
 from brain.sheet.store import (
     MAX_TABLE_BYTES,
     SheetNotFoundError,
@@ -42,6 +63,9 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         root = Path(str(deps.config.wiki.root_dir)).expanduser() / "sheets"
         return SheetStore(root)
 
+    def _workbook_store():
+        return workbook_store_for_root(_store().root)
+
     def _require_loopback(request: Request) -> None:
         client_host = request.client.host if request.client else ""
         if client_host not in deps.loopback_hosts:
@@ -55,7 +79,9 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         except ValueError:
             limit = 100
         try:
-            items = _store().list_tables(limit=limit)
+            record_items = _store().list_tables(limit=limit)
+            workbook_items = _workbook_store().list_workbooks(limit=limit)
+            items = merge_unified_sheet_index(record_items, workbook_items, limit=limit)
         except SheetStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse({"items": items})
@@ -66,6 +92,8 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         path = str(request.query_params.get("path") or "").strip()
         if not path:
             raise HTTPException(status_code=400, detail="path is required.")
+        if is_workbook_path(path):
+            return handle_workbook_detail(_workbook_store(), path)
         try:
             table = _store().read_table(path)
         except SheetPathError as exc:
@@ -83,6 +111,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
 
         return JSONResponse(
             {
+                "kind": "record",
                 "sheet_path": table.path,
                 "title": table.title,
                 "revision": table.revision,
@@ -314,6 +343,9 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Payload must be an object.")
         title = str(body.get("title") or "").strip()
+        kind = str(body.get("kind") or "record").strip().lower()
+        if kind == "workbook":
+            return handle_workbook_create(_workbook_store(), title)
         try:
             table = _store().create_empty_table(title)
         except (SheetPathError, SheetStoreError) as exc:
@@ -321,6 +353,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         await SheetIndexer.index_table(deps.backend, table)
         return JSONResponse(
             {
+                "kind": "record",
                 "sheet_path": table.path,
                 "title": table.title,
                 "revision": table.revision,
@@ -337,6 +370,9 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         if not path:
             raise HTTPException(status_code=400, detail="path is required.")
         try:
+            if is_workbook_path(path):
+                trashed = _workbook_store().delete_table(path)
+                return JSONResponse({"ok": True, "trashed_to": trashed})
             trashed = _store().delete_table(path)
         except SheetPathError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -360,6 +396,18 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         if not path:
             raise HTTPException(status_code=400, detail="path is required.")
         base_revision = str(body.get("base_revision") or "").strip()
+        if is_workbook_path(path):
+            workbook_payload = body.get("workbook") or body.get("table")
+            ops = body.get("ops")
+            if workbook_payload is None and ops is None:
+                raise HTTPException(status_code=400, detail="workbook or ops is required.")
+            return handle_workbook_save(
+                _workbook_store(),
+                path=path,
+                base_revision=base_revision,
+                workbook_payload=workbook_payload if isinstance(workbook_payload, dict) else None,
+                ops=ops if isinstance(ops, list) else None,
+            )
         table_payload = body.get("table")
         ops = body.get("ops")
         if table_payload is None and ops is None:
@@ -460,6 +508,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         file: UploadFile = File(...),
         title: str = Form(""),
         sheet_name: str = Form(""),
+        mode: str = Form("auto"),
     ) -> JSONResponse:
         _require_loopback(request)
         filename = str(file.filename or "")
@@ -476,6 +525,14 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                     title=default_title,
                 )
             elif suffix in {".xlsx", ".xlsm"}:
+                use_workbook, detection = should_route_xlsx_to_workbook(data, mode)
+                if use_workbook:
+                    return handle_workbook_import_xlsx(
+                        _workbook_store(),
+                        data=data,
+                        title=default_title,
+                        detection=detection,
+                    )
                 table = store.import_xlsx(
                     data,
                     title=default_title,
@@ -491,6 +548,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         await SheetIndexer.index_table(deps.backend, table)
         return JSONResponse(
             {
+                "kind": "record",
                 "sheet_path": table.path,
                 "title": table.title,
                 "revision": table.revision,
@@ -507,6 +565,8 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         fmt = str(request.query_params.get("format") or "").strip().lower()
         if not path:
             raise HTTPException(status_code=400, detail="path is required.")
+        if is_workbook_path(path):
+            return handle_workbook_export(_workbook_store(), path)
         if not fmt:
             fmt = "xlsx" if path.lower().endswith((".xlsx", ".xlsm")) else "csv"
         store = _store()
@@ -769,6 +829,39 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         if float(proposal.get("expires_at") or 0) < time.time():
             await backend.finish_sheet_proposal(proposal_id, "expired")
             raise HTTPException(status_code=409, detail="Proposal expired.")
+        if is_workbook_path(proposal["sheet_path"]):
+            wb_store = _workbook_store()
+            try:
+                new_raw, summaries = wb_store.apply_ops(
+                    proposal["sheet_path"],
+                    proposal["ops"],
+                    base_revision=proposal["base_revision"],
+                )
+                doc = wb_store.save_workbook(
+                    proposal["sheet_path"],
+                    new_raw,
+                    base_revision=proposal["base_revision"],
+                )
+            except SheetRevisionConflict as exc:
+                return JSONResponse(
+                    {"detail": "Revision conflict", "current_revision": exc.current_revision},
+                    status_code=409,
+                )
+            except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            await backend.finish_sheet_proposal(proposal_id, "applied")
+            return JSONResponse(
+                {
+                    "proposal_id": proposal_id,
+                    "kind": "workbook",
+                    "sheet_path": doc.path,
+                    "title": doc.title,
+                    "revision": doc.revision,
+                    "sheet_count": doc.sheet_count,
+                    "summaries": summaries,
+                    "status": "applied",
+                }
+            )
         store = _store()
         try:
             new_raw, summaries = store.apply_ops(
@@ -815,5 +908,123 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=404, detail="Proposal not found.")
         await backend.finish_sheet_proposal(proposal_id, "rejected")
         return JSONResponse({"proposal_id": proposal_id, "status": "rejected"})
+
+    @router.get("/api/sheet/embed")
+    async def sheet_embed(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        view = str(request.query_params.get("view") or "").strip()
+        sheet = str(request.query_params.get("sheet") or "").strip()
+        range_expr = str(request.query_params.get("range") or "").strip()
+        try:
+            limit = max(1, min(100, int(request.query_params.get("limit") or 40)))
+        except ValueError:
+            limit = 40
+        try:
+            data = resolve_sheet_embed(
+                _store().root,
+                path=path,
+                view=view,
+                sheet=sheet,
+                range_expr=range_expr,
+                limit=limit,
+            )
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (SheetPathError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(data)
+
+    @router.get("/api/sheet/metric")
+    async def sheet_metric(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        path = str(request.query_params.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        try:
+            data = resolve_inline_metric(
+                _store().root,
+                path=path,
+                view=str(request.query_params.get("view") or "").strip(),
+                column=str(request.query_params.get("col") or request.query_params.get("column") or "").strip(),
+                agg=str(request.query_params.get("agg") or "count").strip(),
+                sheet=str(request.query_params.get("sheet") or "").strip(),
+                cell=str(request.query_params.get("cell") or "").strip(),
+            )
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (SheetPathError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(data)
+
+    @router.post("/api/sheet/embed/cell")
+    async def sheet_embed_cell_update(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        path = str(body.get("path") or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="path is required.")
+        try:
+            result = update_embed_cell(
+                _store().root,
+                path=path,
+                base_revision=str(body.get("base_revision") or "").strip(),
+                value=body.get("value"),
+                row_id=str(body.get("row_id") or "").strip(),
+                column_id=str(body.get("column_id") or "").strip(),
+                sheet=str(body.get("sheet") or "").strip(),
+                cell_ref=str(body.get("cell_ref") or "").strip(),
+            )
+        except SheetRevisionConflict as exc:
+            return JSONResponse(
+                {"detail": "Revision conflict", "current_revision": exc.current_revision},
+                status_code=409,
+            )
+        except SheetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (SheetPathError, SheetStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(result)
+
+    @router.post("/api/sheet/convert")
+    async def sheet_convert(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return handle_sheet_convert(wiki_root, body)
+
+    @router.get("/api/sheet/lineage")
+    async def sheet_lineage(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return handle_sheet_lineage(
+            wiki_root,
+            sheet_path=str(request.query_params.get("path") or "").strip(),
+            doc_path=str(request.query_params.get("doc_path") or "").strip(),
+        )
+
+    @router.post("/api/sheet/link_doc")
+    async def sheet_link_doc(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return handle_sheet_link_doc(wiki_root, body)
 
     return router

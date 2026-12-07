@@ -69,11 +69,20 @@ from brain.tools.python_sandbox import PythonSandboxTool
 from brain.tools.scheduler_tool import CancelTaskTool, ListTasksTool, ScheduleTaskTool
 from brain.tools.screen_tool import ScreenUnderstandTool
 from brain.tools.sheet_tools import (
+    DocInsertSheetEmbedTool,
+    SheetControlViewTool,
+    SheetLinkDocTool,
     SheetProposeDiffTool,
     SheetQueryTool,
     SheetReadTool,
     SheetRunScriptTool,
+    SheetSaveViewTool,
     SheetScriptSaveTool,
+    WorkbookConvertModeTool,
+    WorkbookHighlightTool,
+    WorkbookInspectLayoutTool,
+    WorkbookProposeEditsTool,
+    WorkbookReadRangeTool,
 )
 from brain.tools.shell_tool import ShellTool
 from brain.tools.skill_tools import (
@@ -160,9 +169,18 @@ def build_default_tool_registry(
     registry.register(DocInspectTool())
     registry.register(SheetReadTool())
     registry.register(SheetQueryTool())
+    registry.register(SheetControlViewTool())
+    registry.register(SheetSaveViewTool())
     registry.register(SheetProposeDiffTool())
     registry.register(SheetRunScriptTool())
     registry.register(SheetScriptSaveTool())
+    registry.register(WorkbookInspectLayoutTool())
+    registry.register(WorkbookReadRangeTool())
+    registry.register(WorkbookHighlightTool())
+    registry.register(WorkbookProposeEditsTool())
+    registry.register(WorkbookConvertModeTool())
+    registry.register(DocInsertSheetEmbedTool())
+    registry.register(SheetLinkDocTool())
     registry.register(SheetTransformTool())
     registry.register(PDFOpsTool())
     registry.register(DocGenerateTool())
@@ -253,11 +271,20 @@ __all__ = [
     "ScheduleTaskTool",
     "ScreenUnderstandTool",
     "SearchProvider",
+    "SheetControlViewTool",
     "SheetProposeDiffTool",
     "SheetQueryTool",
     "SheetReadTool",
+    "SheetSaveViewTool",
     "SheetRunScriptTool",
     "SheetScriptSaveTool",
+    "WorkbookHighlightTool",
+    "WorkbookInspectLayoutTool",
+    "WorkbookConvertModeTool",
+    "WorkbookProposeEditsTool",
+    "WorkbookReadRangeTool",
+    "DocInsertSheetEmbedTool",
+    "SheetLinkDocTool",
     "SheetTransformTool",
     "ShellTool",
     "PythonSandboxTool",

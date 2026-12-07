@@ -197,6 +197,8 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         tool_registry: Optional[ToolRegistry] = None,
         tool_executor: Optional[ToolExecutor] = None,
         skill_manager: Optional[SkillManager] = None,
+        external_skill_store: Optional[Any] = None,
+        client_skill_catalog: Optional[Any] = None,
         wiki_organizer: Optional[Any] = None,
         asr_provider: Optional[ASRProvider] = None,
         tts_provider: Optional[TTSProvider] = None,
@@ -261,6 +263,8 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             )
         else:
             self.skill_manager = None
+        self.external_skill_store = external_skill_store
+        self.client_skill_catalog = client_skill_catalog
         self.asr_provider: ASRProvider = asr_provider or RoutedASRProvider(
             self.config.audio.asr
         )
@@ -694,6 +698,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 attachments=list(payload.attachments or []),
                 context_refs=list(payload.context_refs or []),
                 worker_slug=payload.worker_slug,
+                selected_skill_ids=list(payload.selected_skill_ids or []),
                 allow_worker_mention_fallback=payload.allow_worker_mention_fallback,
                 turn_mode=payload.turn_mode or "default",
                 source_text=payload.source_text or "",
@@ -788,7 +793,18 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 )
             )
             return
-        await self._start_turn(conn, turn_id, prompt_text)
+        await self._start_turn(
+            conn,
+            turn_id,
+            prompt_text,
+            context_refs=list(payload.context_refs or []),
+            worker_slug=payload.worker_slug,
+            selected_skill_ids=list(payload.selected_skill_ids or []),
+            allow_worker_mention_fallback=payload.allow_worker_mention_fallback,
+            turn_mode=payload.turn_mode or "default",
+            source_text=payload.source_text or "",
+            thinking_mode=payload.thinking_mode,
+        )
 
     async def _send_welcome(self, conn: ClientConnection) -> None:
         welcome = SystemWelcomePayload(

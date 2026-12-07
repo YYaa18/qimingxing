@@ -382,6 +382,37 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(180), 320)
         XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(480), 480)
         XCTAssertEqual(QMXChatComposerMetrics.clampedDrawerWidth(920), 640)
+
+        // Sub-point layout jitter must not retrigger AppKit text measurement.
+        let baseMeasurement = QMXComposerMeasurementSignature.make(
+            text: "hello",
+            width: 320.2,
+            fontSize: 14
+        )
+        XCTAssertEqual(
+            baseMeasurement,
+            QMXComposerMeasurementSignature.make(
+                text: "hello",
+                width: 320.4,
+                fontSize: 14
+            )
+        )
+        XCTAssertNotEqual(
+            baseMeasurement,
+            QMXComposerMeasurementSignature.make(
+                text: "hello\n",
+                width: 320.2,
+                fontSize: 14
+            )
+        )
+        XCTAssertNotEqual(
+            baseMeasurement,
+            QMXComposerMeasurementSignature.make(
+                text: "hello",
+                width: 321,
+                fontSize: 14
+            )
+        )
     }
 
     @MainActor
@@ -415,11 +446,13 @@ final class UXOverhaulTests: XCTestCase {
             var text = "第一行测试内容\n第二行多行内容自适应增高验证"
             var attachments: [StagedAttachment] = []
             var refs: [QuickEntryContextRef] = []
+            var selectedSkillIDs: [String] = []
             let view = QMXChatComposer(
                 brainClient: client,
                 text: Binding(get: { text }, set: { text = $0 }),
                 attachments: Binding(get: { attachments }, set: { attachments = $0 }),
                 contextRefs: Binding(get: { refs }, set: { refs = $0 }),
+                selectedSkillIDs: Binding(get: { selectedSkillIDs }, set: { selectedSkillIDs = $0 }),
                 placeholder: "输入消息…",
                 onSubmit: {}
             )

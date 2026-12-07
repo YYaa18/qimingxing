@@ -72,6 +72,44 @@ struct SkillListItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A skill surfaced by the composer's `/` palette. `allowed-tools` is display
+/// metadata only and never participates in authorization or permission grants.
+struct DiscoverableSkill: Identifiable, Equatable, Sendable {
+    let skillId: String
+    let name: String
+    let description: String
+    let source: String
+    let readOnly: Bool
+    let userInvocable: Bool
+    let argumentHint: String
+    let compatibility: String
+    let fingerprint: String
+    let kind: String
+    let status: String
+    let integrityOK: Bool
+    let securityRiskLevel: String
+    let securityBlocked: Bool
+    let path: String
+
+    var id: String { skillId }
+    var displayDescription: String { description.isEmpty ? compatibility : description }
+
+    var sourceGroup: String {
+        switch source.lowercased() {
+        case "managed", "local", "qimingxing", "builtin": return "启明星"
+        case "learned", "experience", "pitfall": return "经验"
+        case "claude", "claude-command", "claude_code": return "Claude Code"
+        case "agents", "agent-skills", "agent_skills": return "Agent Skills"
+        default: return "其他来源"
+        }
+    }
+
+    var sourceLabel: String {
+        let group = sourceGroup
+        return group == "其他来源" && !source.isEmpty ? "\(group) · \(source)" : group
+    }
+}
+
 struct SkillsSnapshot: Equatable, Sendable {
     var autoLearn: Bool = true
     var items: [SkillListItem] = []

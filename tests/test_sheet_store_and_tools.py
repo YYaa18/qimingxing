@@ -18,9 +18,15 @@ from brain.sheet.store import (
 )
 from brain.tools import build_default_tool_registry
 from brain.tools.base import ToolExecutionContext
-from brain.tools.sheet_tools import SheetQueryTool, SheetReadTool
+from brain.tools.sheet_tools import (
+    SheetControlViewTool,
+    SheetQueryTool,
+    SheetReadTool,
+    SheetSaveViewTool,
+)
 from brain.tools.ui_control import OpenQimingxingUITool
 from brain.worker import ROUTER_TOOL_NAMES, WORKER_PACK_TOOLS
+from brain.wiki.inline_assist import _sheet_tool_scope
 from protocol.models import (
     SheetSelection,
     SurfaceContextChangedPayload,
@@ -237,14 +243,143 @@ async def test_sheet_read_and_query_tools(tmp_path: Path) -> None:
 
 
 def test_sheet_tools_are_registered_in_router_and_worker_packs(tmp_path: Path) -> None:
-    assert {"sheet_read", "sheet_query"} <= ROUTER_TOOL_NAMES
-    assert {"sheet_read", "sheet_query"} <= WORKER_PACK_TOOLS["knowledge_wiki"]
-    assert {"sheet_read", "sheet_query"} <= WORKER_PACK_TOOLS["doc_office"]
+    expected = {"sheet_read", "sheet_query", "sheet_control_view", "sheet_save_view"}
+    assert expected <= ROUTER_TOOL_NAMES
+    assert expected <= WORKER_PACK_TOOLS["knowledge_wiki"]
+    assert expected <= WORKER_PACK_TOOLS["doc_office"]
 
     cfg = AppConfig(wiki=WikiConfig(enabled=True, root_dir=str(tmp_path)))
     registry = build_default_tool_registry(cfg)
     names = {tool.name for tool in registry.list_tools()}
-    assert {"sheet_read", "sheet_query"} <= names
+    assert expected <= names
+
+
+def test_sheet_view_intents_narrow_the_tool_surface() -> None:
+    assert _sheet_tool_scope("帮我把状态为已完成的记录保存成一个「已完成」视图") == {
+        "sheet_save_view", "sheet_read", "sheet_query",
+    }
+    assert _sheet_tool_scope("删除「已完成」视图") == {
+        "sheet_save_view", "sheet_read", "sheet_query",
+    }
+    assert _sheet_tool_scope("只看改签数据") == {
+        "sheet_control_view", "sheet_read", "sheet_query",
+    }
+    assert _sheet_tool_scope("只看已完成的数据，临时筛选即可，不要保存成持久化视图。") == {
+        "sheet_control_view", "sheet_read", "sheet_query",
+    }
+    assert _sheet_tool_scope("帮我分析这张表") == set()
+
+
+@pytest.mark.asyncio
+async def test_sheet_control_view_tool_dispatches_live_sheet_actions() -> None:
+    calls: List[tuple[str, str, Dict[str, Any]]] = []
+
+    async def _surface(
+        surface_type: str,
+        action: str,
+        args: Dict[str, Any],
+        timeout_sec: float | None,
+    ) -> SurfaceActionResult:
+        calls.append((surface_type, action, args))
+        return SurfaceActionResult(ok=True, status="applied", data={"sheet_path": "tickets.qtable.json"})
+
+    ctx = ToolExecutionContext(
+        turn_id="t1",
+        session_id="s1",
+        config=AppConfig(),
+        on_surface_action=_surface,
+    )
+    tool = SheetControlViewTool()
+
+    res = await tool.execute(
+        {"row_ids": ["row_72", "row_73"], "label": "仅看改签数据"},
+        ctx,
+    )
+    assert res.ok is True
+    assert calls[-1] == (
+        "live_sheet",
+        "sheet.apply_filter",
+        {"row_ids": ["row_72", "row_73"], "label": "仅看改签数据"},
+    )
+
+    opened = await tool.execute(
+        {"action": "open", "sheet_path": "真实应用验收-2026-12-03.qtable.json"},
+        ctx,
+    )
+    assert opened.ok is True
+    assert calls[-1] == (
+        "live_sheet",
+        "sheet.open",
+        {"sheet_path": "真实应用验收-2026-12-03.qtable.json"},
+    )
+
+    missing_path = await tool.execute({"action": "open"}, ctx)
+    assert missing_path.ok is False
+
+    cleared = await tool.execute({"action": "clear_filter"}, ctx)
+    assert cleared.ok is True
+    assert calls[-1] == ("live_sheet", "sheet.clear_filter", {})
+
+    mode = await tool.execute({"action": "set_render_mode", "render_mode": "kanban"}, ctx)
+    assert mode.ok is True
+    assert calls[-1] == ("live_sheet", "sheet.set_render_mode", {"render_mode": "kanban"})
+
+
+@pytest.mark.asyncio
+async def test_sheet_save_view_tool_persists_and_reloads(tmp_path: Path) -> None:
+    _write_table(tmp_path)
+    calls: List[tuple[str, str, Dict[str, Any]]] = []
+
+    async def _surface(
+        surface_type: str,
+        action: str,
+        args: Dict[str, Any],
+        timeout_sec: float | None,
+    ) -> SurfaceActionResult:
+        calls.append((surface_type, action, args))
+        return SurfaceActionResult(ok=True, status="reloaded")
+
+    cfg = AppConfig(wiki=WikiConfig(enabled=True, root_dir=str(tmp_path)))
+    ctx = ToolExecutionContext(
+        turn_id="t1",
+        session_id="s1",
+        config=cfg,
+        on_surface_action=_surface,
+    )
+    tool = SheetSaveViewTool()
+
+    saved = await tool.execute(
+        {
+            "sheet_path": "projects.qtable.json",
+            "name": "进行中项目",
+            "filters": [{"column": "状态", "op": "eq", "value": "进行中"}],
+            "sort": {"column": "金额", "direction": "desc"},
+            "row_ids": ["r1", "r3"],
+        },
+        ctx,
+    )
+    assert saved.ok is True
+    view_id = saved.metadata["view_id"]
+    assert calls[-1] == (
+        "live_sheet",
+        "sheet.reload",
+        {"sheet_path": "projects.qtable.json", "view_id": view_id},
+    )
+
+    reloaded = SheetStore(tmp_path / "sheets").read_table("projects.qtable.json")
+    created_view = next(v for v in reloaded.views if v["view_id"] == view_id)
+    assert created_view["name"] == "进行中项目"
+    assert created_view["filters"] == [{"column": "status", "op": "eq", "value": "进行中"}]
+    assert created_view["sort"] == {"column": "amount", "direction": "desc"}
+    assert created_view["row_ids"] == ["r1", "r3"]
+
+    deleted = await tool.execute(
+        {"sheet_path": "projects.qtable.json", "action": "delete", "view_id": view_id},
+        ctx,
+    )
+    assert deleted.ok is True
+    after_delete = SheetStore(tmp_path / "sheets").read_table("projects.qtable.json")
+    assert all(v["view_id"] != view_id for v in after_delete.views)
 
 
 def test_sheet_context_payload_round_trip() -> None:

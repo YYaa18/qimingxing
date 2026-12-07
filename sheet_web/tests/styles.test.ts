@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+const workbookCss = readFileSync(new URL("../src/workbook/styles.css", import.meta.url), "utf8");
 
 function rule(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -20,5 +21,16 @@ describe("grid painting regressions", () => {
   it("keeps the sticky header on its own layer without transforming rows", () => {
     expect(rule(".grid-header")).toContain("transform: translateZ(0)");
     expect(rule(".grid-rows")).not.toContain("transform");
+  });
+
+  it("centers single-line cell editor text within the row", () => {
+    expect(rule(".cell-editor")).toContain("line-height: 26px");
+    expect(rule("textarea.cell-editor")).toContain("line-height: 1.45");
+  });
+
+  it("hides the redundant workbook toolbar and formula bar in embedded mode", () => {
+    expect(workbookCss).toMatch(
+      /\.sheet-app\.is-embedded \.wb-toolbar,\s*\.sheet-app\.is-embedded \.wb-formula-bar\s*\{[^}]*display:\s*none/
+    );
   });
 });

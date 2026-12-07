@@ -34,10 +34,12 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "schedule_task",
     "screen_understand",
     "search_veins",
+    "sheet_control_view",
     "sheet_propose_diff",
     "sheet_query",
     "sheet_read",
     "sheet_run_script",
+    "sheet_save_view",
     "sheet_script_save",
     "task_cancel",
     "task_dispatch",
@@ -78,10 +80,12 @@ ROUTER_BUCKET_LIVE_DOC: Set[str] = ROUTER_BUCKET_QUICK | {
 }
 
 ROUTER_BUCKET_LIVE_SHEET: Set[str] = ROUTER_BUCKET_QUICK | {
+    "sheet_control_view",
     "sheet_propose_diff",
     "sheet_query",
     "sheet_read",
     "sheet_run_script",
+    "sheet_save_view",
     "sheet_script_save",
 }
 
@@ -192,10 +196,12 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     "media_studio": {"finder_get_selection", "web_image_search", "generate_image"},
     "doc_office": {
         "doc_inspect",
+        "sheet_control_view",
         "sheet_propose_diff",
         "sheet_query",
         "sheet_read",
         "sheet_run_script",
+        "sheet_save_view",
         "sheet_script_save",
         "sheet_transform",
         "pdf_ops",
@@ -221,10 +227,12 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "journal_append",
         "wiki_compile",
         "doc_propose_diff",
+        "sheet_control_view",
         "sheet_propose_diff",
         "sheet_query",
         "sheet_read",
         "sheet_run_script",
+        "sheet_save_view",
         "sheet_script_save",
         "skill_discover",
         "skill_load",

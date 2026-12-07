@@ -36,13 +36,14 @@ function mount(clientHeight = 400) {
   const onSelectionChange = vi.fn();
   const onOpenRow = vi.fn();
   const onEditCell = vi.fn();
-  const grid = new VirtualSheetGrid(root, { onSelectionChange, onOpenRow, onEditCell });
+  const onOpenDoc = vi.fn();
+  const grid = new VirtualSheetGrid(root, { onSelectionChange, onOpenRow, onEditCell, onOpenDoc });
   const scroll = root.querySelector(".grid-scroll") as HTMLElement;
   Object.defineProperty(scroll, "clientHeight", {
     value: clientHeight,
     configurable: true,
   });
-  return { root, scroll, grid, onSelectionChange, onOpenRow, onEditCell };
+  return { root, scroll, grid, onSelectionChange, onOpenRow, onEditCell, onOpenDoc };
 }
 
 describe("VirtualSheetGrid", () => {
@@ -69,6 +70,36 @@ describe("VirtualSheetGrid", () => {
 
     root.querySelector<HTMLElement>(".grid-cell.row-index")?.click();
     expect(onOpenRow).toHaveBeenCalledWith("r000001");
+  });
+
+  it("renders doc chip labels and keeps double click available for editing", () => {
+    vi.useFakeTimers();
+    const { root, grid, onOpenDoc } = mount();
+    const payload = buildFixture(1, 1);
+    payload.schema.columns = [
+      { column_id: "linked_doc", name: "关联文档", type: "wikilink" },
+    ];
+    payload.rows = [
+      { row_id: "r1", linked_doc: "[[docs/project.md|项目说明]]" },
+    ];
+    grid.setData(payload);
+
+    const chip = root.querySelector<HTMLButtonElement>(".cell-doc-chip");
+    expect(chip?.textContent).toBe("项目说明");
+    expect(chip?.dataset.docTarget).toBe("docs/project.md");
+
+    chip?.click();
+    expect(onOpenDoc).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(221);
+    expect(onOpenDoc).toHaveBeenCalledWith("docs/project.md");
+
+    onOpenDoc.mockClear();
+    chip?.click();
+    chip?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    vi.advanceTimersByTime(221);
+    expect(onOpenDoc).not.toHaveBeenCalled();
+    expect(root.querySelector(".cell-editor")).not.toBeNull();
+    vi.useRealTimers();
   });
 
   it("filters rows through search and re-renders the viewport", async () => {
@@ -128,7 +159,7 @@ describe("VirtualSheetGrid", () => {
     expect(root.querySelector(".cell-editor")).toBeNull();
   });
 
-  it("commits a select edit on change", () => {
+  it("commits a select edit from the custom dropdown", () => {
     const { root, grid, onEditCell } = mount();
     grid.setData(buildFixture(10, 8));
 
@@ -136,13 +167,45 @@ describe("VirtualSheetGrid", () => {
       '.grid-cell[data-row-id="r000001"][data-column-id="status"]'
     );
     cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    const select = root.querySelector<HTMLSelectElement>("select.cell-editor");
-    expect(select).not.toBeNull();
+    const editor = root.querySelector<HTMLButtonElement>("button.cell-select-editor");
+    expect(editor).not.toBeNull();
+    expect(editor?.getAttribute("aria-expanded")).toBe("true");
 
-    select!.value = "已完成";
-    select!.dispatchEvent(new Event("change", { bubbles: true }));
+    const option = document.querySelector<HTMLButtonElement>(
+      '.cell-select-option[data-value="已完成"]'
+    );
+    expect(option).not.toBeNull();
+    option?.click();
     expect(onEditCell).toHaveBeenCalledWith("r000001", "status", "已完成");
     expect(root.querySelector(".cell-editor")).toBeNull();
+    expect(document.querySelector(".cell-select-menu")).toBeNull();
+  });
+
+  it("supports keyboard selection and escape in the custom dropdown", () => {
+    const { root, grid, onEditCell } = mount();
+    grid.setData(buildFixture(10, 8));
+
+    const cell = root.querySelector<HTMLElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="status"]'
+    );
+    cell?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const editor = root.querySelector<HTMLButtonElement>("button.cell-select-editor");
+    expect(editor).not.toBeNull();
+    expect(document.querySelector(".cell-select-menu")).not.toBeNull();
+    editor?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    editor?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onEditCell).toHaveBeenCalledWith("r000001", "status", "未开始");
+
+    onEditCell.mockClear();
+    root
+      .querySelector<HTMLElement>(
+        '.grid-cell[data-row-id="r000001"][data-column-id="status"]'
+      )
+      ?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const reopened = root.querySelector<HTMLButtonElement>("button.cell-select-editor");
+    reopened?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onEditCell).not.toHaveBeenCalled();
+    expect(document.querySelector(".cell-select-menu")).toBeNull();
   });
 
   it("does not open an editor in read-only mode", () => {

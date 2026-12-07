@@ -143,9 +143,11 @@ extension BrainClient {
     func draftWorker(
         prompt: String,
         currentSpec: WorkerSpec? = nil,
-        contextRefs: [QuickEntryContextRef] = []
+        contextRefs: [QuickEntryContextRef] = [],
+        skillIDs: [String] = []
     ) async -> (ok: Bool, spec: WorkerSpec?, source: String, changedModules: [String], message: String) {
         var payload: [String: Any] = ["prompt": prompt]
+        if !skillIDs.isEmpty { payload["selected_skill_ids"] = skillIDs }
         if !contextRefs.isEmpty {
             payload["context_refs"] = contextRefs.map(\.payload)
         }
@@ -179,12 +181,14 @@ extension BrainClient {
         slug: String,
         prompt: String,
         spec: WorkerSpec? = nil,
-        contextRefs: [QuickEntryContextRef] = []
+        contextRefs: [QuickEntryContextRef] = [],
+        skillIDs: [String] = []
     ) async -> (ok: Bool, report: WorkerDryRunReport?, message: String) {
         guard let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "\(apiBase)/api/workers/\(encoded)/dry-run")
         else { return (false, nil, "地址无效") }
         var payload: [String: Any] = ["prompt": prompt, "max_steps": 6]
+        if !skillIDs.isEmpty { payload["selected_skill_ids"] = skillIDs }
         if !contextRefs.isEmpty {
             payload["context_refs"] = contextRefs.map(\.payload)
         }

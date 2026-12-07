@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -136,11 +137,18 @@ async def test_lean_worker_records_minimal_tools_and_no_skills(tmp_path: Path) -
         cfg,
         build_default_tool_registry(cfg),
         artifact_dir=tmp_path / "artifacts",
+        client_skill_catalog=SimpleNamespace(
+            load=lambda skill_id: SimpleNamespace(
+                body="SHOULD NOT ENTER LEAN", name="Temporary", source="claude",
+                allowed_tools=[], has_scripts=False,
+            )
+        ),
     )
     try:
         record = await runner.submit(
             title="lean execution",
             goal_prompt="生成一个简单的 Markdown 文件",
+            selected_skill_ids=["compat:claude:temporary"],
             packs=["doc_office"],
             mandate={"writable_paths": [str(tmp_path)]},
         )
@@ -163,6 +171,8 @@ async def test_lean_worker_records_minimal_tools_and_no_skills(tmp_path: Path) -
             ["doc_office"]
         ) - {"plan_update"}
         assert final.checkpoint.get("injected_skill_ids", []) == []
+        assert final.checkpoint.get("injected_client_skill_ids", []) == []
+        assert final.checkpoint["selected_skill_ids"] == ["compat:claude:temporary"]
     finally:
         await runner.shutdown()
         await backend.close()

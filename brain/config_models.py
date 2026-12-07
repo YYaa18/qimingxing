@@ -341,6 +341,18 @@ class SkillsConfig:
 
 
 @dataclass
+class CompatSkillsConfig:
+    """Read-only discovery of skills installed by local coding clients."""
+
+    enabled: bool = True
+    max_skills: int = 200
+    max_depth: int = 6
+    max_file_bytes: int = 128 * 1024
+    ttl_seconds: float = 30.0
+    extra_readonly_roots: List[str] = field(default_factory=list)
+
+
+@dataclass
 class ExternalSkillsConfig:
     enabled: bool = True
     root_dir: str = "data/external_skills"
@@ -436,6 +448,7 @@ class ToolsConfig:
     shell: ShellToolConfig = field(default_factory=ShellToolConfig)
     python_sandbox: PythonSandboxConfig = field(default_factory=PythonSandboxConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
+    compat_skills: CompatSkillsConfig = field(default_factory=CompatSkillsConfig)
     external_skills: ExternalSkillsConfig = field(
         default_factory=ExternalSkillsConfig
     )
