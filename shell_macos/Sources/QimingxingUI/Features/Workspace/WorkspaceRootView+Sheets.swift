@@ -188,8 +188,18 @@ extension WorkspaceRootView {
         let currentTitle = (store.sheetPayload?["title"] as? String) ?? ""
         let currentPath = (store.sheetPayload?["sheet_path"] as? String) ?? ""
         let currentRev = (store.sheetPayload?["revision"] as? String) ?? ""
-        let rowCount = (store.sheetPayload?["rows"] as? [[String: Any]])?.count ?? 0
-        let colCount = ((store.sheetPayload?["schema"] as? [String: Any])?["columns"] as? [[String: Any]])?.count ?? 0
+        let workbookSheets = store.sheetPayload?["sheets"] as? [[String: Any]] ?? []
+        let activeSheetID = store.sheetPayload?["active_sheet"] as? String
+        let activeWorkbookSheet = workbookSheets.first(where: { $0["sheet_id"] as? String == activeSheetID })
+            ?? workbookSheets.first
+        let isWorkbook = (store.sheetPayload?["kind"] as? String) == "workbook"
+            || currentPath.hasSuffix(".qsheet.json")
+        let rowCount = isWorkbook
+            ? (activeWorkbookSheet?["row_count"] as? Int ?? 0)
+            : ((store.sheetPayload?["rows"] as? [[String: Any]])?.count ?? 0)
+        let colCount = isWorkbook
+            ? (activeWorkbookSheet?["col_count"] as? Int ?? 0)
+            : (((store.sheetPayload?["schema"] as? [String: Any])?["columns"] as? [[String: Any]])?.count ?? 0)
         VStack(spacing: 0) {
             if filter.usesDriveBrowser || isListCollapsed || detailNeedsTrafficLightClearance {
                 HStack(spacing: 8) {
@@ -226,9 +236,11 @@ extension WorkspaceRootView {
                                 Capsule(style: .continuous)
                                     .fill(QMXTheme.surfaceMuted.opacity(0.6))
                             )
-                    }
 
-                    Spacer(minLength: 8)
+                        SheetHeaderToolbar(bridge: brainClient.liveSheetBridge)
+                    } else {
+                        Spacer(minLength: 8)
+                    }
 
                     Button {
                         withAnimation(.easeOut(duration: 0.18)) {
@@ -444,6 +456,9 @@ extension WorkspaceRootView {
                                 } else {
                                     isSheetAIDrawerOpen = true
                                 }
+                                if isSheetAIDrawerOpen {
+                                    sheetPreviewDocPath = nil
+                                }
                             }
                             if let prefill, !prefill.isEmpty {
                                 sheetAIChatText = prefill
@@ -451,11 +466,43 @@ extension WorkspaceRootView {
                             if isSheetAIDrawerOpen && !currentPath.isEmpty {
                                 Task { await refreshSheetDrawerProposals(path: currentPath) }
                             }
+                        },
+                        onOpenDoc: { docPath, _ in
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                isSheetAIDrawerOpen = false
+                                sheetPreviewDocPath = docPath
+                            }
+                        },
+                        onConvertMode: { direction, sourcePath, sheet, range in
+                            Task { @MainActor in
+                                await convertCurrentSheetMode(
+                                    direction: direction,
+                                    sourcePath: sourcePath,
+                                    sheet: sheet,
+                                    range: range
+                                )
+                            }
                         }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        if isSheetAIDrawerOpen {
+                        if let previewPath = sheetPreviewDocPath {
+                            SheetDocPreviewDrawer(
+                                docPath: previewPath,
+                                brainClient: brainClient,
+                                onOpenInDocs: { targetPath in
+                                    sheetPreviewDocPath = nil
+                                    openLinkedWikiTarget(targetPath)
+                                },
+                                onClose: {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        sheetPreviewDocPath = nil
+                                    }
+                                }
+                            )
+                            .frame(width: min(440, max(320, proxy.size.width * 0.42)))
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else if isSheetAIDrawerOpen {
                             QMXDrawerResizeHandle(
                                 width: $sheetAIDrawerWidth,
                                 defaultWidth: 380,
@@ -479,6 +526,7 @@ extension WorkspaceRootView {
                         sheetAITurnIDs.removeAll()
                         sheetAIPendingProposals.removeAll()
                         sheetAIContextRefs.removeAll()
+                        sheetAISelectedSkillIDs = []
                         if isSheetAIDrawerOpen && !nextPath.isEmpty {
                             Task { await refreshSheetDrawerProposals(path: nextPath) }
                         }
@@ -619,7 +667,8 @@ extension WorkspaceRootView {
                 text: $sheetAIChatText,
                 attachments: $sheetAIAttachments,
                 contextRefs: $sheetAIContextRefs,
-                placeholder: "描述想对表格做的修改、字段设计或数据分析…",
+                selectedSkillIDs: $sheetAISelectedSkillIDs,
+                placeholder: "描述想对表格做的修改；@ 引用资料，/ 使用技能…",
                 isBusy: brainClient.isGenerating,
                 busyStatusText: brainClient.toolStatusText.isEmpty
                     ? "启明星正在处理智能表请求…"
@@ -744,7 +793,7 @@ extension WorkspaceRootView {
 
     private func submitSheetAIChat(sheetPath: String, sheetRevision: String) {
         let trimmed = sheetAIChatText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !sheetAIAttachments.isEmpty else { return }
+        guard !trimmed.isEmpty || !sheetAIAttachments.isEmpty || !sheetAISelectedSkillIDs.isEmpty else { return }
 
         var refsPayload = sheetAIContextRefs.map(\.payload)
         let hasSheetRef = sheetAIContextRefs.contains {
@@ -763,13 +812,16 @@ extension WorkspaceRootView {
         }
 
         let stagedAttachments = sheetAIAttachments
+        let stagedSkills = sheetAISelectedSkillIDs
         sheetAIChatText = ""
         sheetAIAttachments.removeAll()
+        sheetAISelectedSkillIDs = []
 
         if let turnId = brainClient.sendText(
             trimmed,
             attachments: stagedAttachments,
-            contextRefs: refsPayload
+            contextRefs: refsPayload,
+            skillIDs: stagedSkills
         ) {
             sheetAITurnIDs.append(turnId)
             sheetAIPendingRefreshTurnID = turnId
@@ -923,6 +975,21 @@ extension WorkspaceRootView {
                 Task { @MainActor in await exportSheet(format: "xlsx") }
             },
             QMXDropdownOption(
+                id: "convert_mode",
+                title: (sheetListExportPath?.hasSuffix(".qsheet.json") == true)
+                    ? "提取为结构化智能表"
+                    : "转为自由电子表格",
+                icon: "arrow.left.arrow.right",
+                isDisabled: !hasExportable,
+                isDividerBefore: true
+            ) {
+                guard let src = sheetListExportPath else { return }
+                let dir = src.hasSuffix(".qsheet.json") ? "workbook_to_record" : "record_to_workbook"
+                Task { @MainActor in
+                    await convertCurrentSheetMode(direction: dir, sourcePath: src)
+                }
+            },
+            QMXDropdownOption(
                 id: "delete_sheet",
                 title: "删除当前表…",
                 icon: "trash",
@@ -936,6 +1003,10 @@ extension WorkspaceRootView {
     }
 
     private var sheetListExportPath: String? {
+        if let current = store.sheetPayload?["sheet_path"] as? String,
+           !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return current
+        }
         if let selectedID,
            store.sheetSummaries.contains(where: { $0.path == selectedID }) {
             return selectedID
@@ -968,6 +1039,35 @@ extension WorkspaceRootView {
         await store.loadSheet(path: result.path)
         syncActiveTab()
         showSheetTransfer("已创建「\(title)」", isError: false)
+    }
+
+    @MainActor
+    func convertCurrentSheetMode(
+        direction: String,
+        sourcePath: String,
+        sheet: String = "",
+        range: String = ""
+    ) async {
+        showSheetTransfer(
+            direction == "workbook_to_record" ? "正在提取为结构化智能表…" : "正在转为自由电子表格…",
+            isError: false
+        )
+        let result = await brainClient.convertSheetMode(
+            direction: direction,
+            sourcePath: sourcePath,
+            sheet: sheet,
+            range: range
+        )
+        guard result.ok, !result.path.isEmpty else {
+            showSheetTransfer(result.message.isEmpty ? "转换失败" : result.message, isError: true)
+            return
+        }
+        await store.loadSheetIndex()
+        selectedID = result.path
+        showDriveBrowser = false
+        await store.loadSheet(path: result.path)
+        syncActiveTab()
+        showSheetTransfer("已生成「\(result.title.isEmpty ? result.path : result.title)」", isError: false)
     }
 
     @MainActor

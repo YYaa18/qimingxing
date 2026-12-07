@@ -41,6 +41,13 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
             NSApp.activate(ignoringOtherApps: true)
         }
         window?.makeKeyAndOrderFront(nil)
+        if let window {
+            sidebarState.updateWindowWidth(window.frame.width)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.sidebarState.updateWindowWidth(self.window?.frame.width ?? 0)
+        }
     }
 
     func openTask(_ taskId: String) {
@@ -56,6 +63,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
     }
 
     func windowDidResize(_ notification: Notification) {
+        sidebarState.updateWindowWidth(window?.frame.width ?? 0)
         positionTrafficLights()
     }
 
@@ -191,10 +199,17 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
         win.toolbar = spacerToolbar
         win.toolbarStyle = .unified
         win.isOpaque = true
+        win.backgroundColor = NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return isDark
+                ? NSColor(srgbRed: 0x17 / 255.0, green: 0x17 / 255.0, blue: 0x1A / 255.0, alpha: 1)
+                : NSColor.white
+        }
         // Keep window dragging strictly on the titlebar so canvas marquee box-selection,
         // tab reordering, and text selection inside the workspace never drag the window.
         win.isMovableByWindowBackground = false
         win.setContentSize(Self.preferredWindowSize(for: NSScreen.main?.visibleFrame))
+        sidebarState.updateWindowWidth(win.frame.width)
         win.minSize = NSSize(width: 820, height: 540)
         win.center()
         win.isReleasedWhenClosed = false

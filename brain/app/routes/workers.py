@@ -11,7 +11,9 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from brain.app.routes._deps import RouteDeps
+from brain.context_builder import TokenMeter, truncate_to_tokens
 from brain.git_engine import GitEngine
+from brain.skills.explicit import resolve_explicit_skills
 from brain.worker import WORKER_PACK_TOOLS
 from brain.workers.draft import draft_worker_spec
 from brain.workers.dry_run import run_worker_dry_run
@@ -103,9 +105,41 @@ async def _render_request_context(body: Dict[str, Any], deps: RouteDeps) -> str:
     except ValidationError as exc:
         _raise_worker_error(exc, _config_for(deps))
         raise AssertionError("unreachable")
-    return await WorkspaceContextAssembler(
+    assembler = WorkspaceContextAssembler(
         _config_for(deps), getattr(deps, "backend", None)
-    ).build(context_refs)
+    )
+    selected_skill_ids = body.get("selected_skill_ids") or []
+    if not isinstance(selected_skill_ids, list) or any(
+        not isinstance(item, str) for item in selected_skill_ids
+    ):
+        raise HTTPException(status_code=422, detail="selected_skill_ids 必须是字符串数组")
+
+    # Keep the pre-existing aggregate context budget. Explicit skills reserve at
+    # most half of it so workspace refs remain available; the resolver applies
+    # its own integrity, active-status and untrusted-text checks.
+    total_cap = assembler.max_tokens
+    skills_cap = min(
+        max(0, int(getattr(_config_for(deps).context_budget, "l3_skills_tokens", 1000) or 0)),
+        total_cap // 2,
+    ) if selected_skill_ids else 0
+    explicit_skills = await resolve_explicit_skills(
+        selected_skill_ids,
+        backend=getattr(deps, "backend", None),
+        external_skill_store=getattr(deps, "external_skill_store", None),
+        client_skill_catalog=getattr(deps, "client_skill_catalog", None),
+        max_tokens=skills_cap,
+    ) if selected_skill_ids else None
+    context_text = await assembler.build(context_refs)
+    skill_text = explicit_skills.text if explicit_skills is not None else ""
+    separator_tokens = TokenMeter().count("\n\n") if context_text and skill_text else 0
+    if context_text:
+        context_text = truncate_to_tokens(
+            context_text,
+            max(0, total_cap - TokenMeter().count(skill_text) - separator_tokens),
+        )
+    if skill_text:
+        context_text = "\n\n".join(part for part in (context_text, skill_text) if part)
+    return context_text
 
 
 def _empty_stats() -> Dict[str, Any]:

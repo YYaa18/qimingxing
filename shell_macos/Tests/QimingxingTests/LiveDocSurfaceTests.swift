@@ -83,6 +83,41 @@ final class LiveDocSurfaceTests: XCTestCase {
         bridge.markSaved(revision: "rev999888777")
         XCTAssertTrue(bridge.consumeSelfSavedRevision("rev999888777"))
         XCTAssertFalse(bridge.consumeSelfSavedRevision("rev999888777"))
+
+        bridge.markSaved(revision: "rev_external_candidate")
+        bridge.prepareForExplicitOpen()
+        XCTAssertFalse(bridge.consumeSelfSavedRevision("rev_external_candidate"))
+    }
+
+    func testSheetAPIBridgeOnlyAllowsLoopbackSheetRoutes() {
+        let base = LiveDocSurfaceBridge.apiOrigin(
+            from: "http://127.0.0.1:18790/api/wiki/asset"
+        )
+        XCTAssertEqual(base, "http://127.0.0.1:18790")
+        XCTAssertTrue(
+            LiveDocSurfaceBridge.isAllowedSheetAPIURL(
+                "http://127.0.0.1:18790/api/sheet/index?limit=100",
+                baseURL: base
+            )
+        )
+        XCTAssertTrue(
+            LiveDocSurfaceBridge.isAllowedSheetAPIURL(
+                "http://127.0.0.1:18790/api/sheet/embed/cell",
+                baseURL: base
+            )
+        )
+        XCTAssertFalse(
+            LiveDocSurfaceBridge.isAllowedSheetAPIURL(
+                "http://127.0.0.1:18790/api/wiki/page",
+                baseURL: base
+            )
+        )
+        XCTAssertFalse(
+            LiveDocSurfaceBridge.isAllowedSheetAPIURL(
+                "http://example.com/api/sheet/index",
+                baseURL: base
+            )
+        )
     }
 
     func testParseWikiPageDetailIncludesRevision() {

@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 
 export type MediaInsertKind = "image" | "audio" | "video";
+export type EmbedInsertKind = "sheet" | "metric";
 
 export interface SlashItem {
   id: string;
@@ -174,8 +175,36 @@ export class SlashMenuController {
     private readonly el: HTMLElement,
     private readonly getEditor: () => Editor | null,
     onOpenInlineAI?: () => void,
-    onOpenMediaInsert?: (kind: MediaInsertKind) => void
+    onOpenMediaInsert?: (kind: MediaInsertKind) => void,
+    onOpenEmbedInsert?: (kind: EmbedInsertKind) => void
   ) {
+    const embedItems: SlashItem[] = onOpenEmbedInsert
+      ? [
+          {
+            id: "sheet-embed",
+            group: "media",
+            label: "实时智能表格",
+            cmd: "/sheet",
+            desc: "嵌入工作区智能表或自由电子表格视图，支持原地编辑并双向同步。",
+            icon: "⊞",
+            keywords: "sheet table embed workbook 智能表 表格 嵌入 实时",
+            diagram: `<div class="slash-diag-table"><div class="slash-diag-row slash-diag-head"><span></span><span></span><span></span></div><div class="slash-diag-row"><span></span><span></span><span></span></div><div class="slash-diag-row"><span></span><span></span><span></span></div></div>`,
+            run: () => onOpenEmbedInsert("sheet"),
+          },
+          {
+            id: "metric-pill",
+            group: "media",
+            label: "行内动态指标",
+            cmd: "/metric",
+            desc: "引用表格统计值（计数/求和/均值）或单元格数值，随源表实时更新。",
+            icon: "∑",
+            keywords: "metric stat sum count cell 指标 统计 引用 芯片",
+            diagram: `<div class="slash-diag-callout"><span class="slash-diag-dot"></span><div class="slash-diag-lines"><span style="width:62%"></span><span style="width:44%"></span></div></div>`,
+            run: () => onOpenEmbedInsert("metric"),
+          },
+        ]
+      : [];
+
     const mediaItems: SlashItem[] = onOpenMediaInsert
       ? [
           {
@@ -234,7 +263,7 @@ export class SlashMenuController {
         ]
       : [];
 
-    this.items = [...mediaItems, ...aiItem, ...SLASH_ITEMS];
+    this.items = [...embedItems, ...mediaItems, ...aiItem, ...SLASH_ITEMS];
     this.filtered = this.items;
   }
 

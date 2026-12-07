@@ -22,6 +22,48 @@ _Avoid_: Platform router, OS dispatcher, capability proxy
 An OS-specific local fallback implementation (macOS subprocess adapter or non-macOS no-op adapter) used by the **Host Capability Broker** when no online **Host** declares the requested **Host Capability**.
 _Avoid_: Platform driver, local shim, OS fallback runner
 
+### Voice Interaction
+
+**Voice Session**:
+A provider-agnostic realtime interaction that owns session/turn identity, audio input/output, transcription, interruption, cancellation, reconnection, and normalized voice events.
+_Avoid_: Provider websocket, vendor call, audio stream
+
+**Voice Capabilities**:
+The neutral feature set negotiated between a **Host** and a **Realtime Voice Provider**, including audio input/output, full duplex, interruption, transcription, tool calling, session resumption, codec, sample rates, languages, and voices.
+_Avoid_: Provider feature flag, vendor option list
+
+**Realtime Voice Provider**:
+The public asynchronous interface used by a **Voice Session** to connect, stream audio, receive normalized events, interrupt, and close without exposing provider-specific protocols.
+_Avoid_: LLM provider, speech SDK, realtime endpoint
+
+**Voice Adapter**:
+A provider-specific implementation of **Realtime Voice Provider** that owns authentication, private wire messages, codec conversion, event normalization, and session recovery.
+_Avoid_: Voice UI, provider branch, host integration
+
+**Pipeline Voice Adapter**:
+A **Voice Adapter** that wraps the existing ASR → LLM → TTS pipeline as an explicit capability-degraded voice path when a realtime provider is unavailable or not selected.
+_Avoid_: Silent fallback, legacy voice hack
+
+**Voice Stage**:
+The provider-blind native UI surface that renders a **Voice Session** through unified states such as listening, thinking, speaking, and interrupted, plus public transcript and playback controls.
+_Avoid_: Provider page, voice chatbot, audio player only
+
+**Meeting Session**:
+An independent background domain session with its own `meeting_id`, local recording, transcript index, optional realtime understanding, budget, and artifacts; it runs concurrently with QuickEntry turns, documents, tables, and Workers.
+_Avoid_: Meeting modal, long turn, recording screen
+
+**Meeting Recorder**:
+The local-first component that continuously captures meeting audio with timestamps and persists it independently of cloud provider connectivity.
+_Avoid_: Cloud buffer, Live session recording, transient audio cache
+
+**Audio Capture Hub**:
+The single per-device audio acquisition boundary that lets multiple consumers subscribe to one real microphone or system-audio stream without reopening the device or interrupting ongoing recording.
+_Avoid_: Microphone manager, audio mixer, provider input
+
+**Voice Capability Tier**:
+The explicit product tier that determines available voice and meeting features: Tier 0 local essentials with no cloud key, Tier 1 any text model plus pipeline voice, and Tier 2 realtime provider enhancements.
+_Avoid_: Provider tier, paywall, silent fallback
+
 ### Collaborative Surfaces
 
 **Surface**:

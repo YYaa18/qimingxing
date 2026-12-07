@@ -9,6 +9,7 @@ struct StreamingAnswerContentView: View {
     let turnID: String
     let isServerStreaming: Bool
     var tableMedia: [MediaItem] = []
+    var tableActionLabel: String = "媒体区"
     var onOpenTable: (Int, QMXMarkdownTable?) -> Void = { _, _ in }
     var onRevealProgress: () -> Void = {}
     var onFinish: () -> Void = {}
@@ -246,7 +247,20 @@ struct StreamingAnswerContentView: View {
             let rawMarkdown
         ):
             let media = tableMedia.indices.contains(tableIndex) ? tableMedia[tableIndex] : nil
-            let parsed = QMXMarkdownTables.scan(rawMarkdown).first
+            let parsed = QMXMarkdownTables.scan(rawMarkdown).first ?? media.flatMap { item in
+                guard !item.previewColumns.isEmpty else { return nil }
+                return QMXMarkdownTable(
+                    id: tableIndex,
+                    startLine: 0,
+                    endLine: 0,
+                    raw: rawMarkdown,
+                    title: title,
+                    columns: item.previewColumns,
+                    rows: item.previewRows,
+                    totalRows: max(rowCount, item.previewRows.count),
+                    totalColumns: max(colCount, item.previewColumns.count)
+                )
+            }
             QMXTableNotice(
                 title: title,
                 colCount: colCount,
@@ -254,7 +268,8 @@ struct StreamingAnswerContentView: View {
                 isStreaming: isStreaming,
                 rawMarkdown: rawMarkdown,
                 media: media,
-                onOpen: (media != nil || !isStreaming) ? { onOpenTable(tableIndex, parsed) } : nil
+                onOpen: (media != nil || !isStreaming) ? { onOpenTable(tableIndex, parsed) } : nil,
+                actionLabel: tableActionLabel
             )
         }
     }

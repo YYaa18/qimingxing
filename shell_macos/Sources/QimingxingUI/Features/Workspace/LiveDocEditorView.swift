@@ -34,6 +34,7 @@ struct LiveDocEditorView: View {
     let onDirtyChanged: (Bool) -> Void
     var onTitleChanged: (String) -> Void = { _ in }
     let onOpenWikiLink: (String) -> Void
+    var onOpenSheet: (String, String) -> Void = { _, _ in }
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
     let onPickMedia: (String) -> Void
     let onUploadAsset: (String, String) -> Void
@@ -64,6 +65,7 @@ struct LiveDocEditorView: View {
                 onDirtyChanged: onDirtyChanged,
                 onTitleChanged: onTitleChanged,
                 onOpenWikiLink: onOpenWikiLink,
+                onOpenSheet: onOpenSheet,
                 onInlineAIRequest: onInlineAIRequest,
                 onPickMedia: onPickMedia,
                 onUploadAsset: onUploadAsset
@@ -97,6 +99,7 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     let onDirtyChanged: (Bool) -> Void
     let onTitleChanged: (String) -> Void
     let onOpenWikiLink: (String) -> Void
+    let onOpenSheet: (String, String) -> Void
     let onInlineAIRequest: (String, String, String, String, String, String, String, [[String: String]]) -> Void
     let onPickMedia: (String) -> Void
     let onUploadAsset: (String, String) -> Void
@@ -224,6 +227,17 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !target.isEmpty else { return }
                 parent.onOpenWikiLink(target)
+
+            case "editor.open_sheet":
+                let sheetPath = ((dict["sheet_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let viewId = ((dict["view_id"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !sheetPath.isEmpty else { return }
+                parent.onOpenSheet(sheetPath, viewId)
+
+            case "editor.api_request":
+                parent.bridge.handleAPIRequest(dict)
 
             case "editor.inline_ai_request":
                 let reqId = (dict["request_id"] as? String) ?? ""

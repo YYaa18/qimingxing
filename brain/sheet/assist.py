@@ -122,8 +122,9 @@ def build_sheet_assist_context(
             f"当前磁盘 revision 为 `{table.revision}`，生成提案必须使用后者。"
         )
     context = (
-        "以下是当前智能表的只读快照。修改表格时使用 `sheet_propose_diff`；"
-        "只读分析可调用 `sheet_read` / `sheet_query`。\n"
+        "以下是当前智能表的只读快照。临时筛选/排序/只展示指定行/切换视图时使用 `sheet_control_view`；"
+        "新建或保存持久化筛选视图时使用 `sheet_save_view`；"
+        "修改表格数据时使用 `sheet_propose_diff`；只读分析可调用 `sheet_read` / `sheet_query`。\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), indent=2)
     )
     if len(context) > 16000:

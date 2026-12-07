@@ -142,6 +142,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         decision_router: Optional[DecisionRouter] = None,
         wiki_store: Optional[Any] = None,
         external_skill_store: Optional[Any] = None,
+        client_skill_catalog: Optional[Any] = None,
         wiki_organizer: Optional[Any] = None,
     ) -> None:
         self.backend = backend
@@ -156,6 +157,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.decision_router = decision_router or DecisionRouter(config, llm_router)
         self.wiki_store = wiki_store
         self.external_skill_store = external_skill_store
+        self.client_skill_catalog = client_skill_catalog
         self.wiki_organizer = wiki_organizer
         self.artifact_dir = Path(
             artifact_dir
@@ -296,6 +298,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         origin: str = "explicit_user",
         worker_slug: str = "general",
         context_refs: Optional[List[Any]] = None,
+        selected_skill_ids: Optional[List[str]] = None,
         context_text: str = "",
         subscriptions: Optional[List[SubscriptionRef]] = None,
         repo_root: Optional[Path] = None,
@@ -376,6 +379,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             checkpoint["context_refs"] = [
                 ref.model_dump(mode="json") for ref in frozen_refs
             ]
+        checkpoint["selected_skill_ids"] = list(dict.fromkeys(
+            str(item).strip() for item in (selected_skill_ids or []) if str(item).strip()
+        ))
         if rendered_context:
             checkpoint["context_text"] = rendered_context
         dispatch_handle = start_trace_span(

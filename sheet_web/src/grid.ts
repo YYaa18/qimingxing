@@ -1,5 +1,16 @@
-import { columnWidth, fieldTypeLabel, formatCellValue, rawCellText } from "./format";
-import { normalizeTone } from "./views";
+import {
+  sharedContextMenu,
+  toMarkdownTable,
+  type ContextMenuItem,
+} from "./core/context_menu";
+import {
+  columnWidth,
+  fieldTypeIcon,
+  fieldTypeLabel,
+  formatCellValue,
+  pillPaletteTone,
+  rawCellText,
+} from "./format";
 import type {
   RelationTarget,
   SheetColumn,
@@ -40,9 +51,27 @@ export interface GridCallbacks {
   onAddColumn?: () => void;
   onEditColumn?: (columnId: string) => void;
   onAddRow?: () => void;
+  onDeleteRow?: (rowId: string) => void;
   onAskAI?: (prefill?: string) => void;
   onClearFilters?: () => void;
+  onOpenDoc?: (docTarget: string) => void;
+  onToast?: (message: string) => void;
 }
+
+interface CellSelectOption {
+  value: string;
+  label: string;
+}
+
+interface CellSelectMenu {
+  element: HTMLElement;
+  anchor: HTMLElement;
+  options: CellSelectOption[];
+  activeIndex: number;
+  onPointerDown: (event: PointerEvent) => void;
+  onSelect: (value: string) => void;
+}
+
 
 export function computeVisibleRange(input: VisibleRangeInput): VisibleRange {
   const totalRows = Math.max(0, input.totalRows);
@@ -243,10 +272,12 @@ export class VirtualSheetGrid {
   private readonly canvasEl: HTMLElement;
   private readonly headerEl: HTMLElement;
   private readonly rowsEl: HTMLElement;
+  private readonly summaryEl: HTMLElement;
   private readonly emptyEl: HTMLElement;
   private columns: SheetColumn[] = [];
   private allRows: SheetRow[] = [];
   private rows: SheetRow[] = [];
+  private rowIdWhitelist: Set<string> | null = null;
   private filters: SheetFilter[] = [];
   private search = "";
   private sort: { columnId: string; direction: "asc" | "desc" } | null = null;
@@ -258,10 +289,15 @@ export class VirtualSheetGrid {
   private relationTargets: Record<string, RelationTarget[]> = {};
   private proposedCells = new Set<string>();
   private proposedRows = new Set<string>();
+  private widthOverrides = new Map<string, number>();
+  private summaryModes = new Map<string, "sum" | "avg" | "max" | "min" | "count">();
+  private suppressHeaderSortUntil = 0;
   private start = -1;
   private end = -1;
   private frame = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private docClickTimer: number | null = null;
+  private selectMenu: CellSelectMenu | null = null;
 
   constructor(root: HTMLElement, callbacks: GridCallbacks) {
     this.root = root;
@@ -272,6 +308,7 @@ export class VirtualSheetGrid {
         <div class="grid-canvas">
           <div class="grid-header"></div>
           <div class="grid-rows"></div>
+          <div class="grid-summary-footer hidden"></div>
         </div>
       </div>
       <div class="grid-empty hidden">当前视图没有匹配的行</div>
@@ -280,13 +317,16 @@ export class VirtualSheetGrid {
     this.canvasEl = this.requireElement(".grid-canvas");
     this.headerEl = this.requireElement(".grid-header");
     this.rowsEl = this.requireElement(".grid-rows");
+    this.summaryEl = this.requireElement(".grid-summary-footer");
     this.emptyEl = this.requireElement(".grid-empty");
     this.bindEvents();
   }
 
   setData(payload: SheetPayload): void {
+    this.closeSelectMenu();
     this.columns = Array.isArray(payload.schema?.columns) ? payload.schema.columns : [];
     this.allRows = Array.isArray(payload.rows) ? payload.rows : [];
+    this.rowIdWhitelist = null;
     this.filters = [];
     this.search = "";
     this.sort = null;
@@ -315,6 +355,17 @@ export class VirtualSheetGrid {
   setFilters(filters: SheetFilter[] | undefined): void {
     this.filters = Array.isArray(filters) ? filters : [];
     this.apply(false);
+  }
+
+  setRowIdFilter(rowIds: string[] | null | undefined): void {
+    this.rowIdWhitelist = Array.isArray(rowIds)
+      ? new Set(rowIds.map((id) => String(id).trim()).filter(Boolean))
+      : null;
+    this.apply(true);
+  }
+
+  hasRowIdFilter(): boolean {
+    return this.rowIdWhitelist !== null;
   }
 
   setProposalHighlights(highlights: {
@@ -485,8 +536,100 @@ export class VirtualSheetGrid {
 
   destroy(): void {
     if (this.frame) cancelAnimationFrame(this.frame);
+    if (this.docClickTimer !== null) window.clearTimeout(this.docClickTimer);
+    this.closeSelectMenu();
     this.resizeObserver?.disconnect();
     this.root.innerHTML = "";
+  }
+
+  private closeSelectMenu(): void {
+    const menu = this.selectMenu;
+    if (!menu) return;
+    this.selectMenu = null;
+    menu.anchor.setAttribute("aria-expanded", "false");
+    menu.element.remove();
+    document.removeEventListener("pointerdown", menu.onPointerDown, true);
+  }
+
+  private showSelectMenu(
+    anchor: HTMLElement,
+    options: CellSelectOption[],
+    selectedValue: string,
+    onSelect: (value: string) => void
+  ): void {
+    this.closeSelectMenu();
+    const element = document.createElement("div");
+    const menuId = `cell-select-menu-${Date.now()}`;
+    element.className = "cell-select-menu";
+    element.id = menuId;
+    element.setAttribute("role", "listbox");
+    element.setAttribute("aria-label", "单元格选项");
+    anchor.setAttribute("aria-controls", menuId);
+    anchor.setAttribute("aria-expanded", "true");
+
+    const selectedIndex = Math.max(0, options.findIndex((option) => option.value === selectedValue));
+    const buttons = options.map((option, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cell-select-option";
+      button.id = `${menuId}-${index}`;
+      button.dataset.value = option.value;
+      button.textContent = option.label || "未关联";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", String(index === selectedIndex));
+      button.classList.toggle("is-selected", index === selectedIndex);
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeSelectMenu();
+        onSelect(option.value);
+      });
+      element.appendChild(button);
+      return button;
+    });
+
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (!element.contains(target) && !anchor.contains(target)) this.closeSelectMenu();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.body.appendChild(element);
+    this.selectMenu = { element, anchor, options, activeIndex: selectedIndex, onPointerDown, onSelect };
+
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.max(rect.width || 180, 180);
+    element.style.width = `${width}px`;
+    const height = Math.min(element.scrollHeight || 240, 240);
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+    let top = rect.bottom + 3;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 3);
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    if (buttons[selectedIndex]) buttons[selectedIndex].scrollIntoView?.({ block: "nearest" });
+  }
+
+  private moveSelectMenu(delta: number): void {
+    const menu = this.selectMenu;
+    if (!menu || menu.options.length === 0) return;
+    menu.activeIndex = (menu.activeIndex + delta + menu.options.length) % menu.options.length;
+    const buttons = Array.from(menu.element.querySelectorAll<HTMLButtonElement>(".cell-select-option"));
+    buttons.forEach((button, index) => {
+      const selected = index === menu.activeIndex;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-selected", String(selected));
+    });
+    menu.anchor.setAttribute("aria-activedescendant", buttons[menu.activeIndex]?.id ?? "");
+    buttons[menu.activeIndex]?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  private chooseSelectMenu(): void {
+    const menu = this.selectMenu;
+    if (!menu) return;
+    const option = menu.options[menu.activeIndex];
+    const onSelect = menu.onSelect;
+    this.closeSelectMenu();
+    if (option) onSelect(option.value);
   }
 
   private requireElement<T extends HTMLElement = HTMLElement>(selector: string): T {
@@ -508,7 +651,34 @@ export class VirtualSheetGrid {
       { passive: true }
     );
 
+    this.headerEl.addEventListener("mousedown", (event) => {
+      const resizer = (event.target as HTMLElement).closest<HTMLElement>(".grid-col-resizer");
+      if (!resizer) return;
+      const colId = resizer.dataset.resizeCol ?? "";
+      const col = this.columns.find((c) => c.column_id === colId);
+      if (!col) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startW = this.effectiveColWidth(col);
+      const onMove = (ev: MouseEvent) => {
+        const next = Math.max(76, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+        this.widthOverrides.set(colId, next);
+        this.renderHeader();
+        this.renderAll();
+      };
+      const onUp = () => {
+        this.suppressHeaderSortUntil = Date.now() + 180;
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
     this.headerEl.addEventListener("click", (event) => {
+      if (Date.now() < this.suppressHeaderSortUntil) return;
+      if ((event.target as HTMLElement).closest(".grid-col-resizer")) return;
       const addColBtn = (event.target as HTMLElement).closest<HTMLElement>(
         ".grid-header-add-col"
       );
@@ -531,6 +701,17 @@ export class VirtualSheetGrid {
     });
 
     this.headerEl.addEventListener("dblclick", (event) => {
+      const resizer = (event.target as HTMLElement).closest<HTMLElement>(".grid-col-resizer");
+      if (resizer) {
+        const colId = resizer.dataset.resizeCol ?? "";
+        const col = this.columns.find((c) => c.column_id === colId);
+        if (col) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.autoFitColumn(col);
+        }
+        return;
+      }
       if (this.readOnly || !this.callbacks.onEditColumn) return;
       const target = (event.target as HTMLElement).closest<HTMLElement>(
         ".grid-header-cell[data-column-id]"
@@ -541,6 +722,64 @@ export class VirtualSheetGrid {
       event.preventDefault();
       event.stopPropagation();
       this.callbacks.onEditColumn(columnId);
+    });
+
+    this.headerEl.addEventListener("contextmenu", (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLElement>(
+        ".grid-header-cell[data-column-id]"
+      );
+      if (!target) return;
+      const columnId = target.dataset.columnId ?? "";
+      const column = this.columns.find((c) => c.column_id === columnId);
+      if (!column) return;
+      event.preventDefault();
+      const items: ContextMenuItem[] = [
+        {
+          type: "item",
+          label: "按此列升序排列",
+          onSelect: () => this.setSort(columnId, "asc"),
+        },
+        {
+          type: "item",
+          label: "按此列降序排列",
+          onSelect: () => this.setSort(columnId, "desc"),
+        },
+        {
+          type: "item",
+          label: "自适应列宽",
+          onSelect: () => this.autoFitColumn(column),
+        },
+      ];
+      if (!this.readOnly && this.callbacks.onEditColumn) {
+        items.push(
+          { type: "divider" },
+          {
+            type: "item",
+            label: "编辑字段属性…",
+            onSelect: () => this.callbacks.onEditColumn?.(columnId),
+          }
+        );
+      }
+      if (!this.readOnly && this.callbacks.onAddColumn) {
+        items.push({
+          type: "item",
+          label: "+ 新增字段列…",
+          onSelect: () => this.callbacks.onAddColumn?.(),
+        });
+      }
+      sharedContextMenu.show(event.clientX, event.clientY, items);
+    });
+
+    this.summaryEl.addEventListener("click", (event) => {
+      const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-summary-col]");
+      if (!cell) return;
+      const colId = cell.dataset.summaryCol ?? "";
+      if (!colId) return;
+      const order: Array<"sum" | "avg" | "max" | "min" | "count"> = ["sum", "avg", "max", "min", "count"];
+      const cur = this.summaryModes.get(colId) ?? "sum";
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      this.summaryModes.set(colId, next);
+      this.renderSummaryFooter();
     });
 
     this.emptyEl.addEventListener("click", (event) => {
@@ -589,6 +828,20 @@ export class VirtualSheetGrid {
 
     this.rowsEl.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      const docChip = target.closest<HTMLElement>(".cell-doc-chip[data-doc-target]");
+      if (docChip && !event.shiftKey && this.callbacks.onOpenDoc) {
+        const docTarget = (docChip.dataset.docTarget ?? "").trim();
+        if (docTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.docClickTimer !== null) window.clearTimeout(this.docClickTimer);
+          this.docClickTimer = window.setTimeout(() => {
+            this.docClickTimer = null;
+            this.callbacks.onOpenDoc?.(docTarget);
+          }, 220);
+          return;
+        }
+      }
       const openRow = target.closest<HTMLElement>("[data-role='open-row']");
       if (openRow) {
         const rowId = openRow.dataset.rowId ?? "";
@@ -648,6 +901,10 @@ export class VirtualSheetGrid {
     });
 
     this.rowsEl.addEventListener("dblclick", (event) => {
+      if (this.docClickTimer !== null) {
+        window.clearTimeout(this.docClickTimer);
+        this.docClickTimer = null;
+      }
       const target = event.target as HTMLElement;
       const cell = target.closest<HTMLElement>(".grid-cell[data-column-id]");
       if (cell) {
@@ -666,6 +923,64 @@ export class VirtualSheetGrid {
       if (rowId) this.callbacks.onOpenRow(rowId);
     });
 
+    this.rowsEl.addEventListener("contextmenu", (event) => {
+      const target = event.target as HTMLElement;
+      const rowEl = target.closest<HTMLElement>(".grid-row");
+      const rowId = rowEl?.dataset.rowId ?? "";
+      if (!rowId) return;
+      event.preventDefault();
+      const cellEl = target.closest<HTMLElement>(".grid-cell[data-column-id]");
+      const colId = cellEl?.dataset.columnId ?? this.columns[0]?.column_id ?? "";
+      const sel = this.getSelection();
+      if (!sel.row_ids.includes(rowId) && colId) {
+        this.setActiveCell(rowId, colId, false);
+        this.emitSelection();
+      }
+      const items: ContextMenuItem[] = [
+        {
+          type: "item",
+          label: "打开行详情",
+          shortcut: "Enter",
+          onSelect: () => this.callbacks.onOpenRow(rowId),
+        },
+      ];
+      if (!this.readOnly && this.callbacks.onAddRow) {
+        items.push({
+          type: "item",
+          label: "+ 新增一行",
+          onSelect: () => this.callbacks.onAddRow?.(),
+        });
+      }
+      items.push(
+        { type: "divider" },
+        {
+          type: "item",
+          label: "复制选中区为 Markdown",
+          onSelect: () => this.copySelectionAsMarkdown(rowId),
+        }
+      );
+      if (!this.readOnly && this.callbacks.onBulkEdit) {
+        items.push({
+          type: "item",
+          label: "清空选中单元格",
+          shortcut: "⌫",
+          onSelect: () => this.clearSelection("清空"),
+        });
+      }
+      if (!this.readOnly && this.callbacks.onDeleteRow) {
+        items.push(
+          { type: "divider" },
+          {
+            type: "item",
+            label: "删除这一行",
+            danger: true,
+            onSelect: () => this.callbacks.onDeleteRow?.(rowId),
+          }
+        );
+      }
+      sharedContextMenu.show(event.clientX, event.clientY, items);
+    });
+
     this.scrollEl.addEventListener("keydown", (event) => this.handleKeyDown(event));
 
     this.resizeObserver = new ResizeObserver(() => this.renderVisible(true));
@@ -674,6 +989,31 @@ export class VirtualSheetGrid {
 
   private isEditing(): boolean {
     return Boolean(this.rowsEl.querySelector(".cell-editor"));
+  }
+
+  private copySelectionAsMarkdown(fallbackRowId: string): void {
+    const bounds = this.selectionBounds();
+    const targetRows = bounds
+      ? this.rows.slice(bounds.rowStart, bounds.rowEnd + 1)
+      : this.rows.filter((r) => r.row_id === fallbackRowId);
+    const targetCols = bounds
+      ? this.columns.slice(bounds.columnStart, bounds.columnEnd + 1)
+      : this.columns;
+    if (targetRows.length === 0 || targetCols.length === 0) return;
+    const headers = targetCols.map((c) => c.name);
+    const matrix = targetRows.map((row) =>
+      targetCols.map((col) =>
+        col.type === "relation"
+          ? this.relationDisplay(col, row[col.column_id])
+          : formatCellValue(row[col.column_id], col)
+      )
+    );
+    const md = toMarkdownTable(matrix, headers);
+    if (!md) return;
+    navigator.clipboard?.writeText(md).then(
+      () => this.callbacks.onToast?.("已复制为 Markdown 表格"),
+      () => this.callbacks.onToast?.("复制失败，请检查剪贴板权限")
+    );
   }
 
   private selectionAsText(): string {
@@ -818,47 +1158,47 @@ export class VirtualSheetGrid {
     if (!cell || cell.querySelector(".cell-editor")) return;
 
     const original = rawCellText(value);
-    let editor: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+    let editor: HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
+    let currentRaw = original;
+    let selectOptions: CellSelectOption[] = [];
     if (column.type === "relation") {
-      const select = document.createElement("select");
-      select.className = "cell-editor";
       const targets = this.relationTargets[columnId] ?? [];
-      const blank = document.createElement("option");
-      blank.value = "";
-      blank.textContent = "未关联";
-      select.appendChild(blank);
+      const blank: CellSelectOption = { value: "", label: "未关联" };
       const currentIds = Array.isArray(value)
         ? value.map((item) => rawCellText(item))
         : [rawCellText(value)];
       const currentId = currentIds[0] ?? "";
       const visibleTargets = targets.slice(0, 500);
-      for (const target of visibleTargets) {
-        const option = document.createElement("option");
-        option.value = target.row_id;
-        option.textContent = target.display || target.row_id;
-        select.appendChild(option);
-      }
+      selectOptions = [
+        blank,
+        ...visibleTargets.map((target) => ({
+          value: target.row_id,
+          label: target.display || target.row_id,
+        })),
+      ];
       if (currentId && !visibleTargets.some((target) => target.row_id === currentId)) {
-        const option = document.createElement("option");
-        option.value = currentId;
-        option.textContent = currentId;
-        select.appendChild(option);
+        selectOptions.push({ value: currentId, label: currentId });
       }
-      select.value = currentId;
-      editor = select;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cell-editor cell-select-editor";
+      button.dataset.value = currentId;
+      button.textContent = selectOptions.find((option) => option.value === currentId)?.label || "未关联";
+      button.setAttribute("aria-haspopup", "listbox");
+      button.setAttribute("aria-expanded", "false");
+      editor = button;
     } else if (column.type === "select") {
-      const select = document.createElement("select");
-      select.className = "cell-editor";
       const options = Array.isArray(column.options) ? [...column.options] : [];
       if (original && !options.includes(original)) options.unshift(original);
-      for (const option of options) {
-        const node = document.createElement("option");
-        node.value = option;
-        node.textContent = option;
-        select.appendChild(node);
-      }
-      select.value = original;
-      editor = select;
+      selectOptions = options.map((option) => ({ value: option, label: option }));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cell-editor cell-select-editor";
+      button.dataset.value = original;
+      button.textContent = original;
+      button.setAttribute("aria-haspopup", "listbox");
+      button.setAttribute("aria-expanded", "false");
+      editor = button;
     } else if (column.type === "long_text") {
       const textarea = document.createElement("textarea");
       textarea.className = "cell-editor";
@@ -884,12 +1224,13 @@ export class VirtualSheetGrid {
 
     let done = false;
     const restore = (): void => {
+      this.closeSelectMenu();
       this.renderVisible(true);
     };
     const commit = (): void => {
       if (done) return;
       done = true;
-      const raw = editor.value;
+      const raw = editor instanceof HTMLButtonElement ? currentRaw : editor.value;
       if (raw === original) {
         restore();
         return;
@@ -929,29 +1270,69 @@ export class VirtualSheetGrid {
       restore();
     };
 
-    editor.addEventListener("blur", commit);
-    if (editor instanceof HTMLSelectElement) {
-      editor.addEventListener("change", commit);
-    }
-    editor.addEventListener("keydown", (event: Event) => {
-      const keyEvent = event as KeyboardEvent;
-      if (keyEvent.key === "Escape") {
-        keyEvent.preventDefault();
-        cancel();
-        return;
-      }
-      if (keyEvent.key === "Enter") {
-        if (editor instanceof HTMLTextAreaElement && !(keyEvent.metaKey || keyEvent.ctrlKey)) {
+    if (editor instanceof HTMLButtonElement) {
+      editor.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.selectMenu?.anchor === editor) {
+          this.closeSelectMenu();
           return;
         }
-        keyEvent.preventDefault();
-        commit();
-      }
-    });
+        this.showSelectMenu(editor, selectOptions, currentRaw, (next) => {
+          currentRaw = next;
+          commit();
+        });
+      });
+      editor.addEventListener("blur", commit);
+      editor.addEventListener("keydown", (event: Event) => {
+        const keyEvent = event as KeyboardEvent;
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          cancel();
+          return;
+        }
+        if (!this.selectMenu) return;
+        if (keyEvent.key === "ArrowDown" || keyEvent.key === "ArrowUp") {
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          this.moveSelectMenu(keyEvent.key === "ArrowDown" ? 1 : -1);
+          return;
+        }
+        if (keyEvent.key === "Enter" || keyEvent.key === " ") {
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          this.chooseSelectMenu();
+        }
+      });
+    } else {
+      editor.addEventListener("blur", commit);
+      editor.addEventListener("keydown", (event: Event) => {
+        const keyEvent = event as KeyboardEvent;
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          cancel();
+          return;
+        }
+        if (keyEvent.key === "Enter") {
+          if (editor instanceof HTMLTextAreaElement && !(keyEvent.metaKey || keyEvent.ctrlKey)) {
+            return;
+          }
+          keyEvent.preventDefault();
+          commit();
+        }
+      });
+    }
     cell.innerHTML = "";
     cell.appendChild(editor);
     editor.focus();
     if (editor instanceof HTMLInputElement) editor.select();
+    if (editor instanceof HTMLButtonElement) {
+      this.showSelectMenu(editor, selectOptions, currentRaw, (next) => {
+        currentRaw = next;
+        commit();
+      });
+    }
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
@@ -1046,7 +1427,12 @@ export class VirtualSheetGrid {
   }
 
   private apply(resetScroll: boolean): void {
-    let rows = filterRowsByFilters(this.allRows, this.columns, this.filters);
+    let rows = this.allRows;
+    if (this.rowIdWhitelist !== null) {
+      const allowed = this.rowIdWhitelist;
+      rows = rows.filter((row) => allowed.has(row.row_id));
+    }
+    rows = filterRowsByFilters(rows, this.columns, this.filters);
     rows = filterRowsBySearch(rows, this.columns, this.search);
     if (this.sort) {
       rows = sortRows(rows, this.columns, this.sort.columnId, this.sort.direction);
@@ -1079,10 +1465,29 @@ export class VirtualSheetGrid {
     return !this.readOnly && Boolean(this.callbacks.onAddColumn);
   }
 
+  private effectiveColWidth(column: SheetColumn): number {
+    return this.widthOverrides.get(column.column_id) ?? columnWidth(column);
+  }
+
+  private autoFitColumn(column: SheetColumn): void {
+    let maxUnits = Math.max(6, column.name.length * 2 + 4);
+    const sample = this.rows.slice(0, 120);
+    for (const row of sample) {
+      const txt = formatCellValue(row[column.column_id], column);
+      let u = 0;
+      for (const ch of txt) u += ch.charCodeAt(0) > 255 ? 2 : 1;
+      if (u > maxUnits) maxUnits = u;
+    }
+    const next = Math.max(88, Math.min(420, Math.round(maxUnits * 7.5 + 34)));
+    this.widthOverrides.set(column.column_id, next);
+    this.renderHeader();
+    this.renderAll();
+  }
+
   private totalWidth(): number {
     return (
       INDEX_WIDTH +
-      this.columns.reduce((sum, column) => sum + columnWidth(column), 0) +
+      this.columns.reduce((sum, column) => sum + this.effectiveColWidth(column), 0) +
       (this.hasAddColumnButton() ? 96 : 0)
     );
   }
@@ -1093,9 +1498,10 @@ export class VirtualSheetGrid {
     const cells = [
       `<div class="grid-header-cell row-index" role="columnheader">#</div>`,
       ...this.columns.map((column, index) => {
-        const width = columnWidth(column);
+        const width = this.effectiveColWidth(column);
         const sticky = index === 0 ? " sticky-col" : "";
         const marker = sortColumn === column.column_id ? sortMark : "";
+        const icon = fieldTypeIcon(column.type);
         return `<div class="grid-header-cell${sticky}" role="columnheader" data-column-id="${escapeHtml(
           column.column_id
         )}" style="width:${width}px" title="${escapeHtml(
@@ -1103,8 +1509,10 @@ export class VirtualSheetGrid {
             this.readOnly ? "" : "（单击排序，双击编辑）"
           }`
         )}">
+          <span class="header-type-icon" aria-hidden="true">${escapeHtml(icon)}</span>
           <span class="header-name">${escapeHtml(column.name)}</span>
           <span class="sort-indicator">${marker}</span>
+          <span class="grid-col-resizer" data-resize-col="${escapeHtml(column.column_id)}" title="拖拽调整列宽，双击自适应"></span>
         </div>`;
       }),
     ];
@@ -1171,16 +1579,72 @@ export class VirtualSheetGrid {
 
   private renderAll(): void {
     const width = this.totalWidth();
-    const height = HEADER_HEIGHT + this.rows.length * ROW_HEIGHT;
+    const summaryHeight = this.rows.length > 0 ? 32 : 0;
+    const height = HEADER_HEIGHT + this.rows.length * ROW_HEIGHT + summaryHeight;
     this.canvasEl.style.width = `${width}px`;
     this.canvasEl.style.height = `${Math.max(height, HEADER_HEIGHT + 1)}px`;
     this.rowsEl.style.top = `${HEADER_HEIGHT}px`;
     this.renderEmptyState();
+    this.renderSummaryFooter();
     this.root.setAttribute("aria-rowcount", String(this.rows.length));
     this.renderVisible(true);
   }
 
+  private renderSummaryFooter(): void {
+    if (this.rows.length === 0) {
+      this.summaryEl.classList.add("hidden");
+      this.summaryEl.innerHTML = "";
+      return;
+    }
+    const modeLabels: Record<string, string> = {
+      sum: "求和",
+      avg: "均值",
+      max: "最大",
+      min: "最小",
+      count: "计数",
+    };
+    const cells = [
+      `<div class="grid-summary-cell row-index" title="当前可见行数">${this.rows.length}</div>`,
+      ...this.columns.map((column, idx) => {
+        const w = this.effectiveColWidth(column);
+        const sticky = idx === 0 ? " sticky-col" : "";
+        const isNumLike = ["number", "currency", "formula", "rollup"].includes(column.type);
+        if (!isNumLike) {
+          return `<div class="grid-summary-cell${sticky}" style="width:${w}px"></div>`;
+        }
+        const nums: number[] = [];
+        for (const r of this.rows) {
+          const n = asNumber(String(r[column.column_id] ?? "").replace(/[¥￥,\s]/g, ""));
+          if (n !== null) nums.push(n);
+        }
+        if (nums.length === 0) {
+          return `<div class="grid-summary-cell${sticky}" style="width:${w}px"></div>`;
+        }
+        const mode = this.summaryModes.get(column.column_id) ?? "sum";
+        let val = 0;
+        if (mode === "sum") val = nums.reduce((a, b) => a + b, 0);
+        else if (mode === "avg") val = nums.reduce((a, b) => a + b, 0) / nums.length;
+        else if (mode === "max") val = Math.max(...nums);
+        else if (mode === "min") val = Math.min(...nums);
+        else val = nums.length;
+        const formatted =
+          mode === "count"
+            ? String(val)
+            : column.type === "currency"
+              ? `¥${val.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`
+              : val.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+        return `<button type="button" class="grid-summary-cell is-numeric${sticky}" data-summary-col="${escapeHtml(
+          column.column_id
+        )}" style="width:${w}px" title="点击切换聚合方式（求和/均值/最大/最小/计数）"><span class="summary-mode">${modeLabels[mode]}</span><span class="summary-val">${escapeHtml(formatted)}</span></button>`;
+      }),
+    ];
+    this.summaryEl.innerHTML = `<div class="grid-summary-row">${cells.join("")}</div>`;
+    this.summaryEl.style.top = `${HEADER_HEIGHT + this.rows.length * ROW_HEIGHT}px`;
+    this.summaryEl.classList.remove("hidden");
+  }
+
   private renderVisible(force: boolean): void {
+    this.closeSelectMenu();
     const range = computeVisibleRange({
       scrollTop: this.scrollEl.scrollTop,
       viewportHeight: this.scrollEl.clientHeight,
@@ -1265,8 +1729,15 @@ export class VirtualSheetGrid {
       let content = escapeHtml(rendered);
       if (column.type === "ai") {
         content = `<span class="cell-ai-badge">AI</span>${content}`;
-      } else if (column.type === "wikilink") {
-        content = `<span class="cell-link">${content}</span>`;
+      } else if (column.type === "wikilink" || column.type === "doc") {
+        const rawTarget = rawCellText(value).trim();
+        const linkBody = rawTarget.replace(/^\[\[|\]\]$/g, "").trim();
+        const pipeIndex = linkBody.indexOf("|");
+        const docPath = (pipeIndex >= 0 ? linkBody.slice(0, pipeIndex) : linkBody).trim();
+        const docLabel = (pipeIndex >= 0 ? linkBody.slice(pipeIndex + 1) : linkBody).trim() || docPath;
+        content = docPath
+          ? `<button type="button" class="cell-link cell-doc-chip" data-doc-target="${escapeHtml(docPath)}" title="点击预览关联活文档">${escapeHtml(docLabel)}</button>`
+          : `<span class="cell-link">${content}</span>`;
       } else if (column.type === "url") {
         content = `<span class="cell-url">${content}</span>`;
       } else if (column.type === "checkbox") {
@@ -1274,19 +1745,22 @@ export class VirtualSheetGrid {
       } else if (column.type === "formula") {
         content = `<span class="cell-formula">${content}</span>`;
       } else if (column.type === "select" && rendered) {
-        const tone = normalizeTone(rendered);
-        const isStatusLike =
-          tone !== "neutral" ||
-          /状态|阶段|status|stage/i.test(`${column.column_id} ${column.name}`);
-        if (isStatusLike) {
-          content = `<span class="cell-status-wrap"><span class="tone-dot tone-${tone}"></span><span>${content}</span></span>`;
-        }
+        const tone = pillPaletteTone(rendered);
+        content = `<span class="cell-pill pill-${tone}"><span class="pill-dot"></span>${escapeHtml(rendered)}</span>`;
+      } else if (column.type === "multi_select" && rendered) {
+        const tags = Array.isArray(value)
+          ? value.map(rawCellText).filter(Boolean)
+          : rendered.split(/[、,，]/).map((s) => s.trim()).filter(Boolean);
+        content = `<span class="cell-pills-wrap">${tags
+          .slice(0, 4)
+          .map((t) => `<span class="cell-pill pill-${pillPaletteTone(t)}">${escapeHtml(t)}</span>`)
+          .join("")}${tags.length > 4 ? `<span class="cell-pill pill-neutral">+${tags.length - 4}</span>` : ""}</span>`;
       }
       return `<div class="${classes}" role="gridcell" data-row-id="${escapeHtml(
         row.row_id
       )}" data-column-id="${escapeHtml(
         column.column_id
-      )}" style="width:${columnWidth(column)}px" title="${escapeHtml(
+      )}" style="width:${this.effectiveColWidth(column)}px" title="${escapeHtml(
         rendered
       )}"><span class="cell-text">${content}</span>${
         annotations.length > 0

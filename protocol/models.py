@@ -242,6 +242,7 @@ class InputTextPayload(ProtocolModel):
     attachments: List[str] = Field(default_factory=list)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     worker_slug: Optional[str] = None
+    selected_skill_ids: List[str] = Field(default_factory=list)
     allow_worker_mention_fallback: bool = True
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
@@ -255,6 +256,7 @@ class InputActionPayload(ProtocolModel):
     data: Dict[str, Any] = Field(default_factory=dict)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     worker_slug: Optional[str] = None
+    selected_skill_ids: List[str] = Field(default_factory=list)
     allow_worker_mention_fallback: bool = True
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None

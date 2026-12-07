@@ -34,8 +34,8 @@ enum QMXTheme {
     static let surfaceMuted = dynamic(light: hex(0xE4E6EA), dark: hex(0x28282E))
     /// Input fields (#FFFFFF / #17171A)
     static let field = dynamic(light: hex(0xFFFFFF), dark: hex(0x17171A))
-    /// Tinted canvas bed behind elevated cards (Herdr depth layer)
-    static let driveCanvasBed = dynamic(light: hex(0xF2F3F6), dark: hex(0x121216))
+    /// Clean canvas bed behind elevated cards (pure surface, no gray wash)
+    static let driveCanvasBed = dynamic(light: hex(0xFFFFFF), dark: hex(0x17171A))
     /// Elevated card surface sitting above driveCanvasBed
     static let cardSurface = dynamic(light: hex(0xFFFFFF), dark: hex(0x1C1C22))
     /// Hovered card / list-row surface (visible tint in both Light and Dark mode)
@@ -224,6 +224,8 @@ enum QMXTheme {
     /// Leading clearance on top-edge bars when the left sidebar is collapsed,
     /// clearing the 3 traffic-light buttons plus the native toolbar sidebar toggle.
     static let collapsedSidebarLeadingClearance: CGFloat = 122
+    /// Tighter clearance for the right-hand content bars after the sidebar is hidden.
+    static let collapsedContentLeadingClearance: CGFloat = 88
     static let footerStripHeight: CGFloat = 36
     static let readingMaxWidth: CGFloat = 780
     static let readingMaxWidthCeiling: CGFloat = 800

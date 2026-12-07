@@ -129,5 +129,16 @@ final class LiveSheetSurfaceTests: XCTestCase {
         XCTAssertEqual(summary?.title, "项目跟踪")
         XCTAssertEqual(summary?.rowCount, 42)
         XCTAssertEqual(summary?.columnCount, 9)
+
+        let workbook = BrainClient.sheetSummary(from: [
+            "sheet_path": "budget.qsheet.json",
+            "title": "预算",
+            "revision": "wb123",
+            "row_count": 30,
+            "column_count": 12,
+        ])
+        XCTAssertEqual(workbook?.path, "budget.qsheet.json")
+        XCTAssertEqual(workbook?.rowCount, 30)
+        XCTAssertEqual(workbook?.columnCount, 12)
     }
 }

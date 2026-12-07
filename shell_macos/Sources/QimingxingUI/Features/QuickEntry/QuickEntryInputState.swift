@@ -118,6 +118,7 @@ final class QuickEntryInputState: ObservableObject {
     @Published var capturedSelection: CapturedSelectionContext? = nil
     @Published var linkedLiveDoc: LinkedLiveDocContext? = nil
     @Published var contextRefs: [QuickEntryContextRef] = []
+    @Published var selectedSkillIDs: [String] = []
     @Published var targetWorkerSlug: String? = nil
     @Published var insertedWorkerMention: String? = nil
     @Published var insertedWorkerMentionLength: Int? = nil
@@ -135,4 +136,13 @@ final class QuickEntryInputState: ObservableObject {
     @Published var isWorkspaceWingOpen: Bool = false
     @Published var auxiliaryTab: AuxiliaryWingTab = .workspace
     @Published var layoutToken: UUID = UUID()
+
+    func resetForNewMessage() {
+        text = ""
+        stagedAttachments = []
+        capturedSelection = nil
+        linkedLiveDoc = nil
+        contextRefs = []
+        selectedSkillIDs = []
+    }
 }

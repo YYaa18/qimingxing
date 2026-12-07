@@ -101,9 +101,7 @@ extension WorkspaceRootView {
                 .buttonStyle(.plain)
                 .disabled(!canNavigateBack)
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        hoveredSidebarItemID = inside ? "util:nav_back" : (hoveredSidebarItemID == "util:nav_back" ? nil : hoveredSidebarItemID)
-                    }
+                    updateSidebarHover("util:nav_back", isHovered: inside)
                 }
                 .help("返回上一页 (⌘[)")
                 .accessibilityLabel("返回上一页")
@@ -128,9 +126,7 @@ extension WorkspaceRootView {
                 .buttonStyle(.plain)
                 .disabled(!canNavigateForward)
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        hoveredSidebarItemID = inside ? "util:nav_forward" : (hoveredSidebarItemID == "util:nav_forward" ? nil : hoveredSidebarItemID)
-                    }
+                    updateSidebarHover("util:nav_forward", isHovered: inside)
                 }
                 .help("前进下一页 (⌘])")
                 .accessibilityLabel("前进下一页")
@@ -183,9 +179,7 @@ extension WorkspaceRootView {
             .buttonStyle(.plain)
             .keyboardShortcut("k", modifiers: .command)
             .onHover { inside in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                    hoveredSidebarItemID = inside ? "util:quickjump" : (hoveredSidebarItemID == "util:quickjump" ? nil : hoveredSidebarItemID)
-                }
+                updateSidebarHover("util:quickjump", isHovered: inside)
             }
             .help("全局命令面板与跳转 (⌘K)")
             .padding(.horizontal, 10)
@@ -292,9 +286,7 @@ extension WorkspaceRootView {
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        hoveredSidebarItemID = inside ? "util:settings" : (hoveredSidebarItemID == "util:settings" ? nil : hoveredSidebarItemID)
-                    }
+                    updateSidebarHover("util:settings", isHovered: inside)
                 }
 
                 let trashHovered = hoveredSidebarItemID == "util:trash"
@@ -314,9 +306,7 @@ extension WorkspaceRootView {
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        hoveredSidebarItemID = inside ? "util:trash" : (hoveredSidebarItemID == "util:trash" ? nil : hoveredSidebarItemID)
-                    }
+                    updateSidebarHover("util:trash", isHovered: inside)
                 }
                 .help("回收站：恢复或清理已删除的文档与表格")
 
@@ -336,9 +326,7 @@ extension WorkspaceRootView {
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        hoveredSidebarItemID = inside ? "util:shortcuts" : (hoveredSidebarItemID == "util:shortcuts" ? nil : hoveredSidebarItemID)
-                    }
+                    updateSidebarHover("util:shortcuts", isHovered: inside)
                 }
                 .help("快捷键速查 (⌘/)")
             }
@@ -465,9 +453,7 @@ extension WorkspaceRootView {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
-            }
+            updateSidebarHover(hoverKey, isHovered: inside)
         }
         .padding(.horizontal, 10)
     }
@@ -965,6 +951,16 @@ extension WorkspaceRootView {
         }
     }
 
+    func updateSidebarHover(_ key: String, isHovered: Bool) {
+        let next = isHovered
+            ? key
+            : (hoveredSidebarItemID == key ? nil : hoveredSidebarItemID)
+        guard next != hoveredSidebarItemID else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            hoveredSidebarItemID = next
+        }
+    }
+
     func countFor(_ item: WorkspaceFilter) -> Int {
         if item == .veins {
             return veinsStore.maps.count
@@ -998,7 +994,6 @@ extension WorkspaceRootView {
         let selected = filter.primarySpace == item
         let hoverKey = "space:\(item.rawValue)"
         let isHovered = hoveredSidebarItemID == hoverKey
-        let count = spaceAggregateCount(item)
         let iconColor = item.accentColor
         return Button {
             if item.usesDriveBrowser {
@@ -1022,13 +1017,7 @@ extension WorkspaceRootView {
 
                 Spacer(minLength: 4)
 
-                if count > 0 {
-                    Text("\(count)")
-                        .font(QMXTypography.caption)
-                        .fontWeight(selected ? .semibold : .regular)
-                        .foregroundStyle(selected ? iconColor : QMXTheme.textTertiary)
-                        .monospacedDigit()
-                } else if isHovered, let shortcutIndex {
+                if isHovered, let shortcutIndex {
                     Text("⌘\(shortcutIndex)")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
@@ -1061,9 +1050,7 @@ extension WorkspaceRootView {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                hoveredSidebarItemID = inside ? hoverKey : (hoveredSidebarItemID == hoverKey ? nil : hoveredSidebarItemID)
-            }
+            updateSidebarHover(hoverKey, isHovered: inside)
         }
         .help(shortcutIndex.map { "\(item.rawValue) (⌘\($0))" } ?? item.rawValue)
         .padding(.horizontal, 10)

@@ -532,9 +532,10 @@ struct WorkersCenterView: View {
                 text: $store.composerText,
                 attachments: $store.composerAttachments,
                 contextRefs: $store.composerContextRefs,
+                selectedSkillIDs: $store.composerSelectedSkillIDs,
                 placeholder: store.composerMode == .build
-                    ? "用一句话新建或修改助手配置，输入 @ / 引用文档或表格…"
-                    : "输入测试需求，或 @ 引用文件进行安全试运行（不改原文件）…",
+                    ? "用一句话新建或修改助手配置；@ 引用资料，/ 使用技能…"
+                    : "输入测试需求；@ 引用资料，/ 使用技能进行安全试运行…",
                 isBusy: store.isDrafting || store.isDryRunning,
                 submitIcon: store.composerMode == .build ? "arrow.up" : "play.fill",
                 submitHelp: store.composerMode == .build ? "发送修改指令 (↵)" : "安全试运行 (↵)",

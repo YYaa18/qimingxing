@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 final class QMXTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onKeyCommand: ((ComposerPaletteKey) -> Bool)?
     var onPasteImage: ((Data) -> Void)?
     var placeholder: String = "" {
         didSet { needsDisplay = true }
@@ -47,6 +48,18 @@ final class QMXTextView: NSTextView {
         if hasMarkedText() {
             super.keyDown(with: event)
             return
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.intersection([.shift, .option, .control, .command]).isEmpty {
+            let key: ComposerPaletteKey?
+            switch event.keyCode {
+            case 126: key = .up
+            case 125: key = .down
+            case 53: key = .escape
+            case 36, 76: key = .enter
+            default: key = nil
+            }
+            if let key, onKeyCommand?(key) == true { return }
         }
         if event.keyCode == 53 { // Esc
             onEscape?()

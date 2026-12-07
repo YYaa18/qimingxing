@@ -134,6 +134,7 @@ struct WorkspaceRootView: View {
     @State var threadFollowUpText = ""
     @State var threadAttachments: [StagedAttachment] = []
     @State var threadContextRefs: [QuickEntryContextRef] = []
+    @State var threadSelectedSkillIDs: [String] = []
     @State var showThreadRefPopover = false
     @State var threadRefCandidates: [WikiPageSummary] = []
     @State var copiedTurnID: String? = nil
@@ -206,10 +207,12 @@ struct WorkspaceRootView: View {
     @State var sheetTitleDraft = ""
     @FocusState var isSheetTitleFocused: Bool
     @State var isSheetAIDrawerOpen = false
+    @State var sheetPreviewDocPath: String? = nil
     @AppStorage("qmx.sheet.aiDrawerWidth") var sheetAIDrawerWidth: Double = 380
     @State var sheetAIChatText = ""
     @State var sheetAIAttachments: [StagedAttachment] = []
     @State var sheetAIContextRefs: [QuickEntryContextRef] = []
+    @State var sheetAISelectedSkillIDs: [String] = []
     @State var sheetAITurnIDs: [String] = []
     @State var sheetAIPendingRefreshTurnID: String? = nil
     @State var sheetAIPendingProposals: [[String: Any]] = []
@@ -252,7 +255,7 @@ struct WorkspaceRootView: View {
     }
 
     var isSidebarCollapsed: Bool {
-        get { sidebarState.isCollapsed }
+        get { sidebarState.isCollapsed || sidebarState.isNarrow }
         set { sidebarState.setCollapsed(newValue) }
     }
 
@@ -283,10 +286,9 @@ struct WorkspaceRootView: View {
                     .padding(.vertical, 10)
             }
             let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-            let isShowingDriveCanvas = filter.usesDriveBrowser && showDriveBrowser
             let showsTimeline = !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers && filter != .today && filter != .veins
             let showsTabBar = !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser)
-            let collapsedClearance: CGFloat = isSidebarCollapsed ? QMXTheme.collapsedSidebarLeadingClearance : 0
+            let collapsedClearance: CGFloat = isSidebarCollapsed ? QMXTheme.collapsedContentLeadingClearance : 0
             HStack(spacing: 0) {
                 if showsTimeline {
                     timelineColumn
@@ -315,13 +317,7 @@ struct WorkspaceRootView: View {
                         value: activeTabContentTransitionKey
                     )
                 }
-                .background {
-                    if isShowingDriveCanvas {
-                        DriveBlueprintBackdrop(accentColor: filter.accentColor)
-                    } else {
-                        QMXTheme.surface
-                    }
-                }
+                .background(QMXTheme.surface)
             }
             .clipShape(rightPaneShape)
             .overlay(
@@ -344,7 +340,7 @@ struct WorkspaceRootView: View {
             value: isListCollapsed
         )
         .frame(minWidth: 820, minHeight: 540)
-        .background(QMXTheme.window)
+        .background(QMXTheme.surface.ignoresSafeArea())
         .overlay {
             if showQuickJump {
                 quickJumpOverlay
@@ -797,6 +793,7 @@ struct WorkspaceRootView: View {
         threadFollowUpText = ""
         threadAttachments = []
         threadContextRefs = []
+        threadSelectedSkillIDs = []
         showThreadRefPopover = false
         showDriveBrowser = false
         navigate(to: .conversations, selecting: draft.id)
@@ -1285,6 +1282,10 @@ struct WorkspaceRootView: View {
             }
             selectedID = req.sheetPath
             await store.loadSheet(path: req.sheetPath)
+            if !req.viewId.isEmpty {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                brainClient.liveSheetBridge.setView(req.viewId)
+            }
             if !req.focusRowId.isEmpty {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 brainClient.liveSheetBridge.focusRow(req.focusRowId)
@@ -1294,6 +1295,7 @@ struct WorkspaceRootView: View {
 
     func handleLiveDocOpenRequest(_ req: LiveDocOpenRequest) {
         brainClient.liveDocBridge.pendingOpenRequest = nil
+        brainClient.liveDocBridge.prepareForExplicitOpen()
         showDriveBrowser = false
         let targetFilter: WorkspaceFilter
         if req.docPath.hasPrefix("docs/") {

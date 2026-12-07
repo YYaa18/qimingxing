@@ -151,6 +151,12 @@ extension WorkspaceRootView {
                 onOpenWikiLink: { target in
                     openLinkedWikiTarget(target)
                 },
+                onOpenSheet: { sheetPath, viewId in
+                    brainClient.liveSheetBridge.pendingOpenRequest = SheetOpenRequest(
+                        sheetPath: sheetPath,
+                        viewId: viewId
+                    )
+                },
                 onInlineAIRequest: { reqId, docPath, docTitle, markdown, selectedText, instruction, preset, history in
                     let bridge = brainClient.liveDocBridge
                     let client = brainClient

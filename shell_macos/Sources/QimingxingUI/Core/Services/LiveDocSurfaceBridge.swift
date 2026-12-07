@@ -79,6 +79,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
     private var pendingDiffContinuations: [String: CheckedContinuation<SurfaceActionOutcome, Never>] = [:]
     private var pendingDiffTimeouts: [String: Task<Void, Never>] = [:]
     private var inlineAITasks: [String: Task<Void, Never>] = [:]
+    private var apiBaseURL = ""
 
     var onSendSurfaceContext: (([String: Any]) -> Void)?
 
@@ -136,6 +137,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
         ]
         if !assetBaseURL.isEmpty {
             payload["asset_base_url"] = assetBaseURL
+            apiBaseURL = Self.apiOrigin(from: assetBaseURL)
         }
         sendToEditor(payload)
     }
@@ -292,6 +294,12 @@ final class LiveDocSurfaceBridge: ObservableObject {
         return selfSavedRevisions.remove(revision) != nil
     }
 
+    func prepareForExplicitOpen() {
+        // An explicit navigation must not mistake an externally updated revision
+        // for the editor's own autosave and skip reloading the document.
+        selfSavedRevisions.removeAll()
+    }
+
     func sendContextChanged(_ raw: [String: Any]) {
         if let docPath = raw["doc_path"] as? String {
             activeDocPath = docPath
@@ -312,6 +320,95 @@ final class LiveDocSurfaceBridge: ObservableObject {
             "active": false,
             "doc_path": "",
         ])
+    }
+
+    static func apiOrigin(from assetBaseURL: String) -> String {
+        let clean = assetBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard let url = URL(string: clean), let scheme = url.scheme, let host = url.host else {
+            return clean.replacingOccurrences(of: "/api/wiki/asset", with: "")
+        }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(port)"
+    }
+
+    static func isAllowedSheetAPIURL(_ rawURL: String, baseURL: String) -> Bool {
+        guard let target = URL(string: rawURL), let base = URL(string: baseURL) else {
+            return false
+        }
+        guard target.scheme == base.scheme,
+              target.host == base.host,
+              (target.port ?? 0) == (base.port ?? 0)
+        else {
+            return false
+        }
+        return [
+            "/api/sheet/index",
+            "/api/sheet/embed",
+            "/api/sheet/metric",
+            "/api/sheet/embed/cell",
+        ].contains(target.path)
+    }
+
+    func handleAPIRequest(_ message: [String: Any]) {
+        guard let requestId = message["request_id"] as? String,
+              !requestId.isEmpty,
+              requestId.count <= 80,
+              let rawURL = message["url"] as? String,
+              Self.isAllowedSheetAPIURL(rawURL, baseURL: apiBaseURL),
+              let url = URL(string: rawURL)
+        else {
+            return
+        }
+        let method = ((message["method"] as? String) ?? "GET").uppercased()
+        guard method == "GET" || (method == "POST" && url.path == "/api/sheet/embed/cell") else {
+            return
+        }
+        let body = (message["body"] as? String) ?? ""
+        guard body.utf8.count <= 1024 * 1024 else { return }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 12
+        if method == "POST" {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(body.utf8)
+        }
+
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            Task { @MainActor in
+                guard let self else { return }
+                var payload: [String: Any] = [
+                    "type": "editor.api_response",
+                    "request_id": requestId,
+                    "ok": false,
+                    "status": 0,
+                ]
+                if let error {
+                    payload["error"] = error.localizedDescription
+                    self.dispatchToWebView(payload)
+                    return
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                payload["status"] = status
+                payload["ok"] = status >= 200 && status < 300
+                if let data, data.count <= 4 * 1024 * 1024,
+                   let json = try? JSONSerialization.jsonObject(with: data) {
+                    payload["data"] = json
+                }
+                if !(payload["ok"] as? Bool ?? false) {
+                    var message = "本地表格请求失败 (\(status))"
+                    if let data,
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let detail = json["detail"] as? String,
+                       !detail.isEmpty {
+                        message = detail
+                    }
+                    payload["error"] = message
+                }
+                self.dispatchToWebView(payload)
+            }
+        }.resume()
     }
 
     func resolveDiffResult(from message: [String: Any]) {

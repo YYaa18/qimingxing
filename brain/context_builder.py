@@ -133,6 +133,7 @@ class BuildStats:
     static_prefix_hash: str = ""
     recalled_count: int = 0
     recalled_skills_count: int = 0
+    injected_skill_ids: List[str] = field(default_factory=list)
     retrieval_ms: float = 0.0
     pre_llm_ms: float = 0.0
     turn_end_tail_ms: float = 0.0
@@ -226,18 +227,21 @@ class ContextBuilder:
         recalled_skills: Optional[List[MemorySkill]] = None,
         extra_l3_sections: Optional[List[str]] = None,
         priority_l3_sections: Optional[List[str]] = None,
+        explicit_skill_sections: Optional[List[str]] = None,
         context_refs_l3: Optional[str] = None,
         retrieval_ms: float = 0.0,
         system_base_prompt: str = BASE_SYSTEM_PROMPT,
         resolved_budget: Optional[Any] = None,
         tools_tokens: int = 0,
         session_id: str = "",
+        injected_skill_ids: Optional[List[str]] = None,
     ) -> BuiltContext:
         recent_messages = sanitize_recent_messages(recent_messages)
         stats = BuildStats(
             retrieval_ms=retrieval_ms,
             recalled_count=len(recalled_memories),
             recalled_skills_count=len(recalled_skills or []),
+            injected_skill_ids=list(dict.fromkeys(injected_skill_ids or [])),
             tools_tokens=tools_tokens,
             calibration_scale=self.meter.scale,
             has_image_input=bool(
@@ -327,7 +331,31 @@ class ContextBuilder:
         if recall_block:
             l3_blocks.append(("recall", 0, recall_block))
 
-        skills_block = self._render_l3_skills(recalled_skills or [], max_tokens=skills_cap)
+        explicit_skills_used = 0
+        explicit_blocks: List[tuple[str, int, str]] = []
+        explicit_sections_fit = True
+        for section in (explicit_skill_sections or []):
+            text = str(section or "").strip()
+            if not text:
+                continue
+            section_tokens = self.meter.count(text)
+            if section_tokens > max(0, skills_cap - explicit_skills_used):
+                # Never truncate an already-wrapped skill block: doing so would
+                # drop its closing tag and make injection accounting inaccurate.
+                explicit_sections_fit = False
+                break
+            explicit_blocks.append(("explicit_skills", -2, text))
+            explicit_skills_used += section_tokens
+        if explicit_sections_fit:
+            l3_blocks.extend(explicit_blocks)
+        else:
+            explicit_skills_used = 0
+            stats.injected_skill_ids = []
+
+        skills_block = self._render_l3_skills(
+            recalled_skills or [],
+            max_tokens=max(0, skills_cap - explicit_skills_used),
+        )
         if skills_block:
             l3_blocks.append(("skills", 3, skills_block))
 
@@ -362,7 +390,7 @@ class ContextBuilder:
         l3_sections = [text for _, _, text in l3_blocks]
         stats.l3_section_tokens = sum(self.meter.count(text) for text in l3_sections)
         stats.l3_skills_tokens = sum(
-            self.meter.count(text) for kind, _, text in l3_blocks if kind == "skills"
+            self.meter.count(text) for kind, _, text in l3_blocks if kind in ("skills", "explicit_skills")
         )
         stats.l3_attachments_tokens = sum(
             self.meter.count(text) for kind, _, text in l3_blocks if kind == "attachments"

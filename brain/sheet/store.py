@@ -12,18 +12,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from brain.sheet.base_store import (
+    BaseSheetStore,
+    MAX_SNAPSHOTS,
+    MAX_TABLE_BYTES,
+    SheetNotFoundError,
+    SheetPathError,
+    SheetRevisionConflict,
+    SheetStoreError,
+)
 from brain.sheet.formula import evaluate_formulas
 from brain.sheet.relations import evaluate_relations
 
 QTABLE_SUFFIX = ".qtable.json"
-MAX_TABLE_BYTES = 32 * 1024 * 1024
 MAX_QUERY_LIMIT = 200
 MAX_SCAN_ROWS = 50000
 MAX_OPS = 200
 MAX_OP_CELLS = 5000
 MAX_ANNOTATION_CHARS = 2000
 MAX_ANNOTATIONS_PER_ROW = 200
-MAX_SNAPSHOTS = 20
 _FILTER_OPS = {
     "eq",
     "ne",
@@ -38,28 +45,6 @@ _FILTER_OPS = {
     "is_empty",
     "is_not_empty",
 }
-
-
-class SheetStoreError(ValueError):
-    """Base error for malformed tables and invalid sheet operations."""
-
-
-class SheetPathError(SheetStoreError):
-    """Raised when a sheet path escapes the store root or is malformed."""
-
-
-class SheetNotFoundError(FileNotFoundError):
-    """Raised when a requested .qtable.json file does not exist."""
-
-
-class SheetRevisionConflict(SheetStoreError):
-    """Raised when a write's base revision no longer matches disk."""
-
-    def __init__(self, current_revision: str) -> None:
-        self.current_revision = current_revision
-        super().__init__(
-            f"智能表修订号冲突（当前 {current_revision or '不存在'}）"
-        )
 
 
 
@@ -271,76 +256,14 @@ def _sort_key(value: Any) -> Tuple[int, float, str]:
     return (1, 0.0, _cell_text(value).casefold())
 
 
-class SheetStore:
-    """Read-only `.qtable.json` store for Smart Tables.
+class SheetStore(BaseSheetStore):
+    """Structured `.qtable.json` store for Record-mode Smart Tables.
 
     The store root is `WikiConfig.root_dir / "sheets"`. It deliberately does not
     use `WikiStore` page roots, so table files never enter Markdown FTS scans.
     """
 
-    def __init__(self, root_dir: Path | str) -> None:
-        self.root = Path(root_dir).expanduser().resolve()
-
-    # ---------------------------------------------------------------- paths
-    def ensure(self) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        for name in (".snapshots", "_recipes"):
-            (self.root / name).mkdir(parents=True, exist_ok=True)
-
-    @staticmethod
-    def slug_from_path(relative: str) -> str:
-        name = Path(str(relative or "")).name
-        if name.endswith(QTABLE_SUFFIX):
-            return name[: -len(QTABLE_SUFFIX)]
-        return Path(name).stem
-
-    def _path(self, relative: str, *, must_exist: bool = True) -> Path:
-        raw = str(relative or "").strip().replace("\\", "/").lstrip("/")
-        parts = [part for part in raw.split("/") if part]
-        if not parts or any(part in (".", "..") for part in parts):
-            raise SheetPathError("非法表格路径")
-        if any(any(ord(char) < 32 for char in part) for part in parts):
-            raise SheetPathError("表格路径包含控制字符")
-        if parts[0] in {".snapshots", "_recipes"} or parts[0].startswith("."):
-            raise SheetPathError("表格路径不能指向保留目录")
-        if not parts[-1].endswith(QTABLE_SUFFIX):
-            raise SheetPathError(f"表格路径必须以 {QTABLE_SUFFIX} 结尾")
-
-        raw_target = self.root / Path(*parts)
-        probe = raw_target
-        while probe != self.root:
-            if probe.is_symlink():
-                raise SheetPathError("表格路径包含符号链接")
-            probe = probe.parent
-        target = raw_target.resolve()
-        if target != self.root and self.root not in target.parents:
-            raise SheetPathError("表格路径越界")
-        if must_exist and not target.is_file():
-            raise SheetNotFoundError(f"智能表不存在: {relative}")
-        return target
-
-    def _relative(self, path: Path) -> str:
-        return path.resolve().relative_to(self.root).as_posix()
-
-    # ---------------------------------------------------------------- read
-    def _load_raw(self, path: Path) -> Dict[str, Any]:
-        try:
-            size = path.stat().st_size
-        except OSError as exc:
-            raise SheetNotFoundError(f"智能表不存在: {path.name}") from exc
-        if size > MAX_TABLE_BYTES:
-            raise SheetStoreError(
-                f"智能表超过大小上限 {MAX_TABLE_BYTES} 字节: {path.name}"
-            )
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8-sig"))
-        except OSError as exc:
-            raise SheetStoreError(f"读取智能表失败: {exc}") from exc
-        except json.JSONDecodeError as exc:
-            raise SheetStoreError(f"智能表不是合法 JSON: {exc}") from exc
-        if not isinstance(raw, dict):
-            raise SheetStoreError("智能表根节点必须是 JSON 对象")
-        return raw
+    file_suffix = QTABLE_SUFFIX
 
     def _table_from_raw(
         self,
@@ -869,35 +792,7 @@ class SheetStore:
 
         raise SheetStoreError(f"不支持的操作: {op_type or 'unknown'}")
 
-    def _snapshot(self, path: Path, relative: str, revision: str) -> None:
-        if not revision:
-            return
-        snapshot_dir = self.root / ".snapshots" / self.slug_from_path(relative)
-        snapshot_dir.mkdir(parents=True, exist_ok=True)
-        target = snapshot_dir / f"{revision}.qtable.json"
-        try:
-            target.write_text(path.read_text(encoding="utf-8-sig"), encoding="utf-8")
-            os.chmod(target, 0o600)
-        except OSError:
-            return
-        snapshots = sorted(
-            snapshot_dir.glob("*.qtable.json"),
-            key=lambda item: item.stat().st_mtime,
-            reverse=True,
-        )
-        for old in snapshots[MAX_SNAPSHOTS:]:
-            old.unlink(missing_ok=True)
 
-    def _atomic_write(self, path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-        try:
-            tmp.write_text(text, encoding="utf-8")
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        finally:
-            if tmp.exists():
-                tmp.unlink(missing_ok=True)
 
     # ---------------------------------------------------------- import/export
     def import_csv(
@@ -1204,106 +1099,7 @@ class SheetStore:
         }
         return self.save_table(candidate, raw, base_revision="")
 
-    def delete_table(self, relative: str) -> str:
-        path = self._path(relative, must_exist=True)
-        trash = (self.root / ".trash").resolve()
-        trash.mkdir(parents=True, exist_ok=True)
-        target = trash / f"{self.slug_from_path(relative)}.{int(time.time() * 1000)}.qtable.json"
-        os.replace(path, target)
-        return target.relative_to(self.root).as_posix()
 
-    def list_trash(self) -> List[Dict[str, Any]]:
-        """List soft-deleted Smart Tables currently in ``sheets/.trash``."""
-        self.ensure()
-        trash_dir = (self.root / ".trash").resolve()
-        if not trash_dir.is_dir():
-            return []
-        items: List[Dict[str, Any]] = []
-        for path in trash_dir.glob(f"*{QTABLE_SUFFIX}"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            try:
-                raw = self._load_raw(path)
-                deleted_at = path.stat().st_mtime
-            except (SheetStoreError, SheetNotFoundError, OSError):
-                continue
-            slug = re.sub(r"\.\d{10,16}$", "", self.slug_from_path(path.name)) or self.slug_from_path(path.name)
-            title = str(raw.get("title") or "").strip() or slug
-            rows = raw.get("rows")
-            row_count = len(rows) if isinstance(rows, list) else 0
-            schema = raw.get("schema")
-            cols = schema.get("columns") if isinstance(schema, dict) else []
-            col_count = len(cols) if isinstance(cols, list) else 0
-            items.append(
-                {
-                    "kind": "sheet",
-                    "trash_name": path.name,
-                    "title": title,
-                    "summary": f"{row_count} 行 · {col_count} 列",
-                    "deleted_at": deleted_at,
-                }
-            )
-        items.sort(key=lambda item: item["deleted_at"], reverse=True)
-        return items
-
-    def restore_from_trash(self, trash_name: str) -> Dict[str, Any]:
-        """Restore a soft-deleted Smart Table from ``sheets/.trash``."""
-        self.ensure()
-        clean_name = Path(str(trash_name or "").strip()).name
-        if not clean_name or clean_name != str(trash_name or "").strip() or not clean_name.endswith(QTABLE_SUFFIX):
-            raise SheetPathError("非法回收站表格文件名")
-        trash_dir = (self.root / ".trash").resolve()
-        source = (trash_dir / clean_name).resolve()
-        if trash_dir not in source.parents or source.is_symlink() or not source.is_file():
-            raise SheetNotFoundError(f"回收站中不存在智能表: {clean_name}")
-        raw = self._load_raw(source)
-        slug = re.sub(r"\.\d{10,16}$", "", self.slug_from_path(clean_name)) or "restored"
-        candidate = f"{slug}{QTABLE_SUFFIX}"
-        suffix = 2
-        while (self.root / candidate).exists():
-            candidate = f"{slug}-restored-{suffix}{QTABLE_SUFFIX}"
-            suffix += 1
-        dest = self._path(candidate, must_exist=False)
-        os.replace(source, dest)
-        title = str(raw.get("title") or "").strip() or slug
-        return {"restored": True, "kind": "sheet", "path": candidate, "title": title}
-
-    def purge_trash(self, trash_name: Optional[str] = None) -> Dict[str, Any]:
-        """Permanently delete one trashed sheet or empty ``sheets/.trash``."""
-        self.ensure()
-        trash_dir = (self.root / ".trash").resolve()
-        if not trash_dir.is_dir():
-            return {"purged": 0}
-        if trash_name:
-            clean_name = Path(str(trash_name).strip()).name
-            if not clean_name or clean_name != str(trash_name).strip() or not clean_name.endswith(QTABLE_SUFFIX):
-                raise SheetPathError("非法回收站表格文件名")
-            target = (trash_dir / clean_name).resolve()
-            if trash_dir not in target.parents or target.is_symlink() or not target.is_file():
-                raise SheetNotFoundError(f"回收站中不存在智能表: {clean_name}")
-            target.unlink(missing_ok=True)
-            return {"purged": 1}
-        count = 0
-        for path in list(trash_dir.glob(f"*{QTABLE_SUFFIX}")):
-            if path.is_file() and not path.is_symlink():
-                path.unlink(missing_ok=True)
-                count += 1
-        return {"purged": count}
-
-    @staticmethod
-    def _title_slug(title: str) -> str:
-        allowed = set("-_")
-        output: List[str] = []
-        last_dash = False
-        for char in str(title or "").strip():
-            if char.isalnum() or char in allowed:
-                output.append(char)
-                last_dash = False
-            elif not last_dash:
-                output.append("-")
-                last_dash = True
-        slug = "".join(output).strip("-_")
-        return (slug or f"table-{int(time.time())}")[:48]
 
     def list_tables(self, *, limit: int = 100) -> List[Dict[str, Any]]:
         self.ensure()

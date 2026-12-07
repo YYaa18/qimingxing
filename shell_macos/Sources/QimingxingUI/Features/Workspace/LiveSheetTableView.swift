@@ -97,6 +97,8 @@ struct WorkspaceSmartTablePane: View {
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
     var onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)? = nil
+    var onOpenDoc: (@MainActor (_ docPath: String, _ title: String) -> Void)? = nil
+    var onConvertMode: (@MainActor (_ direction: String, _ sourcePath: String, _ sheet: String, _ range: String) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -123,7 +125,9 @@ struct WorkspaceSmartTablePane: View {
                 onUploadAttachment: onUploadAttachment,
                 onDownloadAttachment: onDownloadAttachment,
                 onProposalApplied: onProposalApplied,
-                onOpenAIDrawer: onOpenAIDrawer
+                onOpenAIDrawer: onOpenAIDrawer,
+                onOpenDoc: onOpenDoc,
+                onConvertMode: onConvertMode
             )
         }
     }
@@ -184,6 +188,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
     let onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)?
+    let onOpenDoc: (@MainActor (_ docPath: String, _ title: String) -> Void)?
+    let onConvertMode: (@MainActor (_ direction: String, _ sourcePath: String, _ sheet: String, _ range: String) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -296,11 +302,31 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 requestScripts()
             case "sheet.context_changed":
                 parent.bridge.sendContextChanged(dict)
+            case "sheet.toolbar_state":
+                parent.bridge.updateToolbarState(dict)
             case "sheet.open_ai_drawer":
                 let prefill = (dict["prompt"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let toggle = (dict["toggle"] as? Bool) ?? false
                 parent.onOpenAIDrawer?(prefill?.isEmpty == false ? prefill : nil, toggle)
+            case "sheet.open_doc":
+                let docPath = ((dict["doc_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = ((dict["title"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !docPath.isEmpty else { return }
+                parent.onOpenDoc?(docPath, title)
+            case "sheet.convert_mode":
+                let direction = ((dict["direction"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let sourcePath = ((dict["source_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let sheet = ((dict["sheet"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let range = ((dict["range"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !direction.isEmpty, !sourcePath.isEmpty else { return }
+                parent.onConvertMode?(direction, sourcePath, sheet, range)
             case "sheet.ask_ai":
                 let requestId = (dict["request_id"] as? String) ?? ""
                 let prompt = ((dict["prompt"] as? String) ?? "")

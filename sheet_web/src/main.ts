@@ -1,5 +1,10 @@
 import "./styles.css";
+import "./workbook/styles.css";
 
+import { SheetHostBridge } from "./core/bridge";
+import type { SheetEnvelope } from "./core/engine";
+import { ToolbarDropdownController } from "./core/toolbar";
+import { WorkbookEngine } from "./workbook/workbook_engine";
 import { buildFixture } from "./fixtures";
 import {
   aggregateLabel,
@@ -48,21 +53,6 @@ import type {
   SheetFilter,
 } from "./types";
 
-declare global {
-  interface Window {
-    webkit?: {
-      messageHandlers?: {
-        qmxSheet?: {
-          postMessage: (message: unknown) => void;
-        };
-      };
-    };
-    QMXSheet?: {
-      receive: (message: IncomingBridgeMessage) => void;
-    };
-  }
-}
-
 type DrawerKind = "row" | "fields" | "ai" | "proposals" | "scripts" | "views";
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -71,15 +61,28 @@ function byId<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
-const hostAvailable = Boolean(window.webkit?.messageHandlers?.qmxSheet);
+const hostBridge = new SheetHostBridge();
+const hostAvailable = hostBridge.hostAvailable;
 
+const toolbarEl = document.querySelector<HTMLElement>(".sheet-toolbar")!;
+const dropdownController = new ToolbarDropdownController(toolbarEl);
 const titleEl = byId<HTMLElement>("sheet-title");
 const metaEl = byId<HTMLElement>("sheet-meta");
+const viewMenuLabelEl = byId<HTMLElement>("view-menu-label");
+const modeMenuLabelEl = byId<HTMLElement>("mode-menu-label");
+const toolsBadgeEl = byId<HTMLElement>("tools-badge");
+const fieldsMenuMetaEl = byId<HTMLElement>("fields-menu-meta");
+const proposalsMenuButton = byId<HTMLButtonElement>("proposals-menu-button");
+const proposalsMenuMetaEl = byId<HTMLElement>("proposals-menu-meta");
+const scriptsMenuMetaEl = byId<HTMLElement>("scripts-menu-meta");
 const viewTabsEl = byId<HTMLElement>("view-tabs");
 const renderModeTabsEl = byId<HTMLElement>("render-mode-tabs");
 const renderModeContextEl = byId<HTMLElement>("render-mode-context");
 const gridRootEl = byId<HTMLElement>("grid-root");
 const altViewRootEl = byId<HTMLElement>("alt-view-root");
+const workbookRootEl = document.getElementById("workbook-root");
+let activeKind: "record" | "workbook" = "record";
+let workbookEngine: WorkbookEngine | null = null;
 const searchEl = byId<HTMLInputElement>("grid-search");
 const undoButton = byId<HTMLButtonElement>("undo-button");
 const redoButton = byId<HTMLButtonElement>("redo-button");
@@ -105,12 +108,26 @@ const toastEl = byId<HTMLElement>("toast");
 let payload: SheetPayload | null = null;
 let activeView = "all";
 let activeRenderMode: SheetRenderMode = "table";
+let aiFilterActive = false;
+let aiFilterLabel = "";
 let altSelectedRowId = "";
 let lineageOpen = true;
 let dirty = false;
 let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
 let openDetailRowId = "";
+interface DetailSelectOption {
+  value: string;
+  label: string;
+}
+interface DetailSelectMenu {
+  element: HTMLElement;
+  anchor: HTMLButtonElement;
+  options: DetailSelectOption[];
+  activeIndex: number;
+  onPointerDown: (event: PointerEvent) => void;
+}
+let detailSelectMenu: DetailSelectMenu | null = null;
 let pendingFocusRowId = "";
 let proposals: SheetProposal[] = [];
 let proposalBusyId = "";
@@ -213,17 +230,64 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
   onAddColumn: () => openAddFieldDrawer(),
   onEditColumn: (columnId) => openEditFieldDrawer(columnId),
   onAddRow: () => insertNewRow({}, true),
+  onDeleteRow: (rowId) => {
+    if (!rowId || readOnly) return;
+    if (!window.confirm("删除这一行？服务端会先保留快照。")) return;
+    saveOps([{ op: "delete_rows", row_ids: [rowId] }], "已删除行");
+  },
   onAskAI: (prefill) => openAiPanelWithPrefill(prefill),
   onClearFilters: () => {
-    searchEl.value = "";
-    grid.setSearch("");
-    updateStatus();
-    scheduleContextChanged();
+    clearActiveAiFilter(true);
   },
+  onOpenDoc: (docTarget) => {
+    postToHost({
+      type: "sheet.open_doc",
+      doc_path: docTarget,
+      title: "",
+    });
+  },
+  onToast: (message) => toast(message),
 });
 
-function postToHost(message: OutgoingBridgeMessage): void {
-  window.webkit?.messageHandlers?.qmxSheet?.postMessage(message);
+function postToHost(message: OutgoingBridgeMessage | Record<string, unknown>): void {
+  hostBridge.post(message);
+}
+
+function emitToolbarState(): void {
+  if (!hostAvailable) return;
+  if (activeKind === "workbook") {
+    postToHost({ type: "sheet.toolbar_state", kind: "workbook" });
+    return;
+  }
+  if (!payload) return;
+  const allViews = currentViews();
+  const filterViews = allViews.filter(
+    (view) =>
+      !view.type ||
+      view.type === "table" ||
+      (Array.isArray(view.filters) && view.filters.length > 0) ||
+      (Array.isArray(view.row_ids) && view.row_ids.length > 0)
+  );
+  const views = filterViews.length > 0 ? filterViews : allViews;
+  const currentView = views.find((v) => v.view_id === activeView) ?? views[0];
+  const modeSpec = RENDER_MODES.find((m) => m.id === activeRenderMode) ?? RENDER_MODES[0];
+  postToHost({
+    type: "sheet.toolbar_state",
+    kind: "record",
+    active_view_id: currentView?.view_id ?? "all",
+    active_view_name: currentView?.name ?? "全部",
+    views: views.map((v) => ({ view_id: v.view_id, name: v.name })),
+    render_mode: activeRenderMode,
+    render_mode_label: modeSpec.label,
+    column_count: payload.schema.columns.length,
+    proposal_count: proposals.length,
+    script_count: scriptPayload.scripts.length + scriptPayload.recipes.length,
+    can_undo: undoStack.length > 0 && !saveBusy,
+    can_redo: redoStack.length > 0 && !saveBusy,
+    ai_filter_active: aiFilterActive,
+    ai_filter_label: aiFilterLabel,
+    read_only: readOnly,
+  });
 }
 
 function scheduleContextChanged(): void {
@@ -314,32 +378,53 @@ function normalizeRenderMode(value: unknown): SheetRenderMode {
 }
 
 function renderModeBar(): void {
-  renderModeTabsEl.innerHTML = RENDER_MODES.map(
-    (mode) =>
-      `<button class="render-mode${
-        activeRenderMode === mode.id ? " is-active" : ""
-      }" type="button" data-render-mode="${mode.id}" aria-pressed="${
-        activeRenderMode === mode.id
-      }">${mode.label}</button>`
-  ).join("");
+  const activeSpec = RENDER_MODES.find((mode) => mode.id === activeRenderMode) ?? RENDER_MODES[0];
+  modeMenuLabelEl.textContent = activeSpec.label;
+  emitToolbarState();
+  renderModeTabsEl.innerHTML = RENDER_MODES.map((mode) => {
+    const active = activeRenderMode === mode.id;
+    return `<button class="toolbar-menu-item${
+      active ? " is-active" : ""
+    }" type="button" role="menuitem" data-render-mode="${mode.id}" aria-pressed="${active}">
+      <span class="menu-item-check">${active ? "✓" : ""}</span>
+      <span class="menu-item-label">${mode.label}</span>
+    </button>`;
+  }).join("");
 }
 
 function setRenderContext(chips: string[]): void {
-  renderModeContextEl.innerHTML = chips
-    .map((chip) =>
-      chip.trimStart().startsWith("<button")
-        ? chip
-        : `<span class="render-context-chip">${chip}</span>`
-    )
-    .join("");
+  const actionChips = chips.filter((chip) => chip.trimStart().startsWith("<button"));
+  renderModeContextEl.innerHTML = actionChips.join("");
 }
 
 function tableRenderContext(): string[] {
-  const view = activeViewDefinition();
+  if (!aiFilterActive) return [];
+  const label = aiFilterLabel ? `AI 筛选：${escapeText(aiFilterLabel)}` : "AI 筛选中";
   return [
-    `视图：${escapeText(view?.name ?? "全部")}`,
-    `${grid.getRows().length.toLocaleString("zh-CN")} 行`,
+    `<button class="render-context-action is-filter-clear" type="button" data-clear-ai-filter title="点击清除筛选并显示全部行">${label} · 显示全部 ×</button>`,
   ];
+}
+
+function clearActiveAiFilter(notify = false): void {
+  if (!payload) return;
+  aiFilterActive = false;
+  aiFilterLabel = "";
+  searchEl.value = "";
+  grid.setSearch("");
+  const view = activeViewDefinition();
+  grid.setRowIdFilter(
+    Array.isArray(view?.row_ids) && view.row_ids.length > 0 ? view.row_ids : null
+  );
+  grid.setFilters(view?.filters ?? []);
+  grid.setSort(view?.sort?.column ?? "", view?.sort?.direction ?? "asc");
+  if (activeRenderMode !== "table") {
+    renderAltView();
+  } else {
+    setRenderContext(tableRenderContext());
+  }
+  updateStatus();
+  scheduleContextChanged();
+  if (notify) toast("已清除筛选，显示全部行");
 }
 
 function applyRenderMode(mode: SheetRenderMode, silent = false): void {
@@ -395,22 +480,34 @@ function renderViewTabs(): void {
     (view) =>
       !view.type ||
       view.type === "table" ||
-      (Array.isArray(view.filters) && view.filters.length > 0)
+      (Array.isArray(view.filters) && view.filters.length > 0) ||
+      (Array.isArray(view.row_ids) && view.row_ids.length > 0)
   );
   const views = filterViews.length > 0 ? filterViews : allViews;
+  const current = views.find((view) => view.view_id === activeView) ?? views[0];
+  viewMenuLabelEl.textContent = current?.name ?? "全部";
+  emitToolbarState();
   viewTabsEl.innerHTML =
     views
-      .map(
-        (view) =>
-          `<button class="view-tab${
-            view.view_id === activeView ? " is-active" : ""
-          }" type="button" data-view-id="${escapeText(view.view_id)}">${escapeText(
-            view.name
-          )}</button>`
-      )
+      .map((view) => {
+        const active = view.view_id === activeView;
+        return `<button class="toolbar-menu-item${
+          active ? " is-active" : ""
+        }" type="button" role="menuitem" data-view-id="${escapeText(view.view_id)}">
+          <span class="menu-item-check">${active ? "✓" : ""}</span>
+          <span class="menu-item-label">${escapeText(view.name)}</span>
+        </button>`;
+      })
       .join("") +
-    `<button class="view-tab-action" type="button" data-view-add title="新建视图" aria-label="新建视图">+</button>
-     <button class="view-tab-action" type="button" data-view-manage title="管理视图" aria-label="管理视图">⋯</button>`;
+    `<div class="toolbar-menu-divider" role="separator"></div>
+     <button class="toolbar-menu-item" type="button" role="menuitem" data-view-add title="新建视图">
+       <span class="menu-item-check">+</span>
+       <span class="menu-item-label">新建视图</span>
+     </button>
+     <button class="toolbar-menu-item" type="button" role="menuitem" data-view-manage title="管理视图">
+       <span class="menu-item-check">⋯</span>
+       <span class="menu-item-label">管理视图…</span>
+     </button>`;
 }
 
 function applyView(viewId: string, silent = false): boolean {
@@ -418,6 +515,11 @@ function applyView(viewId: string, silent = false): boolean {
   const view = currentViews().find((item) => item.view_id === viewId);
   if (!view) return false;
   activeView = view.view_id;
+  aiFilterActive = false;
+  aiFilterLabel = "";
+  grid.setRowIdFilter(
+    Array.isArray(view.row_ids) && view.row_ids.length > 0 ? view.row_ids : null
+  );
   grid.setFilters(view.filters);
   grid.setSort(view.sort?.column ?? "", view.sort?.direction ?? "asc");
   renderViewTabs();
@@ -514,7 +616,7 @@ function loadPayload(next: SheetPayload): void {
       aiMessages.innerHTML =
         '<div class="ai-empty">选中单元格或整行，描述你想做的修改。AI 会先给出回答；修改会进入提案队列，确认后才落盘。</div>';
     }
-    scriptsButton.textContent = "脚本配方";
+    updateScriptsButton();
     closeDrawers();
   } else if (activeDrawer === "fields" || activeDrawer === "views") {
     closeDrawers();
@@ -540,11 +642,15 @@ function loadPayload(next: SheetPayload): void {
   metaEl.textContent = `${next.rows.length.toLocaleString("zh-CN")} 行 · ${
     next.schema.columns.length
   } 列`;
+  fieldsMenuMetaEl.textContent = `${next.schema.columns.length} 列`;
   searchEl.value = preservedSearch;
   grid.setData(next);
   grid.setReadOnly(readOnly);
   if (preservedSearch) grid.setSearch(preservedSearch);
   const view = activeViewDefinition();
+  grid.setRowIdFilter(
+    Array.isArray(view?.row_ids) && view.row_ids.length > 0 ? view.row_ids : null
+  );
   grid.setFilters(view?.filters ?? []);
   grid.setSort(view?.sort?.column ?? "", view?.sort?.direction ?? "asc");
   renderViewTabs();
@@ -1100,16 +1206,7 @@ function renderDetailFieldControl(
     const current = rawCellText(rawValue);
     const options = Array.isArray(column.options) ? [...column.options] : [];
     if (current && !options.includes(current)) options.unshift(current);
-    const optionHtml = [
-      `<option value="">未选择</option>`,
-      ...options.map(
-        (opt) =>
-          `<option value="${escapeAttr(opt)}"${
-            opt === current ? " selected" : ""
-          }>${escapeText(opt)}</option>`
-      ),
-    ].join("");
-    return `<select class="detail-input" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}">${optionHtml}</select>`;
+    return `<button type="button" class="detail-input detail-select-editor" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" data-value="${escapeAttr(current)}" aria-haspopup="listbox" aria-expanded="false">${escapeText(current || "未选择")}</button>`;
   }
 
   if (column.type === "relation") {
@@ -1118,20 +1215,8 @@ function renderDetailFieldControl(
       ? rawValue.map((item) => rawCellText(item))
       : [rawCellText(rawValue)];
     const currentId = currentIds[0] ?? "";
-    const visibleTargets = targets.slice(0, 500);
-    const optionHtml = [
-      `<option value="">未关联</option>`,
-      ...visibleTargets.map(
-        (target) =>
-          `<option value="${escapeAttr(target.row_id)}"${
-            target.row_id === currentId ? " selected" : ""
-          }>${escapeText(target.display || target.row_id)}</option>`
-      ),
-      ...(currentId && !visibleTargets.some((t) => t.row_id === currentId)
-        ? [`<option value="${escapeAttr(currentId)}" selected>${escapeText(currentId)}</option>`]
-        : []),
-    ].join("");
-    return `<select class="detail-input" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}">${optionHtml}</select>`;
+    const label = targets.find((target) => target.row_id === currentId)?.display || currentId || "未关联";
+    return `<button type="button" class="detail-input detail-select-editor" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" data-value="${escapeAttr(currentId)}" aria-haspopup="listbox" aria-expanded="false">${escapeText(label)}</button>`;
   }
 
   if (column.type === "long_text") {
@@ -1161,6 +1246,7 @@ function renderDetailFieldControl(
 }
 
 function openRowDetail(rowId: string): void {
+  closeDetailSelectMenu();
   if (!payload) return;
   const row = payload.rows.find((item) => item.row_id === rowId);
   if (!row) return;
@@ -1309,6 +1395,111 @@ function formatDetailValue(value: unknown, column: SheetColumn): string {
   if (column.type === "long_text") return rawCellText(value);
   if (column.type === "relation") return formatRelationValue(column, value) || "—";
   return formatCellValue(value, column) || "—";
+}
+
+function closeDetailSelectMenu(): void {
+  const menu = detailSelectMenu;
+  if (!menu) return;
+  detailSelectMenu = null;
+  menu.anchor.setAttribute("aria-expanded", "false");
+  menu.element.remove();
+  document.removeEventListener("pointerdown", menu.onPointerDown, true);
+}
+
+function detailSelectOptions(column: SheetColumn, current: string): DetailSelectOption[] {
+  if (column.type === "relation") {
+    const targets = (payload?.relation_targets?.[column.column_id] ?? []).slice(0, 500);
+    const options: DetailSelectOption[] = [
+      { value: "", label: "未关联" },
+      ...targets.map((target) => ({ value: target.row_id, label: target.display || target.row_id })),
+    ];
+    if (current && !options.some((option) => option.value === current)) {
+      options.push({ value: current, label: current });
+    }
+    return options;
+  }
+  const values = Array.isArray(column.options) ? [...column.options] : [];
+  if (current && !values.includes(current)) values.unshift(current);
+  return [{ value: "", label: "未选择" }, ...values.map((value) => ({ value, label: value }))];
+}
+
+function openDetailSelectMenu(anchor: HTMLButtonElement, column: SheetColumn): void {
+  closeDetailSelectMenu();
+  const current = anchor.dataset.value ?? "";
+  const options = detailSelectOptions(column, current);
+  const element = document.createElement("div");
+  const menuId = `detail-select-menu-${Date.now()}`;
+  element.className = "cell-select-menu";
+  element.id = menuId;
+  element.setAttribute("role", "listbox");
+  element.setAttribute("aria-label", `${column.name}选项`);
+  anchor.setAttribute("aria-controls", menuId);
+  anchor.setAttribute("aria-expanded", "true");
+  const selectedIndex = Math.max(0, options.findIndex((option) => option.value === current));
+  const buttons = options.map((option, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = `${menuId}-${index}`;
+    button.className = "cell-select-option";
+    button.dataset.value = option.value;
+    button.textContent = option.label;
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(index === selectedIndex));
+    button.classList.toggle("is-selected", index === selectedIndex);
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeDetailSelectMenu();
+      anchor.dataset.value = option.value;
+      anchor.textContent = option.label;
+      anchor.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    element.appendChild(button);
+    return button;
+  });
+  const onPointerDown = (event: PointerEvent): void => {
+    const target = event.target as Node;
+    if (!element.contains(target) && !anchor.contains(target)) closeDetailSelectMenu();
+  };
+  document.addEventListener("pointerdown", onPointerDown, true);
+  document.body.appendChild(element);
+  detailSelectMenu = { element, anchor, options, activeIndex: selectedIndex, onPointerDown };
+  const rect = anchor.getBoundingClientRect();
+  const width = Math.max(rect.width || 180, 180);
+  element.style.width = `${width}px`;
+  const height = Math.min(element.scrollHeight || 240, 240);
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+  let top = rect.bottom + 3;
+  if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 3);
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+  buttons[selectedIndex]?.scrollIntoView?.({ block: "nearest" });
+}
+
+function moveDetailSelectMenu(delta: number): void {
+  const menu = detailSelectMenu;
+  if (!menu || menu.options.length === 0) return;
+  menu.activeIndex = (menu.activeIndex + delta + menu.options.length) % menu.options.length;
+  const buttons = Array.from(menu.element.querySelectorAll<HTMLButtonElement>(".cell-select-option"));
+  buttons.forEach((button, index) => {
+    const selected = index === menu.activeIndex;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-selected", String(selected));
+  });
+  menu.anchor.setAttribute("aria-activedescendant", buttons[menu.activeIndex]?.id ?? "");
+  buttons[menu.activeIndex]?.scrollIntoView?.({ block: "nearest" });
+}
+
+function chooseDetailSelectMenu(): void {
+  const menu = detailSelectMenu;
+  if (!menu) return;
+  const option = menu.options[menu.activeIndex];
+  closeDetailSelectMenu();
+  if (!option) return;
+  menu.anchor.dataset.value = option.value;
+  menu.anchor.textContent = option.label;
+  menu.anchor.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 const FIELD_TYPES = [
@@ -2132,11 +2323,24 @@ function sendAiPrompt(): void {
   }
 }
 
+function updateToolsBadge(): void {
+  const scriptTotal = scriptPayload.scripts.length + scriptPayload.recipes.length;
+  if (scriptTotal > 0) {
+    toolsBadgeEl.textContent = String(scriptTotal);
+    toolsBadgeEl.classList.remove("hidden");
+  } else {
+    toolsBadgeEl.textContent = "";
+    toolsBadgeEl.classList.add("hidden");
+  }
+}
+
 function updateProposalsButton(): void {
-  proposalsButton.textContent = proposals.length
-    ? `AI 提案 · ${proposals.length}`
-    : "AI 提案";
-  proposalsButton.classList.toggle("has-proposals", proposals.length > 0);
+  const count = proposals.length;
+  proposalsButton.textContent = count ? `AI 提案 · ${count}` : "AI 提案";
+  proposalsButton.classList.toggle("has-proposals", count > 0);
+  proposalsButton.classList.toggle("hidden", count === 0);
+  proposalsMenuMetaEl.textContent = count > 0 ? `${count} 待审阅` : "";
+  emitToolbarState();
 }
 
 function requestProposals(): void {
@@ -2267,6 +2471,7 @@ function applyBulkUpdates(
 function updateUndoButtons(): void {
   undoButton.disabled = undoStack.length === 0 || saveBusy;
   redoButton.disabled = redoStack.length === 0 || saveBusy;
+  emitToolbarState();
 }
 
 function undoLast(): void {
@@ -2357,8 +2562,9 @@ function rejectProposal(proposalId: string): void {
 
 function updateScriptsButton(): void {
   const total = scriptPayload.scripts.length + scriptPayload.recipes.length;
-  scriptsButton.textContent = total ? `脚本配方 · ${total}` : "脚本配方";
-  scriptsButton.classList.toggle("has-proposals", total > 0);
+  scriptsMenuMetaEl.textContent = total > 0 ? `${total}` : "";
+  updateToolsBadge();
+  emitToolbarState();
 }
 
 function requestScripts(): void {
@@ -2856,6 +3062,7 @@ function openDrawer(kind: DrawerKind): void {
 }
 
 function closeDrawers(): void {
+  closeDetailSelectMenu();
   activeDrawer = null;
   openDetailRowId = "";
   [rowDetailEl, fieldPanelEl, aiPanelEl, proposalPanelEl, scriptPanelEl, viewPanelEl].forEach(
@@ -2956,7 +3163,12 @@ function bindToolbar(): void {
   });
 
   renderModeContextEl.addEventListener("click", (event) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>(
+    const targetEl = event.target as HTMLElement;
+    if (targetEl.closest("[data-clear-ai-filter]")) {
+      clearActiveAiFilter(true);
+      return;
+    }
+    const target = targetEl.closest<HTMLElement>(
       "[data-toggle-lineage]"
     );
     if (!target) return;
@@ -3430,6 +3642,7 @@ function bindToolbar(): void {
 
   fieldsButton.addEventListener("click", toggleFieldsDrawer);
   proposalsButton.addEventListener("click", toggleProposalsPanel);
+  proposalsMenuButton.addEventListener("click", toggleProposalsPanel);
   scriptsButton.addEventListener("click", toggleScriptsPanel);
   aiButton.addEventListener("click", toggleAiPanel);
   undoButton.addEventListener("click", undoLast);
@@ -3456,6 +3669,18 @@ function bindToolbar(): void {
 
   rowDetailEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    const detailSelect = target.closest<HTMLButtonElement>(".detail-select-editor");
+    if (detailSelect) {
+      if (!payload || readOnly) return;
+      const column = payload.schema.columns.find((item) => item.column_id === detailSelect.dataset.detailCol);
+      if (!column) return;
+      if (detailSelectMenu?.anchor === detailSelect) {
+        closeDetailSelectMenu();
+        return;
+      }
+      openDetailSelectMenu(detailSelect, column);
+      return;
+    }
     const upload = target.closest<HTMLElement>("[data-upload-attachment]");
     if (upload) {
       const rowId = upload.dataset.uploadAttachment ?? "";
@@ -3567,7 +3792,7 @@ function bindToolbar(): void {
 
   rowDetailEl.addEventListener("change", (event) => {
     const control = (event.target as HTMLElement).closest<
-      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement
     >("[data-detail-col]");
     if (!control || !payload || readOnly) return;
     const rowId = control.dataset.detailRow ?? "";
@@ -3580,7 +3805,7 @@ function bindToolbar(): void {
     if (column.type === "checkbox" && control instanceof HTMLInputElement) {
       next = control.checked;
     } else {
-      const raw = control.value;
+      const raw = control instanceof HTMLButtonElement ? control.dataset.value ?? "" : control.value;
       if (column.type === "number" || column.type === "currency") {
         const cleaned = raw.replace(/[¥￥,\s]/g, "");
         if (cleaned === "") {
@@ -3626,8 +3851,29 @@ function bindToolbar(): void {
   });
 
   rowDetailEl.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
     const target = event.target as HTMLElement;
+    if (target instanceof HTMLButtonElement && target.classList.contains("detail-select-editor")) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeDetailSelectMenu();
+        return;
+      }
+      if (!detailSelectMenu) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        moveDetailSelectMenu(event.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        chooseDetailSelectMenu();
+        return;
+      }
+    }
+    if (event.key !== "Enter") return;
     if (target instanceof HTMLInputElement && target.hasAttribute("data-detail-col")) {
       event.preventDefault();
       target.blur();
@@ -3978,10 +4224,111 @@ function fixtureFromUrl(): SheetPayload {
   return payload;
 }
 
+function isWorkbookEnvelope(raw: Record<string, unknown>): boolean {
+  const kind = String(raw.kind ?? "").toLowerCase();
+  const path = String(raw.sheet_path ?? "").toLowerCase();
+  return kind === "workbook" || path.endsWith(".qsheet.json");
+}
+
+function mountWorkbookMode(envelope: SheetEnvelope): void {
+  activeKind = "workbook";
+  emitToolbarState();
+  toolbarEl.classList.add("hidden");
+  document.querySelector<HTMLElement>(".sheet-statusbar")?.classList.add("hidden");
+  gridRootEl.classList.add("hidden");
+  altViewRootEl.classList.add("hidden");
+  largeTableNotice.classList.add("hidden");
+  closeDrawers();
+  hideLoading();
+  if (workbookRootEl) {
+    workbookRootEl.classList.remove("hidden");
+    if (!workbookEngine) {
+      workbookEngine = new WorkbookEngine({
+        postMessage: (msg) => postToHost(msg),
+        showToast: (text) => toast(text),
+        onDimensionsChanged: (rows, columns) => {
+          metaEl.textContent = `${rows.toLocaleString("zh-CN")} 行 · ${columns.toLocaleString("zh-CN")} 列`;
+        },
+      });
+      workbookEngine.mount(workbookRootEl);
+    }
+    workbookEngine.load(envelope);
+    requestAnimationFrame(() => hideLoading());
+  }
+}
+
+function leaveWorkbookMode(): void {
+  if (activeKind !== "workbook") return;
+  activeKind = "record";
+  toolbarEl.classList.remove("hidden");
+  document.querySelector<HTMLElement>(".sheet-statusbar")?.classList.remove("hidden");
+  workbookRootEl?.classList.add("hidden");
+}
+
 function handleHostMessage(message: IncomingBridgeMessage): void {
+  const rawMsg = message as unknown as Record<string, unknown>;
+  if (activeKind === "workbook" && workbookEngine && rawMsg.type !== "sheet.load" && rawMsg.type !== "sheet.set_theme") {
+    if (workbookEngine.handleMessage(message)) return;
+  }
+  if (rawMsg.type === "sheet.toolbar_action") {
+    const act = String(rawMsg.action ?? "");
+    switch (act) {
+      case "set_view":
+        applyView(String(rawMsg.view_id ?? ""));
+        break;
+      case "add_view":
+        openViewPanel("add");
+        break;
+      case "manage_views":
+        openViewPanel("manage");
+        break;
+      case "set_render_mode":
+        applyRenderMode(normalizeRenderMode(rawMsg.render_mode));
+        break;
+      case "search": {
+        const q = String(rawMsg.query ?? "");
+        searchEl.value = q;
+        grid.setSearch(q);
+        if (activeRenderMode !== "table") renderAltView();
+        updateStatus();
+        scheduleContextChanged();
+        break;
+      }
+      case "open_fields":
+        toggleFieldsDrawer();
+        break;
+      case "open_proposals":
+        toggleProposalsPanel();
+        break;
+      case "open_scripts":
+        toggleScriptsPanel();
+        break;
+      case "undo":
+        undoLast();
+        break;
+      case "redo":
+        redoLast();
+        break;
+      case "add_row":
+        insertNewRow({}, true);
+        break;
+      case "clear_ai_filter":
+        clearActiveAiFilter(true);
+        break;
+      default:
+        break;
+    }
+    emitToolbarState();
+    return;
+  }
   switch (message.type) {
     case "sheet.load": {
       const { type: _type, ...rest } = message;
+      if (isWorkbookEnvelope(rest as unknown as Record<string, unknown>)) {
+        mountWorkbookMode(rest as unknown as SheetEnvelope);
+        break;
+      }
+      leaveWorkbookMode();
       loadPayload(rest as SheetPayload);
       break;
     }
@@ -4003,6 +4350,73 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
     case "sheet.set_view":
       applyView(message.view_id);
       break;
+    case "sheet.clear_filter":
+      clearActiveAiFilter(true);
+      break;
+    case "sheet.set_render_mode":
+      applyRenderMode(normalizeRenderMode(message.render_mode));
+      break;
+    case "sheet.apply_filter": {
+      if (!payload) break;
+      if (message.clear) {
+        clearActiveAiFilter(true);
+        break;
+      }
+      if (message.view_id) {
+        applyView(message.view_id, true);
+      }
+      if (Array.isArray(message.row_ids)) {
+        grid.setRowIdFilter(message.row_ids);
+      } else if (message.filters !== undefined || message.search !== undefined) {
+        grid.setRowIdFilter(null);
+      }
+      if (Array.isArray(message.filters)) {
+        grid.setFilters(message.filters);
+      }
+      if (typeof message.search === "string") {
+        searchEl.value = message.search;
+        grid.setSearch(message.search);
+      }
+      if (message.sort === null) {
+        grid.clearSort();
+      } else if (message.sort && message.sort.column) {
+        grid.setSort(
+          message.sort.column,
+          message.sort.direction === "desc" ? "desc" : "asc"
+        );
+      }
+      const hasFilter =
+        Array.isArray(message.row_ids) ||
+        (Array.isArray(message.filters) && message.filters.length > 0) ||
+        (typeof message.search === "string" && message.search.trim().length > 0);
+      aiFilterActive = hasFilter;
+      aiFilterLabel = hasFilter ? String(message.label || "").trim() : "";
+      if (message.render_mode) {
+        applyRenderMode(normalizeRenderMode(message.render_mode), true);
+      } else if (activeRenderMode !== "table") {
+        renderAltView();
+      } else {
+        setRenderContext(tableRenderContext());
+      }
+      if (message.focus_row_id) {
+        if (activeRenderMode === "table") {
+          grid.scrollToRow(message.focus_row_id);
+        } else {
+          altSelectedRowId = message.focus_row_id;
+          renderAltView();
+        }
+      }
+      updateStatus();
+      scheduleContextChanged();
+      const shown = grid.getRows().length;
+      const total = payload.rows.length;
+      toast(
+        aiFilterLabel
+          ? `${aiFilterLabel}：已显示 ${shown} / ${total} 行`
+          : `已筛选显示 ${shown} / ${total} 行`
+      );
+      break;
+    }
     case "sheet.set_read_only":
       readOnly = message.read_only;
       grid.setReadOnly(readOnly);
@@ -4291,7 +4705,8 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
 }
 
 function bootstrap(): void {
-  window.QMXSheet = { receive: handleHostMessage };
+  hostBridge.onMessage(handleHostMessage);
+  hostBridge.install();
   if (hostAvailable) {
     document.getElementById("app")?.classList.add("is-embedded");
   }
@@ -4301,9 +4716,11 @@ function bootstrap(): void {
   postToHost({ type: "sheet.ready" });
 
   if (hostAvailable) {
-    showLoading("等待宿主载入智能表…");
+    if (!payload && activeKind !== "workbook") {
+      showLoading("等待宿主载入智能表…");
+    }
     bridgeWaitTimer = window.setTimeout(() => {
-      if (!payload) {
+      if (!payload && activeKind !== "workbook") {
         showLoading("等待宿主载入智能表…（可用 ?rows=1000 本地预览）");
       }
     }, 4000);

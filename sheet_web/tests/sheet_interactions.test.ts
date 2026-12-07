@@ -44,6 +44,15 @@ function makePayload(overrides: Partial<SheetPayload> = {}): SheetPayload {
   };
 }
 
+function receiveSaveSuccess(revision = "rev000000002"): void {
+  window.QMXSheet?.receive({
+    type: "sheet.save_result",
+    ok: true,
+    message: "已保存",
+    revision,
+  });
+}
+
 beforeAll(async () => {
   const html = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf-8");
   const bodyMatch = html.match(/<body>([\s\S]*?)<\/body>/i);
@@ -128,7 +137,7 @@ describe("Smart Sheet button-by-button interactions", () => {
     expect(col.name).toBe("预算");
     expect(String(col.column_id)).toMatch(/^c_\d+$/);
 
-    window.QMXSheet?.receive({ type: "sheet.save_result", ok: true });
+    receiveSaveSuccess();
   });
 
   it("disables deleting the last remaining column", () => {
@@ -160,7 +169,7 @@ describe("Smart Sheet button-by-button interactions", () => {
     const insertedRow = (insertOps[0].rows as Array<Record<string, unknown>>)[0];
     expect(String(insertedRow.row_id)).toMatch(/^row_\d+$/);
 
-    window.QMXSheet?.receive({ type: "sheet.save_result", ok: true });
+    receiveSaveSuccess();
     const undoBtn = document.getElementById("undo-button") as HTMLButtonElement;
     expect(undoBtn.disabled).toBe(false);
 
@@ -171,7 +180,7 @@ describe("Smart Sheet button-by-button interactions", () => {
     expect(undoOps[0].op).toBe("delete_rows");
     expect(undoOps[0].row_ids).toEqual([insertedRow.row_id]);
 
-    window.QMXSheet?.receive({ type: "sheet.save_result", ok: true });
+    receiveSaveSuccess();
   });
 
   it("makes row detail drawer fields directly editable and marks derived columns read-only", () => {
@@ -201,7 +210,35 @@ describe("Smart Sheet button-by-button interactions", () => {
       { row_id: "row_1", column_id: "name", value: "项目甲-已更新" },
     ]);
 
-    window.QMXSheet?.receive({ type: "sheet.save_result", ok: true });
+    receiveSaveSuccess();
+  });
+
+  it("commits row detail select edits from the custom dropdown", () => {
+    postedMessages.length = 0;
+    window.QMXSheet?.receive({ type: "sheet.load", ...makePayload() });
+
+    document.querySelector<HTMLElement>(".grid-cell.row-index")?.click();
+    const rowDetail = document.getElementById("row-detail")!;
+    const selectButton = rowDetail.querySelector<HTMLButtonElement>(
+      '.detail-select-editor[data-detail-col="status"]'
+    );
+    expect(selectButton).not.toBeNull();
+    selectButton?.click();
+    const option = document.querySelector<HTMLButtonElement>(
+      '.cell-select-option[data-value="已完成"]'
+    );
+    expect(option).not.toBeNull();
+    option?.click();
+
+    const saveMsg = lastMessage("sheet.save_ops");
+    const ops = saveMsg?.ops as Array<Record<string, unknown>>;
+    expect(ops[0].op).toBe("update_cells");
+    expect(ops[0].cells).toEqual([
+      { row_id: "row_1", column_id: "status", value: "已完成" },
+    ]);
+    expect(document.querySelector(".cell-select-menu")).toBeNull();
+
+    receiveSaveSuccess();
   });
 
   it("dynamically toggles type-specific view config fields in Views drawer", () => {

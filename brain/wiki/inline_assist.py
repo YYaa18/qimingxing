@@ -55,12 +55,42 @@ _NEEDS_TOOLS_RE = re.compile(
 )
 _INLINE_EXCLUDED_TOOLS: Set[str] = {"ask_user", "open_qimingxing_ui"}
 
+_SHEET_SAVE_VIEW_INTENT_RE = re.compile(
+    r"(保存|新建|创建|另存|持久化|删除|删掉).*(视图|筛选)|"
+    r"(视图|筛选).*(保存|新建|创建|另存|持久化|删除|删掉)",
+    re.IGNORECASE,
+)
+_SHEET_CONTROL_VIEW_INTENT_RE = re.compile(
+    r"(只看|仅看|临时|筛选|过滤|排序|切换|恢复全部|聚焦)",
+    re.IGNORECASE,
+)
+
+
+def _sheet_tool_scope(instruction: str) -> Set[str]:
+    """Constrain clear view intents so the model cannot confuse views with data edits."""
+    clean = str(instruction or "").strip()
+    if not clean:
+        return set()
+    positive = re.sub(
+        r"(不要|不用|无需|不)(保存|新建|创建|另存|持久化)[^，。；]*",
+        "",
+        clean,
+    )
+    if _SHEET_SAVE_VIEW_INTENT_RE.search(positive):
+        return {"sheet_save_view", "sheet_read", "sheet_query"}
+    if _SHEET_CONTROL_VIEW_INTENT_RE.search(clean):
+        return {"sheet_control_view", "sheet_read", "sheet_query"}
+    return set()
+
+
 _TOOL_LABELS: Dict[str, str] = {
     "wiki_search": "正在检索知识库…",
     "wiki_read": "正在阅读知识页…",
     "doc_propose_diff": "正在生成文档修订建议…",
     "sheet_read": "正在读取智能表…",
     "sheet_query": "正在查询智能表…",
+    "sheet_control_view": "正在更新智能表筛选视图…",
+    "sheet_save_view": "正在保存智能表视图…",
     "sheet_propose_diff": "正在生成智能表修改提案…",
     "sheet_run_script": "正在运行表格脚本…",
     "sheet_script_save": "正在保存表格脚本…",
@@ -166,9 +196,10 @@ def _build_sheet_system_prompt(*, tools_enabled: bool) -> str:
         "你拥有与主对话一致的长期记忆（L1）、历史记忆召回（L2）、技能经验、近期主会话上下文以及完整知识库视图。",
         "严格遵守以下表格协作规范：",
         "1. 回答直接、克制，不要输出 `[emotion:...]` 标签，也不要把整段回复包在 ``` 代码块里。",
-        "2. 用户要求修改表格时，必须调用 `sheet_propose_diff`，携带当前 `sheet_path`、L3 中的 `base_revision` 和 `ops` 数组；不要直接写盘，也不要伪造提案成功。",
-        "3. `ops` 中的行与列必须使用稳定的 `row_id` / `column_id`，不要使用数组下标；不确定时先调用 `sheet_read` 或 `sheet_query` 核实。",
-        "4. 只做问答或分析时，不必生成提案；需要更多行时优先调用 `sheet_query`，不要编造数据。",
+        "2. 当用户要求临时「只展示某些数据 / 筛选 / 过滤 / 排序 / 切换视图或模式 / 聚焦某行 / 恢复全部」时，调用 `sheet_control_view` 直接操作左侧打开的智能表；当用户要求「保存为持久化视图 / 新建一个筛选视图 / 删除视图」时，调用 `sheet_save_view` 落盘并自动切换，不要仅在聊天中粘贴表格。",
+        "3. 用户要求修改表格数据时，必须调用 `sheet_propose_diff`，携带当前 `sheet_path`、L3 中的 `base_revision` 和 `ops` 数组；不要直接写盘，也不要伪造提案成功。",
+        "4. `ops` 中的行与列必须使用稳定的 `row_id` / `column_id`，不要使用数组下标；不确定时先调用 `sheet_read` 或 `sheet_query` 核实。",
+        "5. 只做问答或分析时，不必生成提案；需要更多行时优先调用 `sheet_query`，不要编造数据。",
     ]
     if tools_enabled:
         parts.append(
@@ -343,6 +374,12 @@ async def assemble_inline_assist_context(
             include_mcp=bool(getattr(hub, "router_include_mcp", False)),
             extra_tool_names=getattr(hub, "router_extra_tool_names", None),
         )
+        if surface_kind == "sheet":
+            tool_scope = _sheet_tool_scope(resolved_instruction)
+            if tool_scope:
+                inline_registry = ToolRegistry(
+                    tool for tool in inline_registry.list_tools() if tool.name in tool_scope
+                )
         provider_name = getattr(profile, "provider", "")
         if len(inline_registry) > 0 and (
             provider_name != "mock"

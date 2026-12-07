@@ -214,6 +214,32 @@
       "reason": "智能表是工作区详情中的可编辑 WebView Pane，由表格路由与 bridge 管理。"
     },
     {
+      "id": "page.sheet-header-toolbar",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/SheetHeaderToolbar.swift",
+        "symbol": "SheetHeaderToolbar"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Sheets.swift",
+        "symbol": "WorkspaceRootView"
+      },
+      "status": "custom-shell",
+      "reason": "智能表顶栏是工作区详情外壳的一部分，按结构化表与自由表模式切换原生控件。"
+    },
+    {
+      "id": "page.sheet-doc-preview-drawer",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/SheetDocPreviewDrawer.swift",
+        "symbol": "SheetDocPreviewDrawer"
+      },
+      "entryPoint": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Workspace/WorkspaceRootView+Sheets.swift",
+        "symbol": "WorkspaceRootView"
+      },
+      "status": "custom-shell",
+      "reason": "表格内活文档预览是详情路由中的侧滑抽屉，由表格 Pane 的文档 bridge 管理。"
+    },
+    {
       "id": "page.veins-center",
       "source": {
         "path": "shell_macos/Sources/QimingxingUI/Features/Veins/VeinsCenterView.swift",
@@ -823,9 +849,9 @@
         "symbol": "QMXChatComposer<LeadingAccessory: View>"
       },
       "usage": {
-        "when": "主会话、Worker 共创等需要模型、附件、工作区引用和发送/停止能力的多行输入区。",
+        "when": "主会话、Worker 共创等需要模型、附件、工作区引用、技能调用和发送/停止能力的多行输入区。",
         "notWhen": "单行搜索框、无模型服务的通用输入区，或不需要工作区上下文的轻量聊天壳。",
-        "example": "QMXChatComposer(brainClient: client, text: $text, attachments: $attachments, contextRefs: $contextRefs, isBusy: isBusy, onSubmit: submit)"
+        "example": "QMXChatComposer(brainClient: client, text: $text, attachments: $attachments, contextRefs: $contextRefs, selectedSkillIDs: $selectedSkillIDs, isBusy: isBusy, onSubmit: submit)"
       },
       "tokens": [
         "semantic.light.surface.canvas",
@@ -846,20 +872,27 @@
         "with-attachment",
         "with-context-ref",
         "uploading",
-        "busy"
+        "busy",
+        "with-context-refs",
+        "with-selected-skill",
+        "resource-palette-open",
+        "skill-palette-open"
       ],
       "dependencies": [
         "BrainClient",
         "WorkspaceStore",
         "MediaItem",
         "QuickEntryContextRef",
+        "DiscoverableSkill",
+        "ComposerPaletteModel",
         "NSOpenPanel",
         "语音通知"
       ],
       "accessibility": [
         "输入框与发送/停止按钮需要明确 label",
         "busy 状态同时使用文字与图标",
-        "附件和引用支持删除"
+        "附件、引用和技能均支持删除",
+        "技能候选支持键盘 ↑↓ 循环、Enter 选择与 Esc 关闭"
       ],
       "previews": [
         {
@@ -892,9 +925,12 @@
       "notes": [
         "输入上限 7 行，上下文引用上限 8 个，候选最多展示 20 个。",
         "@ 选择器区分专职代理目标与工作区资料引用。",
+        "@ 与 / 使用独立资源/技能选择器，仅在词首或空白后触发，避免邮箱、URL 与路径误触。",
+        "技能按启明星/经验/Claude Code/Agent Skills/其他来源分组；仅展示 active、integrity_ok、未安全阻断且 user_invocable 的条目。",
+        "allowed-tools 仅为来源元数据，不授予任何权限；read_only 外部技能以只读标签展示。",
         "服务耦合较强；独立组件测试需要 mock BrainClient。"
       ],
-      "verifiedAt": "2026-12-05"
+      "verifiedAt": "2026-12-07"
     },
     {
       "id": "swift.output-card",

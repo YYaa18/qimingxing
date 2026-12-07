@@ -171,6 +171,7 @@ enum UIPreviewDumper {
 
         let inputStateContext = QuickEntryInputState()
         inputStateContext.isExpanded = false
+        inputStateContext.selectedSkillIDs = ["code-review"]
         inputStateContext.contextRefs = [
             QuickEntryContextRef(
                 kind: "live_sheet",

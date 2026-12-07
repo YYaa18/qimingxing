@@ -189,21 +189,7 @@ extension WorkspaceRootView {
                 }
                 .clipped()
             }
-            .background {
-                ZStack {
-                    QMXTheme.driveCanvasBed
-                    LinearGradient(
-                        colors: [
-                            QMXTheme.spaceToday.opacity(0.045),
-                            QMXTheme.spaceToday.opacity(0.012),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: UnitPoint(x: 0.5, y: 0.30)
-                    )
-                }
-                .allowsHitTesting(false)
-            }
+            .background(QMXTheme.surface)
     }
 
     private func todayDeskMasthead(

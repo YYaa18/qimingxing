@@ -181,8 +181,14 @@ def create_app(
             wiki_store=wiki_store,
             config=cfg,
         )
+    from brain.skills.client_catalog import ClientSkillCatalog
     from brain.skills.external_store import ExternalSkillStore
 
+    client_skill_catalog = (
+        ClientSkillCatalog(cfg.tools.compat_skills)
+        if cfg.tools.compat_skills.enabled
+        else None
+    )
     external_skill_store = (
         ExternalSkillStore(cfg.tools.external_skills, backend)
         if cfg.tools.external_skills.enabled
@@ -202,6 +208,8 @@ def create_app(
         intent_detector=intent_detector,
         screen_router=screen_router,
         skill_manager=skill_manager,
+        client_skill_catalog=client_skill_catalog,
+        external_skill_store=external_skill_store,
         wiki_organizer=wiki_organizer,
         asr_provider=asr_provider,
         tts_provider=tts_provider,
@@ -250,6 +258,7 @@ def create_app(
         memory_retriever=retriever,
         skill_manager=skill_manager,
         context_builder=context_builder,
+        client_skill_catalog=client_skill_catalog,
         wiki_store=wiki_store,
         external_skill_store=external_skill_store,
         wiki_organizer=wiki_organizer,
@@ -558,6 +567,7 @@ def create_app(
         probe_transport=probe_transport,
         wiki_store=wiki_store,
         external_skill_store=external_skill_store,
+        client_skill_catalog=client_skill_catalog,
         vein_store=vein_store,
     )
     app.include_router(build_memory_router(deps=deps))

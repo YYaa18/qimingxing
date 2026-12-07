@@ -7,5 +7,6 @@
 | [0001 Host Capability Bridge](0001-host-capability-bridge.md) | Protocol v1.0 上的原生宿主能力桥接 | accepted |
 | [0002 Live Document Workbench](0002-live-doc-workbench-and-surface-protocol.md) | Live Document 与 `surface.*` 协同协议 | accepted |
 | [0003 Smart Table Workbench](0003-live-sheet-workbench-and-quickentry-context.md) | Smart Table、持久化配方与 QuickEntry 跨工作区上下文 | accepted |
+| [0004 Provider-Agnostic Voice](0004-provider-agnostic-voice.md) | 公共语音会话分层、Google Live 适配边界与语音体验增强 | accepted |
 
 当前接口契约见 [docs/current/protocol-*.md](../current)。

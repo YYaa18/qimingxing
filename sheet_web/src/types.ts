@@ -52,6 +52,7 @@ export interface SheetView {
   name: string;
   type?: SheetRenderMode | string;
   filters?: SheetFilter[];
+  row_ids?: string[];
   sort?: { column: string; direction: "asc" | "desc" };
   group_by?: string;
   title_column?: string;
@@ -116,6 +117,20 @@ export type IncomingBridgeMessage =
   | { type: "sheet.mark_saved"; revision: string }
   | { type: "sheet.focus_row"; row_id: string }
   | { type: "sheet.set_view"; view_id: string }
+  | {
+      type: "sheet.apply_filter";
+      row_ids?: string[];
+      filters?: SheetFilter[];
+      search?: string;
+      sort?: { column: string; direction?: "asc" | "desc" } | null;
+      view_id?: string;
+      render_mode?: SheetRenderMode;
+      focus_row_id?: string;
+      label?: string;
+      clear?: boolean;
+    }
+  | { type: "sheet.clear_filter" }
+  | { type: "sheet.set_render_mode"; render_mode: SheetRenderMode }
   | { type: "sheet.set_read_only"; read_only: boolean }
   | { type: "sheet.proposals"; proposals: SheetProposal[] }
   | {
@@ -251,6 +266,11 @@ export type OutgoingBridgeMessage =
       sheet_path: string;
       row_id: string;
       column_id: string;
+    }
+  | {
+      type: "sheet.open_ai_drawer";
+      prompt: string;
+      toggle: boolean;
     }
   | {
       type: "sheet.open_attachment";

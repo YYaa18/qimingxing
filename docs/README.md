@@ -17,7 +17,7 @@
 | :--- | :--- |
 | 了解系统全貌 | [当前架构](current/architecture.md)、根目录 [README](../README.md)、[GLOSSARY](../GLOSSARY.md) |
 | 修改协议或宿主桥接 | [Host Capabilities](current/protocol-host-capabilities.md)、[Surface](current/protocol-surface.md)、[Smart Table](current/protocol-sheet.md)、相关 ADR |
-| 修改模型或 Provider | [DeepSeek](current/deepseek-api-adaptation.md)、[Gemini](current/gemini-api-adaptation.md) |
+| 修改模型或 Provider | [DeepSeek](current/deepseek-api-adaptation.md)、[Gemini](current/gemini-api-adaptation.md)、[公共语音架构](adr/0004-provider-agnostic-voice.md) |
 | 修改 Worker、Trace、Evolution | [当前行为摘要](current/workers-and-trace.md)、[完整规格](current/trace-observability-evolution-spec.md)、[Agent 指南](agents/trace-observability.md) |
 | 设计或评审能力测试 | [Agent harness 测试方法研究](current/agent-harness-testing-research.md) |
 | 修改 UI | [UI Catalog AI Index](../ui-catalog/AI_INDEX.md)、[UI 维护规范](agents/ui-catalog.md) |
@@ -40,6 +40,7 @@
 | [Smart Table](current/protocol-sheet.md) | Protocol | current | `live_sheet` 当前对接契约 |
 | [DeepSeek](current/deepseek-api-adaptation.md) | API | current | DeepSeek 能力适配 |
 | [Gemini](current/gemini-api-adaptation.md) | API | current | Gemini Native 能力适配 |
+| [Provider-Agnostic Voice](adr/0004-provider-agnostic-voice.md) | ADR | accepted | 公共语音会话分层、Google Live 适配边界与语音体验增强方案 |
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
 

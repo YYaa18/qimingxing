@@ -45,6 +45,7 @@ class WorkerContextBundle:
     text: str = ""
     injected_skill_ids: List[str] = field(default_factory=list)
     injected_external_skill_ids: List[str] = field(default_factory=list)
+    injected_client_skill_ids: List[str] = field(default_factory=list)
     injected_wiki_paths: List[str] = field(default_factory=list)
     section_tokens: Dict[str, int] = field(default_factory=dict)
     decision_usages: List[LLMUsage] = field(default_factory=list)
@@ -604,6 +605,8 @@ async def build_worker_context(
     skill_visibility: str = "inherit",
     allowed_skill_tags: Optional[Sequence[str]] = None,
     pinned_skill_ids: Optional[Sequence[str]] = None,
+    selected_skill_ids: Optional[Sequence[str]] = None,
+    client_skill_catalog: Any = None,
 ) -> WorkerContextBundle:
     """Recall four cheap context blocks for a background Worker.
 
@@ -674,7 +677,7 @@ async def build_worker_context(
             label="skills",
             fallback=("", 0, []),
         )
-        if policy.recall_skills
+        if policy.recall_skills and not selected_skill_ids
         else _empty_triple(),
         _safe_load(
             _load_recent_work_history(
@@ -717,7 +720,7 @@ async def build_worker_context(
             label="external_skill_cards",
             fallback=("", 0, []),
         )
-        if policy.recall_external_skills
+        if policy.recall_external_skills and not selected_skill_ids
         else _empty_triple(),
     )
 
@@ -728,9 +731,35 @@ async def build_worker_context(
     wiki_block, wiki_tokens, wiki_paths = wiki_result
     external_block, external_tokens, external_skill_ids = external_result
 
+    explicit_result = None
+    if selected_skill_ids:
+        # Explicit IDs suppress automatic skill recall. Profile pins are
+        # merged without mutating the Profile; the runner clears both for lean.
+        from brain.skills.explicit import resolve_explicit_skills
+
+        explicit_cap = max(
+            0,
+            min(
+                _SKILLS_TOKENS + 320,
+                max_tokens - count(_CONTEXT_HEADER) - count("\n\n"),
+            ),
+        )
+        explicit_result = await resolve_explicit_skills(
+            [*selected_skill_ids, *(pinned_skill_ids or [])],
+            backend=backend,
+            external_skill_store=external_store_for_context,
+            client_skill_catalog=client_skill_catalog,
+            max_tokens=explicit_cap,
+        )
+        skills_result = ("", 0, [])
+        external_result = ("", 0, [])
+        skills_block, skills_tokens, skill_ids = skills_result
+        external_block, external_tokens, external_skill_ids = external_result
+
     sections = [
         block
         for block in (
+            *(([explicit_result.text] if explicit_result is not None and explicit_result.text else [])),
             l1_block,
             memory_block,
             skills_block,
@@ -742,6 +771,9 @@ async def build_worker_context(
     ]
     if not sections:
         return WorkerContextBundle(
+            injected_skill_ids=(explicit_result.injected_local_ids if explicit_result else []),
+            injected_external_skill_ids=(explicit_result.injected_external_ids if explicit_result else []),
+            injected_client_skill_ids=(explicit_result.injected_client_ids if explicit_result else []),
             section_tokens={
                 "l1_profile": l1_tokens,
                 "recalled_memories": memory_tokens,
@@ -758,8 +790,9 @@ async def build_worker_context(
     fitted = _fit_to_tokens(f"{_CONTEXT_HEADER}\n\n{body}", max_tokens, count)
     return WorkerContextBundle(
         text=fitted,
-        injected_skill_ids=skill_ids,
-        injected_external_skill_ids=external_skill_ids,
+        injected_skill_ids=(explicit_result.injected_local_ids if explicit_result else skill_ids),
+        injected_external_skill_ids=(explicit_result.injected_external_ids if explicit_result else external_skill_ids),
+        injected_client_skill_ids=(explicit_result.injected_client_ids if explicit_result else []),
         injected_wiki_paths=wiki_paths,
         section_tokens={
             "l1_profile": l1_tokens,

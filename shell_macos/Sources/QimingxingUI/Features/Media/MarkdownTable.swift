@@ -14,8 +14,8 @@ struct QMXMarkdownTable: Identifiable, Equatable {
     let totalColumns: Int
 
     var summary: String {
-        let rowsLabel = totalRows > rows.count ? "\(rows.count)+" : "\(totalRows)"
-        let columnsLabel = totalColumns > columns.count ? "\(columns.count)+" : "\(totalColumns)"
+        let rowsLabel = (!rows.isEmpty && totalRows > rows.count) ? "\(rows.count)+" : "\(totalRows)"
+        let columnsLabel = (!columns.isEmpty && totalColumns > columns.count) ? "\(columns.count)+" : "\(totalColumns)"
         return "\(rowsLabel) 行 × \(columnsLabel) 列"
     }
 }
@@ -324,17 +324,20 @@ struct QMXTableNotice: View {
     var media: MediaItem?
     var onOpen: (() -> Void)?
     var isStreaming: Bool = false
+    var actionLabel: String = "媒体区"
 
     init(
         table: QMXMarkdownTable,
         media: MediaItem? = nil,
         onOpen: (() -> Void)? = nil,
-        isStreaming: Bool = false
+        isStreaming: Bool = false,
+        actionLabel: String = "媒体区"
     ) {
         self.table = table
         self.media = media
         self.onOpen = onOpen
         self.isStreaming = isStreaming
+        self.actionLabel = actionLabel
     }
 
     init(
@@ -344,7 +347,8 @@ struct QMXTableNotice: View {
         isStreaming: Bool,
         rawMarkdown: String = "",
         media: MediaItem? = nil,
-        onOpen: (() -> Void)? = nil
+        onOpen: (() -> Void)? = nil,
+        actionLabel: String = "媒体区"
     ) {
         self.table = QMXMarkdownTable(
             id: 0,
@@ -360,6 +364,7 @@ struct QMXTableNotice: View {
         self.media = media
         self.onOpen = onOpen
         self.isStreaming = isStreaming
+        self.actionLabel = actionLabel
     }
 
     private var canOpen: Bool {
@@ -372,7 +377,7 @@ struct QMXTableNotice: View {
                 content(showsAction: true)
             }
             .buttonStyle(.plain)
-            .help("在媒体区查看完整表格")
+            .help("查看完整表格")
         } else {
             content(showsAction: false)
         }
@@ -415,7 +420,7 @@ struct QMXTableNotice: View {
             }
 
             if showsAction {
-                Text("媒体区")
+                Text(actionLabel)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(QMXTheme.textSecondary)
                 Image(systemName: "arrow.right")

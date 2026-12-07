@@ -36,6 +36,7 @@ struct VeinCanvasView: View {
     @State private var chatInputText: String = ""
     @State private var chatAttachments: [StagedAttachment] = []
     @State private var chatContextRefs: [QuickEntryContextRef] = []
+    @State private var chatSelectedSkillIDs: [String] = []
     @State private var drawerTurnIDs: [String] = []
     @State private var pendingRefreshTurnID: String? = nil
 
@@ -1310,7 +1311,8 @@ struct VeinCanvasView: View {
                 text: $chatInputText,
                 attachments: $chatAttachments,
                 contextRefs: $chatContextRefs,
-                placeholder: "围绕脉络提问，或直接说「给某分支加个需求节点 / 写条备注」…",
+                selectedSkillIDs: $chatSelectedSkillIDs,
+                placeholder: "围绕脉络提问；@ 引用资料，/ 使用技能…",
                 isBusy: brainClient.isGenerating,
                 busyStatusText: brainClient.toolStatusText.isEmpty ? "正在分析并同步脉络…" : brainClient.toolStatusText,
                 onSubmit: submitVeinChat,
@@ -1417,7 +1419,7 @@ struct VeinCanvasView: View {
 
     private func submitVeinChat() {
         let trimmed = chatInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !chatAttachments.isEmpty else { return }
+        guard !trimmed.isEmpty || !chatAttachments.isEmpty || !chatSelectedSkillIDs.isEmpty else { return }
 
         // Always include the active Vein map ref so the model has full topology + map_id for mutate_vein_node
         var refsPayload = chatContextRefs.map(\.payload)
@@ -1434,13 +1436,16 @@ struct VeinCanvasView: View {
         }
 
         let stagedAttachments = chatAttachments
+        let stagedSkills = chatSelectedSkillIDs
         chatInputText = ""
         chatAttachments.removeAll()
+        chatSelectedSkillIDs = []
 
         if let turnId = brainClient.sendText(
             trimmed,
             attachments: stagedAttachments,
-            contextRefs: refsPayload
+            contextRefs: refsPayload,
+            skillIDs: stagedSkills
         ) {
             drawerTurnIDs.append(turnId)
             pendingRefreshTurnID = turnId
@@ -1466,6 +1471,7 @@ struct VeinCanvasView: View {
         connectingSourceID = nil
         connectingHoverTargetID = nil
         chatContextRefs.removeAll()
+        chatSelectedSkillIDs = []
         drawerTurnIDs.removeAll()
     }
 }

@@ -10,6 +10,7 @@ struct ChineseIMETextView: NSViewRepresentable {
     let placeholder: String
     let onSubmit: () -> Void
     let onEscape: () -> Void
+    var onKeyCommand: ((ComposerPaletteKey) -> Bool)? = nil
     let onPasteImage: (Data) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -51,6 +52,7 @@ struct ChineseIMETextView: NSViewRepresentable {
         tv.placeholder = placeholder
         tv.onSubmit = onSubmit
         tv.onEscape = onEscape
+        tv.onKeyCommand = onKeyCommand
         tv.onPasteImage = onPasteImage
 
         scroll.documentView = tv
@@ -84,6 +86,7 @@ struct ChineseIMETextView: NSViewRepresentable {
         tv.placeholder = placeholder
         tv.onSubmit = onSubmit
         tv.onEscape = onEscape
+        tv.onKeyCommand = onKeyCommand
         tv.onPasteImage = onPasteImage
 
         let width = nsView.contentSize.width

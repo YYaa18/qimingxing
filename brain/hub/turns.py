@@ -43,6 +43,7 @@ from brain.memory.models import MemoryFact, MemorySkill, WorkHistoryRecord, new_
 from brain.media_cache import MediaCache
 from brain.prompts import build_turn_system_prompt
 from brain.providers import is_deepseek_profile
+from brain.skills.explicit import resolve_explicit_skills
 from brain.rich_content import (
     clean_answer_and_sources,
     collect_media,
@@ -218,6 +219,7 @@ class TurnStreamMixin:
         attachments: Optional[List[str]] = None,
         context_refs: Optional[List[WorkspaceContextRef]] = None,
         worker_slug: Optional[str] = None,
+        selected_skill_ids: Optional[List[str]] = None,
         allow_worker_mention_fallback: bool = True,
         turn_mode: str = "default",
         source_text: str = "",
@@ -234,6 +236,7 @@ class TurnStreamMixin:
                 attachments=attachments,
                 context_refs=context_refs,
                 worker_slug=worker_slug,
+                selected_skill_ids=selected_skill_ids,
                 allow_worker_mention_fallback=allow_worker_mention_fallback,
                 turn_mode=turn_mode,
                 source_text=source_text,
@@ -627,6 +630,7 @@ class TurnStreamMixin:
         attachments: Optional[List[str]] = None,
         context_refs: Optional[List[WorkspaceContextRef]] = None,
         worker_slug: Optional[str] = None,
+        selected_skill_ids: Optional[List[str]] = None,
         allow_worker_mention_fallback: bool = True,
         turn_mode: str = "default",
         source_text: str = "",
@@ -921,6 +925,7 @@ class TurnStreamMixin:
                         mandate=spec_mandate.to_dict(),
                         origin="mention_worker",
                         worker_slug=matched_worker.slug,
+                        selected_skill_ids=list(selected_skill_ids or []),
                         context_refs=[ref.model_dump(mode="json") for ref in frozen_refs],
                         context_text=direct_context_text,
                         trace_id=trace_id,
@@ -1075,6 +1080,10 @@ class TurnStreamMixin:
             )
 
             async def _fetch_skills() -> List[MemorySkill]:
+                if selected_skill_ids:
+                    # Explicit selections suppress automatic skill recall, even
+                    # when some selected IDs later prove unknown or unsafe.
+                    return []
                 if (
                     not retrieval_policy.recall_skills
                     or self.memory_backend is None
@@ -1214,6 +1223,13 @@ class TurnStreamMixin:
                 has_facts=bool(core_facts),
                 has_summary=bool(rolling_summary.strip()),
             )
+            explicit_skills = await resolve_explicit_skills(
+                selected_skill_ids,
+                backend=self.memory_backend,
+                external_skill_store=self.external_skill_store,
+                client_skill_catalog=self.client_skill_catalog,
+                max_tokens=max(0, int(getattr(resolved_budget, "skills_cap", 0) or 0)),
+            )
             built = self.context_builder.build(
                 user_text=user_text,
                 user_content=user_content,
@@ -1226,12 +1242,14 @@ class TurnStreamMixin:
                 recalled_skills=recalled_skills,
                 extra_l3_sections=extra_l3_sections,
                 priority_l3_sections=priority_l3_sections,
+                explicit_skill_sections=[explicit_skills.text] if explicit_skills.text else None,
                 context_refs_l3=context_refs_l3 or None,
                 retrieval_ms=retrieval_ms,
                 system_base_prompt=effective_system_prompt,
                 resolved_budget=resolved_budget,
                 tools_tokens=estimate_tools_tokens(tools_schema),
                 session_id=active_session_id,
+                injected_skill_ids=explicit_skills.injected_ids,
             )
             built.stats.pre_llm_ms = round((time.perf_counter() - started) * 1000.0, 2)
             built.stats.tool_bucket = tool_bucket

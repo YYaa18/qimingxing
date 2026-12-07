@@ -12,8 +12,52 @@
           <h1 id="sheet-title" class="sheet-title">智能表格</h1>
           <span id="sheet-meta" class="sheet-meta"></span>
         </div>
-        <nav id="view-tabs" class="view-tabs" aria-label="表格视图"></nav>
+
+        <div class="toolbar-dropdown" data-dropdown="views">
+          <button
+            id="view-menu-trigger"
+            class="toolbar-button toolbar-dropdown-trigger"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            title="切换或管理筛选视图"
+          >
+            <span class="dropdown-prefix">视图</span>
+            <span id="view-menu-label" class="dropdown-value">全部</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+          </button>
+          <nav
+            id="view-tabs"
+            class="toolbar-dropdown-menu"
+            role="menu"
+            aria-label="表格视图"
+          ></nav>
+        </div>
+
+        <div class="toolbar-dropdown" data-dropdown="modes">
+          <button
+            id="mode-menu-trigger"
+            class="toolbar-button toolbar-dropdown-trigger"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            title="切换表格呈现模式"
+          >
+            <span id="mode-menu-label" class="dropdown-value">主表格</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+          </button>
+          <div
+            id="render-mode-tabs"
+            class="toolbar-dropdown-menu"
+            role="menu"
+            aria-label="视图呈现方式"
+          ></div>
+        </div>
+
+        <div id="render-mode-context" class="render-context"></div>
+
         <div class="toolbar-spacer"></div>
+
         <input
           id="grid-search"
           class="search-input"
@@ -23,11 +67,52 @@
           spellcheck="false"
           aria-label="搜索表格"
         />
-        <button id="undo-button" class="toolbar-button toolbar-icon" type="button" title="撤销 (⌘Z)" aria-label="撤销" disabled>↶</button>
-        <button id="redo-button" class="toolbar-button toolbar-icon" type="button" title="重做 (⇧⌘Z)" aria-label="重做" disabled>↷</button>
-        <button id="fields-button" class="toolbar-button" type="button">字段</button>
-        <button id="proposals-button" class="toolbar-button" type="button">AI 提案</button>
-        <button id="scripts-button" class="toolbar-button" type="button">脚本配方</button>
+
+        <button id="proposals-button" class="toolbar-button hidden" type="button">AI 提案</button>
+
+        <div class="toolbar-dropdown" data-dropdown="tools">
+          <button
+            id="tools-menu-trigger"
+            class="toolbar-button toolbar-dropdown-trigger"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            title="字段、脚本、提案与撤销"
+          >
+            <span class="dropdown-value">工具</span>
+            <span id="tools-badge" class="toolbar-badge hidden"></span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+          </button>
+          <div
+            id="tools-menu"
+            class="toolbar-dropdown-menu is-align-right"
+            role="menu"
+            aria-label="表格工具"
+          >
+            <button id="fields-button" class="toolbar-menu-item" type="button" role="menuitem">
+              <span class="menu-item-label">字段管理</span>
+              <span id="fields-menu-meta" class="menu-item-meta"></span>
+            </button>
+            <button id="proposals-menu-button" class="toolbar-menu-item" type="button" role="menuitem">
+              <span class="menu-item-label">AI 提案</span>
+              <span id="proposals-menu-meta" class="menu-item-meta"></span>
+            </button>
+            <button id="scripts-button" class="toolbar-menu-item" type="button" role="menuitem">
+              <span class="menu-item-label">脚本配方</span>
+              <span id="scripts-menu-meta" class="menu-item-meta"></span>
+            </button>
+            <div class="toolbar-menu-divider" role="separator"></div>
+            <button id="undo-button" class="toolbar-menu-item" type="button" role="menuitem" title="撤销 (⌘Z)" disabled>
+              <span class="menu-item-label">撤销</span>
+              <span class="menu-item-shortcut">⌘Z</span>
+            </button>
+            <button id="redo-button" class="toolbar-menu-item" type="button" role="menuitem" title="重做 (⇧⌘Z)" disabled>
+              <span class="menu-item-label">重做</span>
+              <span class="menu-item-shortcut">⇧⌘Z</span>
+            </button>
+          </div>
+        </div>
+
         <button id="ai-button" class="toolbar-button" type="button">⌘J 协同</button>
         <button id="add-row-button" class="toolbar-button primary" type="button">
           + 新建行
@@ -36,14 +121,10 @@
 
       <div id="large-table-notice" class="large-table-notice hidden" role="status"></div>
 
-      <nav id="render-mode-bar" class="render-mode-bar" aria-label="视图呈现方式">
-        <div id="render-mode-tabs" class="render-modes"></div>
-        <div id="render-mode-context" class="render-context"></div>
-      </nav>
-
       <main class="sheet-surface">
         <div id="grid-root" class="grid-root" aria-label="智能表格"></div>
         <div id="alt-view-root" class="alt-view-root hidden" aria-label="智能表视图"></div>
+        <div id="workbook-root" class="workbook-root hidden" aria-label="自由电子表格" style="position:absolute;inset:0;z-index:20;"></div>
         <div id="loading-state" class="loading-state">
           <span class="loading-dot"></span>
           <span>正在载入智能表…</span>
