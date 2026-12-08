@@ -4,9 +4,20 @@ import {
   type ContextMenuItem,
 } from "./core/context_menu";
 import {
+  isAutonomousTaskSheet,
+  renderTaskActionButton,
+} from "./tasks/task_controls";
+import {
+  closeSchedulePicker,
+  openSchedulePickerPopover,
+} from "./tasks/schedule_picker";
+import {
+  attachmentIconSvg,
+  attachmentItems,
   columnWidth,
   fieldTypeIcon,
   fieldTypeLabel,
+  formatAttachmentSize,
   formatCellValue,
   pillPaletteTone,
   rawCellText,
@@ -55,6 +66,10 @@ export interface GridCallbacks {
   onAskAI?: (prefill?: string) => void;
   onClearFilters?: () => void;
   onOpenDoc?: (docTarget: string) => void;
+  onOpenAttachment?: (assetId: string, name: string) => void;
+  onPickAttachment?: (rowId: string, columnId: string) => void;
+  onRunRowTask?: (rowId: string) => void;
+  onCancelRowTask?: (rowId: string) => void;
   onToast?: (message: string) => void;
 }
 
@@ -286,6 +301,8 @@ export class VirtualSheetGrid {
   private selecting = false;
   private selectedRowId = "";
   private readOnly = false;
+  private isTaskSheet = false;
+  private pendingTaskRowIds = new Set<string>();
   private relationTargets: Record<string, RelationTarget[]> = {};
   private proposedCells = new Set<string>();
   private proposedRows = new Set<string>();
@@ -335,11 +352,32 @@ export class VirtualSheetGrid {
     this.selecting = false;
     this.selectedRowId = "";
     this.readOnly = Boolean(payload.read_only);
+    this.isTaskSheet = isAutonomousTaskSheet(payload);
     this.relationTargets = payload.relation_targets ?? {};
     this.proposedCells = new Set<string>();
     this.proposedRows = new Set<string>();
     this.scrollEl.scrollTop = 0;
     this.renderHeader();
+    this.apply(false);
+  }
+
+  setPendingTaskRows(rowIds: Iterable<string>): void {
+    this.pendingTaskRowIds = new Set(rowIds);
+    this.renderVisible(true);
+  }
+
+  /**
+   * Incrementally syncs updated rows from background polling without resetting
+   * scroll position, selection, filters, or interrupting an active cell edit.
+   */
+  syncRowsInPlace(rows: SheetRow[]): void {
+    this.allRows = Array.isArray(rows) ? rows : [];
+    const hasInlineEditor = Boolean(
+      this.rowsEl.querySelector("input, textarea, select")
+    );
+    if (hasInlineEditor || this.selectMenu !== null) {
+      return;
+    }
     this.apply(false);
   }
 
@@ -543,6 +581,7 @@ export class VirtualSheetGrid {
   }
 
   private closeSelectMenu(): void {
+    closeSchedulePicker();
     const menu = this.selectMenu;
     if (!menu) return;
     this.selectMenu = null;
@@ -828,6 +867,48 @@ export class VirtualSheetGrid {
 
     this.rowsEl.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      const taskRunBtn = target.closest<HTMLElement>("[data-task-run]");
+      if (taskRunBtn && this.callbacks.onRunRowTask) {
+        const rid = (taskRunBtn.dataset.taskRun ?? "").trim();
+        if (rid) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.callbacks.onRunRowTask(rid);
+          return;
+        }
+      }
+      const taskCancelBtn = target.closest<HTMLElement>("[data-task-cancel]");
+      if (taskCancelBtn && this.callbacks.onCancelRowTask) {
+        const rid = (taskCancelBtn.dataset.taskCancel ?? "").trim();
+        if (rid) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.callbacks.onCancelRowTask(rid);
+          return;
+        }
+      }
+      const openAttachmentBtn = target.closest<HTMLElement>("[data-open-attachment]");
+      if (openAttachmentBtn && !event.shiftKey && this.callbacks.onOpenAttachment) {
+        const assetId = (openAttachmentBtn.dataset.openAttachment ?? "").trim();
+        const name = (openAttachmentBtn.dataset.attachmentName ?? "").trim() || assetId;
+        if (assetId) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.callbacks.onOpenAttachment(assetId, name);
+          return;
+        }
+      }
+      const uploadAttachmentBtn = target.closest<HTMLElement>("[data-upload-attachment]");
+      if (uploadAttachmentBtn && !event.shiftKey && !this.readOnly && this.callbacks.onPickAttachment) {
+        const rid = (uploadAttachmentBtn.dataset.uploadAttachment ?? "").trim();
+        const cid = (uploadAttachmentBtn.dataset.attachmentColumn ?? "").trim();
+        if (rid && cid) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.callbacks.onPickAttachment(rid, cid);
+          return;
+        }
+      }
       const docChip = target.closest<HTMLElement>(".cell-doc-chip[data-doc-target]");
       if (docChip && !event.shiftKey && this.callbacks.onOpenDoc) {
         const docTarget = (docChip.dataset.docTarget ?? "").trim();
@@ -1143,7 +1224,15 @@ export class VirtualSheetGrid {
     if (!row || !column) return;
     if (column.type === "formula" || column.type === "ai") return;
     if (column.type === "lookup" || column.type === "rollup") return;
-    if (column.type === "attachment") return;
+    if (column.type === "attachment") {
+      const existing = attachmentItems(row[columnId]);
+      if (existing.length === 0 && this.callbacks.onPickAttachment) {
+        this.callbacks.onPickAttachment(rowId, columnId);
+      } else {
+        this.callbacks.onOpenRow(rowId);
+      }
+      return;
+    }
     const value = row[columnId];
     if (column.type === "checkbox") {
       this.callbacks.onEditCell(rowId, columnId, !Boolean(value));
@@ -1158,6 +1247,21 @@ export class VirtualSheetGrid {
     if (!cell || cell.querySelector(".cell-editor")) return;
 
     const original = rawCellText(value);
+    if (
+      this.isTaskSheet &&
+      (column.column_id === "schedule_expr" || column.name === "定时规则")
+    ) {
+      openSchedulePickerPopover({
+        anchor: cell,
+        initialValue: original,
+        onApply: (rule) => {
+          if (rule !== original) {
+            this.callbacks.onEditCell?.(rowId, columnId, rule);
+          }
+        },
+      });
+      return;
+    }
     let editor: HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
     let currentRaw = original;
     let selectOptions: CellSelectOption[] = [];
@@ -1466,7 +1570,18 @@ export class VirtualSheetGrid {
   }
 
   private effectiveColWidth(column: SheetColumn): number {
-    return this.widthOverrides.get(column.column_id) ?? columnWidth(column);
+    const override = this.widthOverrides.get(column.column_id);
+    if (override !== undefined) return override;
+    const base = columnWidth(column);
+    if (this.isTaskSheet) {
+      if (column.column_id === "status" || column.name === "状态") {
+        return Math.max(base, 148);
+      }
+      if (column.column_id === "schedule_enabled" || column.name === "启用定时") {
+        return Math.max(base, 108);
+      }
+    }
+    return base;
   }
 
   private autoFitColumn(column: SheetColumn): void {
@@ -1726,8 +1841,42 @@ export class VirtualSheetGrid {
       ]
         .filter(Boolean)
         .join(" ");
+      const cellAttachments = attachmentItems(value);
       let content = escapeHtml(rendered);
-      if (column.type === "ai") {
+      if (column.type === "attachment" || cellAttachments.length > 0) {
+        const visibleChips = cellAttachments.slice(0, 2).map((att) => {
+          const sizeText = formatAttachmentSize(att.size);
+          const tip = sizeText ? `点击打开附件：${att.name} (${sizeText})` : `点击打开附件：${att.name}`;
+          return `<button type="button" class="cell-att-chip" data-open-attachment="${escapeHtml(
+            att.asset_id
+          )}" data-attachment-name="${escapeHtml(att.name)}" title="${escapeHtml(
+            tip
+          )}">${attachmentIconSvg(att)}<span class="cell-att-name">${escapeHtml(
+            att.name
+          )}</span></button>`;
+        });
+        const moreBadge =
+          cellAttachments.length > 2
+            ? `<button type="button" class="cell-att-more" data-role="open-row" data-row-id="${escapeHtml(
+                row.row_id
+              )}" title="查看全部 ${cellAttachments.length} 个附件">+${cellAttachments.length - 2}</button>`
+            : "";
+        const uploadBtn =
+          column.type === "attachment" && !this.readOnly
+            ? cellAttachments.length === 0
+              ? `<button type="button" class="cell-att-add is-empty" data-upload-attachment="${escapeHtml(
+                  row.row_id
+                )}" data-attachment-column="${escapeHtml(
+                  column.column_id
+                )}" title="上传附件">+ 添加附件</button>`
+              : `<button type="button" class="cell-att-add is-compact" data-upload-attachment="${escapeHtml(
+                  row.row_id
+                )}" data-attachment-column="${escapeHtml(
+                  column.column_id
+                )}" title="继续添加附件" aria-label="添加附件">+</button>`
+            : "";
+        content = `<span class="cell-attachments-wrap">${visibleChips.join("")}${moreBadge}${uploadBtn}</span>`;
+      } else if (column.type === "ai") {
         content = `<span class="cell-ai-badge">AI</span>${content}`;
       } else if (column.type === "wikilink" || column.type === "doc") {
         const rawTarget = rawCellText(value).trim();
@@ -1744,9 +1893,28 @@ export class VirtualSheetGrid {
         content = `<span class="checkbox-mark">${content}</span>`;
       } else if (column.type === "formula") {
         content = `<span class="cell-formula">${content}</span>`;
-      } else if (column.type === "select" && rendered) {
-        const tone = pillPaletteTone(rendered);
-        content = `<span class="cell-pill pill-${tone}"><span class="pill-dot"></span>${escapeHtml(rendered)}</span>`;
+      } else if (column.type === "select") {
+        const isStatusCol =
+          this.isTaskSheet && (column.column_id === "status" || column.name === "状态");
+        if (isStatusCol) {
+          const isPending = this.pendingTaskRowIds.has(row.row_id);
+          const actionBtn = !this.readOnly
+            ? renderTaskActionButton(row, value, isPending)
+            : "";
+          const pillHtml = rendered
+            ? `<span class="cell-pill pill-${pillPaletteTone(rendered)}"><span class="pill-dot"></span>${escapeHtml(rendered)}</span>`
+            : `<span class="cell-pill pill-neutral is-placeholder">待设状态</span>`;
+          content = `<span class="cell-status-action-wrap">${actionBtn}${pillHtml}</span>`;
+        } else if (rendered) {
+          const isSecondaryTaskAttr =
+            this.isTaskSheet &&
+            (column.column_id === "exec_mode" ||
+              column.name === "执行方式" ||
+              column.column_id === "approval_policy" ||
+              column.name === "交付策略");
+          const tone = isSecondaryTaskAttr ? "neutral" : pillPaletteTone(rendered);
+          content = `<span class="cell-pill pill-${tone}"><span class="pill-dot"></span>${escapeHtml(rendered)}</span>`;
+        }
       } else if (column.type === "multi_select" && rendered) {
         const tags = Array.isArray(value)
           ? value.map(rawCellText).filter(Boolean)

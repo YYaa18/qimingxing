@@ -10,6 +10,7 @@ from brain.app.routes._deps import RouteDeps
 from brain.app.routes.sheet import build_sheet_router
 from brain.config import AppConfig
 from brain.config_models import WikiConfig
+from brain.sheet.task_template import build_autonomous_task_table_payload
 
 
 def _table() -> dict:
@@ -149,6 +150,42 @@ def test_sheet_put_supports_full_table_and_ops_with_optimistic_lock(
         },
     )
     assert invalid.status_code == 400
+
+
+def test_sheet_put_enforces_autonomous_task_status_machine(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    sheets = tmp_path / "wiki" / "sheets"
+    active = build_autonomous_task_table_payload("运行中任务")
+    active["rows"][0]["status"] = "执行中"
+    active["rows"][0]["_task_meta"] = {"active_bg_task_id": "bg_active"}
+    (sheets / "active.qtable.json").write_text(json.dumps(active, ensure_ascii=False), encoding="utf-8")
+
+    detail = client.get("/api/sheet", params={"path": "active.qtable.json"}).json()
+    blocked = client.put(
+        "/api/sheet",
+        json={
+            "path": "active.qtable.json",
+            "base_revision": detail["revision"],
+            "ops": [{"op": "update_cells", "cells": [{"row_id": "row_1", "column_id": "status", "value": "待办"}]}],
+        },
+    )
+    assert blocked.status_code == 400
+    assert "请先停止" in blocked.json()["detail"]
+
+    review = build_autonomous_task_table_payload("待审阅任务")
+    review["rows"][0]["status"] = "待审阅"
+    (sheets / "review.qtable.json").write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
+    detail = client.get("/api/sheet", params={"path": "review.qtable.json"}).json()
+    approved = client.put(
+        "/api/sheet",
+        json={
+            "path": "review.qtable.json",
+            "base_revision": detail["revision"],
+            "ops": [{"op": "update_cells", "cells": [{"row_id": "row_1", "column_id": "status", "value": "已完成"}]}],
+        },
+    )
+    assert approved.status_code == 200
+    assert client.get("/api/sheet", params={"path": "review.qtable.json"}).json()["rows"][0]["status"] == "已完成"
 
 
 def test_sheet_import_and_export_endpoints(tmp_path: Path) -> None:

@@ -131,12 +131,17 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        guard !context.coordinator.isDismantled else { return }
         context.coordinator.parent = self
-        bridge.attach(webView: webView)
+        if !bridge.hasAttachedWebView {
+            bridge.attach(webView: webView)
+        }
+        guard bridge.isAttached(to: webView) else { return }
         context.coordinator.syncDocumentIfNeeded(page: page, theme: theme, sourceMode: sourceMode)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.isDismantled = true
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "qmxEditor")
         coordinator.parent.bridge.detach(webView: webView)
     }
@@ -145,6 +150,7 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var parent: LiveDocWebViewRepresentable
         weak var webView: WKWebView?
+        var isDismantled = false
 
         private var loadedPath: String = ""
         private var loadedRevision: String = ""
@@ -156,6 +162,7 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
         }
 
         func syncDocumentIfNeeded(page: WikiPageDetail, theme: String, sourceMode: Bool) {
+            guard !isDismantled, let webView, parent.bridge.isAttached(to: webView) else { return }
             if page.path == loadedPath && page.revision != loadedRevision
                 && parent.bridge.consumeSelfSavedRevision(page.revision) {
                 loadedRevision = page.revision
@@ -190,7 +197,8 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.name == "qmxEditor",
+            guard !isDismantled,
+                  message.name == "qmxEditor",
                   let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String
             else { return }
@@ -198,9 +206,11 @@ private struct LiveDocWebViewRepresentable: NSViewRepresentable {
         }
 
         private func handleJSMessage(type: String, dict: [String: Any]) {
+            guard !isDismantled else { return }
             switch type {
             case "editor.ready":
-                parent.bridge.markEditorReady()
+                guard let webView else { return }
+                parent.bridge.markEditorReady(from: webView)
 
             case "editor.context_changed":
                 let dirty = (dict["dirty"] as? Bool) ?? false

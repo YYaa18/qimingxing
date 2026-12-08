@@ -110,7 +110,7 @@ struct VeinsLibraryView: View {
     // MARK: Toolbar
 
     private var libraryToolbar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(QMXTypography.cardTitle)
@@ -141,20 +141,45 @@ struct VeinsLibraryView: View {
 
             Spacer(minLength: 8)
 
-            QMXSearchField(
-                text: $searchQuery,
-                placeholder: "搜索根节点、分支、文件或备注…",
-                width: 236
-            )
+            // Right: Merged Precision Utility Bar aligned with Docs/Sheets (Search | Grid & List Toggle)
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    TextField("搜索根节点、分支、文件或备注…", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(QMXTypography.body)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清空搜索")
+                    }
+                }
+                .padding(.leading, 11)
+                .padding(.trailing, 8)
+                .frame(width: 212, height: 30)
 
-            QMXSegmentedControl(
-                options: [
-                    (.cards, "⊞ 拓扑卡片"),
-                    (.list, "≡ 精简列表"),
-                ],
-                selection: $displayMode,
-                style: .toolbar
-            )
+                Rectangle()
+                    .fill(QMXTheme.driveGlassDivider)
+                    .frame(width: 0.75, height: 14)
+
+                QMXViewModeToggle(
+                    options: [
+                        (VeinsLibraryDisplayMode.cards, "square.grid.2x2", "拓扑卡片视图"),
+                        (VeinsLibraryDisplayMode.list, "list.bullet", "精简列表视图"),
+                    ],
+                    selection: $displayMode
+                )
+            }
+            .qmxGlassCapsule(height: 30)
 
             Button {
                 showCreateSheet = true
@@ -163,8 +188,8 @@ struct VeinsLibraryView: View {
             }
             .buttonStyle(.qmxProminent)
         }
-        .padding(.horizontal, 24)
-        .frame(height: 52)
+        .padding(.horizontal, 20)
+        .frame(height: 48)
     }
 
     // MARK: Topology Card Grid

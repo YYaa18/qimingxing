@@ -28,6 +28,16 @@ from brain.app.routes.phase3_helpers import (
     handle_sheet_lineage,
     handle_sheet_link_doc,
 )
+from brain.app.routes.task_sheet_helpers import (
+    handle_task_sheet_cancel,
+    handle_task_sheet_create_template,
+    handle_task_sheet_history,
+    handle_task_sheet_run,
+)
+from brain.sheet.task_schedule_sync import (
+    cancel_sheet_schedules,
+    sync_sheet_schedules,
+)
 from brain.sheet.embed_service import (
     resolve_inline_metric,
     resolve_sheet_embed,
@@ -115,6 +125,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 "sheet_path": table.path,
                 "title": table.title,
                 "revision": table.revision,
+                "metadata": table.raw.get("metadata") if isinstance(table.raw, dict) else {},
                 "schema": {"columns": table.columns},
                 "views": table.views,
                 "rows": table.rows,
@@ -381,6 +392,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
         except (SheetStoreError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await SheetIndexer.remove_table(deps.backend, path)
+        await cancel_sheet_schedules(deps.backend, path)
         return JSONResponse({"ok": True, "trashed_to": trashed})
 
     @router.put("/api/sheet")
@@ -456,6 +468,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         await SheetIndexer.index_table(deps.backend, table)
+        await sync_sheet_schedules(deps.backend, table, table.path)
         return JSONResponse(
             {
                 "sheet_path": table.path,
@@ -886,6 +899,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         await backend.finish_sheet_proposal(proposal_id, "applied")
         await SheetIndexer.index_table(deps.backend, table)
+        await sync_sheet_schedules(deps.backend, table, table.path)
         return JSONResponse(
             {
                 "proposal_id": proposal_id,
@@ -1026,5 +1040,51 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail="Payload must be an object.")
         wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
         return handle_sheet_link_doc(wiki_root, body)
+
+    @router.post("/api/sheet/task/template")
+    async def sheet_task_create_template(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        return await handle_task_sheet_create_template(_store(), deps, body)
+
+    @router.post("/api/sheet/task/run")
+    async def sheet_task_run(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return await handle_task_sheet_run(wiki_root, deps, body)
+
+    @router.post("/api/sheet/task/cancel")
+    async def sheet_task_cancel(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Payload must be an object.")
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return await handle_task_sheet_cancel(wiki_root, deps, body)
+
+    @router.get("/api/sheet/task/history")
+    async def sheet_task_history(request: Request) -> JSONResponse:
+        _require_loopback(request)
+        wiki_root = Path(str(deps.config.wiki.root_dir)).expanduser()
+        return await handle_task_sheet_history(
+            wiki_root,
+            deps,
+            sheet_path=str(request.query_params.get("path") or "").strip(),
+            row_id=str(request.query_params.get("row_id") or "").strip(),
+        )
 
     return router

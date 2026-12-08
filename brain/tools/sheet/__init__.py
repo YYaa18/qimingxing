@@ -11,6 +11,10 @@ from brain.tools.sheet.phase3_tools import (
     WorkbookConvertModeTool,
 )
 from brain.tools.sheet.read_tools import SheetQueryTool, SheetReadTool
+from brain.tools.sheet.task_sheet_tools import (
+    SheetCreateTaskBoardTool,
+    SheetRunRowTaskTool,
+)
 from brain.tools.sheet.view_tools import SheetControlViewTool, SheetSaveViewTool
 from brain.tools.sheet.workbook_tools import (
     WorkbookHighlightTool,
@@ -22,10 +26,12 @@ from brain.tools.sheet.workbook_tools import (
 __all__ = [
     "DocInsertSheetEmbedTool",
     "SheetControlViewTool",
+    "SheetCreateTaskBoardTool",
     "SheetLinkDocTool",
     "SheetProposeDiffTool",
     "SheetQueryTool",
     "SheetReadTool",
+    "SheetRunRowTaskTool",
     "SheetRunScriptTool",
     "SheetSaveViewTool",
     "SheetScriptSaveTool",

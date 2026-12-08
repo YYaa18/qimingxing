@@ -156,6 +156,21 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
                 ]
             except Exception:
                 external = []
+        catalog = getattr(deps, "client_skill_catalog", None)
+        compat_cfg = getattr(deps.config.tools, "compat_skills", None)
+        compat_enabled = bool(getattr(compat_cfg, "enabled", True))
+        compat_extra_roots = list(getattr(compat_cfg, "extra_readonly_roots", []) or [])
+        compat_disabled_ids = list(getattr(compat_cfg, "disabled_skill_ids", []) or [])
+        client_skills: List[Dict[str, Any]] = []
+        if catalog is not None and compat_enabled:
+            try:
+                client_skills = catalog.list_metadata(
+                    force=True,
+                    include_non_invocable=True,
+                    include_disabled=True,
+                )
+            except Exception:
+                client_skills = []
         return JSONResponse(
             {
                 "status": "ok",
@@ -164,6 +179,10 @@ def build_skills_router(*, deps: RouteDeps) -> APIRouter:
                 ),
                 "items": [_skill_payload(skill) for skill in skills],
                 "external": external,
+                "compat_enabled": compat_enabled,
+                "compat_extra_roots": compat_extra_roots,
+                "compat_disabled_ids": compat_disabled_ids,
+                "client_skills": client_skills,
             }
         )
 

@@ -42,7 +42,8 @@ struct SheetDocPreviewDrawer: View {
                         .font(QMXTypography.caption)
                 }
                 .buttonStyle(.qmxIcon)
-                .help("收起文档预览")
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("收起文档预览 (Esc)")
             }
             .padding(.horizontal, 14)
             .frame(height: 44)
@@ -78,10 +79,16 @@ struct SheetDocPreviewDrawer: View {
                     Text(errorText.isEmpty ? "未找到活文档：\(normalizedPath)" : errorText)
                         .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
-                    Button("前往文档工作台创建或查看") {
-                        onOpenInDocs(normalizedPath)
+                    HStack(spacing: 8) {
+                        Button("重试") {
+                            Task { await loadPage() }
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        Button("前往文档工作台创建或查看") {
+                            onOpenInDocs(normalizedPath)
+                        }
+                        .buttonStyle(.qmxSecondary)
                     }
-                    .buttonStyle(.qmxSecondary)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -91,6 +98,7 @@ struct SheetDocPreviewDrawer: View {
         .overlay(alignment: .leading) {
             Rectangle().fill(QMXTheme.hairline).frame(width: 0.75)
         }
+        .onExitCommand(perform: onClose)
         .task(id: docPath) {
             await loadPage()
         }
@@ -111,7 +119,9 @@ struct SheetDocPreviewDrawer: View {
         errorText = ""
         page = nil
         let target = normalizedPath
-        if let fetched = await brainClient.fetchWikiPage(path: target) {
+        let fetched = await brainClient.fetchWikiPage(path: target)
+        guard !Task.isCancelled, target == normalizedPath else { return }
+        if let fetched {
             page = fetched
         } else {
             errorText = "无法读取活文档「\(target)」，可能尚未创建或路径已移动。"

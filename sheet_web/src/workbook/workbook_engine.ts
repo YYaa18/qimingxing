@@ -107,6 +107,13 @@ export class WorkbookEngine implements ISheetEngine {
           title,
         });
       },
+      onOpenAttachment: (assetId, name) => {
+        this.host.postMessage({
+          type: "sheet.open_attachment",
+          asset_id: assetId,
+          name,
+        });
+      },
       onContextMenu: (e, target) => this.openContextMenu(e, target),
     });
 
@@ -128,10 +135,18 @@ export class WorkbookEngine implements ISheetEngine {
           this.afterMutation();
         }
       },
+      onCancelRename: () => {
+        this.renderAll();
+      },
       onDelete: (sheetId) => {
         if (!this.model) return;
+        const target = this.model.data.sheets.find((s) => s.sheet_id === sheetId);
+        const sheetName = target?.name ?? "";
         if (this.model.deleteSheet(sheetId)) {
           this.afterMutation();
+          if (sheetName) {
+            this.host.showToast(`已删除工作表「${sheetName}」（按 ⌘Z 撤销）`);
+          }
         }
       },
     });
@@ -246,11 +261,16 @@ export class WorkbookEngine implements ISheetEngine {
         this.handleApplySkin(String(raw.skin ?? "") as WorkbookSkinId);
       } else if (action === "wb_merge") {
         this.toggleMergeSelection();
-      } else if (action === "wb_search") {
+      } else if (action === "wb_search" || action === "search") {
         this.searchQuery = String(raw.query ?? "");
         this.renderer?.setSearchQuery(this.searchQuery);
       } else if (action === "wb_tool") {
         this.handleToolAction(String(raw.tool ?? ""));
+      } else if (action === "wb_clear_highlight") {
+        this.activeHighlights = [];
+        this.highlightLabel = "";
+        this.renderAll();
+        this.renderer?.setHighlights([]);
       }
       return true;
     }
@@ -294,6 +314,8 @@ export class WorkbookEngine implements ISheetEngine {
       can_redo: this.model.canRedo,
       merge_label: this.mergeButton?.textContent ?? "合并单元格",
       read_only: Boolean(this.model.data.read_only),
+      highlight_active: this.activeHighlights.length > 0,
+      highlight_label: this.highlightLabel,
     });
   }
 
@@ -317,16 +339,25 @@ export class WorkbookEngine implements ISheetEngine {
           <span class="dropdown-value">格式</span>
           <span class="dropdown-caret">▾</span>
         </button>
-        <div class="toolbar-dropdown-menu" role="menu">
-          <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="bold"><span class="menu-item-check"></span><span class="menu-item-label">加粗</span><span class="menu-item-shortcut">⌘B</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="italic"><span class="menu-item-check"></span><span class="menu-item-label">斜体</span><span class="menu-item-shortcut">⌘I</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="underline"><span class="menu-item-check"></span><span class="menu-item-label">下划线</span><span class="menu-item-shortcut">⌘U</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="strike"><span class="menu-item-check"></span><span class="menu-item-label">删除线</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="wrap"><span class="menu-item-check"></span><span class="menu-item-label">自动换行</span></button>
-          <div class="toolbar-menu-divider"></div>
-          <button class="toolbar-menu-item" type="button" role="menuitemradio" data-wb-fmt="align-left"><span class="menu-item-check"></span><span class="menu-item-label">左对齐</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemradio" data-wb-fmt="align-center"><span class="menu-item-check"></span><span class="menu-item-label">居中对齐</span></button>
-          <button class="toolbar-menu-item" type="button" role="menuitemradio" data-wb-fmt="align-right"><span class="menu-item-check"></span><span class="menu-item-label">右对齐</span></button>
+        <div class="toolbar-dropdown-menu wb-format-menu" role="menu">
+          <div class="wb-format-section">
+            <div class="wb-color-label">文字样式</div>
+            <div class="wb-format-quick-row">
+              <button class="wb-quick-btn" type="button" role="menuitemcheckbox" aria-label="加粗 (⌘B)" title="加粗 (⌘B)" data-wb-fmt="bold"><strong>B</strong></button>
+              <button class="wb-quick-btn" type="button" role="menuitemcheckbox" aria-label="斜体 (⌘I)" title="斜体 (⌘I)" data-wb-fmt="italic"><em>I</em></button>
+              <button class="wb-quick-btn" type="button" role="menuitemcheckbox" aria-label="下划线 (⌘U)" title="下划线 (⌘U)" data-wb-fmt="underline"><span style="text-decoration:underline">U</span></button>
+              <button class="wb-quick-btn" type="button" role="menuitemcheckbox" aria-label="删除线" title="删除线" data-wb-fmt="strike"><span style="text-decoration:line-through">S</span></button>
+              <button class="wb-quick-btn wb-quick-btn-wide" type="button" role="menuitemcheckbox" aria-label="自动换行" title="自动换行" data-wb-fmt="wrap">换行</button>
+            </div>
+          </div>
+          <div class="wb-format-section">
+            <div class="wb-color-label">对齐方式</div>
+            <div class="wb-format-quick-row">
+              <button class="wb-quick-btn wb-quick-btn-flex" type="button" role="menuitemradio" data-wb-fmt="align-left">左对齐</button>
+              <button class="wb-quick-btn wb-quick-btn-flex" type="button" role="menuitemradio" data-wb-fmt="align-center">居中</button>
+              <button class="wb-quick-btn wb-quick-btn-flex" type="button" role="menuitemradio" data-wb-fmt="align-right">右对齐</button>
+            </div>
+          </div>
           <div class="toolbar-menu-divider"></div>
           <div class="wb-color-section">
             <div class="wb-color-label">填充底色</div>
@@ -361,7 +392,6 @@ export class WorkbookEngine implements ISheetEngine {
           <button class="toolbar-menu-item" type="button" role="menuitemradio" data-wb-fmt="num-percent"><span class="menu-item-check"></span><span class="menu-item-label">百分比 (0.0%)</span></button>
           <div class="toolbar-menu-divider"></div>
           <button class="toolbar-menu-item" type="button" role="menuitemcheckbox" data-wb-fmt="freeze-top"><span class="menu-item-check"></span><span class="menu-item-label">冻结首行</span></button>
-          <button class="toolbar-menu-item" type="button" data-wb-fmt="freeze-clear"><span class="menu-item-check"></span><span class="menu-item-label">取消冻结</span></button>
           <button class="toolbar-menu-item" type="button" data-wb-fmt="clear-fmt"><span class="menu-item-check"></span><span class="menu-item-label">清除格式</span></button>
         </div>
       </div>
@@ -547,9 +577,11 @@ export class WorkbookEngine implements ISheetEngine {
       case "num-percent":
         this.model.applyFormat(sel, "0.0%");
         break;
-      case "freeze-top":
-        this.model.setFrozen(1, this.model.activeSheet.frozen.cols);
+      case "freeze-top": {
+        const nextRows = this.model.activeSheet.frozen.rows > 0 ? 0 : 1;
+        this.model.setFrozen(nextRows, this.model.activeSheet.frozen.cols);
         break;
+      }
       case "freeze-clear":
         this.model.setFrozen(0, 0);
         break;
@@ -768,7 +800,7 @@ export class WorkbookEngine implements ISheetEngine {
     };
 
     this.toolbarEl
-      .querySelectorAll<HTMLButtonElement>(".toolbar-menu-item[data-wb-fmt]")
+      .querySelectorAll<HTMLButtonElement>(".toolbar-menu-item[data-wb-fmt], .wb-quick-btn[data-wb-fmt]")
       .forEach((btn) => {
         const key = btn.dataset.wbFmt ?? "";
         const active = Boolean(checkedMap[key]);
@@ -907,7 +939,13 @@ export class WorkbookEngine implements ISheetEngine {
     if (this.statusEl) this.statusEl.textContent = text;
   }
 
+  private isEditableEventTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+  }
+
   private handleCopy = (e: ClipboardEvent): void => {
+    if (this.isEditableEventTarget(e.target)) return;
     if (!this.model || !this.renderer) return;
     const sel = this.renderer.getSelection();
     const getDisplay = (r: number, c: number) => this.renderer?.getDisplayText(r, c) ?? "";
@@ -919,6 +957,7 @@ export class WorkbookEngine implements ISheetEngine {
   };
 
   private handlePaste = (e: ClipboardEvent): void => {
+    if (this.isEditableEventTarget(e.target)) return;
     if (!this.model || !this.renderer || this.model.data.read_only) return;
     const html = e.clipboardData?.getData("text/html") ?? "";
     const text = e.clipboardData?.getData("text/plain") ?? "";
@@ -931,6 +970,9 @@ export class WorkbookEngine implements ISheetEngine {
   };
 
   private handleShortcuts = (e: KeyboardEvent): void => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (this.isEditableEventTarget(e.target)) return;
+    if (!this.model || this.model.data.read_only) return;
     const mod = e.metaKey || e.ctrlKey;
     if (!mod) return;
     if (e.key.toLowerCase() === "z" && !e.shiftKey) {

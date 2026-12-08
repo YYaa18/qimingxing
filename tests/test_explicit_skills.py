@@ -226,3 +226,52 @@ async def test_worker_tiny_budget_does_not_record_or_split_explicit_skill(tmp_pa
         assert "<untrusted_external_skill" not in bundle.text
     finally:
         await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_cjk_dense_external_skill_never_overshoots_context_builder_cap() -> None:
+    # Dense Chinese instructions at top + long ASCII block at bottom used to
+    # overshoot TokenMeter after proportional truncation and get dropped by ContextBuilder.
+    cjk_head = ("飞书云文档读取、编辑与表格同步规范，严格遵守字段映射与校验步骤。" * 60)
+    ascii_tail = "\n" + ("lark-cli docs +fetch --api-version v2 --token abcdef123456\n" * 160)
+    catalog = _Catalog({"compat:agents:lark-doc": _compat("compat:agents:lark-doc", cjk_head + ascii_tail)})
+    cap = 1000
+    resolved = await resolve_explicit_skills(
+        ["compat:agents:lark-doc"],
+        client_skill_catalog=catalog,
+        max_tokens=cap,
+    )
+    assert resolved.injected_ids == ["compat:agents:lark-doc"]
+    assert TokenMeter().count(resolved.text) <= cap
+
+    builder = ContextBuilder(ContextBudgetConfig(l3_skills_tokens=cap))
+    built = builder.build(
+        user_text="读取文档",
+        user_content="读取文档",
+        core_facts=[],
+        rolling_summary="",
+        recent_messages=[],
+        recalled_memories=[],
+        context_store=SimpleNamespace(render_compact_focus=lambda: "", render_full_timeline=lambda: ""),
+        explicit_skill_sections=[resolved.text],
+        injected_skill_ids=resolved.injected_ids,
+    )
+    assert built.stats.injected_skill_ids == ["compat:agents:lark-doc"]
+
+
+@pytest.mark.asyncio
+async def test_multiple_long_external_skills_share_budget_instead_of_starving() -> None:
+    body_a = "Skill A detailed steps and verification checklist. " * 220
+    body_b = "Skill B detailed steps and verification checklist. " * 220
+    catalog = _Catalog({
+        "compat:agents:skill-a": _compat("compat:agents:skill-a", body_a),
+        "compat:agents:skill-b": _compat("compat:agents:skill-b", body_b),
+    })
+    cap = 1000
+    resolved = await resolve_explicit_skills(
+        ["compat:agents:skill-a", "compat:agents:skill-b"],
+        client_skill_catalog=catalog,
+        max_tokens=cap,
+    )
+    assert resolved.injected_ids == ["compat:agents:skill-a", "compat:agents:skill-b"]
+    assert TokenMeter().count(resolved.text) <= cap

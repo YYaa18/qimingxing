@@ -824,44 +824,16 @@ extension WorkspaceRootView {
                     .frame(width: 0.75, height: 14)
 
                 // Grid / List Toggle
-                HStack(spacing: 2) {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .qmxSnap) {
-                            driveViewModeRaw = DriveViewMode.grid.rawValue
-                        }
-                    } label: {
-                        Image(systemName: "square.grid.2x2")
-                            .font(QMXTypography.label)
-                            .foregroundStyle(driveViewMode == .grid ? QMXTheme.textPrimary : QMXTheme.textTertiary)
-                            .frame(width: 26, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous)
-                                    .fill(driveViewMode == .grid ? QMXTheme.driveGlassControlActive : .clear)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("网格视图")
-
-                    Button {
-                        withAnimation(reduceMotion ? nil : .qmxSnap) {
-                            driveViewModeRaw = DriveViewMode.list.rawValue
-                        }
-                    } label: {
-                        Image(systemName: "list.bullet")
-                            .font(QMXTypography.label)
-                            .foregroundStyle(driveViewMode == .list ? QMXTheme.textPrimary : QMXTheme.textTertiary)
-                            .frame(width: 26, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous)
-                                    .fill(driveViewMode == .list ? QMXTheme.driveGlassControlActive : .clear)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius - 1, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("列表视图")
-                }
-                .padding(.horizontal, 3)
+                QMXViewModeToggle(
+                    options: [
+                        (DriveViewMode.grid, "square.grid.2x2", "网格视图"),
+                        (DriveViewMode.list, "list.bullet", "列表视图"),
+                    ],
+                    selection: Binding(
+                        get: { driveViewMode },
+                        set: { driveViewModeRaw = $0.rawValue }
+                    )
+                )
             }
             .qmxGlassCapsule(height: 30)
 
@@ -960,20 +932,17 @@ extension WorkspaceRootView {
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 11)
             .frame(height: 26)
             .background {
                 if active {
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    Capsule(style: .continuous)
                         .fill(QMXTheme.driveGlassControlActive)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                        )
+                        .shadow(color: QMXTheme.driveGlassActiveShadow, radius: 2, y: 0.75)
                         .matchedGeometryEffect(id: "driveActiveSubTab", in: driveToolbarNamespace)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -1002,6 +971,14 @@ extension WorkspaceRootView {
                 shortcut: "⌘N"
             ) {
                 Task { @MainActor in await createSheetInCurrentFolder() }
+            })
+            opts.append(QMXDropdownOption(
+                id: "new_autonomous_task_sheet",
+                title: "新建 AI 自主任务表",
+                icon: "sparkles",
+                iconColor: QMXTheme.accent
+            ) {
+                Task { @MainActor in await createAutonomousTaskSheetInCurrentFolder() }
             })
             opts.append(QMXDropdownOption(
                 id: "import_sheet",
@@ -2592,6 +2569,25 @@ extension WorkspaceRootView {
         showDriveBrowser = false
         selectedID = result.path
         await store.loadSheet(path: result.path)
+    }
+
+    @MainActor
+    func createAutonomousTaskSheetInCurrentFolder() async {
+        let targetFolderID = currentSheetsFolderID
+        let result = await brainClient.createAutonomousTaskSheet(title: "AI 自主任务总控表")
+        guard result.ok, !result.path.isEmpty else {
+            sheetTransferMessage = result.message.isEmpty ? "创建自主任务表失败" : result.message
+            sheetTransferIsError = true
+            return
+        }
+        if let targetFolderID {
+            folderStore.assignItem(result.path, toFolder: targetFolderID)
+        }
+        await store.loadSheetIndex()
+        showDriveBrowser = false
+        selectedID = result.path
+        await store.loadSheet(path: result.path)
+        syncActiveTab()
     }
 
     @MainActor

@@ -245,6 +245,9 @@ extension WorkspaceRootView {
                     Button {
                         withAnimation(.easeOut(duration: 0.18)) {
                             isSheetAIDrawerOpen.toggle()
+                            if isSheetAIDrawerOpen {
+                                sheetPreviewDocPath = nil
+                            }
                         }
                         if isSheetAIDrawerOpen && !currentPath.isEmpty {
                             Task { await refreshSheetDrawerProposals(path: currentPath) }
@@ -449,6 +452,24 @@ extension WorkspaceRootView {
                                 await refreshSheetDrawerProposals(path: path)
                             }
                         },
+                        onSaveTable: { path, revision, table in
+                            let result = await brainClient.writeSheet(
+                                path: path,
+                                baseRevision: revision,
+                                table: table
+                            )
+                            if result.ok {
+                                store.applySavedSheetPayload(
+                                    path: path,
+                                    table: table,
+                                    revision: result.revision
+                                )
+                                await store.loadSheetIndex()
+                            } else if !result.revision.isEmpty {
+                                await store.loadSheet(path: path)
+                            }
+                            return (result.ok, result.message, result.revision)
+                        },
                         onOpenAIDrawer: { prefill, toggle in
                             withAnimation(.easeOut(duration: 0.18)) {
                                 if toggle && prefill == nil {
@@ -482,9 +503,29 @@ extension WorkspaceRootView {
                                     range: range
                                 )
                             }
+                        },
+                        onRunRowTask: { sheetPath, rowId in
+                            Task { @MainActor in
+                                await runSheetRowTaskFromWeb(sheetPath: sheetPath, rowId: rowId)
+                            }
+                        },
+                        onCancelRowTask: { sheetPath, rowId in
+                            Task { @MainActor in
+                                await cancelSheetRowTaskFromWeb(sheetPath: sheetPath, rowId: rowId)
+                            }
                         }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .task(id: currentPath) {
+                        guard isAutonomousTaskSheetPayload(payload) else { return }
+                        while !Task.isCancelled {
+                            try? await Task.sleep(nanoseconds: 5_000_000_000)
+                            guard !Task.isCancelled,
+                                  store.sheetPayload?["sheet_path"] as? String == currentPath,
+                                  !brainClient.liveSheetBridge.toolbarState.dirty else { continue }
+                            _ = await syncSheetInPlace(path: currentPath)
+                        }
+                    }
 
                         if let previewPath = sheetPreviewDocPath {
                             SheetDocPreviewDrawer(
@@ -523,6 +564,9 @@ extension WorkspaceRootView {
                 .onChange(of: currentPath) { nextPath in
                     if sheetAIDrawerBoundPath != nextPath {
                         sheetAIDrawerBoundPath = nextPath
+                        sheetPreviewDocPath = nil
+                        sheetTaskPollTask?.cancel()
+                        sheetTaskPollTask = nil
                         sheetAITurnIDs.removeAll()
                         sheetAIPendingProposals.removeAll()
                         sheetAIContextRefs.removeAll()
@@ -531,6 +575,10 @@ extension WorkspaceRootView {
                             Task { await refreshSheetDrawerProposals(path: nextPath) }
                         }
                     }
+                }
+                .onDisappear {
+                    sheetTaskPollTask?.cancel()
+                    sheetTaskPollTask = nil
                 }
                 .onChange(of: brainClient.isGenerating) { generating in
                     if !generating, let pending = sheetAIPendingRefreshTurnID {
@@ -951,6 +999,14 @@ extension WorkspaceRootView {
                 Task { @MainActor in await createSheetDirectly() }
             },
             QMXDropdownOption(
+                id: "new_autonomous_task_sheet",
+                title: "新建 AI 自主任务表",
+                icon: "sparkles",
+                iconColor: QMXTheme.accent
+            ) {
+                Task { @MainActor in await createAutonomousTaskSheetDirectly() }
+            },
+            QMXDropdownOption(
                 id: "import_sheet",
                 title: "导入 CSV / XLSX…",
                 icon: "square.and.arrow.down"
@@ -1039,6 +1095,119 @@ extension WorkspaceRootView {
         await store.loadSheet(path: result.path)
         syncActiveTab()
         showSheetTransfer("已创建「\(title)」", isError: false)
+    }
+
+    @MainActor
+    func createAutonomousTaskSheetDirectly(title rawTitle: String = "AI 自主任务总控表") async {
+        let result = await brainClient.createAutonomousTaskSheet(title: rawTitle)
+        guard result.ok, !result.path.isEmpty else {
+            showSheetTransfer(result.message.isEmpty ? "创建自主任务表失败" : result.message, isError: true)
+            return
+        }
+        await store.loadSheetIndex()
+        selectedID = result.path
+        showDriveBrowser = false
+        await store.loadSheet(path: result.path)
+        syncActiveTab()
+        showSheetTransfer("已创建自主任务表「\(result.title)」", isError: false)
+    }
+
+    private func isAutonomousTaskSheetPayload(_ payload: [String: Any]) -> Bool {
+        if let meta = payload["metadata"] as? [String: Any],
+           (meta["preset"] as? String) == "autonomous_tasks" {
+            return true
+        }
+        let columns = (payload["schema"] as? [String: Any])?["columns"] as? [[String: Any]] ?? []
+        let hasPrompt = columns.contains { column in
+            (column["column_id"] as? String) == "prompt" || (column["name"] as? String) == "执行指令"
+        }
+        let hasStatus = columns.contains { column in
+            (column["column_id"] as? String) == "status" || (column["name"] as? String) == "状态"
+        }
+        return hasPrompt && hasStatus
+    }
+
+    @MainActor
+    @discardableResult
+    func syncSheetInPlace(path: String) async -> [String: Any]? {
+        guard let fresh = await brainClient.fetchSheetPayload(path: path) else { return nil }
+        guard (store.sheetPayload?["sheet_path"] as? String) == path else { return nil }
+        let currentRev = (store.sheetPayload?["revision"] as? String) ?? ""
+        let freshRev = (fresh["revision"] as? String) ?? ""
+        if !freshRev.isEmpty, freshRev != currentRev,
+           let rows = fresh["rows"] as? [[String: Any]] {
+            brainClient.liveSheetBridge.syncRows(
+                sheetPath: path,
+                revision: freshRev,
+                rows: rows
+            )
+            store.applySavedSheetPayload(path: path, table: fresh, revision: freshRev)
+        }
+        return fresh
+    }
+
+    @MainActor
+    func runSheetRowTaskFromWeb(sheetPath: String, rowId: String) async {
+        let result = await brainClient.runSheetRowTask(sheetPath: sheetPath, rowId: rowId)
+        brainClient.liveSheetBridge.sendRowTaskResult(
+            action: "run",
+            rowId: rowId,
+            ok: result.ok,
+            message: result.message,
+            bgTaskId: result.bgTaskId
+        )
+        showSheetTransfer(result.message, isError: !result.ok)
+        _ = await syncSheetInPlace(path: sheetPath)
+        guard result.ok else { return }
+        sheetTaskPollTask?.cancel()
+        let bgTaskId = result.bgTaskId
+        sheetTaskPollTask = Task { @MainActor in
+            // Follow the authoritative background task with a single cancellable
+            // incremental sync loop so editing, selection, and scroll stay intact.
+            for _ in 0..<1_800 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if Task.isCancelled { break }
+                guard (store.sheetPayload?["sheet_path"] as? String) == sheetPath else { break }
+                if brainClient.liveSheetBridge.toolbarState.dirty { continue }
+                let fresh = await syncSheetInPlace(path: sheetPath)
+                let rows = (fresh?["rows"] as? [[String: Any]])
+                    ?? (store.sheetPayload?["rows"] as? [[String: Any]])
+                    ?? []
+                let hasAnyActiveRow = rows.contains { row in
+                    let st = (row["status"] as? String) ?? ""
+                    return st == "排队中" || st == "执行中"
+                }
+                if !hasAnyActiveRow {
+                    if let task = brainClient.backgroundTasks.first(where: { $0.taskId == bgTaskId }),
+                       task.isActive {
+                        continue
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func cancelSheetRowTaskFromWeb(sheetPath: String, rowId: String) async {
+        let result = await brainClient.cancelSheetRowTask(sheetPath: sheetPath, rowId: rowId)
+        brainClient.liveSheetBridge.sendRowTaskResult(
+            action: "cancel",
+            rowId: rowId,
+            ok: result.ok,
+            message: result.message
+        )
+        showSheetTransfer(result.message, isError: !result.ok)
+        let fresh = await syncSheetInPlace(path: sheetPath)
+        let rows = (fresh?["rows"] as? [[String: Any]]) ?? []
+        let stillActive = rows.contains { row in
+            let st = (row["status"] as? String) ?? ""
+            return st == "排队中" || st == "执行中"
+        }
+        if !stillActive {
+            sheetTaskPollTask?.cancel()
+            sheetTaskPollTask = nil
+        }
     }
 
     @MainActor

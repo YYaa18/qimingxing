@@ -28,9 +28,8 @@ describe("grid painting regressions", () => {
     expect(rule("textarea.cell-editor")).toContain("line-height: 1.45");
   });
 
-  it("hides the redundant workbook toolbar and formula bar in embedded mode", () => {
-    expect(workbookCss).toMatch(
-      /\.sheet-app\.is-embedded \.wb-toolbar,\s*\.sheet-app\.is-embedded \.wb-formula-bar\s*\{[^}]*display:\s*none/
-    );
+  it("hides the redundant workbook toolbar while keeping the formula bar in embedded mode", () => {
+    expect(workbookCss).toMatch(/\.sheet-app\.is-embedded \.wb-toolbar\s*\{[^}]*display:\s*none/);
+    expect(workbookCss).not.toMatch(/\.sheet-app\.is-embedded \.wb-formula-bar\s*\{[^}]*display:\s*none/);
   });
 });

@@ -278,17 +278,40 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    func applySavedSheetPayload(path: String, table: [String: Any], revision: String) {
+        guard var current = sheetPayload,
+              (current["sheet_path"] as? String) == path else { return }
+        for (key, value) in table {
+            current[key] = value
+        }
+        if !revision.isEmpty {
+            current["revision"] = revision
+        }
+        sheetPayload = current
+    }
+
+    private var wikiOpenRequestSeq: Int = 0
+    private var sheetLoadRequestSeq: Int = 0
+
     func loadSheet(path: String) async {
         guard let brainClient else { return }
+        sheetLoadRequestSeq += 1
+        let requestSeq = sheetLoadRequestSeq
         if (sheetPayload?["sheet_path"] as? String) != path {
             sheetPayload = nil
         }
         sheetLoading = true
         sheetError = ""
-        defer { sheetLoading = false }
+        defer {
+            if requestSeq == sheetLoadRequestSeq {
+                sheetLoading = false
+            }
+        }
         if let payload = await brainClient.fetchSheetPayload(path: path) {
+            guard requestSeq == sheetLoadRequestSeq else { return }
             sheetPayload = payload
         } else {
+            guard requestSeq == sheetLoadRequestSeq else { return }
             sheetPayload = nil
             sheetError = "读取智能表失败：\(path)"
             brainClient.liveSheetBridge.sendClearContext()
@@ -328,18 +351,26 @@ final class WorkspaceStore: ObservableObject {
 
     func openWikiPage(_ path: String) async {
         guard let brainClient, !path.isEmpty else { return }
+        wikiOpenRequestSeq += 1
+        let requestSeq = wikiOpenRequestSeq
         if wikiPage?.path != path {
             if let current = wikiPage?.path, !current.isEmpty {
                 wikiHistory.append(current)
             }
         }
         wikiLoading = true
-        defer { wikiLoading = false }
+        defer {
+            if requestSeq == wikiOpenRequestSeq {
+                wikiLoading = false
+            }
+        }
         if let page = await brainClient.fetchWikiPage(path: path) {
+            guard requestSeq == wikiOpenRequestSeq else { return }
             wikiPage = page
             wikiError = ""
             wikiSaveState = .idle
         } else {
+            guard requestSeq == wikiOpenRequestSeq else { return }
             wikiError = "无法读取 Wiki 页面：\(path)"
         }
     }

@@ -3,6 +3,10 @@ import type { SheetAttachment, SheetColumn } from "./types";
 
 export function rawCellText(value: unknown): string {
   if (value === null || value === undefined) return "";
+  const atts = attachmentItems(value);
+  if (atts.length > 0) {
+    return atts.map((item) => item.name).join("、");
+  }
   if (typeof value === "string") return value;
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") return String(value);
@@ -14,8 +18,28 @@ export function rawCellText(value: unknown): string {
   }
 }
 
+function parseAttachmentSource(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+  return value ? [value] : [];
+}
+
 export function attachmentItems(value: unknown): SheetAttachment[] {
-  const items = Array.isArray(value) ? value : value ? [value] : [];
+  const items = parseAttachmentSource(value);
   return items
     .map((item): SheetAttachment | null => {
       if (!item || typeof item !== "object") return null;
@@ -30,6 +54,29 @@ export function attachmentItems(value: unknown): SheetAttachment[] {
       };
     })
     .filter((item): item is SheetAttachment => Boolean(item));
+}
+
+export function formatAttachmentSize(size?: number): string {
+  const bytes = Number(size ?? 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function attachmentIconSvg(item: Pick<SheetAttachment, "name" | "mime">): string {
+  const mime = String(item.mime || "").toLowerCase();
+  const ext = String(item.name || "").split(".").pop()?.toLowerCase() ?? "";
+  if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic"].includes(ext)) {
+    return `<svg class="cell-att-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="5.7" cy="6" r="1.1" fill="currentColor"/><path d="M2.5 11.5 6.2 8.2l2.6 2.3 1.9-1.6 2.8 2.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+  if (mime.includes("pdf") || ext === "pdf" || mime.startsWith("text/") || ["md", "txt", "doc", "docx"].includes(ext)) {
+    return `<svg class="cell-att-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 2.5h4.75L12.5 5.75V13.5h-8V2.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`;
+  }
+  if (["xls", "xlsx", "csv", "numbers"].includes(ext)) {
+    return `<svg class="cell-att-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.2 6h11.6M2.2 9.8h11.6M6.5 6v7.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+  }
+  return `<svg class="cell-att-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M11.6 4.8 6.4 10a1.7 1.7 0 0 1-2.4-2.4l5.7-5.7a2.9 2.9 0 0 1 4.1 4.1l-6.1 6.1a4 4 0 0 1-5.7-5.7l5.2-5.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 const PERCENT_HINTS = ["进度", "概率", "占比", "完成率", "比率", "progress", "percent", "rate"];

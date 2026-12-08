@@ -49,6 +49,8 @@
 | `swift.worker-proposal-banner` | Worker 配置进化提示条 | swiftui | experimental | 专职代理工作台顶部提示 pending 提案，或在已应用后提供前后对照入口。 |
 | `swift.worker-proposal-diff-sheet` | Worker 提案 Diff 与前后对照 | swiftui | experimental | 审阅 worker.yaml 优化提案、确认应用/忽略，或查看已应用提案的 7 天对照并回滚。 |
 | `swift.worker-health-pitfall-tags` | Worker 高频踩坑 Top 3 | swiftui | stable | Worker 列表或工作台展示 /api/workers stats.top_pitfalls 提供的高频踩坑 Top 3。 |
+| `web.sheet-task-controls` | 自主任务表行内控件与执行轨迹 | html | experimental | 自主任务表需要行内运行/停止、执行历史、任务 ID 与产出文档入口。 |
+| `web.sheet-schedule-picker` | 自主任务可视化定时规则选择器 | html | experimental | 自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。 |
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 
@@ -597,6 +599,38 @@ content.qmxCard()
 - Preview (headless): `ui-catalog/previews/swift-workers-overview.png` — Worker 卡片中的 Top 3 踩坑标签
 - Note: 数据直接来自 Worker 列表 stats.top_pitfalls，不为每个 Worker 额外请求 analytics。
 - Note: 最多渲染前 3 项，避免统计标签挤压卡片操作区。
+
+## web.sheet-task-controls — 自主任务表行内控件与执行轨迹
+
+- Category: `web-surface` / `component`
+- Source: `sheet_web/src/tasks/task_controls.ts:renderTaskActionButton / renderTaskHistorySection`
+- Use when: 自主任务表需要行内运行/停止、执行历史、任务 ID 与产出文档入口。
+- Do not use when: 普通智能表、没有 _task_meta 历史结构，或需要替代原生后台任务管理页的场景。
+- Example: `由 sheet_web 在状态列与行详情抽屉渲染，并通过 qmxSheet 桥接运行/停止。`
+- Tokens: `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.control`, `primitive.space.sm`
+- States: idle, dispatching, running, completed, failed, cancelled
+- Variants: idle, running, history-populated, history-empty
+- Dependencies: SheetRow, LiveSheetSurfaceBridge, Brain sheet task API
+- Accessibility: 运行与停止按钮有明确文本标题; 历史状态同时使用文字与颜色; 产出文档入口使用可聚焦按钮
+- Preview (offline-source): `shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html` — 自主任务表行内控件与轨迹 bundle
+- Note: 仅用于自主任务表预设或含执行指令/状态列的智能表。
+- Note: 运行中按钮显示脉冲停止态，历史最多展示 10 条。
+
+## web.sheet-schedule-picker — 自主任务可视化定时规则选择器
+
+- Category: `web-surface` / `component`
+- Source: `sheet_web/src/tasks/schedule_picker.ts:openSchedulePickerPopover`
+- Use when: 自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。
+- Do not use when: 普通提醒、需要复杂 cron 表达式，或脱离智能表调度语义的场景。
+- Example: `双击定时规则单元格或点击行详情定时规则按钮打开浮层，应用后写回 schedule_expr。`
+- Tokens: `semantic.light.surface.canvas`, `semantic.dark.surface.canvas`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `primitive.radius.control`, `primitive.space.md`
+- States: open, previewing, past-once, applied, dismissed
+- Variants: daily, weekdays, weekly, interval, once
+- Dependencies: SheetRow, Brain parse_human_schedule, LiveSheetSurfaceBridge
+- Accessibility: 浮层使用 dialog role 与明确标签; 模式、星期、时间和间隔均提供语义控件; 过期一次性时间禁用应用并显示调整提示
+- Preview (offline-source): `shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html` — 可视化定时规则选择器 bundle
+- Note: 输出规则与 brain/sheet/task_schedule_sync.py:parse_human_schedule 对齐。
+- Note: 预览按本地日历重建候选时间，避免夏令时偏移。
 
 ## Reference Assets
 

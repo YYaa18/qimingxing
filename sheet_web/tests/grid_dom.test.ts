@@ -291,4 +291,48 @@ describe("VirtualSheetGrid", () => {
     amountHeader?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(onEditColumn).toHaveBeenCalledWith("amount");
   });
+
+  it("renders attachment cells as clickable chips and supports inline upload", () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const onOpenAttachment = vi.fn();
+    const onPickAttachment = vi.fn();
+    const grid = new VirtualSheetGrid(root, {
+      onSelectionChange: vi.fn(),
+      onOpenRow: vi.fn(),
+      onOpenAttachment,
+      onPickAttachment,
+    });
+    const base = buildFixture(2, 2);
+    base.schema.columns.push({
+      column_id: "att",
+      name: "附件",
+      type: "attachment",
+    });
+    base.rows[0].att = [
+      {
+        asset_id: "asset_1",
+        name: "验收附件.txt",
+        size: 79,
+        mime: "text/plain",
+      },
+    ];
+    base.rows[1].att = [];
+    grid.setData(base);
+
+    const chip = root.querySelector<HTMLButtonElement>(
+      '.grid-cell[data-row-id="r000001"][data-column-id="att"] .cell-att-chip'
+    );
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toContain("验收附件.txt");
+    chip?.click();
+    expect(onOpenAttachment).toHaveBeenCalledWith("asset_1", "验收附件.txt");
+
+    const addEmpty = root.querySelector<HTMLButtonElement>(
+      '.grid-cell[data-row-id="r000002"][data-column-id="att"] .cell-att-add.is-empty'
+    );
+    expect(addEmpty).not.toBeNull();
+    addEmpty?.click();
+    expect(onPickAttachment).toHaveBeenCalledWith("r000002", "att");
+  });
 });

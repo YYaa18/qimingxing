@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { docToMarkdown, markdownToHtml } from "../markdownCodec";
-import { deriveApiOrigin, fetchSheetIndex, sheetIndexPath } from "./embedClient";
+import {
+  deriveApiOrigin,
+  fetchSheetIndex,
+  fetchSheetIndexStrict,
+  sheetIndexPath,
+} from "./embedClient";
 import { parseMetricExpr } from "./metricPillNode";
 import {
+  beginInlineEdit,
+  notifySheetEmbedUpdated,
   parseEmbedAttrString,
   serializeSheetEmbedMarkdown,
+  SHEET_EMBED_UPDATED_EVENT,
 } from "./sheetEmbedNode";
 
 describe("sheet embed & inline metric codec", () => {
@@ -143,5 +151,73 @@ describe("sheet embed & inline metric codec", () => {
     expect(deriveApiOrigin("http://127.0.0.1:18790/api/wiki/asset")).toBe(
       "http://127.0.0.1:18790"
     );
+  });
+
+  it("prevents nested double-click edits, respects IME Enter, and rolls back failed saves", async () => {
+    const table = document.createElement("table");
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.textContent = "原始值";
+    tr.appendChild(td);
+    table.appendChild(tr);
+    document.body.appendChild(table);
+
+    const onCommit = vi.fn(async () => ({ ok: false, error: "版本冲突" }));
+    beginInlineEdit(td, "原始值", onCommit);
+    const input = td.querySelector<HTMLInputElement>("input")!;
+    expect(input).not.toBeNull();
+
+    // Calling beginInlineEdit again while an input exists must be a no-op
+    input.value = "修改中";
+    beginInlineEdit(td, "", onCommit);
+    expect(td.querySelectorAll("input")).toHaveLength(1);
+    expect(td.querySelector<HTMLInputElement>("input")?.value).toBe("修改中");
+
+    // IME composing Enter must not commit
+    const imeEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(imeEnter, "isComposing", { value: true });
+    input.dispatchEvent(imeEnter);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(td.querySelector("input")).not.toBeNull();
+
+    // Real Enter submits, fails, and restores original text
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    );
+    await vi.waitFor(() => {
+      expect(onCommit).toHaveBeenCalledWith("修改中");
+      expect(td.textContent).toBe("原始值");
+    });
+
+    table.remove();
+  });
+
+  it("throws on failed strict index fetch and broadcasts embed update events", async () => {
+    const original = window.QMXEditor;
+    window.QMXEditor = {
+      receive: () => {},
+      requestAPI: async () => ({ ok: false, status: 503, data: {} }),
+    };
+    try {
+      await expect(
+        fetchSheetIndexStrict("http://127.0.0.1:18790/api/wiki/asset")
+      ).rejects.toThrow("503");
+    } finally {
+      window.QMXEditor = original;
+    }
+
+    const received: string[] = [];
+    const listener = (ev: Event) => {
+      const path = (ev as CustomEvent<{ path?: string }>).detail?.path;
+      if (path) received.push(path);
+    };
+    window.addEventListener(SHEET_EMBED_UPDATED_EVENT, listener);
+    notifySheetEmbedUpdated("sheets/budget.qsheet.json");
+    window.removeEventListener(SHEET_EMBED_UPDATED_EVENT, listener);
+    expect(received).toEqual(["sheets/budget.qsheet.json"]);
   });
 });

@@ -21,17 +21,29 @@ final class LiveSheetSurfaceBridge: ObservableObject {
     @Published var pendingOpenRequest: SheetOpenRequest?
     @Published private(set) var activeSheetPath: String = ""
     @Published var toolbarState = SheetToolbarState()
+    private(set) var lastInPlaceSyncedPath: String = ""
+    private(set) var lastInPlaceSyncedRevision: String = ""
 
     private weak var webView: WKWebView?
     private var sheetReady = false
     private var outboundQueue: [[String: Any]] = []
+    private var lastLoadPayload: [String: Any]?
 
     var onSendSurfaceContext: (([String: Any]) -> Void)?
+
+    var hasAttachedWebView: Bool {
+        webView != nil
+    }
+
+    func isAttached(to candidate: WKWebView) -> Bool {
+        webView === candidate
+    }
 
     func attach(webView: WKWebView) {
         if self.webView !== webView {
             self.webView = webView
             sheetReady = false
+            outboundQueue.removeAll { ($0["type"] as? String) != "sheet.load" }
         }
     }
 
@@ -43,10 +55,21 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         }
     }
 
-    func markSheetReady() {
+    func markSheetReady(from sourceWebView: WKWebView? = nil) {
+        if let sourceWebView, self.webView !== sourceWebView {
+            return
+        }
+        guard self.webView != nil else { return }
         sheetReady = true
-        let queued = outboundQueue
+        var queued = outboundQueue
         outboundQueue.removeAll()
+        let hasQueuedLoad = queued.contains { ($0["type"] as? String) == "sheet.load" }
+        if !hasQueuedLoad,
+           let lastLoad = lastLoadPayload,
+           (lastLoad["sheet_path"] as? String) == activeSheetPath,
+           !activeSheetPath.isEmpty {
+            queued.insert(lastLoad, at: 0)
+        }
         for message in queued {
             dispatchToWebView(message)
         }
@@ -56,9 +79,23 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         if let path = payload["sheet_path"] as? String {
             activeSheetPath = path
         }
+        lastInPlaceSyncedPath = ""
+        lastInPlaceSyncedRevision = ""
         var message = payload
         message["type"] = "sheet.load"
+        lastLoadPayload = message
         sendToSheet(message)
+    }
+
+    func syncRows(sheetPath: String, revision: String, rows: [[String: Any]]) {
+        lastInPlaceSyncedPath = sheetPath
+        lastInPlaceSyncedRevision = revision
+        sendToSheet([
+            "type": "sheet.sync_rows",
+            "sheet_path": sheetPath,
+            "revision": revision,
+            "rows": rows,
+        ])
     }
 
     func setTheme(_ theme: String) {
@@ -114,7 +151,10 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         if let aiFilter = raw["ai_filter_active"] as? Bool { next.aiFilterActive = aiFilter }
         if let aiLabel = raw["ai_filter_label"] as? String { next.aiFilterLabel = aiLabel }
         if let ro = raw["read_only"] as? Bool { next.readOnly = ro }
+        if let dirty = raw["dirty"] as? Bool { next.dirty = dirty }
         if let mergeLabel = raw["merge_label"] as? String, !mergeLabel.isEmpty { next.mergeLabel = mergeLabel }
+        if let wbHL = raw["highlight_active"] as? Bool { next.wbHighlightActive = wbHL }
+        if let wbHLLabel = raw["highlight_label"] as? String { next.wbHighlightLabel = wbHLLabel }
         if next != toolbarState {
             toolbarState = next
         }
@@ -253,6 +293,23 @@ final class LiveSheetSurfaceBridge: ObservableObject {
             "type": "sheet.attachment_result",
             "ok": ok,
             "message": message,
+        ])
+    }
+
+    func sendRowTaskResult(
+        action: String,
+        rowId: String,
+        ok: Bool,
+        message: String,
+        bgTaskId: String = ""
+    ) {
+        sendToSheet([
+            "type": "sheet.row_task_result",
+            "action": action,
+            "row_id": rowId,
+            "ok": ok,
+            "message": message,
+            "bg_task_id": bgTaskId,
         ])
     }
 

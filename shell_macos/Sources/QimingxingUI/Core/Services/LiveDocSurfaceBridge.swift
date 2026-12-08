@@ -75,6 +75,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
     private weak var webView: WKWebView?
     private var editorReady = false
     private var outboundQueue: [[String: Any]] = []
+    private var lastLoadPayload: [String: Any]?
     private var selfSavedRevisions: Set<String> = []
     private var pendingDiffContinuations: [String: CheckedContinuation<SurfaceActionOutcome, Never>] = [:]
     private var pendingDiffTimeouts: [String: Task<Void, Never>] = [:]
@@ -83,10 +84,20 @@ final class LiveDocSurfaceBridge: ObservableObject {
 
     var onSendSurfaceContext: (([String: Any]) -> Void)?
 
+    var hasAttachedWebView: Bool {
+        webView != nil
+    }
+
+    func isAttached(to candidate: WKWebView) -> Bool {
+        webView === candidate
+    }
+
     func attach(webView: WKWebView) {
         if self.webView !== webView {
             self.webView = webView
             self.editorReady = false
+            // Drop stale non-load commands targeted at a previous WebView instance.
+            self.outboundQueue.removeAll { ($0["type"] as? String) != "editor.load" }
         }
     }
 
@@ -94,6 +105,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
         if self.webView === webView {
             self.webView = nil
             self.editorReady = false
+            self.outboundQueue.removeAll()
             cancelAllInlineAI()
             failAllPendingDiffs(
                 errorCode: "not_open",
@@ -102,10 +114,21 @@ final class LiveDocSurfaceBridge: ObservableObject {
         }
     }
 
-    func markEditorReady() {
+    func markEditorReady(from sourceWebView: WKWebView? = nil) {
+        if let sourceWebView, self.webView !== sourceWebView {
+            return
+        }
+        guard self.webView != nil else { return }
         editorReady = true
-        let queued = outboundQueue
+        var queued = outboundQueue
         outboundQueue.removeAll()
+        let hasQueuedLoad = queued.contains { ($0["type"] as? String) == "editor.load" }
+        if !hasQueuedLoad,
+           let lastLoad = lastLoadPayload,
+           (lastLoad["doc_path"] as? String) == activeDocPath,
+           !activeDocPath.isEmpty {
+            queued.insert(lastLoad, at: 0)
+        }
         for msg in queued {
             dispatchToWebView(msg)
         }
@@ -139,6 +162,7 @@ final class LiveDocSurfaceBridge: ObservableObject {
             payload["asset_base_url"] = assetBaseURL
             apiBaseURL = Self.apiOrigin(from: assetBaseURL)
         }
+        lastLoadPayload = payload
         sendToEditor(payload)
     }
 

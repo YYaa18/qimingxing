@@ -11,6 +11,7 @@ import {
   type WorkbookSheet,
 } from "./model";
 import { formatDisplayValue, type IFormulaEngine } from "./formula_adapter";
+import { attachmentIconSvg, attachmentItems, formatAttachmentSize } from "../format";
 
 export interface GridRendererCallbacks {
   onSelect: (range: CellRange) => void;
@@ -18,6 +19,7 @@ export interface GridRendererCallbacks {
   onColResize: (col: number, width: number) => void;
   onFillRange?: (source: CellRange, target: CellRange) => void;
   onOpenDoc?: (docPath: string, title: string) => void;
+  onOpenAttachment?: (assetId: string, name: string) => void;
   onContextMenu?: (
     e: MouseEvent,
     target: { kind: "cell" | "row" | "col"; r: number; c: number },
@@ -73,12 +75,15 @@ export class WorkbookGridRenderer {
     this.formulaInput.className = "wb-formula-input";
     this.formulaInput.placeholder = "输入数值、文本或公式（如 =SUM(B2:B10)）…";
     this.formulaInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") {
         e.preventDefault();
         this.commitFormulaBar();
       } else if (e.key === "Escape") {
+        e.preventDefault();
         this.syncFormulaBar();
         this.formulaInput.blur();
+        this.scrollWrap.focus({ preventScroll: true });
       }
     });
 
@@ -154,6 +159,10 @@ export class WorkbookGridRenderer {
     const val = cell.f
       ? this.formulaEngine.evaluateCell(this.sheet.sheet_id, r, c)
       : cell.v;
+    const atts = attachmentItems(val);
+    if (atts.length > 0) {
+      return atts.map((item) => item.name).join("、");
+    }
     return formatDisplayValue(val, cell.fmt);
   }
 
@@ -258,6 +267,15 @@ export class WorkbookGridRenderer {
       }
       th.addEventListener("contextmenu", (e) => {
         e.preventDefault();
+        const sel = this.getSelection();
+        const isColSelected =
+          sel.r1 === 0 && sel.r2 === Math.max(0, sheet.row_count - 1) && c >= sel.c1 && c <= sel.c2;
+        if (!isColSelected) {
+          this.setSelection(
+            { r1: 0, c1: c, r2: Math.max(0, sheet.row_count - 1), c2: c },
+            { expandMerges: false },
+          );
+        }
         this.callbacks.onContextMenu?.(e, { kind: "col", r: 0, c });
       });
       headTr.appendChild(th);
@@ -306,6 +324,15 @@ export class WorkbookGridRenderer {
       });
       rowTh.addEventListener("contextmenu", (e) => {
         e.preventDefault();
+        const sel = this.getSelection();
+        const isRowSelected =
+          sel.c1 === 0 && sel.c2 === Math.max(0, sheet.col_count - 1) && r >= sel.r1 && r <= sel.r2;
+        if (!isRowSelected) {
+          this.setSelection(
+            { r1: r, c1: 0, r2: r, c2: Math.max(0, sheet.col_count - 1) },
+            { expandMerges: false },
+          );
+        }
         this.callbacks.onContextMenu?.(e, { kind: "row", r, c: 0 });
       });
       tr.appendChild(rowTh);
@@ -334,12 +361,47 @@ export class WorkbookGridRenderer {
         const cell = sheet.cells[cellKey(r, c)];
         const text = this.getDisplayText(r, c);
         const docRef = resolveCellDocRef(cell, text);
-        if (docRef) {
+        const cellAtts = attachmentItems(cell?.v);
+        if (cellAtts.length > 0) {
+          const wrap = document.createElement("span");
+          wrap.className = "cell-attachments-wrap";
+          for (const att of cellAtts.slice(0, 2)) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "wb-att-chip";
+            chip.dataset.openAttachment = att.asset_id;
+            chip.dataset.attachmentName = att.name;
+            chip.innerHTML = attachmentIconSvg(att);
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "cell-att-name";
+            nameSpan.textContent = att.name;
+            chip.appendChild(nameSpan);
+            const sizeLabel = formatAttachmentSize(att.size);
+            chip.title = sizeLabel ? `点击打开附件：${att.name} (${sizeLabel})` : `点击打开附件：${att.name}`;
+            chip.addEventListener("mousedown", (ev) => ev.stopPropagation());
+            chip.addEventListener("click", (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              this.callbacks.onOpenAttachment?.(att.asset_id, att.name);
+            });
+            wrap.appendChild(chip);
+          }
+          if (cellAtts.length > 2) {
+            const more = document.createElement("span");
+            more.className = "cell-att-more";
+            more.textContent = `+${cellAtts.length - 2}`;
+            wrap.appendChild(more);
+          }
+          td.appendChild(wrap);
+        } else if (docRef) {
           const chip = document.createElement("button");
           chip.type = "button";
           chip.className = "wb-doc-chip";
           chip.dataset.docPath = docRef.path;
-          chip.textContent = `📄 ${docRef.title}`;
+          chip.innerHTML = `<svg class="task-doc-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.5 2.5h4.75L12.5 5.75V13.5h-8V2.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`;
+          const labelSpan = document.createElement("span");
+          labelSpan.textContent = docRef.title;
+          chip.appendChild(labelSpan);
           chip.title = `点击侧滑预览活文档：${docRef.path}`;
           chip.addEventListener("mousedown", (ev) => ev.stopPropagation());
           chip.addEventListener("click", (ev) => {
@@ -463,6 +525,7 @@ export class WorkbookGridRenderer {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (this.editingCoord) return;
     if (!this.sheet || !this.mergeIndex) return;
     const sel = this.getSelection();
@@ -525,12 +588,15 @@ export class WorkbookGridRenderer {
     input.addEventListener("blur", () => commit(false));
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") {
         e.preventDefault();
         commit(false);
+        this.scrollWrap.focus({ preventScroll: true });
       } else if (e.key === "Escape") {
         e.preventDefault();
         commit(true);
+        this.scrollWrap.focus({ preventScroll: true });
       }
     });
   }
@@ -550,7 +616,14 @@ export class WorkbookGridRenderer {
       return;
     }
     const cell = this.sheet.cells[cellKey(sel.r1, sel.c1)];
-    this.formulaInput.value = cell?.f ?? (cell?.v !== undefined ? String(cell.v) : "");
+    const atts = attachmentItems(cell?.v);
+    this.formulaInput.value =
+      cell?.f ??
+      (atts.length > 0
+        ? atts.map((item) => item.name).join("、")
+        : cell?.v !== undefined
+          ? String(cell.v)
+          : "");
   }
 
   private updateSelectionVisuals(): void {

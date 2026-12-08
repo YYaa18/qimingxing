@@ -360,21 +360,29 @@ class SheetStore(BaseSheetStore):
         raw: Dict[str, Any],
         *,
         base_revision: Optional[str] = None,
+        allow_task_status_transition: bool = False,
     ) -> SheetTable:
         """Atomically save a full table with optimistic locking and a snapshot."""
         self.ensure()
         path = self._path(relative, must_exist=False)
         exists = path.is_file()
+        normalized = self._normalize_raw(raw, relative)
+        current: Optional[Dict[str, Any]] = None
         if exists:
             current = self._load_raw(path)
             current_revision = compute_sheet_revision(current)
             if str(base_revision or "").strip() != current_revision:
                 raise SheetRevisionConflict(current_revision)
-            self._snapshot(path, relative, current_revision)
         elif str(base_revision or "").strip():
             raise SheetRevisionConflict("")
 
-        normalized = self._normalize_raw(raw, relative)
+        if not allow_task_status_transition:
+            from brain.sheet.task_state import validate_task_status_transition
+
+            validate_task_status_transition(current or {}, normalized)
+        if exists and current is not None:
+            self._snapshot(path, relative, compute_sheet_revision(current))
+
         normalized["revision"] = compute_sheet_revision(normalized)
         text = json.dumps(normalized, ensure_ascii=False, indent=2, sort_keys=True)
         self._atomic_write(path, text)
@@ -406,6 +414,9 @@ class SheetStore(BaseSheetStore):
             if not isinstance(op, dict):
                 raise SheetStoreError(f"第 {index + 1} 个操作不是对象")
             summaries.append(self._apply_op(normalized, op, index))
+        from brain.sheet.task_state import validate_task_status_transition
+
+        validate_task_status_transition(raw, normalized)
         normalized["revision"] = compute_sheet_revision(normalized)
         return normalized, summaries
 

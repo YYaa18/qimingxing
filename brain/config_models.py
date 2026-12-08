@@ -350,6 +350,7 @@ class CompatSkillsConfig:
     max_file_bytes: int = 128 * 1024
     ttl_seconds: float = 30.0
     extra_readonly_roots: List[str] = field(default_factory=list)
+    disabled_skill_ids: List[str] = field(default_factory=list)
 
 
 @dataclass

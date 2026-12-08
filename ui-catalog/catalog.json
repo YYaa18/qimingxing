@@ -2624,6 +2624,142 @@
         "最多渲染前 3 项，避免统计标签挤压卡片操作区。"
       ],
       "verifiedAt": "2026-12-05"
+    },
+    {
+      "id": "web.sheet-task-controls",
+      "title": "自主任务表行内控件与执行轨迹",
+      "category": "web-surface",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "html",
+      "source": {
+        "path": "sheet_web/src/tasks/task_controls.ts",
+        "symbol": "renderTaskActionButton / renderTaskHistorySection"
+      },
+      "usage": {
+        "when": "自主任务表需要行内运行/停止、执行历史、任务 ID 与产出文档入口。",
+        "notWhen": "普通智能表、没有 _task_meta 历史结构，或需要替代原生后台任务管理页的场景。",
+        "example": "由 sheet_web 在状态列与行详情抽屉渲染，并通过 qmxSheet 桥接运行/停止。"
+      },
+      "tokens": [
+        "semantic.light.accent.default",
+        "semantic.dark.accent.default",
+        "semantic.light.status.success",
+        "semantic.dark.status.success",
+        "semantic.light.status.error",
+        "semantic.dark.status.error",
+        "primitive.radius.control",
+        "primitive.space.sm"
+      ],
+      "variants": [
+        "idle",
+        "running",
+        "history-populated",
+        "history-empty"
+      ],
+      "states": [
+        "idle",
+        "dispatching",
+        "running",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "dependencies": [
+        "SheetRow",
+        "LiveSheetSurfaceBridge",
+        "Brain sheet task API"
+      ],
+      "accessibility": [
+        "运行与停止按钮有明确文本标题",
+        "历史状态同时使用文字与颜色",
+        "产出文档入口使用可聚焦按钮"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html",
+          "label": "自主任务表行内控件与轨迹 bundle",
+          "appearance": "both",
+          "fidelity": "offline-source"
+        }
+      ],
+      "related": [
+        "web.live-sheet",
+        "web.sheet-schedule-picker"
+      ],
+      "notes": [
+        "仅用于自主任务表预设或含执行指令/状态列的智能表。",
+        "运行中按钮显示脉冲停止态，历史最多展示 10 条。"
+      ],
+      "verifiedAt": "2026-12-08"
+    },
+    {
+      "id": "web.sheet-schedule-picker",
+      "title": "自主任务可视化定时规则选择器",
+      "category": "web-surface",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "html",
+      "source": {
+        "path": "sheet_web/src/tasks/schedule_picker.ts",
+        "symbol": "openSchedulePickerPopover"
+      },
+      "usage": {
+        "when": "自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。",
+        "notWhen": "普通提醒、需要复杂 cron 表达式，或脱离智能表调度语义的场景。",
+        "example": "双击定时规则单元格或点击行详情定时规则按钮打开浮层，应用后写回 schedule_expr。"
+      },
+      "tokens": [
+        "semantic.light.surface.canvas",
+        "semantic.dark.surface.canvas",
+        "semantic.light.accent.default",
+        "semantic.dark.accent.default",
+        "semantic.light.border.hairline",
+        "semantic.dark.border.hairline",
+        "primitive.radius.control",
+        "primitive.space.md"
+      ],
+      "variants": [
+        "daily",
+        "weekdays",
+        "weekly",
+        "interval",
+        "once"
+      ],
+      "states": [
+        "open",
+        "previewing",
+        "past-once",
+        "applied",
+        "dismissed"
+      ],
+      "dependencies": [
+        "SheetRow",
+        "Brain parse_human_schedule",
+        "LiveSheetSurfaceBridge"
+      ],
+      "accessibility": [
+        "浮层使用 dialog role 与明确标签",
+        "模式、星期、时间和间隔均提供语义控件",
+        "过期一次性时间禁用应用并显示调整提示"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html",
+          "label": "可视化定时规则选择器 bundle",
+          "appearance": "both",
+          "fidelity": "offline-source"
+        }
+      ],
+      "related": [
+        "web.live-sheet",
+        "web.sheet-task-controls"
+      ],
+      "notes": [
+        "输出规则与 brain/sheet/task_schedule_sync.py:parse_human_schedule 对齐。",
+        "预览按本地日历重建候选时间，避免夏令时偏移。"
+      ],
+      "verifiedAt": "2026-12-08"
     }
   ]
 }

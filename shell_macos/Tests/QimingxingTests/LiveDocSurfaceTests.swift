@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import QimingxingUI
 
@@ -169,5 +170,45 @@ final class LiveDocSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(ultrawide.width, 1360)
         XCTAssertEqual(ultrawide.height, 880)
+    }
+
+    func testBridgeIgnoresStaleWebViewReadyAndDetachDuringTabSwitch() {
+        let bridge = LiveDocSurfaceBridge()
+        let webViewA = WKWebView(frame: .zero)
+        let webViewB = WKWebView(frame: .zero)
+
+        bridge.attach(webView: webViewA)
+        bridge.loadDocument(
+            docPath: "docs/a.md",
+            title: "Doc A",
+            markdown: "# Doc A\nHello A",
+            revision: "rev-a",
+            theme: "light"
+        )
+        bridge.markEditorReady(from: webViewA)
+
+        // Rapid tab switch mounts webViewB while webViewA is still dismantling.
+        bridge.attach(webView: webViewB)
+        XCTAssertTrue(bridge.isAttached(to: webViewB))
+        XCTAssertFalse(bridge.isAttached(to: webViewA))
+
+        bridge.loadDocument(
+            docPath: "docs/b.md",
+            title: "Doc B",
+            markdown: "# Doc B\nHello B",
+            revision: "rev-b",
+            theme: "light"
+        )
+
+        // Stale ready/detach from outgoing webViewA must NOT hijack or drop webViewB.
+        bridge.markEditorReady(from: webViewA)
+        bridge.detach(webView: webViewA)
+        XCTAssertTrue(bridge.hasAttachedWebView)
+        XCTAssertTrue(bridge.isAttached(to: webViewB))
+        XCTAssertEqual(bridge.activeDocPath, "docs/b.md")
+
+        // Real ready from webViewB succeeds cleanly.
+        bridge.markEditorReady(from: webViewB)
+        XCTAssertTrue(bridge.isAttached(to: webViewB))
     }
 }
