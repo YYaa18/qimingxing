@@ -7,8 +7,8 @@ final class ModuleSmokeTests: XCTestCase {
     func testDesignTokensAreReachableFromTests() {
         XCTAssertEqual(QMXTheme.cardRadius, 10)
         XCTAssertEqual(QMXTheme.controlRadius, 6)
-        XCTAssertEqual(QMXTheme.collapsedContentLeadingClearance, 88)
-        XCTAssertLessThan(
+        XCTAssertEqual(QMXTheme.collapsedSidebarLeadingClearance, 122)
+        XCTAssertGreaterThanOrEqual(
             QMXTheme.collapsedContentLeadingClearance,
             QMXTheme.collapsedSidebarLeadingClearance
         )

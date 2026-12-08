@@ -289,7 +289,7 @@ struct WorkspaceRootView: View {
             let rightPaneShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
             let showsTimeline = !isListCollapsed && !filter.usesDriveBrowser && !filter.isPlaceholder && filter != .workers && filter != .today && filter != .veins
             let showsTabBar = !currentSpaceTabs.isEmpty || (filter.usesDriveBrowser && !showDriveBrowser)
-            let collapsedClearance: CGFloat = isSidebarCollapsed ? QMXTheme.collapsedContentLeadingClearance : 0
+            let collapsedClearance: CGFloat = isSidebarCollapsed ? sidebarState.collapsedLeadingClearance : 0
             HStack(spacing: 0) {
                 if showsTimeline {
                     timelineColumn
@@ -1087,12 +1087,12 @@ struct WorkspaceRootView: View {
                     }
                 }
                 .frame(height: 40, alignment: .bottom)
-                .qmxTopBarLeadingClearance(base: 4, enabled: !filter.usesDriveBrowser)
                 .padding(.trailing, 8)
                 .background(HorizontalScrollLock())
             }
             .frame(height: 40)
             .clipped()
+            .qmxTopBarLeadingClearance(base: 4, enabled: !filter.usesDriveBrowser)
 
             Spacer(minLength: 4)
 
@@ -1376,7 +1376,9 @@ struct WorkspaceRootView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textSecondary)
             }
-            .padding(32)
+            .qmxTopBarLeadingClearance(base: 32)
+            .padding(.trailing, 32)
+            .padding(.vertical, 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }

@@ -77,7 +77,8 @@ extension WorkspaceRootView {
                         .help("复制整段对话")
                     }
                 }
-                .padding(.horizontal, 20)
+                .qmxTopBarLeadingClearance(base: 20)
+                .padding(.trailing, 20)
                 .frame(height: QMXTheme.topbarHeight)
                 .background(QMXTheme.surface)
                 .zIndex(2)

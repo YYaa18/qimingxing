@@ -131,7 +131,7 @@ extension WorkspaceRootView {
                 .help("前进下一页 (⌘])")
                 .accessibilityLabel("前进下一页")
             }
-            .padding(.leading, QMXTheme.collapsedSidebarLeadingClearance - 8)
+            .padding(.leading, max(QMXTheme.collapsedSidebarLeadingClearance, sidebarState.collapsedLeadingClearance) - 8)
             .padding(.trailing, 10)
             .frame(height: QMXTheme.topbarHeight)
             .background(QMXTheme.floatingSidebarFill)
