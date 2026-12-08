@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from types import SimpleNamespace
 import pytest
 
@@ -23,7 +25,16 @@ class _FakeRunner:
 
 
 @pytest.mark.asyncio
-async def test_email_worker_rule_without_allowlist_fails_closed(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("filter_config", "source_config"),
+    [
+        ({}, {}),
+        ({}, {"allow_senders": ["@company.com"]}),
+    ],
+)
+async def test_email_worker_rule_without_filter_allowlist_fails_closed(
+    tmp_path, filter_config, source_config
+) -> None:
     store = SQLiteMemoryStore(tmp_path / "mem.db")
     await store.initialize()
     runner = _FakeRunner()
@@ -51,7 +62,8 @@ async def test_email_worker_rule_without_allowlist_fails_closed(tmp_path) -> Non
                 event_type="email.received",
                 name="无白名单邮件规则",
                 action_kind="worker_task",
-                filter_config={},  # deliberately empty
+                filter_config=filter_config,
+                source_config=source_config,
                 cooldown_sec=0,
             )
         )
@@ -65,6 +77,41 @@ async def test_email_worker_rule_without_allowlist_fails_closed(tmp_path) -> Non
         assert len(events) == 1
         assert events[0].decision == "blocked"
         assert "fail-closed" in events[0].reason
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_email_provider_errors_are_redacted(tmp_path, caplog) -> None:
+    store = SQLiteMemoryStore(tmp_path / "mem.db")
+    await store.initialize()
+    engine = EventTriggerEngine(store)
+
+    async def _fetch(cursor, limit):
+        raise RuntimeError("provider token=abc sk-sensitive-value")
+
+    try:
+        await store.upsert_trigger_rule(
+            TriggerRuleRecord(
+                trigger_id=new_trigger_id(),
+                connector_id="email_gmail",
+                event_type="email.received",
+                name="脱敏日志检查",
+                action_kind="proactive_notice",
+            )
+        )
+        adapter = EmailPollAdapter(
+            engine,
+            fetch_new_emails=_fetch,
+            redact=lambda text: text.replace("sk-sensitive-value", "[REDACTED]"),
+        )
+        with caplog.at_level(logging.WARNING, logger="qimingxing.triggers.email_poll"):
+            task = asyncio.create_task(adapter._poll_loop())
+            await asyncio.sleep(0.05)
+            await adapter.stop()
+            await task
+        assert "sk-sensitive-value" not in caplog.text
+        assert "[REDACTED]" in caplog.text
     finally:
         await store.close()
 

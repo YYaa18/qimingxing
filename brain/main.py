@@ -334,7 +334,7 @@ def create_app(
     )
     trigger_engine.register_adapter(
         "email_gmail",
-        EmailPollAdapter(trigger_engine),
+        EmailPollAdapter(trigger_engine, redact=cfg.redact_secrets),
     )
     webhook_adapter = WebhookAdapter(
         trigger_engine,

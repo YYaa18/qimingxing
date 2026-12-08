@@ -22,11 +22,10 @@ EmailFetchCallback = Callable[
 
 
 def _rule_has_sender_allowlist(rule: TriggerRuleRecord) -> bool:
-    for cfg in (rule.filter_config or {}, rule.source_config or {}):
-        raw = cfg.get("allow_senders")
-        if isinstance(raw, list) and any(str(item).strip() for item in raw):
-            return True
-    return False
+    # Runtime filtering reads only filter_config. Accepting source_config here
+    # would create a fail-open path where creation succeeds but every sender passes.
+    raw = (rule.filter_config or {}).get("allow_senders")
+    return isinstance(raw, list) and any(str(item).strip() for item in raw)
 
 
 class EmailPollAdapter(EventSourceAdapter):
@@ -48,12 +47,14 @@ class EmailPollAdapter(EventSourceAdapter):
         fetch_new_emails: Optional[EmailFetchCallback] = None,
         poll_interval_sec: float = 45.0,
         batch_limit: int = 20,
+        redact: Optional[Callable[[str], str]] = None,
     ) -> None:
         self.engine = engine
         self.connector_id = str(connector_id).strip().lower()
         self.fetch_new_emails = fetch_new_emails
         self.poll_interval_sec = max(10.0, float(poll_interval_sec))
         self.batch_limit = max(1, min(100, int(batch_limit)))
+        self._redact = redact or (lambda value: value)
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
 
@@ -90,7 +91,10 @@ class EmailPollAdapter(EventSourceAdapter):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("EmailPollAdapter poll failed (isolated): %s", exc)
+                logger.warning(
+                    "EmailPollAdapter poll failed (isolated): %s",
+                    self._redact(str(exc)),
+                )
             try:
                 await asyncio.wait_for(
                     self._stop_event.wait(), timeout=self.poll_interval_sec

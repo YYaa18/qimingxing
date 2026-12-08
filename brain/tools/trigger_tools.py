@@ -102,13 +102,19 @@ class TriggerManageTool(Tool):
         arguments: Dict[str, Any],
         ctx: ToolExecutionContext,
     ) -> ToolResult:
-        backend = ctx.memory_backend
-        if backend is None:
+        def _failure(output: str, summary: str, status: str = "error") -> ToolResult:
             return ToolResult(
                 ok=False,
-                output="未启用 SQLite 记忆库，无法管理连接器与事件触发器。",
-                summary="无记忆库",
-                status="error",
+                output=ctx.config.redact_secrets(output),
+                summary=ctx.config.redact_secrets(summary),
+                status=status,
+            )
+
+        backend = ctx.memory_backend
+        if backend is None:
+            return _failure(
+                "未启用 SQLite 记忆库，无法管理连接器与事件触发器。",
+                "无记忆库",
             )
 
         action = str(arguments.get("action") or "").strip().lower()
@@ -150,41 +156,36 @@ class TriggerManageTool(Tool):
             name = str(arguments.get("name") or "").strip()
             action_kind = str(arguments.get("action_kind") or "proactive_notice").strip()
             if not connector_id or not event_type or not name:
-                return ToolResult(
-                    ok=False,
-                    output="创建规则必须提供 connector_id、event_type 与 name。",
-                    summary="参数缺失",
-                    status="error",
+                return _failure(
+                    "创建规则必须提供 connector_id、event_type 与 name。",
+                    "参数缺失",
                 )
             if action_kind not in ("proactive_notice", "sheet_row", "worker_task"):
-                return ToolResult(
-                    ok=False,
-                    output=f"不支持的 action_kind: {action_kind}",
-                    summary="动作类型无效",
-                    status="error",
+                return _failure(
+                    f"不支持的 action_kind: {action_kind}",
+                    "动作类型无效",
                 )
             ev_spec = registry.get_event_source(connector_id, event_type)
             if ev_spec is None:
-                return ToolResult(
-                    ok=False,
-                    output=f"连接器 '{connector_id}' 不支持事件类型 '{event_type}'。",
-                    summary="事件源无效",
-                    status="error",
+                return _failure(
+                    f"连接器 '{connector_id}' 不支持事件类型 '{event_type}'。",
+                    "事件源无效",
                 )
             source_cfg = arguments.get("source_config") if isinstance(arguments.get("source_config"), dict) else {}
             filter_cfg = arguments.get("filter_config") if isinstance(arguments.get("filter_config"), dict) else {}
             action_cfg = arguments.get("action_config") if isinstance(arguments.get("action_config"), dict) else {}
 
-            # Enforce ADR-0005 fail-closed allowlist for email worker rules
+            # Enforce ADR-0005 fail-closed allowlist for email worker rules.
+            # TriggerGuard reads filter_config only; source_config is not a
+            # security filter and must never satisfy this requirement.
             if event_type == "email.received" and action_kind == "worker_task":
-                allow_senders = filter_cfg.get("allow_senders") or source_cfg.get("allow_senders")
+                allow_senders = filter_cfg.get("allow_senders")
                 if not isinstance(allow_senders, list) or not any(
                     str(s).strip() for s in allow_senders
                 ):
-                    return ToolResult(
-                        ok=False,
-                        output="安全限制（fail-closed）：创建邮件触发 Worker 规则时必须在 filter_config.allow_senders 中指定发件人或域名白名单。",
-                        summary="缺少发件人白名单",
+                    return _failure(
+                        "安全限制（fail-closed）：创建邮件触发 Worker 规则时必须在 filter_config.allow_senders 中指定发件人或域名白名单。",
+                        "缺少发件人白名单",
                         status="blocked",
                     )
 
@@ -204,10 +205,9 @@ class TriggerManageTool(Tool):
             try:
                 saved = await backend.upsert_trigger_rule(rule)
             except ValueError as exc:
-                return ToolResult(
-                    ok=False,
-                    output=f"规则配置被安全门禁拒绝：{exc}",
-                    summary="配置不合法",
+                return _failure(
+                    f"规则配置被安全门禁拒绝：{exc}",
+                    "配置不合法",
                     status="blocked",
                 )
             return ToolResult(
@@ -224,11 +224,9 @@ class TriggerManageTool(Tool):
 
         trigger_id = str(arguments.get("trigger_id") or "").strip()
         if not trigger_id:
-            return ToolResult(
-                ok=False,
-                output=f"操作 '{action}' 必须提供 trigger_id。",
-                summary="缺少 trigger_id",
-                status="error",
+            return _failure(
+                f"操作 '{action}' 必须提供 trigger_id。",
+                "缺少 trigger_id",
             )
 
         if action in ("pause", "resume"):
@@ -239,11 +237,9 @@ class TriggerManageTool(Tool):
                 consecutive_rejections=0 if new_status == "active" else None,
             )
             if updated is None:
-                return ToolResult(
-                    ok=False,
-                    output=f"未找到规则 {trigger_id}。",
-                    summary="规则不存在",
-                    status="error",
+                return _failure(
+                    f"未找到规则 {trigger_id}。",
+                    "规则不存在",
                 )
             verb = "暂停" if new_status == "paused" else "恢复"
             return ToolResult(
@@ -255,11 +251,9 @@ class TriggerManageTool(Tool):
         if action == "delete":
             deleted = await backend.delete_trigger_rule(trigger_id)
             if not deleted:
-                return ToolResult(
-                    ok=False,
-                    output=f"未找到规则 {trigger_id}。",
-                    summary="规则不存在",
-                    status="error",
+                return _failure(
+                    f"未找到规则 {trigger_id}。",
+                    "规则不存在",
                 )
             return ToolResult(
                 ok=True,
@@ -282,9 +276,7 @@ class TriggerManageTool(Tool):
                 summary=f"共 {len(events)} 条触发记录",
             )
 
-        return ToolResult(
-            ok=False,
-            output=f"不支持的操作类型: {action}",
-            summary="操作无效",
-            status="error",
+        return _failure(
+            f"不支持的操作类型: {action}",
+            "操作无效",
         )

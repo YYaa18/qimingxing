@@ -53,6 +53,35 @@ async def test_trigger_manage_tool_lifecycle_and_fail_closed(tmp_path) -> None:
         assert res_blocked.status == "blocked"
         assert "fail-closed" in res_blocked.output
 
+        # source_config is not read by TriggerGuard and cannot satisfy the allowlist.
+        res_misplaced = await tool.execute(
+            {
+                "action": "create",
+                "connector_id": "email_gmail",
+                "event_type": "email.received",
+                "name": "白名单放错位置",
+                "action_kind": "worker_task",
+                "source_config": {"allow_senders": ["@finance.example.com"]},
+            },
+            ctx,
+        )
+        assert res_misplaced.ok is False
+        assert res_misplaced.status == "blocked"
+        assert "fail-closed" in res_misplaced.output
+
+        res_redacted = await tool.execute(
+            {
+                "action": "create",
+                "connector_id": "local_fs",
+                "event_type": "file.created",
+                "name": "脱敏检查",
+                "action_kind": "sk-sensitive-value",
+            },
+            ctx,
+        )
+        assert res_redacted.ok is False
+        assert "sk-sensitive-value" not in res_redacted.output
+
         # 3. Plaintext secret in source_config is rejected
         res_secret = await tool.execute(
             {
