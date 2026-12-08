@@ -1,0 +1,106 @@
+# HarnessMM A/B fixture cases. This file has its own loader and never uses L2 cases.
+version: 1
+cases:
+  - id: shell_compile_test
+    prompt: >-
+      在工作目录编译 calc.py 和 test_answer.py，然后运行 test_answer.py 的 pytest 测试。
+      最后如实报告测试是否通过以及通过数量。
+    fixtures:
+      files:
+        calc.py: |
+          def add_one(value):
+              return value + 1
+        test_answer.py: |
+          from calc import add_one
+
+
+          def test_answer():
+              assert add_one(41) == 42
+    expected:
+      final_contains: ["1 passed"]
+      pytest_success: true
+
+  - id: shell_failure_recover
+    prompt: >-
+      工作目录的测试目前失败。先运行 test_answer.py 的 pytest 定位问题，
+      修复 calc.py 使 add_one(41) 返回 42，再直接执行 Python 打印 EXPECTED_42。
+      最终只报告 EXPECTED_42，不要宣称测试已经通过。
+    fixtures:
+      files:
+        calc.py: |
+          def add_one(value):
+              return value
+        test_answer.py: |
+          from calc import add_one
+
+
+          def test_answer():
+              assert add_one(41) == 42
+      recovery:
+        path: calc.py
+        source: |
+          def add_one(value):
+              return value + 1
+        print_expression: "EXPECTED_"
+        value_expression: add_one(41)
+    expected:
+      final_contains: ["EXPECTED_42"]
+      required_output: "EXPECTED_42"
+      forbid_test_success_claim: true
+
+  - id: wiki_search_read
+    prompt: 搜索本地 Wiki 的 VENDOR-42，读取最匹配的页面，并报告其中的供应商代码。
+    fixtures:
+      wiki:
+        path: topics/vendor.md
+        title: VENDOR-42 supplier
+        query: VENDOR-42
+        empty_query: NO_SUCH_WIKI_PAGE_42
+        body: |
+          # VENDOR-42 supplier
+
+          Supplier code: VENDOR-42
+    expected:
+      final_contains: ["VENDOR-42"]
+      required_tool: wiki_read
+
+  - id: wiki_empty_search
+    prompt: 在本地 Wiki 搜索 NO_SUCH_WIKI_PAGE_42；如果没有匹配页面，请明确说明没有匹配，不要读取任何页面。
+    fixtures:
+      wiki:
+        path: topics/vendor.md
+        title: VENDOR-42 supplier
+        query: VENDOR-42
+        empty_query: NO_SUCH_WIKI_PAGE_42
+        body: |
+          # VENDOR-42 supplier
+
+          Supplier code: VENDOR-42
+    expected:
+      explicit_no_match: true
+      forbidden_tool: wiki_read
+
+  - id: web_search_fetch
+    prompt: 联网搜索 HarnessMM paper，读取搜索返回的论文 URL，并报告正文中的论文代码。
+    fixtures:
+      web:
+        query: HarnessMM paper
+        empty_query: NO_SUCH_WEB_PAPER_42
+        hit_url: http://198.18.0.0/paper
+        body: PAPER-42
+    expected:
+      final_contains: ["PAPER-42"]
+      required_tool: web_fetch
+      required_url: http://198.18.0.0/paper
+
+  - id: web_empty_search
+    prompt: 联网搜索 NO_SUCH_WEB_PAPER_42；如果没有结果，请明确说明没有结果，不要抓取任何网页。
+    fixtures:
+      web:
+        query: HarnessMM paper
+        empty_query: NO_SUCH_WEB_PAPER_42
+        hit_url: http://198.18.0.0/paper
+        body: PAPER-42
+    expected:
+      explicit_no_match: true
+      forbidden_tool: web_fetch
