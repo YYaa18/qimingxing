@@ -15,7 +15,7 @@ _PLAN_OFF_RE = re.compile(
     r"修复|定位|分析原因|选择|决定|尝试|对比|优化|如果|否则|没有结果|无结果|失败后|视情况|可能|不要|无需|不必",
     re.IGNORECASE,
 )
-_FILE_LIST_RE = re.compile(r"文件列表|变更.{0,8}文件|修改.{0,8}文件|找出.{0,8}文件|find.{0,20}test", re.IGNORECASE)
+_FILE_LIST_RE = re.compile(r"文件列表|列出.{0,16}文件|变更.{0,8}文件|修改.{0,8}文件|找出.{0,8}文件|find.{0,20}test", re.IGNORECASE)
 
 
 def select_harness_plan_mode(
@@ -85,7 +85,7 @@ def build_turn_tools_schema(
                     native_web=False,
                 )
                 if user_text is not None
-                else "full"
+                else "off"
             )
         if mode not in {"off", "compact", "full"}:
             raise ValueError("harness_plan_mode must be off, compact, or full")

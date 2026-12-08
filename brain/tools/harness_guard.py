@@ -47,7 +47,7 @@ def guarded_pytest_completion(
     config: Any,
 ) -> Optional[str]:
     """Return an auditable summary only for a verified successful pytest run."""
-    if not getattr(getattr(config, "experimental", None), "harness_mm_guard", False):
+    if not getattr(getattr(config, "experimental", None), "harness_mm_direct_guard", False):
         return None
     if tool_name != "shell_exec" or not result.ok or result.status != "ok":
         return None

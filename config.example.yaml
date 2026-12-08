@@ -336,6 +336,8 @@ experimental:
   lean_harness: false
   # 实验：前台开放 Shell/Web 工具，并启用 Shell/Wiki/Web 最多 4 步确定性计划。
   harness_mm_guard: false
+  # 独立实验：成功的 pytest 命令由确定性守卫直接收尾，不隐式依赖 harness_mm_guard。
+  harness_mm_direct_guard: false
 
 background_tasks:
   enabled: true

@@ -78,6 +78,7 @@ def _config(*, enabled: bool = True) -> AppConfig:
         profiles={"mock_local": ProfileConfig(name="mock_local", label="Mock", provider="mock", model="m")},
     )
     config.experimental.harness_mm_guard = enabled
+    config.experimental.harness_mm_direct_guard = enabled
     return config
 
 
@@ -191,6 +192,27 @@ def test_guard_requires_success_exit_code_and_opt_in(result: ToolResult, enabled
     assert guarded_pytest_completion(
         tool_name="shell_exec", arguments={"command": "pytest"}, result=result, config=_config(enabled=enabled)
     ) is None
+
+
+@pytest.mark.parametrize(
+    ("plan_enabled", "direct_enabled", "expected"),
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, True),
+        (True, True, True),
+    ],
+)
+def test_direct_guard_is_independent_of_plan_guard(
+    plan_enabled: bool, direct_enabled: bool, expected: bool
+) -> None:
+    config = _config(enabled=plan_enabled)
+    config.experimental.harness_mm_direct_guard = direct_enabled
+    result = ToolResult(ok=True, output="1 passed", status="ok", metadata={"exit_code": 0})
+    completion = guarded_pytest_completion(
+        tool_name="shell_exec", arguments={"command": "pytest"}, result=result, config=config
+    )
+    assert (completion is not None) is expected
 
 
 async def test_ab_same_tool_run_saves_exactly_one_model_call() -> None:

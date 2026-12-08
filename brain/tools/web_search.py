@@ -445,9 +445,10 @@ class WebFetchTool(Tool):
         try:
             validate_browser_url(url)
         except ValueError as exc:
+            safe_err = ctx.config.redact_secrets(str(exc))
             return ToolResult(
                 ok=False,
-                output=f"URL 未通过安全校验: {exc}",
+                output=f"URL 未通过安全校验: {safe_err}",
                 summary="URL 被安全策略拒绝",
                 status="blocked",
             )

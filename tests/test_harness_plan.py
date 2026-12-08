@@ -193,6 +193,7 @@ def _schema(config: AppConfig, shell: _ShellStub, *, enabled: bool = True) -> Li
         config,
         config.profiles["mock_local"],
         use_tools=enabled,
+        harness_plan_mode="full",
     )
     return schema
 
@@ -260,7 +261,7 @@ def test_plan_schema_is_opt_in_and_requires_shell() -> None:
     profile = config.profiles["mock_local"]
 
     default_registry = build_router_registry(registry, bucket="quick")
-    default_schema, _ = build_turn_tools_schema(default_registry, config, profile, use_tools=True)
+    default_schema, _ = build_turn_tools_schema(default_registry, config, profile, use_tools=True, harness_plan_mode="full")
     assert not any((tool.get("function") or {}).get("name") == "shell_exec" for tool in default_schema)
     assert HARNESS_PLAN_TOOL_SCHEMA not in default_schema
 
@@ -268,7 +269,7 @@ def test_plan_schema_is_opt_in_and_requires_shell() -> None:
     experimental_registry = build_router_registry(
         registry, bucket="quick", extra_tool_names={"shell_exec"}
     )
-    schema, _ = build_turn_tools_schema(experimental_registry, config, profile, use_tools=True)
+    schema, _ = build_turn_tools_schema(experimental_registry, config, profile, use_tools=True, harness_plan_mode="full")
     assert any((tool.get("function") or {}).get("name") == "shell_exec" for tool in schema)
     assert HARNESS_PLAN_TOOL_SCHEMA in schema
 
@@ -825,6 +826,7 @@ def test_harness_plan_schema_is_visible_with_wiki_tools_only() -> None:
         config,
         config.profiles["mock_local"],
         use_tools=True,
+        harness_plan_mode="full",
     )
     assert HARNESS_PLAN_TOOL_SCHEMA in schema
     assert not any((tool.get("function") or {}).get("name") == "shell_exec" for tool in schema)
@@ -840,6 +842,7 @@ async def test_wiki_search_to_read_plan_uses_typed_pointer_and_one_model_call() 
         config,
         config.profiles["mock_local"],
         use_tools=True,
+        harness_plan_mode="full",
     )
     plan_arguments = {
         "steps": [
@@ -996,7 +999,7 @@ async def test_wiki_plan_failure_returns_to_model_with_typed_record() -> None:
     search = _WikiSearchStub()
     read = _WikiReadStub(fail=True)
     registry = ToolRegistry([search, read])
-    schema, _ = build_turn_tools_schema(registry, config, config.profiles["mock_local"], use_tools=True)
+    schema, _ = build_turn_tools_schema(registry, config, config.profiles["mock_local"], use_tools=True, harness_plan_mode="full")
     plan_arguments = {
         "steps": [
             {"tool": "wiki_search", "arguments": {"query": "发票"}},
@@ -1040,6 +1043,7 @@ def test_compact_plan_schema_stays_below_token_budget() -> None:
         ("编译 calc.py 然后运行 pytest", ["shell_exec"], "compact"),
         ("搜索 Wiki 并读取最匹配页面", ["wiki_search", "wiki_read"], "compact"),
         ("搜索网页并抓取正文", ["web_search", "web_fetch"], "compact"),
+        ("列出 Python 测试文件并运行 pytest", ["shell_exec"], "full"),
         ("列出变更文件并运行测试", ["shell_exec"], "full"),
         ("修复代码并运行测试", ["shell_exec"], "off"),
         ("搜索页面；如果没有结果，不要读取", ["wiki_search", "wiki_read"], "off"),
@@ -1052,6 +1056,25 @@ def test_select_harness_plan_mode_requires_matching_intent_and_tools(text: str, 
     if expected != "off":
         assert select_harness_plan_mode(text, tools, permission_mode="plan", native_web=False) == "off"
         assert select_harness_plan_mode(text, tools, permission_mode="full", native_web=True) == "off"
+
+
+def test_build_schema_defaults_off_without_user_text() -> None:
+    config = _config()
+    registry = ToolRegistry([_ShellStub([0])])
+    implicit, _ = build_turn_tools_schema(
+        registry, config, config.profiles["mock_local"], use_tools=True
+    )
+    assert HARNESS_PLAN_TOOL_SCHEMA not in implicit
+    assert HARNESS_PLAN_COMPACT_TOOL_SCHEMA not in implicit
+
+    explicit, _ = build_turn_tools_schema(
+        registry,
+        config,
+        config.profiles["mock_local"],
+        use_tools=True,
+        harness_plan_mode="full",
+    )
+    assert HARNESS_PLAN_TOOL_SCHEMA in explicit
 
 
 def test_build_schema_auto_compact_off_and_explicit_full() -> None:
@@ -1163,7 +1186,7 @@ async def _run_web_plan(*, empty: bool = False):
         WebSearchTool(config.tools.web_search, provider=provider),
         WebFetchTool(config.tools.web_search, provider=provider),
     ])
-    schema, _ = build_turn_tools_schema(registry, config, config.profiles["mock_local"], use_tools=True)
+    schema, _ = build_turn_tools_schema(registry, config, config.profiles["mock_local"], use_tools=True, harness_plan_mode="full")
     plan_arguments = {
         "steps": [
             {"tool": "web_search", "arguments": {"query": "HarnessMM", "max_results": 5}},
@@ -1188,6 +1211,30 @@ async def _run_web_plan(*, empty: bool = False):
         max_steps=4,
     )
     return result, router, provider
+
+
+async def test_web_fetch_redacts_sensitive_hostname_in_url_validation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config()
+    config._secrets.append("sensitive.example")
+    provider = _WebProvider()
+
+    def reject_url(url: str) -> str:
+        raise ValueError("无法解析域名: sensitive.example")
+
+    monkeypatch.setattr("brain.browser_security.validate_browser_url", reject_url)
+    tool = WebFetchTool(config.tools.web_search, provider=provider)
+    result = await tool.execute(
+        {"url": "https://sensitive.example/private"},
+        ToolExecutionContext(turn_id="fetch", session_id="fetch", config=config),
+    )
+
+    assert result.ok is False
+    assert result.status == "blocked"
+    assert "sensitive.example" not in result.output
+    assert "***REDACTED***" in result.output
+    assert provider.fetch_calls == []
 
 
 async def test_web_search_to_fetch_plan_uses_structured_url_and_one_model_call() -> None:

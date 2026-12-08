@@ -391,6 +391,7 @@ async def assemble_inline_assist_context(
                 config,
                 profile,
                 use_tools=True,
+                user_text=resolved_instruction,
             )
 
     fast_path = not use_tools
