@@ -10,8 +10,19 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.context_builder import estimate_tokens
-from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
+from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, ToolCallRequest, parse_dsml_tool_calls
 from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep, finish_trace_span, tool_trace_context, trace_metrics, trace_span_id
+from brain.tools.harness_guard import guarded_pytest_completion
+from brain.tools.harness_plan import (
+    HARNESS_PLAN_ALLOWED_TOOLS,
+    HARNESS_PLAN_TOOL_NAME,
+    HarnessPlan,
+    format_plan_completion,
+    format_plan_record,
+    parse_harness_plan,
+    plan_accepted_message,
+    render_harness_step,
+)
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
 from brain.worker_bundle import describe_deliverable_disk_state
@@ -188,7 +199,8 @@ class ToolExecutor:
 
             return [
                 item for item in raw_schema
-                if not (
+                if (item.get("function") or {}).get("name") != HARNESS_PLAN_TOOL_NAME
+                and not (
                     (not ctx.worker_mandate.allow_network and (
                         (item.get("function") or {}).get("name") in (_NETWORK_TOOLS | _NATIVE_NETWORK_TOOLS)
                         or str((item.get("function") or {}).get("name") or "").startswith("mcp__")
@@ -251,6 +263,34 @@ class ToolExecutor:
         circuit_broken = False
         step_idx = max(1, int(start_step))
         meta_exemptions = 0
+        queued_steps: List[Dict[str, Any]] = []
+        plan_state: Optional[Dict[str, Any]] = None
+
+        def _fold_plan_history(reason: str) -> None:
+            nonlocal plan_state
+            if plan_state is None:
+                return
+            del working_messages[plan_state["history_start"]:]
+            if plan_state.get("steer_messages"):
+                working_messages.append(
+                    {
+                        "role": "system",
+                        "content": "[实时纠偏指令/steer] " + "\n".join(plan_state["steer_messages"]),
+                    }
+                )
+            working_messages.append(
+                {
+                    "role": "system",
+                    "content": format_plan_record(
+                        plan_state["plan"],
+                        trace_steps[plan_state["trace_start"]:],
+                        plan_call_id=plan_state["call_id"],
+                        reason=reason,
+                    ),
+                }
+            )
+            queued_steps.clear()
+            plan_state = None
 
         def _budget_rejection(profile_name: Optional[str]) -> Optional[str]:
             mandate = ctx.worker_mandate
@@ -351,8 +391,9 @@ class ToolExecutor:
             ctx.parent_span_id = base_parent_span_id
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
+            planned_step = queued_steps[0] if queued_steps else None
 
-            if max_context_tokens is not None and self._message_tokens(working_messages) > max_context_tokens:
+            if max_context_tokens is not None and planned_step is None and self._message_tokens(working_messages) > max_context_tokens:
                 from brain.context_compactor import compact_messages
 
                 compact_handle = ctx.start_trace_span(
@@ -401,38 +442,68 @@ class ToolExecutor:
             if ctx.on_step_start is not None:
                 await ctx.on_step_start(step_idx, working_messages)
 
-            step_profile = (
-                profile_name_resolver(step_idx)
-                if profile_name_resolver is not None
-                else profile_name
-            )
-            budget_reason = _budget_rejection(step_profile)
-            if budget_reason:
-                return _budget_stop(budget_reason)
-            completion_kwargs: Dict[str, Any] = {
-                "profile_name": step_profile,
-                "on_text_delta": _emit_delta,
-            }
-            if self._supports_search_status():
-                completion_kwargs["on_search_status"] = _on_search_status
-            if on_server_tool_event is not None and self._supports_server_events():
-                completion_kwargs["on_server_tool_event"] = on_server_tool_event
-            if on_reasoning_delta is not None and self._supports_reasoning_delta():
-                completion_kwargs["on_reasoning_delta"] = on_reasoning_delta
-            if thinking_effort is not None and self._supports_thinking_effort():
-                completion_kwargs["thinking_effort"] = thinking_effort
             # Text deltas are per-round; a previous round's leaked DSML must
             # never become this round's final answer.
             spoken_parts.clear()
-            res = await _complete_model(
-                working_messages, schema, completion_kwargs,
-                summary=f"第 {step_idx} 步模型推理",
-            )
-            ctx.parent_span_id = model_span_id
-            usages.append(res.usage)
-            ctx.usage_collector.append(res.usage)
+            res: Optional[Any] = None
+            if planned_step is not None:
+                queued_steps.pop(0)
+                assert plan_state is not None
+                rendered_arguments, render_error = render_harness_step(
+                    planned_step["step"],
+                    plan_state["results"],
+                    plan_state["plan"].cwd,
+                )
+                if render_error:
+                    _fold_plan_history(f"步骤参数渲染失败：{render_error}")
+                    if on_checkpoint is not None and not ctx.is_cancelled():
+                        await on_checkpoint(step_idx + 1, working_messages)
+                    step_idx += 1
+                    continue
+                if planned_step.get("capture_stdout"):
+                    rendered_arguments["_harness_capture_stdout"] = True
+                planned_step["call"].arguments_json = json.dumps(rendered_arguments, ensure_ascii=False)
+                round_calls = [planned_step["call"]]
+                round_content = ""
+                round_reasoning = ""
+                round_server_calls: List[Dict[str, Any]] = []
+                round_annotations = list(plan_state["annotations"]) if plan_state else []
+                ctx.parent_span_id = plan_state["span_id"] if plan_state else base_parent_span_id
+            else:
+                step_profile = (
+                    profile_name_resolver(step_idx)
+                    if profile_name_resolver is not None
+                    else profile_name
+                )
+                budget_reason = _budget_rejection(step_profile)
+                if budget_reason:
+                    return _budget_stop(budget_reason)
+                completion_kwargs: Dict[str, Any] = {
+                    "profile_name": step_profile,
+                    "on_text_delta": _emit_delta,
+                }
+                if self._supports_search_status():
+                    completion_kwargs["on_search_status"] = _on_search_status
+                if on_server_tool_event is not None and self._supports_server_events():
+                    completion_kwargs["on_server_tool_event"] = on_server_tool_event
+                if on_reasoning_delta is not None and self._supports_reasoning_delta():
+                    completion_kwargs["on_reasoning_delta"] = on_reasoning_delta
+                if thinking_effort is not None and self._supports_thinking_effort():
+                    completion_kwargs["thinking_effort"] = thinking_effort
+                res = await _complete_model(
+                    working_messages, schema, completion_kwargs,
+                    summary=f"第 {step_idx} 步模型推理",
+                )
+                ctx.parent_span_id = model_span_id
+                usages.append(res.usage)
+                ctx.usage_collector.append(res.usage)
+                round_calls = res.tool_calls
+                round_content = res.content or ""
+                round_reasoning = res.reasoning_content
+                round_server_calls = res.server_tool_calls
+                round_annotations = list(res.annotations)
 
-            if not res.tool_calls:
+            if res is not None and not round_calls:
                 raw_text = str(res.content or "") or "".join(spoken_parts)
                 cleaned_text, dsml_calls = parse_dsml_tool_calls(raw_text)
                 if dsml_calls:
@@ -470,22 +541,31 @@ class ToolExecutor:
                     sources=list(res.annotations),
                 )
 
+            if res is not None:
+                round_calls = res.tool_calls
+                round_content = res.content or ""
+                round_reasoning = res.reasoning_content
+                round_server_calls = res.server_tool_calls
+                round_annotations = list(res.annotations)
+
             # Structural foreground-to-worker escalation gate: if the Router
             # has already completed `escalate_after_steps` tool rounds and the
             # model still requests another non-delegation tool call, hand off
             # cleanly to a background Worker Ticket instead of blocking chat.
             if (
-                escalate_after_steps is not None
+                planned_step is None
+                and escalate_after_steps is not None
                 and escalate_after_steps > 0
                 and step_idx > escalate_after_steps
-                and not any(tc.name in _DELEGATION_TOOL_NAMES for tc in res.tool_calls)
+                and not any(tc.name == HARNESS_PLAN_TOOL_NAME for tc in round_calls)
+                and not any(tc.name in _DELEGATION_TOOL_NAMES for tc in round_calls)
                 and not any(name in _DELEGATION_TOOL_NAMES for name in called_tools)
             ):
                 obs_lines: List[str] = []
                 for st in trace_steps:
                     preview = (st.output_preview or st.summary or "").strip().replace("\n", " ")[:220]
-                    obs_lines.append(f"- 第 {st.step} 步 `{st.tool_name}` ({st.status}): {preview}")
-                next_tools = ", ".join(tc.name for tc in res.tool_calls[:4])
+                    obs_lines.append(f"- 第 {st.step} `{st.tool_name}` ({st.status}): {preview}")
+                next_tools = ", ".join(tc.name for tc in round_calls[:4])
                 obs_lines.append(f"- 第 {step_idx} 步模型拟继续调用: {next_tools}")
                 return ToolLoopResult(
                     final_text="",
@@ -493,13 +573,13 @@ class ToolExecutor:
                     usages=usages,
                     stopped_reason="escalated",
                     called_tools=called_tools,
-                    sources=list(res.annotations),
+                    sources=round_annotations,
                     escalation_context="\n".join(obs_lines),
                 )
 
             assistant_message: Dict[str, Any] = {
                 "role": "assistant",
-                "content": res.content or "",
+                "content": round_content,
                 "tool_calls": [
                     {
                         "id": tc.id,
@@ -514,20 +594,147 @@ class ToolExecutor:
                             else {}
                         ),
                     }
-                    for tc in res.tool_calls
+                    for tc in round_calls
                 ],
             }
             # DeepSeek requires the full reasoning_content of every tool-using
             # round to be passed back; omitting it returns HTTP 400.
-            if res.reasoning_content:
-                assistant_message["reasoning_content"] = res.reasoning_content
-            if res.server_tool_calls:
-                assistant_message["server_tool_calls"] = res.server_tool_calls
+            if round_reasoning:
+                assistant_message["reasoning_content"] = round_reasoning
+            if round_server_calls:
+                assistant_message["server_tool_calls"] = round_server_calls
             working_messages.append(assistant_message)
 
-            if res.tool_calls and all(
-                tc.name in _META_TOOL_NAMES for tc in res.tool_calls
+            if (
+                planned_step is None
+                and ctx.worker_mandate is None
+                and tools_schema is not None
+                and any(tc.name == HARNESS_PLAN_TOOL_NAME for tc in round_calls)
             ):
+                plan_error = ""
+                parsed_plan: Optional[HarnessPlan] = None
+                plan_call = round_calls[0]
+                plan_visible = any(
+                    (tool.get("function") or {}).get("name") == HARNESS_PLAN_TOOL_NAME
+                    for tool in schema
+                )
+                if not plan_visible:
+                    plan_error = "harness_plan 未在本轮 schema 中暴露，请直接调用当前可见工具。"
+                elif len(round_calls) != 1:
+                    plan_error = "harness_plan 必须独占一个模型工具轮，不能与其他调用混合。"
+                else:
+                    parsed_plan, plan_error = parse_harness_plan(plan_call.parsed_arguments())
+                    if parsed_plan is not None:
+                        missing_tools = [
+                            step.tool for step in parsed_plan.steps
+                            if step.tool not in HARNESS_PLAN_ALLOWED_TOOLS or registry.get(step.tool) is None
+                        ]
+                        if missing_tools:
+                            plan_error = f"计划工具不可用：{', '.join(sorted(set(missing_tools)))}。"
+                            parsed_plan = None
+                    if parsed_plan is not None and len(parsed_plan.steps) > limit - step_idx:
+                        plan_error = "计划步骤超过剩余执行步数，未执行任何工具。"
+                        parsed_plan = None
+                if parsed_plan is None:
+                    called_tools.extend(tc.name for tc in round_calls)
+                    for tc in round_calls:
+                        is_plan = tc.name == HARNESS_PLAN_TOOL_NAME
+                        message = (
+                            f"PLAN_REJECTED: {plan_error}"
+                            if is_plan
+                            else "SKIPPED: 本轮因 harness_plan 非法或混合调用而整体拒绝。"
+                        )
+                        working_messages.append(
+                            {"role": "tool", "tool_call_id": tc.id, "content": message}
+                        )
+                        trace_steps.append(
+                            ToolTraceStep(
+                                step=step_idx,
+                                tool_name=tc.name,
+                                arguments=tc.parsed_arguments(),
+                                risk_level="safe",
+                                status="error" if is_plan else "blocked",
+                                summary="计划被拒绝" if is_plan else "混合计划调用被跳过",
+                                output_preview=message,
+                            )
+                        )
+                    if on_checkpoint is not None and not ctx.is_cancelled():
+                        await on_checkpoint(step_idx + 1, working_messages)
+                    step_idx += 1
+                    continue
+
+                assert parsed_plan is not None
+                called_tools.append(HARNESS_PLAN_TOOL_NAME)
+                ack = plan_accepted_message(parsed_plan)
+                plan_handle = ctx.start_trace_span(
+                    component=HARNESS_PLAN_TOOL_NAME,
+                    summary=f"接纳 {len(parsed_plan.steps)} 步确定性计划",
+                    input_preview=plan_call.arguments_json,
+                )
+                plan_span_id = trace_span_id(plan_handle)
+                finish_trace_span(
+                    ctx.config,
+                    plan_handle,
+                    outcome="ok",
+                    metrics={"planned_steps": len(parsed_plan.steps)},
+                )
+                trace_steps.append(
+                    ToolTraceStep(
+                        step=step_idx,
+                        tool_name=HARNESS_PLAN_TOOL_NAME,
+                        arguments=plan_call.parsed_arguments(),
+                        risk_level="safe",
+                        status="ok",
+                        summary=f"接纳 {len(parsed_plan.steps)} 步计划",
+                        output_preview=ack,
+                    )
+                )
+                working_messages.append(
+                    {"role": "tool", "tool_call_id": plan_call.id, "content": ack}
+                )
+                source_indices = {
+                    step.files_from_step
+                    for step in parsed_plan.steps
+                    if step.files_from_step
+                }
+                for index, step in enumerate(parsed_plan.steps, start=1):
+                    arguments: Dict[str, Any] = dict(step.arguments)
+                    if step.tool == "shell_exec" and parsed_plan.cwd:
+                        arguments["cwd"] = parsed_plan.cwd
+                    if index in source_indices:
+                        arguments["_harness_capture_stdout"] = True
+                    queued_steps.append(
+                        {
+                            "step": step,
+                            "index": index,
+                            "capture_stdout": index in source_indices,
+                            "call": ToolCallRequest(
+                                id=f"{plan_call.id}_step_{index}",
+                                name=step.tool,
+                                arguments_json=json.dumps(arguments, ensure_ascii=False),
+                            )
+                        }
+                    )
+                plan_state = {
+                    "plan": parsed_plan,
+                    "call_id": plan_call.id,
+                    "span_id": plan_span_id,
+                    "history_start": len(working_messages),
+                    "trace_start": len(trace_steps),
+                    "annotations": round_annotations,
+                    "steer_messages": [],
+                    "outputs": [],
+                    "results": [],
+                }
+                if on_checkpoint is not None and not ctx.is_cancelled():
+                    await on_checkpoint(step_idx + 1, working_messages)
+                step_idx += 1
+                continue
+
+            if round_calls and all(
+                tc.name in _META_TOOL_NAMES for tc in round_calls
+            ):
+
                 if meta_exemptions < _META_ROUND_EXEMPTION_LIMIT:
                     # This round only maintained bookkeeping; do not charge it
                     # against the real execution budget.
@@ -535,12 +742,14 @@ class ToolExecutor:
                     meta_exemptions += 1
 
             parallel_groups = self._parallel_group_indices(
-                res.tool_calls, registry, ctx
+                round_calls, registry, ctx
             )
             parallel_call_indices = {idx for group in parallel_groups.values() for idx in group}
             parallel_results: Dict[int, tuple[ToolResult, int]] = {}
             steered_messages: List[str] = []
-            for call_idx, tc in enumerate(res.tool_calls):
+            guard_candidate: Optional[tuple[str, Dict[str, Any], ToolResult]] = None
+            planned_result: Optional[ToolResult] = None
+            for call_idx, tc in enumerate(round_calls):
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError("Turn cancelled during tool dispatch")
                 if (circuit_broken or steered_messages) and call_idx not in parallel_results:
@@ -815,18 +1024,25 @@ class ToolExecutor:
                     parallel_results.update(
                         await self._run_parallel_group(
                             group=parallel_groups[call_idx],
-                            calls=res.tool_calls,
+                            calls=round_calls,
                             registry=registry,
                             ctx=ctx,
                             step_idx=step_idx,
                             limit=limit,
-                            parent_span_id=model_span_id,
+                            parent_span_id=(
+                                plan_state["span_id"]
+                                if planned_step is not None and plan_state is not None
+                                else model_span_id
+                            ),
                         )
                     )
 
                 scope_key = tool.approval_scope_key(args)
+                approval_waited = False
                 if risk == "confirm" and permission_decision == "confirm" and not (
-                    scope_key is not None and ctx.is_session_approved(scope_key)
+                    planned_step is None
+                    and scope_key is not None
+                    and ctx.is_session_approved(scope_key)
                 ):
                     summary = tool.format_approval_summary(args)
                     details = tool.format_approval_details(args)
@@ -843,9 +1059,10 @@ class ToolExecutor:
                         summary=summary,
                         details=details,
                     )
+                    approval_waited = True
                     if ctx.is_cancelled():
                         raise asyncio.CancelledError("Turn cancelled during approval wait")
-                    if approved and remember and scope_key is not None:
+                    if approved and remember and scope_key is not None and planned_step is None:
                         ctx.mark_session_approved(scope_key)
                     if not approved:
                         await ctx.emit_status(
@@ -877,6 +1094,37 @@ class ToolExecutor:
                             tool_handle,
                             ToolResult(ok=False, output=denied_out, summary="用户拒绝或超时", status="denied"),
                             pitfall_code="APPROVAL_DENIED",
+                        )
+                        continue
+
+                if planned_step is not None and approval_waited and ctx.pop_steer_messages is not None:
+                    incoming_steers = [
+                        str(message).strip()
+                        for message in (ctx.pop_steer_messages() or [])
+                        if str(message).strip()
+                    ]
+                    if incoming_steers:
+                        steered_messages.extend(incoming_steers)
+                        skip_out = "SKIPPED: 审批等待期间收到实时纠偏，未执行该计划步骤。"
+                        await ctx.emit_status("error", tc.name, "收到纠偏，跳过计划步骤", step_idx, limit)
+                        trace_steps.append(
+                            ToolTraceStep(
+                                step=step_idx,
+                                tool_name=tc.name,
+                                arguments=args,
+                                risk_level=risk,
+                                status="blocked",
+                                summary="审批期间收到纠偏",
+                                output_preview=skip_out,
+                            )
+                        )
+                        working_messages.append(
+                            {"role": "tool", "tool_call_id": tc.id, "content": skip_out}
+                        )
+                        _finish_tool(
+                            tool_handle,
+                            ToolResult(ok=False, output=skip_out, summary="收到纠偏", status="blocked"),
+                            pitfall_code="DETOUR_WASTE",
                         )
                         continue
 
@@ -950,6 +1198,19 @@ class ToolExecutor:
                                     logger.debug("Failed releasing router app lock %s", key)
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
+                if planned_step is not None:
+                    planned_result = result
+                    if plan_state is not None:
+                        plan_state["outputs"].append(
+                            truncate_head_tail(
+                                result.output,
+                                max_chars=1200,
+                                notice="计划输出已截断",
+                            )
+                        )
+                        plan_state["results"].append(
+                            dict(result.data) if isinstance(result.data, dict) else {}
+                        )
                 # Tools may run their own budgeted Critic/Decision calls. Fold
                 # those newly recorded usages into this loop's result so the
                 # Worker usage ledger persists them as well as enforcing budget.
@@ -1016,6 +1277,8 @@ class ToolExecutor:
                 )
                 if ctx.on_step_complete is not None:
                     await ctx.on_step_complete(step_idx, trace_steps[-1])
+                if len(round_calls) == 1:
+                    guard_candidate = (tc.name, args, result)
                 if _error_count(error_key) >= 2:
                     logger.warning(
                         "Circuit breaker tripped for tool=%s after 2 repeated failed calls",
@@ -1028,7 +1291,7 @@ class ToolExecutor:
                     if incoming_steers:
                         steered_messages.extend(incoming_steers)
 
-            if tools_schema is None and any(tc.name == "tool_expand" for tc in res.tool_calls):
+            if tools_schema is None and any(tc.name == "tool_expand" for tc in round_calls):
                 schema = _resolve_active_schema()
             if steered_messages:
                 working_messages.append(
@@ -1037,8 +1300,90 @@ class ToolExecutor:
                         "content": "[实时纠偏指令/steer] " + "\n".join(steered_messages),
                     }
                 )
+                if plan_state is not None:
+                    plan_state["steer_messages"] = list(steered_messages)
             if circuit_broken:
+                _fold_plan_history("工具熔断，剩余计划已取消。")
                 break
+            if planned_step is not None:
+                if ctx.is_cancelled():
+                    raise asyncio.CancelledError("Turn cancelled during harness plan")
+                assert plan_state is not None
+                if steered_messages:
+                    _fold_plan_history("收到实时纠偏，剩余计划已取消。")
+                else:
+                    planned_metadata = (
+                        planned_result.metadata
+                        if planned_result is not None and isinstance(planned_result.metadata, dict)
+                        else {}
+                    )
+                    planned_exit_code = planned_metadata.get("exit_code")
+                    shell_exit_ok = (
+                        planned_step["step"].tool != "shell_exec"
+                        or (type(planned_exit_code) is int and planned_exit_code == 0)
+                    )
+                    if (
+                        planned_result is None
+                        or not planned_result.ok
+                        or planned_result.status != "ok"
+                        or not shell_exit_ok
+                    ):
+                        _fold_plan_history(f"第 {step_idx} 步失败、被拒绝或未满足成功条件，剩余计划已取消。")
+                    elif queued_steps:
+                        pass
+                    else:
+                        summary = format_plan_completion(
+                            plan_state["plan"],
+                            trace_steps[plan_state["trace_start"]:],
+                            outputs=plan_state["outputs"],
+                        )
+                        if on_checkpoint is not None:
+                            await on_checkpoint(step_idx + 1, working_messages)
+                        await _emit_delta(summary)
+                        return ToolLoopResult(
+                            final_text=summary,
+                            trace_steps=trace_steps,
+                            usages=usages,
+                            stopped_reason="completed",
+                            called_tools=called_tools,
+                            sources=list(plan_state["annotations"]),
+                        )
+            if (
+                planned_step is None
+                and guard_candidate is not None
+                and ctx.worker_mandate is None
+                and not ctx.is_cancelled()
+                and not steered_messages
+            ):
+                guard_tool, guard_args, guard_result = guard_candidate
+                guarded_text = guarded_pytest_completion(
+                    tool_name=guard_tool,
+                    arguments=guard_args,
+                    result=guard_result,
+                    config=ctx.config,
+                )
+                if guarded_text is not None:
+                    if on_checkpoint is not None:
+                        await on_checkpoint(step_idx + 1, working_messages)
+                    guard_handle = ctx.start_trace_span(
+                        component="harness_guard",
+                        summary="pytest 成功，确定性收尾并跳过 1 次模型调用",
+                    )
+                    finish_trace_span(
+                        ctx.config,
+                        guard_handle,
+                        outcome="ok",
+                        metrics={"model_calls_saved": 1},
+                    )
+                    await _emit_delta(guarded_text)
+                    return ToolLoopResult(
+                        final_text=guarded_text,
+                        trace_steps=trace_steps,
+                        usages=usages,
+                        stopped_reason="completed",
+                        called_tools=called_tools,
+                        sources=round_annotations,
+                    )
             if on_checkpoint is not None and not ctx.is_cancelled():
                 await on_checkpoint(step_idx + 1, working_messages)
             if step_idx >= limit:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
 
@@ -142,10 +142,13 @@ async def direct_fetch(
 
     Some API-compatible hosts do not implement the proprietary fetch route;
     a direct GET keeps web_fetch useful instead of failing every URL with 404.
+    Each hop connects only to the IPs validated for that hop while preserving
+    the original Host header and TLS SNI/certificate hostname.
     """
-    from brain.browser_security import validate_browser_url
+    from urllib.parse import urljoin, urlsplit, urlunsplit
 
-    validate_browser_url(url)
+    from brain.browser_security import resolve_browser_url
+
     timeout = httpx.Timeout(max(5.0, float(timeout_seconds)), connect=8.0)
     headers = {
         "User-Agent": (
@@ -155,18 +158,52 @@ async def direct_fetch(
         ),
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
     }
-    async with httpx.AsyncClient(
-        follow_redirects=True,
-        timeout=timeout,
-        transport=transport,
-    ) as client:
-        response = await client.get(url, headers=headers)
+    current_url = url
+    for hop in range(4):
+        resolved = resolve_browser_url(current_url)
+        parsed = urlsplit(current_url)
+        request_headers = dict(headers)
+        request_headers["Host"] = resolved.authority
+        extensions = {"sni_hostname": resolved.host} if parsed.scheme == "https" else {}
+        response: Optional[httpx.Response] = None
+        last_error: Optional[Exception] = None
+        for address in resolved.addresses:
+            connect_host = f"[{address}]" if ":" in address else address
+            default_port = 443 if parsed.scheme == "https" else 80
+            netloc = connect_host if resolved.port == default_port else f"{connect_host}:{resolved.port}"
+            pinned_url = urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, ""))
+            try:
+                async with httpx.AsyncClient(
+                    follow_redirects=False,
+                    timeout=timeout,
+                    transport=transport,
+                    trust_env=False,
+                ) as client:
+                    response = await client.get(
+                        pinned_url,
+                        headers=request_headers,
+                        extensions=extensions,
+                    )
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_error = exc
+        if response is None:
+            raise ValueError(f"无法连接已校验的公开地址: {last_error or '无可用地址'}")
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("location")
+            if not location:
+                raise ValueError("重定向缺少 Location")
+            if hop >= 3:
+                raise ValueError("网页重定向超过 3 跳")
+            current_url = urljoin(current_url, location)
+            continue
         response.raise_for_status()
-        final_url = str(response.url)
-        if final_url != url:
-            validate_browser_url(final_url)
+        final_url = current_url
         content_type = str(response.headers.get("content-type") or "").lower()
         body = response.text
+        break
+    else:  # pragma: no cover - loop always returns or raises
+        raise ValueError("网页重定向失败")
     if len(body) > 2_000_000:
         body = body[:2_000_000]
     if "html" in content_type:
@@ -321,7 +358,12 @@ class WebSearchTool(Tool):
             )
 
         if not hits:
-            return ToolResult(ok=True, output="未检索到相关网页结果。", summary="无搜索结果")
+            return ToolResult(
+                ok=True,
+                output="未检索到相关网页结果。",
+                summary="无搜索结果",
+                data={"items": []},
+            )
 
         lines = [f"以下为「{query}」的实时联网搜索结果（共 {len(hits)} 条）："]
         for i, hit in enumerate(hits, start=1):
@@ -333,11 +375,19 @@ class WebSearchTool(Tool):
                 f"   摘要: {truncate_head_tail(hit.summary, 420)}"
             )
         rendered = ctx.config.redact_secrets("\n".join(lines))
+        items = [
+            {
+                key: ctx.config.redact_secrets(value) if isinstance(value, str) else value
+                for key, value in asdict(hit).items()
+            }
+            for hit in hits
+        ]
         return ToolResult(
             ok=True,
             output=truncate_head_tail(rendered, self.config.max_fetch_chars),
             summary=f"联网搜索命中 {len(hits)} 条结果",
             metadata={"count": len(hits)},
+            data={"items": items},
         )
 
 
@@ -391,6 +441,16 @@ class WebFetchTool(Tool):
                 summary="URL 格式无效",
                 status="error",
             )
+        from brain.browser_security import validate_browser_url
+        try:
+            validate_browser_url(url)
+        except ValueError as exc:
+            return ToolResult(
+                ok=False,
+                output=f"URL 未通过安全校验: {exc}",
+                summary="URL 被安全策略拒绝",
+                status="blocked",
+            )
         try:
             page = await self.provider.fetch(url)
         except Exception as exc:
@@ -429,4 +489,9 @@ class WebFetchTool(Tool):
             ok=True,
             output=f"# {page.title}\nURL: {page.url}\n\n{trimmed}",
             summary=f"已读取网页「{page.title[:24]}」",
+            data={
+                "url": ctx.config.redact_secrets(page.url),
+                "title": ctx.config.redact_secrets(page.title),
+                "content": trimmed,
+            },
         )

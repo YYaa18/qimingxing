@@ -48,6 +48,7 @@ class WikiSearchTool(Tool):
                 output="Wiki 中没有匹配页面。",
                 summary="无 Wiki 命中",
                 metadata={"items": []},
+                data={"items": []},
             )
         lines = [f"Wiki 命中 {len(items)} 条："]
         for item in items:
@@ -59,6 +60,7 @@ class WikiSearchTool(Tool):
             output="\n".join(lines),
             summary=f"Wiki 命中 {len(items)} 条",
             metadata={"items": items},
+            data={"items": items},
         )
 
 
@@ -102,6 +104,13 @@ class WikiReadTool(Tool):
                 "path": page.get("path"),
                 "title": page.get("title"),
                 "revision": revision,
+                "neighbors": page.get("neighbors") or {},
+            },
+            data={
+                "path": page.get("path"),
+                "title": page.get("title"),
+                "revision": revision,
+                "markdown": body,
                 "neighbors": page.get("neighbors") or {},
             },
         )

@@ -568,6 +568,9 @@ class ExperimentalFeaturesConfig:
     # Opt-in only. Lean Harness narrows background Worker tools and disables
     # automatic skill injection for eligible task packs.
     lean_harness: bool = False
+    # Opt-in experiment: finalize a successful foreground pytest run without
+    # asking the model to summarize the same tool result again.
+    harness_mm_guard: bool = False
 
 
 @dataclass

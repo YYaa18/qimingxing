@@ -1194,10 +1194,16 @@ class TurnStreamMixin:
                 attachments=attachment_names,
                 context_refs=context_refs or (),
             )
+            extra_tool_names = set(self.router_extra_tool_names or ())
+            if self.config.experimental.harness_mm_guard and permission_mode != "plan":
+                if self.config.tools.shell.enabled:
+                    extra_tool_names.add("shell_exec")
+                if self.config.tools.web_search.enabled:
+                    extra_tool_names.update({"web_search", "web_fetch"})
             self.router_tool_registry = build_router_registry(
                 self.tool_registry,
                 include_mcp=self.router_include_mcp,
-                extra_tool_names=self.router_extra_tool_names,
+                extra_tool_names=extra_tool_names,
                 bucket=tool_bucket,
             )
             use_tools = bool(
@@ -1214,7 +1220,20 @@ class TurnStreamMixin:
                 self.config,
                 profile,
                 use_tools=use_tools,
+                user_text=user_text,
+                permission_mode=permission_mode,
             )
+            if native_web_tools:
+                # Native server-side web tools replace the client tools. Keep
+                # the registry consistent so hallucinated client calls cannot
+                # bypass that replacement through the executor.
+                extra_tool_names.difference_update({"web_search", "web_fetch"})
+                self.router_tool_registry = build_router_registry(
+                    self.tool_registry,
+                    include_mcp=self.router_include_mcp,
+                    extra_tool_names=extra_tool_names,
+                    bucket=tool_bucket,
+                )
             resolved_budget = resolve_context_budget(
                 profile=profile,
                 config=self.config,

@@ -25,6 +25,8 @@ design_redesign/
 
 # Generated L2 eval snapshots
 /evals/reports/
+# Local HarnessMM A/B run artifacts
+/eval_output/
 node_modules/
 # DESIGN_V2 HTML exports are the tracked UI source of truth; screenshots stay local.
 .stitch/designs/*

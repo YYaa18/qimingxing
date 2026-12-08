@@ -643,6 +643,7 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         experimental_raw = {}
     experimental = ExperimentalFeaturesConfig(
         lean_harness=bool(experimental_raw.get("lean_harness", False)),
+        harness_mm_guard=bool(experimental_raw.get("harness_mm_guard", False)),
     )
 
     browser_raw = raw.get("browser") or {}
@@ -1087,6 +1088,7 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
         },
         "experimental": {
             "lean_harness": cfg.experimental.lean_harness,
+            "harness_mm_guard": cfg.experimental.harness_mm_guard,
         },
         "decision": {
             "enabled": cfg.decision.enabled,
@@ -1613,8 +1615,11 @@ def save_settings_to_yaml(
     experimental_up = updates.get("experimental")
     if isinstance(experimental_up, dict):
         experimental_sec = raw.setdefault("experimental", {})
-        if isinstance(experimental_sec, dict) and "lean_harness" in experimental_up:
-            experimental_sec["lean_harness"] = bool(experimental_up["lean_harness"])
+        if isinstance(experimental_sec, dict):
+            if "lean_harness" in experimental_up:
+                experimental_sec["lean_harness"] = bool(experimental_up["lean_harness"])
+            if "harness_mm_guard" in experimental_up:
+                experimental_sec["harness_mm_guard"] = bool(experimental_up["harness_mm_guard"])
 
     # 6b-2. System One / Wiki / sandbox / skill learning toggles
     decision_up = updates.get("decision")

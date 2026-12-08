@@ -334,6 +334,8 @@ ui:
 experimental:
   # 默认关闭。开启后仅对符合条件的中后台 Worker 任务启用精简工具与技能策略。
   lean_harness: false
+  # 实验：前台开放 Shell/Web 工具，并启用 Shell/Wiki/Web 最多 4 步确定性计划。
+  harness_mm_guard: false
 
 background_tasks:
   enabled: true

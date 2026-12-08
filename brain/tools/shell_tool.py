@@ -218,6 +218,7 @@ class ShellTool(Tool):
         timeout: int,
         ctx: ToolExecutionContext,
         temp_dir: Optional[str] = None,
+        capture_stdout: bool = False,
     ) -> SandboxPolicy:
         mandate = ctx.worker_mandate
         if mandate is not None:
@@ -249,9 +250,9 @@ class ShellTool(Tool):
             allow_network=allow_network,
             env_overrides=env_overrides,
             timeout_sec=timeout,
-            max_output_bytes=_MAX_CAPTURE_BYTES,
+            max_output_bytes=(16 * 1024 if capture_stdout else _MAX_CAPTURE_BYTES),
             strict_enforcement=strict,
-            merge_stderr=True,
+            merge_stderr=not capture_stdout,
         )
 
     async def execute(
@@ -282,6 +283,10 @@ class ShellTool(Tool):
             )
 
         timeout = max(1, int(arguments.get("timeout_sec") or self.config.timeout_sec))
+        capture_stdout = bool(
+            arguments.get("_harness_capture_stdout") is True
+            and ctx.config.experimental.harness_mm_guard
+        )
         shell_tmp: Optional[str] = None
         try:
             shell_tmp = os.path.realpath(tempfile.mkdtemp(prefix="qmx_shell_tmp_"))
@@ -290,6 +295,7 @@ class ShellTool(Tool):
                 timeout=timeout,
                 ctx=ctx,
                 temp_dir=shell_tmp,
+                capture_stdout=capture_stdout,
             )
             provider = resolve_sandbox_provider(policy)
             exec_res = await provider.execute_shell(cmd, policy)
@@ -328,22 +334,41 @@ class ShellTool(Tool):
                 },
             )
 
-        text = (exec_res.stdout or b"").decode("utf-8", errors="replace").strip()
+        raw_stdout = exec_res.stdout or b""
+        text = raw_stdout.decode("utf-8", errors="replace").strip()
         text = ctx.config.redact_secrets(text)
         trimmed = truncate_head_tail(text, self.config.max_output_chars)
         code = exec_res.exit_code
         ok = code == 0
-        body = f"[exit_code={code} | cwd={cwd}]\n{trimmed if trimmed else '（无输出）'}"
+        body = (
+            f"[exit_code={code} | cwd={cwd}]\n（stdout 已捕获供计划模板使用）"
+            if capture_stdout
+            else f"[exit_code={code} | cwd={cwd}]\n{trimmed if trimmed else '（无输出）'}"
+        )
+        metadata: Dict[str, Any] = {
+            "exit_code": code,
+            "cwd": cwd,
+            "sandbox_backend": exec_res.backend_name,
+            "sandbox_enforcement": exec_res.enforcement_mode,
+            "policy_denied_hint": exec_res.policy_denied_hint,
+        }
+        data: Dict[str, Any] = {}
+        if capture_stdout:
+            stderr_text = (exec_res.stderr or b"").decode("utf-8", errors="replace").strip()
+            stderr_text = ctx.config.redact_secrets(stderr_text)
+            if stderr_text:
+                body += "\n[stderr]\n" + truncate_head_tail(stderr_text, self.config.max_output_chars)
+            data = {
+                "stdout_lines": trimmed.splitlines(),
+                "stdout_truncated": (
+                    len(raw_stdout) >= 16 * 1024 or len(text) > self.config.max_output_chars
+                ),
+            }
         return ToolResult(
             ok=ok,
             output=body,
             summary=f"命令完成 (exit={code})" if ok else f"命令失败 (exit={code})",
             status="ok" if ok else "error",
-            metadata={
-                "exit_code": code,
-                "cwd": cwd,
-                "sandbox_backend": exec_res.backend_name,
-                "sandbox_enforcement": exec_res.enforcement_mode,
-                "policy_denied_hint": exec_res.policy_denied_hint,
-            },
+            metadata=metadata,
+            data=data,
         )

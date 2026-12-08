@@ -178,6 +178,9 @@ class ToolResult:
     summary: str = ""
     status: str = "ok"  # "ok" | "blocked" | "denied" | "error" | "cancelled"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Structured, in-memory result data for deterministic plan chaining.
+    # Never include this field in model-visible output or trace persistence.
+    data: Dict[str, Any] = field(default_factory=dict)
 
 
 ScreenUnderstandInvoker = Callable[[str], Awaitable[ToolResult]]

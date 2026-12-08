@@ -162,10 +162,15 @@ async def test_wiki_tools_search_read_compile(tmp_path: Path) -> None:
         assert compiled.ok is True
         search = await WikiSearchTool().execute({"query": "发票"}, ctx)
         assert search.ok is True and "topics/" in search.output
+        assert search.data == {"items": search.metadata["items"]}
+        empty = await WikiSearchTool().execute({"query": "no_such_page_qmx_9f31"}, ctx)
+        assert empty.ok is True and empty.data == {"items": []}
         read = await WikiReadTool().execute(
             {"path": compiled.metadata["topic_path"]}, ctx
         )
         assert read.ok is True and "12 张发票" in read.output
+        assert set(read.data) == {"path", "title", "revision", "markdown", "neighbors"}
+        assert "raw" not in read.data and "frontmatter" not in read.data
         neighbors = await WikiNeighborsTool().execute(
             {"path": compiled.metadata["topic_path"]}, ctx
         )
