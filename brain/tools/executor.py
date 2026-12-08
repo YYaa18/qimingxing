@@ -186,10 +186,12 @@ class ToolExecutor:
                 _SURFACE_PERSISTENT_WRITE_TOOLS,
             )
 
+            disallowed = set(getattr(ctx.worker_mandate, "disallow_tools", ()) or ())
             return [
                 item for item in raw_schema
                 if not (
-                    (not ctx.worker_mandate.allow_network and (
+                    ((item.get("function") or {}).get("name") in disallowed)
+                    or (not ctx.worker_mandate.allow_network and (
                         (item.get("function") or {}).get("name") in (_NETWORK_TOOLS | _NATIVE_NETWORK_TOOLS)
                         or str((item.get("function") or {}).get("name") or "").startswith("mcp__")
                         or item.get("type") in _NATIVE_NETWORK_TOOLS
@@ -251,6 +253,7 @@ class ToolExecutor:
         circuit_broken = False
         step_idx = max(1, int(start_step))
         meta_exemptions = 0
+        approval_request_count = 0
 
         def _budget_rejection(profile_name: Optional[str]) -> Optional[str]:
             mandate = ctx.worker_mandate
@@ -824,10 +827,44 @@ class ToolExecutor:
                         )
                     )
 
-                scope_key = tool.approval_scope_key(args)
+                is_event_trigger = bool(
+                    ctx.worker_mandate is not None
+                    and str(ctx.worker_mandate.origin or "").startswith("event_trigger")
+                )
+                scope_key = None if is_event_trigger else tool.approval_scope_key(args)
                 if risk == "confirm" and permission_decision == "confirm" and not (
                     scope_key is not None and ctx.is_session_approved(scope_key)
                 ):
+                    max_approvals = (
+                        int(getattr(ctx.worker_mandate, "max_approval_requests", 10))
+                        if ctx.worker_mandate is not None
+                        else 10
+                    )
+                    if is_event_trigger and approval_request_count >= max_approvals:
+                        denied_out = (
+                            "DENIED: 事件触发任务已达单次审批请求上限，已自动中止后续高危动作。"
+                        )
+                        trace_steps.append(
+                            ToolTraceStep(
+                                step=step_idx,
+                                tool_name=tc.name,
+                                arguments=args,
+                                risk_level=risk,
+                                status="denied",
+                                summary="超出事件审批请求上限",
+                                output_preview=denied_out,
+                            )
+                        )
+                        working_messages.append(
+                            {"role": "tool", "tool_call_id": tc.id, "content": denied_out}
+                        )
+                        _finish_tool(
+                            tool_handle,
+                            ToolResult(ok=False, output=denied_out, summary="超出事件审批请求上限", status="denied"),
+                            pitfall_code="APPROVAL_DENIED",
+                        )
+                        continue
+                    approval_request_count += 1
                     summary = tool.format_approval_summary(args)
                     details = tool.format_approval_details(args)
                     await ctx.emit_status(
@@ -843,6 +880,8 @@ class ToolExecutor:
                         summary=summary,
                         details=details,
                     )
+                    if is_event_trigger:
+                        remember = False
                     if ctx.is_cancelled():
                         raise asyncio.CancelledError("Turn cancelled during approval wait")
                     if approved and remember and scope_key is not None:

@@ -427,6 +427,7 @@ def path_within(path: str, roots: Iterable[str]) -> bool:
 @dataclass
 class WorkerMandate:
     origin: str = "explicit_user"
+    trust_tier: str = "explicit_user"
     allowed_packs: List[str] = field(default_factory=list)
     writable_paths: List[str] = field(default_factory=list)
     allow_network: bool = True
@@ -444,6 +445,8 @@ class WorkerMandate:
     max_page_actions: int = 40
     profile_id: str = ""
     require_approval_risks: List[str] = field(default_factory=lambda: ["high", "destructive"])
+    disallow_tools: List[str] = field(default_factory=list)
+    max_approval_requests: int = 10
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "WorkerMandate":
@@ -453,6 +456,7 @@ class WorkerMandate:
             return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
         return cls(
             origin=str(data.get("origin") or "explicit_user"),
+            trust_tier=str(data.get("trust_tier") or "explicit_user"),
             allowed_packs=_strs("allowed_packs"),
             writable_paths=_strs("writable_paths"),
             allow_network=bool(data.get("allow_network", True)),
@@ -484,11 +488,14 @@ class WorkerMandate:
             max_page_actions=max(1, min(200, int(data.get("max_page_actions") or 40))),
             profile_id=str(data.get("profile_id") or "").strip()[:80],
             require_approval_risks=_strs("require_approval_risks") or ["high", "destructive"],
+            disallow_tools=_strs("disallow_tools"),
+            max_approval_requests=max(0, min(50, int(data.get("max_approval_requests", 10)))),
         )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "origin": self.origin,
+            "trust_tier": self.trust_tier,
             "allowed_packs": list(self.allowed_packs),
             "writable_paths": list(self.writable_paths),
             "allow_network": self.allow_network,
@@ -506,6 +513,8 @@ class WorkerMandate:
             "max_page_actions": self.max_page_actions,
             "profile_id": self.profile_id,
             "require_approval_risks": list(self.require_approval_risks),
+            "disallow_tools": list(self.disallow_tools),
+            "max_approval_requests": self.max_approval_requests,
         }
 
     def resource_keys(self) -> List[str]:
@@ -559,6 +568,8 @@ def validate_tool_allowed(
     tool: Any = None,
 ) -> Optional[str]:
     """Return a hard-rejection reason, or None when the call is within mandate."""
+    if tool_name in set(mandate.disallow_tools):
+        return f"工具 `{tool_name}` 已被 mandate.disallow_tools 硬禁止"
     if allowed_tools is not None and tool_name not in allowed_tools:
         return f"工具 `{tool_name}` 不在当前 Worker Capability Pack 内"
     dynamic_or_mcp = (

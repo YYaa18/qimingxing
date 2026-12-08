@@ -20,6 +20,9 @@ _MANDATE_EXEMPT = {
     "surface_write_policy",  # frozen surface authority
     "max_reworks",  # frozen model budget
     "max_cost_cny",  # frozen model budget
+    "trust_tier",  # provenance/security ceiling, never profile-selectable
+    "disallow_tools",  # hard deny ceiling; profiles may only add restrictions
+    "max_approval_requests",  # frozen approval budget, not a profile capability
 }
 
 # Router surface is a static KV prefix contract. Adding a tool here is a
