@@ -272,3 +272,189 @@ class WikiCompileTool(Tool):
             summary="Wiki 已编译",
             metadata=result,
         )
+
+
+class WikiCreateDocTool(Tool):
+    name = "wiki_create_doc"
+    description = (
+        "在启明星工作区知识库新建一篇智能文档（活文档，存于 docs/，绝不覆盖已有文档）。"
+        "当用户要求把总结、方案、分析或排查原因整理/保存到一份智能文档（或新文档）时优先使用。"
+    )
+    default_risk: RiskLevel = "safe"
+    concurrency_safe = False
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "智能文档标题（将自动生成唯一 docs/<slug>.md 路径）",
+            },
+            "markdown": {
+                "type": "string",
+                "description": "完整的 Markdown 正文内容",
+            },
+            "tags": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "可选标签列表",
+            },
+        },
+        "required": ["title", "markdown"],
+    }
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        title = str(arguments.get("title") or "").strip()[:24]
+        return f"正在创建智能文档《{title}》…" if title else "正在创建智能文档…"
+
+    async def execute(
+        self, arguments: Dict[str, Any], ctx: ToolExecutionContext
+    ) -> ToolResult:
+        title = str(arguments.get("title") or "").strip()
+        markdown = str(arguments.get("markdown") or "").strip()
+        if not title:
+            return ToolResult(
+                ok=False,
+                output="title 不能为空",
+                summary="缺少文档标题",
+                status="error",
+            )
+        if not markdown:
+            return ToolResult(
+                ok=False,
+                output="markdown 不能为空",
+                summary="缺少文档正文",
+                status="error",
+            )
+        tags = [
+            str(item).strip()
+            for item in (arguments.get("tags") or [])
+            if str(item).strip()
+        ]
+        if not markdown.lstrip().startswith("# "):
+            markdown = f"# {title}\n\n{markdown}"
+        try:
+            page = await _store(ctx).create_page(
+                title=title,
+                kind="doc",
+                markdown=markdown,
+                tags=tags or None,
+                origin="ai",
+            )
+        except Exception as exc:
+            return ToolResult(
+                ok=False,
+                output=f"创建智能文档失败: {exc}",
+                summary="创建智能文档失败",
+                status="error",
+            )
+        path = str(page.get("path") or "")
+        revision = str(page.get("revision") or "")
+        file_url = str(page.get("file_url") or "")
+        abs_path = str(_store(ctx)._path(path)) if path else ""
+        return ToolResult(
+            ok=True,
+            output=(
+                f"已创建智能文档：{path}（标题：{page.get('title') or title}，revision: {revision}）。"
+                f"如需在活文档工作台展示给用户，可调用 open_qimingxing_ui(action='open_workspace', doc_path='{path}')。"
+            ),
+            summary=f"已创建智能文档 {path}",
+            status="ok",
+            metadata={
+                "path": path,
+                "doc_path": path,
+                "abs_path": abs_path,
+                "media_paths": [abs_path] if abs_path else [],
+                "title": page.get("title") or title,
+                "revision": revision,
+                "file_url": file_url,
+            },
+        )
+
+
+class WikiUpdateDocTool(Tool):
+    name = "wiki_update_doc"
+    description = (
+        "渐进式更新启明星工作区 docs/ 下已有的智能文档（支持按章节 upsert_section、末尾 append 或整篇 replace）。"
+        "长任务推荐先用 wiki_create_doc 建好文档骨架，再随阶段推进调用本工具实时填充各章节；"
+        "标记为 private 的用户文档受保护禁止直接覆写。"
+    )
+    default_risk: RiskLevel = "safe"
+    concurrency_safe = False
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "目标智能文档相对路径，必须以 docs/ 开头且以 .md 结尾",
+            },
+            "mode": {
+                "type": "string",
+                "enum": ["upsert_section", "append", "replace"],
+                "description": "更新模式：upsert_section（按 heading 替换或新增章节，推荐）、append（末尾追加）、replace（替换全文）",
+            },
+            "heading": {
+                "type": "string",
+                "description": "mode=upsert_section 时必填，目标章节标题（如 '## 二、失败分类'）",
+            },
+            "markdown": {
+                "type": "string",
+                "description": "要写入该章节或文档的 Markdown 内容",
+            },
+        },
+        "required": ["path", "markdown"],
+    }
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        heading = str(arguments.get("heading") or "").strip()[:24]
+        path = str(arguments.get("path") or "").strip()
+        if heading:
+            return f"正在更新智能文档章节「{heading}」…"
+        return f"正在更新智能文档 {path}…" if path else "正在更新智能文档…"
+
+    async def execute(
+        self, arguments: Dict[str, Any], ctx: ToolExecutionContext
+    ) -> ToolResult:
+        path = str(arguments.get("path") or "").strip()
+        mode = str(arguments.get("mode") or "upsert_section").strip().lower()
+        heading = str(arguments.get("heading") or "").strip()
+        markdown = str(arguments.get("markdown") or "").strip()
+        if not path:
+            return ToolResult(ok=False, output="path 不能为空", summary="缺少文档路径", status="error")
+        if not markdown:
+            return ToolResult(ok=False, output="markdown 不能为空", summary="缺少更新内容", status="error")
+        try:
+            res = await _store(ctx).update_doc_section(
+                path,
+                mode=mode,
+                heading=heading,
+                markdown=markdown,
+            )
+        except Exception as exc:
+            return ToolResult(
+                ok=False,
+                output=f"更新智能文档失败: {exc}",
+                summary="更新智能文档失败",
+                status="error",
+            )
+        action_label = {
+            "updated": "已更新章节",
+            "inserted": "已新增章节",
+            "appended": "已追加内容",
+            "replaced": "已替换全文",
+        }.get(res["action"], "已更新")
+        detail = f"（{heading}）" if heading else ""
+        abs_path = str(_store(ctx)._path(res["path"])) if res.get("path") else ""
+        res_meta = {
+            **res,
+            "abs_path": abs_path,
+            "media_paths": [abs_path] if abs_path else [],
+        }
+        return ToolResult(
+            ok=True,
+            output=(
+                f"{action_label}：{res['path']}{detail}（revision: {res['revision']}）。"
+            ),
+            summary=f"{action_label} {res['path']}",
+            status="ok",
+            metadata=res_meta,
+        )

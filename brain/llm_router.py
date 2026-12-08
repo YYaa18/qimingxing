@@ -31,6 +31,7 @@ from brain.llm.models import (
     estimate_cny_cost,
     parse_dsml_tool_calls,
 )
+from brain.llm.gateway import ProviderHealthTracker
 from brain.llm.providers import ProviderStreamMixin
 from brain.llm.streaming import OpenAIStreamMixin, probe_provider_connectivity
 from protocol.models import ProfileInfo
@@ -52,6 +53,18 @@ class LLMRouter(ProviderStreamMixin, OpenAIStreamMixin):
         self.last_annotations: List[Dict[str, Any]] = []
         self._transport = transport
         self._client: Optional[httpx.AsyncClient] = None
+        cooldown = float(
+            getattr(
+                getattr(config, "model_routing", None),
+                "circuit_breaker_cooldown_sec",
+                60.0,
+            )
+            or 60.0
+        )
+        self._health = ProviderHealthTracker(base_cooldown_sec=cooldown)
+
+    def health_snapshot(self) -> Dict[str, Dict[str, Any]]:
+        return self._health.health_snapshot()
 
     def _http_client(self, timeout: httpx.Timeout) -> httpx.AsyncClient:
         """One keep-alive client per router: avoids a fresh TCP+TLS handshake

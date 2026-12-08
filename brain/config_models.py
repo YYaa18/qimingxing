@@ -151,6 +151,11 @@ class ModelRoutingConfig:
     retry_base_delay_sec: float = 0.8
     retry_max_delay_sec: float = 8.0
     fallback_routes: Dict[str, List[str]] = field(default_factory=dict)
+    # LLM Gateway middleware controls (0.0 means automatic policy defaults).
+    auto_fallback_enabled: bool = True
+    ttft_timeout_sec: float = 0.0
+    stream_idle_timeout_sec: float = 0.0
+    circuit_breaker_cooldown_sec: float = 60.0
 
 
 @dataclass
@@ -576,7 +581,7 @@ class BackgroundTaskConfig:
     enabled: bool = True
     max_concurrency: int = 2
     max_steps: int = 24
-    timeout_sec: int = 300
+    timeout_sec: int = 600
     auto_resume_on_restart: bool = True
     # Two-level Semantic Watchdog. Rule screening costs zero tokens; only a
     # rule hit calls the fast utility slot for a semantic verdict.
@@ -589,6 +594,10 @@ class BackgroundTaskConfig:
     plan_enabled: bool = True
     critic_enabled: bool = True
     parallel_readonly_tools: bool = True
+    # Prefer fast_utility for Worker execute loops when worker slot is unset.
+    prefer_fast_worker_slot: bool = True
+    # Maximum in-flight self-healing step replays on recoverable LLM errors.
+    max_step_recoveries: int = 2
 
 
 @dataclass

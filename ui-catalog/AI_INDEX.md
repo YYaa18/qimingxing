@@ -51,6 +51,8 @@
 | `swift.worker-health-pitfall-tags` | Worker 高频踩坑 Top 3 | swiftui | stable | Worker 列表或工作台展示 /api/workers stats.top_pitfalls 提供的高频踩坑 Top 3。 |
 | `web.sheet-task-controls` | 自主任务表行内控件与执行轨迹 | html | experimental | 自主任务表需要行内运行/停止、执行历史、任务 ID 与产出文档入口。 |
 | `web.sheet-schedule-picker` | 自主任务可视化定时规则选择器 | html | experimental | 自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。 |
+| `swift.connectors-settings-pane` | 连接器目录、快捷模板与自动化规则设置面板 | swiftui | experimental | 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、一键启用 5 个快捷模板、启停/删除自动化规则与查看最近触发审计日志。 |
+| `swift.today-async-approval-card` | Today Hub 事件触发异步审批卡片 | swiftui | experimental | 在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。 |
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 
@@ -631,6 +633,40 @@ content.qmxCard()
 - Preview (offline-source): `shell_macos/Sources/QimingxingUI/Resources/LiveSheetTable/index.html` — 可视化定时规则选择器 bundle
 - Note: 输出规则与 brain/sheet/task_schedule_sync.py:parse_human_schedule 对齐。
 - Note: 预览按本地日历重建候选时间，避免夏令时偏移。
+
+## swift.connectors-settings-pane — 连接器目录、快捷模板与自动化规则设置面板
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Settings/ConnectorsSettingsPane.swift:ConnectorsSettingsPane`
+- Use when: 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、一键启用 5 个快捷模板、启停/删除自动化规则与查看最近触发审计日志。
+- Do not use when: 工作区主详情页、独立 OAuth 授权向导，或脱离 BrainClient 连接器/触发器 API 的通用列表。
+- Example: `ConnectorsSettingsPane(brainClient: brainClient)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.radius.control`, `primitive.space.md`
+- States: loading, empty, populated, mutating, feedback-success, feedback-error
+- Variants: connectors-catalog, trigger-recipes, automation-rules, trigger-audit, one-time-webhook-secret
+- Dependencies: BrainClient, ConnectorCatalogItem, TriggerRecipeItem, EnableRecipeOutcome, TriggerRuleItem, TriggerAuditEventItem, QMXSegmentedControl, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
+- Accessibility: 连接器目录、快捷模板与自动化规则三段切换使用 QMXSegmentedControl 原生语义; 连接器状态、trust_tier、模板状态与规则状态同时使用文字标签与语义色; 连接器切换、模板启用、规则启停与删除操作在请求中禁用重复提交
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Settings/ConnectorsSettingsPane.swift` — 组件源码参考；当前没有独立截图或 headless fixture
+- Note: 挂载在 SettingsRootView 的 .knowledge > .connectors 子页签，不单独占用 Workspace 详情页。
+- Note: 严格遵循 ADR-0005：展示每个模板的 trust_tier（T1/T2/T3），邮件 Worker 模板强制前置填写 allow_senders（fail-closed），Webhook 验签密钥仅在首次启用时一次性展示并支持复制关闭。
+- Note: 尚无独立截图；reference 仅表示源码可查阅，不代表视觉验收。
+
+## swift.today-async-approval-card — Today Hub 事件触发异步审批卡片
+
+- Category: `cards` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Workspace/TodayAsyncApprovalCard.swift:TodayAsyncApprovalCard`
+- Use when: 在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。
+- Do not use when: 同步对话中的交互式工具审批或澄清提问（仍由 ApprovalModalView 处理）；切勿用于允许“始终允许/记住选择”的会话级授权场景。
+- Example: `TodayAsyncApprovalCard(brainClient: brainClient, tasks: tasks)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.radius.control`, `primitive.space.md`
+- States: pending, submitting-approve, submitting-reject, expired, error-feedback
+- Variants: pending-with-egress-preview, pending-without-egress-preview, expired
+- Dependencies: BrainClient, BackgroundTaskItem, TriggerProvenanceInfo, AsyncParkedApprovalInfo, QMXInlineStatusBanner, QMXButtonStyle, View.qmxCard
+- Accessibility: 明确标注来源规则、触发摘要与单次授权提示，不只依赖颜色传达风险; 外发内容预览与风险等级保留可读文本; 批准与拒绝按钮在提交或过期时禁用并反馈状态
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Workspace/TodayAsyncApprovalCard.swift` — 组件源码参考；当前没有独立截图或 headless fixture
+- Note: ADR-0005 硬性不变量：界面物理上不渲染任何“记住选择 / 始终允许”复选框（后端强制 allow_remember=false，每次事件触发独立审批）。
+- Note: 通过 POST /api/tasks/{task_id}/approval 写回审批决议，审批结果即时回流 Today Hub 列表。
+- Note: 尚无独立截图；reference 仅表示源码可查阅，不代表视觉验收。
 
 ## Reference Assets
 

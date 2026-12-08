@@ -27,3 +27,8 @@ class RouteDeps:
     client_skill_catalog: Any = None
     vein_store: Any = None
     sheet_task_executor: Any = None
+    connector_registry: Any = None
+    connector_bridge: Any = None
+    trigger_engine: Any = None
+    webhook_adapter: Any = None
+    webhook_secret_store: Any = None

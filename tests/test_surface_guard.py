@@ -20,6 +20,9 @@ _MANDATE_EXEMPT = {
     "surface_write_policy",  # frozen surface authority
     "max_reworks",  # frozen model budget
     "max_cost_cny",  # frozen model budget
+    "trust_tier",  # provenance/security ceiling, never profile-selectable
+    "disallow_tools",  # hard deny ceiling; profiles may only add restrictions
+    "max_approval_requests",  # frozen approval budget, not a profile capability
 }
 
 # Router surface is a static KV prefix contract. Adding a tool here is a
@@ -59,10 +62,14 @@ _EXPECTED_ROUTER_TOOLS = {
     "task_followup",
     "task_inspect",
     "trace_inspect",
+    "trigger_manage",
     "web_image_search",
     "web_search",
+    "wiki_create_doc",
     "wiki_read",
     "wiki_search",
+    "wiki_update_doc",
+    "work_history_inspect",
 }
 
 

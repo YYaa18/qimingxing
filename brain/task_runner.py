@@ -37,6 +37,7 @@ from brain.platform import HostCapabilityResult, SurfaceActionResult
 from brain.tools.base import ToolExecutionContext, current_tool_trace, finish_trace_span, resolve_trace_emitter, start_trace_span
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
+from brain.tools.result_cache import ToolResultCache
 from brain.watchdog import SemanticWatchdog, WatchdogDecision
 from brain.workspace_context import WorkspaceContextAssembler
 from brain.worker import (
@@ -185,6 +186,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self._cancel_events: Dict[str, asyncio.Event] = {}
         self._resume_events: Dict[str, asyncio.Event] = {}
         self._steer_queues: Dict[str, List[str]] = {}
+        self.on_trigger_approval_outcome: Optional[Callable[[str, bool], Awaitable[Any]]] = None
         self._ticket_transition_lock = asyncio.Lock()
         self.git_engine = GitEngine()
         self.ticket_store = TicketStore(self.artifact_dir.parent / ".qmx_tickets")
@@ -203,6 +205,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self.watchdog = SemanticWatchdog(
             self.config.background_tasks,
             semantic_classifier=self._semantic_watchdog_verdict,
+        )
+        self.tool_result_cache = ToolResultCache(
+            persist_path=self.artifact_dir.parent / "tool_result_cache.json"
         )
 
     async def initialize(self) -> int:
@@ -283,6 +288,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self._tasks.clear()
         self._cancel_events.clear()
         self._resume_events.clear()
+        self.tool_result_cache.close()
 
     def active_count(self) -> int:
         return sum(1 for t in self._tasks.values() if not t.done())
@@ -311,7 +317,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         task_id = new_bg_task_id()
         inherited = current_tool_trace()
         parent_span_id = parent_span_id or inherited.get("parent_span_id", "")
-        trace_id = trace_id or inherited.get("trace_id", "")
+        trace_id = trace_id or inherited.get("trace_id", "") or f"trc_{task_id}"
         origin_turn_id = origin_turn_id or inherited.get("origin_turn_id", "")
         run_mode = run_mode if run_mode in ("prod", "dry_run") else inherited.get("run_mode", "prod")
         trace_emitter = trace_emitter or inherited.get("trace_emitter") or resolve_trace_emitter(self)
@@ -686,6 +692,182 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 logger.debug("Failed emitting followup ack for %s", task_id)
         return True, message
 
+    async def attach_trigger_provenance(
+        self, task_id: str, provenance: Dict[str, Any]
+    ) -> Optional[BackgroundTaskRecord]:
+        rec = await self.backend.get_background_task(task_id)
+        if rec is None:
+            return None
+        cp = dict(rec.checkpoint or {})
+        cp["trigger_provenance"] = dict(provenance)
+        return await self.backend.update_background_task(task_id, checkpoint=cp)
+
+    async def park_approval(
+        self,
+        task_id: str,
+        *,
+        tool_name: str,
+        canonical_args: Dict[str, Any],
+        risk_reason: str,
+        egress_preview: str = "",
+        ttl_sec: Optional[int] = None,
+        now: Optional[float] = None,
+    ) -> Optional[BackgroundTaskRecord]:
+        """Persist an async parked approval for event-triggered Workers (zero caching)."""
+        rec = await self.backend.get_background_task(task_id)
+        if rec is None:
+            return None
+        current = now if now is not None else time.time()
+        cp = dict(rec.checkpoint or {})
+        prov = cp.get("trigger_provenance") if isinstance(cp.get("trigger_provenance"), dict) else {}
+        effective_ttl = max(
+            60,
+            int(ttl_sec if ttl_sec is not None else prov.get("approval_ttl_sec") or 86400),
+        )
+        cp["pending_approval"] = {
+            "tool_name": str(tool_name),
+            "canonical_args": dict(canonical_args),
+            "risk_reason": str(risk_reason),
+            "egress_preview": str(egress_preview)[:200],
+            "created_at": current,
+            "expires_at": current + effective_ttl,
+            "allow_remember": False,
+        }
+        updated = await self.backend.update_background_task(
+            task_id,
+            status="waiting_approval",
+            current_step=f"等待审批：{tool_name}（{risk_reason}）",
+            checkpoint=cp,
+            last_heartbeat_at=current,
+        )
+        if updated is not None:
+            await self._emit_status(updated)
+            if self.on_notice is not None:
+                try:
+                    await self.on_notice(
+                        OutputProactiveNoticePayload(
+                            notice_id=new_notice_id(),
+                            task_id=task_id,
+                            kind="reminder",
+                            title=f"事件任务等待审批：{rec.title}",
+                            content=(
+                                f"工具 `{tool_name}` 需要确认（{risk_reason}）。"
+                                + (f" 外发预览：{egress_preview[:120]}" if egress_preview else "")
+                            ),
+                            created_at=time.strftime("%Y-%m-%d %H:%M:%S"),
+                        )
+                    )
+                except Exception:
+                    logger.debug("Failed emitting parked approval notice for %s", task_id)
+        return updated
+
+    async def resolve_approval(
+        self,
+        task_id: str,
+        *,
+        approved: bool,
+        actor: str = "user",
+        now: Optional[float] = None,
+    ) -> tuple[bool, str]:
+        """Resolve an async parked approval. Rejected or expired actions never retry."""
+        rec = await self.backend.get_background_task(task_id)
+        if rec is None:
+            return False, f"未找到后台任务 `{task_id}`。"
+        if rec.status != "waiting_approval":
+            return False, f"任务 `{task_id}` 当前状态为 {rec.status}，不在等待审批状态。"
+        current = now if now is not None else time.time()
+        cp = dict(rec.checkpoint or {})
+        pending = cp.get("pending_approval") if isinstance(cp.get("pending_approval"), dict) else {}
+        expires_at = float(pending.get("expires_at") or 0.0)
+        prov = cp.get("trigger_provenance") if isinstance(cp.get("trigger_provenance"), dict) else {}
+        trigger_id = str(prov.get("trigger_id") or "")
+
+        if expires_at > 0 and current > expires_at:
+            cp.pop("pending_approval", None)
+            cp["approval_resolution"] = {
+                "decision": "expired",
+                "resolved_at": current,
+                "actor": "system",
+            }
+            updated = await self.backend.update_background_task(
+                task_id,
+                status="cancelled",
+                current_step="审批已超时失效（approval_expired），未执行高危操作",
+                checkpoint=cp,
+                finished_at=current,
+            )
+            if updated is not None:
+                await self._emit_status(updated)
+            return False, "审批已超时失效，任务已自动取消。"
+
+        cp.pop("pending_approval", None)
+        cp["approval_resolution"] = {
+            "decision": "approved" if approved else "rejected",
+            "resolved_at": current,
+            "actor": actor,
+        }
+        if not approved:
+            updated = await self.backend.update_background_task(
+                task_id,
+                status="cancelled",
+                current_step="用户已拒绝高危操作，任务已中止（不会重试）",
+                checkpoint=cp,
+                finished_at=current,
+            )
+            if updated is not None:
+                await self._emit_status(updated)
+            if trigger_id and self.on_trigger_approval_outcome is not None:
+                await self.on_trigger_approval_outcome(trigger_id, False)
+            return True, f"已拒绝任务 `{task_id}` 的待审批操作并中止任务。"
+
+        updated = await self.backend.update_background_task(
+            task_id,
+            status="running",
+            current_step="审批已通过，继续执行…",
+            checkpoint=cp,
+            last_heartbeat_at=current,
+        )
+        if updated is not None:
+            await self._emit_status(updated)
+        resume = self._resume_events.get(task_id)
+        if resume is not None:
+            resume.set()
+        if trigger_id and self.on_trigger_approval_outcome is not None:
+            await self.on_trigger_approval_outcome(trigger_id, True)
+        return True, f"已批准任务 `{task_id}` 的待审批操作。"
+
+    async def expire_stale_approvals(self, *, now: Optional[float] = None) -> int:
+        """Cancel any waiting_approval task whose parked approval TTL has elapsed."""
+        current = now if now is not None else time.time()
+        waiting = await self.backend.list_background_tasks(
+            status="waiting_approval", limit=200
+        )
+        expired_count = 0
+        for rec in waiting:
+            cp = dict(rec.checkpoint or {})
+            pending = cp.get("pending_approval")
+            if not isinstance(pending, dict):
+                continue
+            expires_at = float(pending.get("expires_at") or 0.0)
+            if expires_at > 0 and current > expires_at:
+                cp.pop("pending_approval", None)
+                cp["approval_resolution"] = {
+                    "decision": "expired",
+                    "resolved_at": current,
+                    "actor": "system",
+                }
+                updated = await self.backend.update_background_task(
+                    rec.task_id,
+                    status="cancelled",
+                    current_step="审批已超时失效（approval_expired），未执行高危操作",
+                    checkpoint=cp,
+                    finished_at=current,
+                )
+                if updated is not None:
+                    await self._emit_status(updated)
+                expired_count += 1
+        return expired_count
+
     async def cancel(self, task_id: str) -> tuple[bool, str]:
         rec = await self.backend.get_background_task(task_id)
         if rec is None:
@@ -843,15 +1025,19 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         except Exception:
             pass
         if self.config.has_explicit_routing:
+            from brain.llm.gateway import resolve_fast_worker_slot
+
+            fast_slot = resolve_fast_worker_slot(self.config)
+            if fast_slot:
+                return fast_slot
             return "@slot:worker"
         return None
 
     def _resolve_worker_phase_profile(self, phase: str) -> Optional[str]:
         """Pick a model per cognitive phase, with a worker -> chat cascade.
 
-        `plan`/`replan` may use a stronger reasoner; `execute` keeps the cheap
-        worker route; `critic` uses the review route. Unconfigured phase slots
-        resolve exactly like the existing worker route.
+        `plan`/`replan` may use a stronger reasoner; `execute` prefers fast
+        worker/fast_utility execution; `critic` uses the review route.
         """
         phase_clean = (phase or "execute").strip().lower()
         slot = {
@@ -865,7 +1051,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             return self._resolve_bg_profile_name()
         route = getattr(self.config.model_routing, slot, None)
         if route is None or not route.provider or not route.model:
-            return self._resolve_bg_profile_name()
+            return "@slot:worker"
         return f"@slot:{slot}"
 
     async def _humanize_failure(

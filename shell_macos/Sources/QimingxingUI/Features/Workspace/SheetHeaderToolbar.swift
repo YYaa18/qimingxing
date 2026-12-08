@@ -75,7 +75,7 @@ struct SheetHeaderToolbar: View {
                         Text("· 显示全部 ×")
                             .fontWeight(.semibold)
                     }
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.accent)
                     .padding(.horizontal, 8)
                     .frame(height: 26)
@@ -101,7 +101,7 @@ struct SheetHeaderToolbar: View {
                     bridge.sendToolbarAction("open_proposals")
                 } label: {
                     Text(compact ? "提案 \(state.proposalCount)" : "AI 提案 · \(state.proposalCount)")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.accent)
                         .padding(.horizontal, 8)
                         .frame(height: 26)
@@ -125,7 +125,7 @@ struct SheetHeaderToolbar: View {
                     bridge.sendToolbarAction("add_row")
                 } label: {
                     Text(compact ? "+ 新建" : "+ 新建行")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.primaryText)
                         .padding(.horizontal, compact ? 8 : 10)
                         .frame(height: 26)
@@ -160,7 +160,7 @@ struct SheetHeaderToolbar: View {
                 bridge.sendToolbarAction("wb_merge")
             } label: {
                 Text(compact ? (state.mergeLabel.contains("拆分") ? "拆分" : "合并") : state.mergeLabel)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textPrimary)
                     .padding(.horizontal, 9)
                     .frame(height: 26)
@@ -179,7 +179,7 @@ struct SheetHeaderToolbar: View {
                         Text("清除 ×")
                             .fontWeight(.semibold)
                     }
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.warning)
                     .padding(.horizontal, 8)
                     .frame(height: 26)
@@ -210,7 +210,7 @@ struct SheetHeaderToolbar: View {
             minMenuWidth: 220
         ) {
             Text("格式")
-                .font(.system(size: 12, weight: .medium))
+                .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textPrimary)
         }
         .disabled(state.readOnly)
@@ -313,7 +313,7 @@ struct SheetHeaderToolbar: View {
             minMenuWidth: 240
         ) {
             Text("美颜")
-                .font(.system(size: 12, weight: .medium))
+                .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textPrimary)
         }
         .disabled(state.readOnly)
@@ -362,7 +362,7 @@ struct SheetHeaderToolbar: View {
             minMenuWidth: 220
         ) {
             Text("工具")
-                .font(.system(size: 12, weight: .medium))
+                .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textPrimary)
         }
         .help("工作表、撤销/重做与模式转换")
@@ -407,11 +407,11 @@ struct SheetHeaderToolbar: View {
             HStack(spacing: 4) {
                 if !compact {
                     Text("视图")
-                        .font(.system(size: 11.5))
+                        .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 Text(state.activeViewName)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
             }
@@ -436,7 +436,7 @@ struct SheetHeaderToolbar: View {
             minMenuWidth: 164
         ) {
             Text(state.renderModeLabel)
-                .font(.system(size: 12, weight: .medium))
+                .font(QMXTypography.label)
                 .foregroundStyle(QMXTheme.textPrimary)
                 .lineLimit(1)
         }
@@ -494,11 +494,11 @@ struct SheetHeaderToolbar: View {
         ) {
             HStack(spacing: 4) {
                 Text("工具")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textPrimary)
                 if state.scriptCount > 0 {
                     Text("\(state.scriptCount)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(QMXTypography.monoValue)
                         .foregroundStyle(QMXTheme.accent)
                         .padding(.horizontal, 4)
                         .frame(height: 15)
@@ -518,7 +518,7 @@ struct SheetHeaderToolbar: View {
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(QMXTypography.label)
                     .foregroundStyle(searchText.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
                     .frame(width: 26, height: 26)
                     .background(
@@ -552,11 +552,11 @@ struct SheetHeaderToolbar: View {
     private var searchField: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .regular))
+                .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.textTertiary)
             TextField("搜索表格…", text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.textPrimary)
                 .onChange(of: searchText) { next in
                     searchDebounceTask?.cancel()
@@ -573,7 +573,7 @@ struct SheetHeaderToolbar: View {
                     bridge.sendToolbarAction("search", data: ["query": ""])
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
                 .buttonStyle(.plain)

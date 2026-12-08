@@ -10,6 +10,7 @@ PermissionDecision = Literal["allow", "confirm", "block"]
 # Plan mode is deliberately read/proposal/visual only. Unknown tools fail closed.
 _PLAN_ALLOWED_TOOLS = frozenset({
     "ask_user",
+    "batch_map",
     "bg_task_inspect",
     "bg_task_list",
     "browser_extract",
@@ -30,6 +31,7 @@ _PLAN_ALLOWED_TOOLS = frozenset({
     "macos_notes_search",
     "macos_reminders_list",
     "memory_search",
+    "observation_read",
     "open_qimingxing_ui",
     "screen_understand",
     "search_veins",
@@ -71,6 +73,8 @@ _AUTONOMOUS_ALLOW_TOOLS = frozenset({
     "sheet_save_view",
     "sheet_script_save",
     "sheet_transform",
+    "wiki_create_doc",
+    "wiki_update_doc",
     "workbook_convert_mode",
     "workbook_propose_edits",
 })

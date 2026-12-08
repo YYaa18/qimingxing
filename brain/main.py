@@ -26,7 +26,9 @@ from brain.app.routes.settings import build_settings_router
 from brain.app.routes.sheet import build_sheet_router
 from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
+from brain.app.routes.connectors import build_connectors_router
 from brain.app.routes.traces import build_traces_router
+from brain.app.routes.triggers import build_triggers_router
 from brain.app.routes.veins import build_veins_router
 from brain.app.routes.worker_profiles import build_worker_profiles_router
 from brain.app.routes.workers import build_workers_router
@@ -278,6 +280,105 @@ def create_app(
     if getattr(active_scheduler, "on_sheet_row_trigger", None) is None:
         active_scheduler.on_sheet_row_trigger = _trigger_sheet_row
 
+    from brain.connectors import ConnectorRegistry, ConnectorRuntimeBridge
+    from brain.keychain import MacOSKeychainBackend
+    from brain.triggers import EventTriggerEngine
+    from brain.triggers.adapters import (
+        CompositeEmailFetchProvider,
+        EmailPollAdapter,
+        FileWatchAdapter,
+        IMAPEmailFetchProvider,
+        MCPEmailFetchProvider,
+        MacOSNativeEventAdapter,
+        WebhookAdapter,
+    )
+
+    class _WebhookSecretStore:
+        def __init__(self) -> None:
+            self._kc = MacOSKeychainBackend(service="qimingxing.connector.webhook")
+            self._mem: dict[str, str] = {}
+
+        def set_secret(self, account: str, secret: str) -> None:
+            if self._kc.is_available() and self._kc.set_secret(account, secret):
+                return
+            self._mem[account] = secret
+
+        def get_secret(self, account: str) -> Optional[str]:
+            if self._kc.is_available():
+                val = self._kc.get_secret(account)
+                if val:
+                    return val
+            return self._mem.get(account)
+
+        def delete_secret(self, account: str) -> None:
+            if self._kc.is_available():
+                self._kc.delete_secret(account)
+            self._mem.pop(account, None)
+
+    connector_registry = ConnectorRegistry(backend=backend)
+    connector_bridge = ConnectorRuntimeBridge(
+        registry=connector_registry,
+        mcp_manager=active_mcp,
+        oauth_coordinator=active_oauth,
+        tool_registry=hub.tool_registry,
+        redact=cfg.redact_secrets,
+    )
+    webhook_secret_store = _WebhookSecretStore()
+    email_keychain = MacOSKeychainBackend(service="qimingxing.connector.email_gmail")
+
+    async def _load_email_connector_settings() -> dict[str, Any]:
+        if hasattr(backend, "get_connector_state"):
+            st = await backend.get_connector_state("email_gmail")
+            if st is not None and isinstance(st.settings, dict):
+                return dict(st.settings)
+        return {}
+
+    email_fetch_provider = CompositeEmailFetchProvider(
+        backend=backend,
+        connector_id="email_gmail",
+        mcp_provider=MCPEmailFetchProvider(
+            active_mcp,
+            redact=cfg.redact_secrets,
+        ),
+        imap_provider=IMAPEmailFetchProvider(
+            settings_loader=_load_email_connector_settings,
+            secret_loader=lambda acct: (
+                email_keychain.get_secret(acct) if email_keychain.is_available() else None
+            ),
+            redact=cfg.redact_secrets,
+        ),
+    )
+    trigger_engine = EventTriggerEngine(
+        backend,
+        task_runner=task_runner,
+        on_notice=hub.broadcast_proactive_notice,
+        on_sheet_row_trigger=_trigger_sheet_row,
+    )
+    task_runner.on_trigger_approval_outcome = (
+        lambda tid, ok: trigger_engine.handle_approval_outcome(tid, approved=ok)
+    )
+    inbox_dir = getattr(getattr(cfg, "batch_context", None), "inbox_dir", "~/Desktop/给启明星")
+    trigger_engine.register_adapter(
+        "local_fs",
+        FileWatchAdapter(trigger_engine, default_dirs=[str(inbox_dir)]),
+    )
+    trigger_engine.register_adapter(
+        "macos_native",
+        MacOSNativeEventAdapter(trigger_engine),
+    )
+    trigger_engine.register_adapter(
+        "email_gmail",
+        EmailPollAdapter(
+            trigger_engine,
+            fetch_new_emails=email_fetch_provider,
+            redact=cfg.redact_secrets,
+        ),
+    )
+    webhook_adapter = WebhookAdapter(
+        trigger_engine,
+        secret_resolver=webhook_secret_store.get_secret,
+    )
+
     trace_query_service = TraceQueryService(backend)
     trace_emitter = (
         TraceEmitter(
@@ -383,6 +484,7 @@ def create_app(
             mcp_start_task.add_done_callback(lambda _t: mcp_state.__setitem__("starting", False))
 
         await active_scheduler.start()
+        await trigger_engine.start()
 
         warm_task: Optional[asyncio.Task[None]] = None
         if not _config_injected:
@@ -393,6 +495,10 @@ def create_app(
             while True:
                 await asyncio.sleep(60)
                 artifacts.cleanup_expired()
+                try:
+                    await task_runner.expire_stale_approvals()
+                except Exception:
+                    logger.debug("Stale approval reaper skipped", exc_info=True)
 
         reaper_task = asyncio.create_task(_ttl_reaper())
         try:
@@ -424,6 +530,7 @@ def create_app(
                 await trace_emitter.stop()
             except Exception:
                 logger.debug("Trace emitter shutdown degraded", exc_info=True)
+            await trigger_engine.stop()
             await active_scheduler.stop()
             if mcp_start_task is not None and not mcp_start_task.done():
                 mcp_start_task.cancel()
@@ -588,6 +695,11 @@ def create_app(
         client_skill_catalog=client_skill_catalog,
         vein_store=vein_store,
         sheet_task_executor=sheet_task_executor,
+        connector_registry=connector_registry,
+        connector_bridge=connector_bridge,
+        trigger_engine=trigger_engine,
+        webhook_adapter=webhook_adapter,
+        webhook_secret_store=webhook_secret_store,
     )
     app.include_router(build_memory_router(deps=deps))
 
@@ -622,6 +734,10 @@ def create_app(
     app.include_router(build_sheet_router(deps=deps))
 
     app.include_router(build_veins_router(deps=deps))
+
+    app.include_router(build_connectors_router(deps=deps))
+
+    app.include_router(build_triggers_router(deps=deps))
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

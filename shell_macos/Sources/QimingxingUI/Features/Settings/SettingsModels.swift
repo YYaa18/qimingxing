@@ -40,6 +40,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case shortcuts = "快捷键"
     case browser = "浏览器自动化"
     case mcp = "MCP 服务"
+    case connectors = "连接器与自动化"
     case experimental = "实验性功能"
 
     var id: Self { self }
@@ -55,6 +56,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: return "command"
         case .browser: return "safari"
         case .mcp: return "puzzlepiece.extension"
+        case .connectors: return "bolt.horizontal.circle"
         case .experimental: return "flask"
         }
     }
@@ -71,7 +73,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .routing: return .routing
         case .shortcuts: return .shortcuts
         case .voicePrivacy: return .voicePrivacy
-        case .knowledge, .skills, .browser, .mcp:
+        case .knowledge, .skills, .browser, .mcp, .connectors:
             return .knowledge
         case .experimental: return .experimental
         }
@@ -91,6 +93,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: return "全局与壳内快捷键"
         case .browser: return "隔离浏览器与实时接管"
         case .mcp: return "第三方 MCP 服务扩展"
+        case .connectors: return "连接器目录、事件触发规则与审计日志"
         case .experimental: return "默认关闭的实验性能力"
         }
     }

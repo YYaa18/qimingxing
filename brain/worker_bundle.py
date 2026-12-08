@@ -37,6 +37,8 @@ def collect_result_files(trace_steps: list) -> List[str]:
         "doc_match_rename",
         "pdf_ops",
         "sheet_transform",
+        "wiki_create_doc",
+        "wiki_update_doc",
     }
     # doc_inspect reports the *input* file as media; never treat read-only
     # inspection as a produced artifact.

@@ -382,4 +382,57 @@ CREATE TABLE IF NOT EXISTS skill_observation_events (
 
 CREATE INDEX IF NOT EXISTS idx_skill_observations_skill_created
     ON skill_observation_events(skill_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS connector_states (
+    connector_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    health_status TEXT NOT NULL DEFAULT 'idle',
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trigger_rules (
+    trigger_id TEXT PRIMARY KEY,
+    connector_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    source_config_json TEXT NOT NULL DEFAULT '{}',
+    filter_json TEXT NOT NULL DEFAULT '{}',
+    action_kind TEXT NOT NULL,
+    action_config_json TEXT NOT NULL DEFAULT '{}',
+    trust_tier TEXT NOT NULL DEFAULT 'untrusted_external',
+    cooldown_sec INTEGER NOT NULL DEFAULT 30,
+    max_runs_per_hour INTEGER NOT NULL DEFAULT 20,
+    approval_ttl_sec INTEGER NOT NULL DEFAULT 86400,
+    consecutive_rejections INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    last_triggered_at REAL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trigger_rules_connector
+    ON trigger_rules(connector_id, event_type, status);
+
+CREATE TABLE IF NOT EXISTS trigger_events (
+    event_id TEXT PRIMARY KEY,
+    trigger_id TEXT NOT NULL,
+    dedup_key TEXT NOT NULL UNIQUE,
+    payload_sha256 TEXT NOT NULL,
+    trust_tier TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    linked_task_id TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trigger_events_trigger_time
+    ON trigger_events(trigger_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS trigger_cursors (
+    trigger_id TEXT PRIMARY KEY,
+    cursor_value TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
 """

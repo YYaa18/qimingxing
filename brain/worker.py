@@ -46,10 +46,14 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "task_followup",
     "task_inspect",
     "trace_inspect",
+    "trigger_manage",
     "web_image_search",
     "web_search",
+    "wiki_create_doc",
     "wiki_read",
     "wiki_search",
+    "wiki_update_doc",
+    "work_history_inspect",
 }
 
 # Static ordered Router tool buckets: each bucket has a fixed, deterministic
@@ -77,6 +81,8 @@ ROUTER_BUCKET_QUICK: Set[str] = {
 ROUTER_BUCKET_LIVE_DOC: Set[str] = ROUTER_BUCKET_QUICK | {
     "doc_inspect",
     "doc_propose_diff",
+    "wiki_create_doc",
+    "wiki_update_doc",
 }
 
 ROUTER_BUCKET_LIVE_SHEET: Set[str] = ROUTER_BUCKET_QUICK | {
@@ -104,7 +110,8 @@ ROUTER_TOOL_BUCKETS: Dict[str, Set[str]] = {
 _FULL_BUCKET_RE = re.compile(
     r"(日历|日程|提醒|待办|备忘录|笔记|定时|闹钟|每天|每周|每月|取消任务|任务列表"
     r"|画一张|画一幅|生成图|生图|找图|搜图|配图|壁纸|照片|实拍|外观图"
-    r"|打开工作区|打开设置|唤起输入框|设置页|偏好设置|排障|返工|踩坑|trace"
+    r"|打开工作区|打开设置|唤起输入框|设置页|偏好设置|排障|返工|踩坑|trace|触发器|自动化规则|连接器|webhook|trigger"
+    r"|失败|报错|错误|后台任务|历史任务|异常原因"
     r"|calendar|reminder|notes?|schedule|generate_image|web_image_search"
     r"|\.xlsx|\.xls|\.csv|\.pdf|\.docx)",
     re.IGNORECASE,
@@ -172,6 +179,7 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
     "dev_ops": {
         "shell_exec",
         "python_sandbox",
+        "task_inspect",
         "trace_inspect",
         "memory_search",
         "work_history_inspect",
@@ -180,6 +188,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "wiki_create_doc",
+        "wiki_update_doc",
     },
     "macos_office": {
         "macos_notes_search",
@@ -213,6 +223,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "wiki_create_doc",
+        "wiki_update_doc",
         "search_veins",
         "get_resource_vein_context",
     },
@@ -221,6 +233,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "wiki_search",
         "wiki_read",
         "wiki_neighbors",
+        "wiki_create_doc",
+        "wiki_update_doc",
         "search_veins",
         "get_resource_vein_context",
         "mutate_vein_node",
@@ -280,12 +294,19 @@ _WRITE_TOOLS = {
     "doc_match_rename",
     "journal_append",
     "wiki_compile",
+    "wiki_create_doc",
+    "wiki_update_doc",
     "skill_install",
     "skill_manage",
     "browser_act",
 }
 _SURFACE_PROPOSAL_TOOLS = frozenset({"doc_propose_diff", "sheet_propose_diff"})
 _SURFACE_PERSISTENT_WRITE_TOOLS = _WRITE_TOOLS - {"shell_exec"}
+# Wiki-internal writers enforce their own `wiki/` sandbox and never touch
+# arbitrary host filesystem paths, so they do not require host `writable_paths`.
+_WIKI_INTERNAL_WRITE_TOOLS = frozenset(
+    {"wiki_create_doc", "wiki_update_doc", "wiki_compile", "journal_append"}
+)
 _NETWORK_TOOLS = frozenset(
     {
         "web_search",
@@ -427,6 +448,7 @@ def path_within(path: str, roots: Iterable[str]) -> bool:
 @dataclass
 class WorkerMandate:
     origin: str = "explicit_user"
+    trust_tier: str = "explicit_user"
     allowed_packs: List[str] = field(default_factory=list)
     writable_paths: List[str] = field(default_factory=list)
     allow_network: bool = True
@@ -444,6 +466,8 @@ class WorkerMandate:
     max_page_actions: int = 40
     profile_id: str = ""
     require_approval_risks: List[str] = field(default_factory=lambda: ["high", "destructive"])
+    disallow_tools: List[str] = field(default_factory=list)
+    max_approval_requests: int = 10
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "WorkerMandate":
@@ -453,6 +477,7 @@ class WorkerMandate:
             return [str(v) for v in value if str(v).strip()] if isinstance(value, list) else []
         return cls(
             origin=str(data.get("origin") or "explicit_user"),
+            trust_tier=str(data.get("trust_tier") or "explicit_user"),
             allowed_packs=_strs("allowed_packs"),
             writable_paths=_strs("writable_paths"),
             allow_network=bool(data.get("allow_network", True)),
@@ -484,11 +509,14 @@ class WorkerMandate:
             max_page_actions=max(1, min(200, int(data.get("max_page_actions") or 40))),
             profile_id=str(data.get("profile_id") or "").strip()[:80],
             require_approval_risks=_strs("require_approval_risks") or ["high", "destructive"],
+            disallow_tools=_strs("disallow_tools"),
+            max_approval_requests=max(0, min(50, int(data.get("max_approval_requests", 10)))),
         )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "origin": self.origin,
+            "trust_tier": self.trust_tier,
             "allowed_packs": list(self.allowed_packs),
             "writable_paths": list(self.writable_paths),
             "allow_network": self.allow_network,
@@ -506,6 +534,8 @@ class WorkerMandate:
             "max_page_actions": self.max_page_actions,
             "profile_id": self.profile_id,
             "require_approval_risks": list(self.require_approval_risks),
+            "disallow_tools": list(self.disallow_tools),
+            "max_approval_requests": self.max_approval_requests,
         }
 
     def resource_keys(self) -> List[str]:
@@ -559,6 +589,8 @@ def validate_tool_allowed(
     tool: Any = None,
 ) -> Optional[str]:
     """Return a hard-rejection reason, or None when the call is within mandate."""
+    if tool_name in set(mandate.disallow_tools):
+        return f"工具 `{tool_name}` 已被 mandate.disallow_tools 硬禁止"
     if allowed_tools is not None and tool_name not in allowed_tools:
         return f"工具 `{tool_name}` 不在当前 Worker Capability Pack 内"
     dynamic_or_mcp = (
@@ -591,7 +623,7 @@ def validate_tool_allowed(
         return f"surface_write_policy=read_only 已阻断写入/提案工具 `{tool_name}`"
     if mandate.surface_write_policy == "propose_diff" and persistent_write:
         return f"surface_write_policy=propose_diff 仅允许提案，已阻断持久写工具 `{tool_name}`"
-    if persistent_write or proposal:
+    if (persistent_write or proposal) and tool_name not in _WIKI_INTERNAL_WRITE_TOOLS:
         roots = mandate.writable_paths
         supplied = [
             str(arguments.get(key) or "").strip()

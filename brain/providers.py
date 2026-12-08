@@ -271,6 +271,9 @@ class StepFunAdapter(OpenAICompatibleAdapter):
             url=request.url, headers=request.headers, body=body, style="openai"
         )
 
+    def timeout_seconds(self, profile: ProfileConfig) -> float:
+        return max(float(profile.timeout_seconds or 0), 120.0)
+
 
 class GeminiNativeAdapter(ProviderAdapter):
     style = "gemini"

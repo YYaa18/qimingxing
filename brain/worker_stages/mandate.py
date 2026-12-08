@@ -48,3 +48,55 @@ def mark_mcp_tools_deferred(
     if registry.get(ToolExpandTool.name) is None:
         registry.register(ToolExpandTool(registry))
     return True
+
+
+_LEGACY_BULK_DEFERRED_PREFIXES = (
+    "browser_",
+    "macos_",
+    "trigger_",
+    "skill_",
+    "vein_",
+)
+_LEGACY_BULK_DEFERRED_NAMES = frozenset(
+    {
+        "pdf_ops",
+        "doc_match_rename",
+        "doc_rename",
+        "generate_image",
+        "web_image_search",
+        "sheet_create_task_board",
+        "sheet_run_script",
+        "sheet_script_save",
+        "sheet_transform",
+        "schedule_task",
+        "cancel_task",
+        "toggle_task",
+        "manage_timer",
+        "file_organize",
+        "git_ops",
+    }
+)
+
+
+def mark_legacy_bulk_tools_deferred(
+    registry: ToolRegistry,
+    *,
+    threshold: int = 36,
+) -> bool:
+    """Defer bulky specialized tools on legacy packless Workers behind `tool_expand`.
+
+    Keeps core research/file/wiki/doc/task/sheet tools immediately callable while
+    trimming ~74-tool prompt schema bloat on escalated/sheet-task Workers.
+    """
+    active = registry.list_active_tools()
+    if len(active) < max(1, int(threshold)):
+        return False
+    deferred_any = False
+    for tool in active:
+        name = tool.name
+        if name in _LEGACY_BULK_DEFERRED_NAMES or name.startswith(_LEGACY_BULK_DEFERRED_PREFIXES):
+            if registry.set_deferred(name, True):
+                deferred_any = True
+    if deferred_any and registry.get(ToolExpandTool.name) is None:
+        registry.register(ToolExpandTool(registry))
+    return deferred_any

@@ -11,7 +11,9 @@ BUNDLE_DIR = (
     / "LiveSheetTable"
 )
 BUNDLE = BUNDLE_DIR / "index.html"
-MAX_RAW_BYTES = 320 * 1024
+# v2.4 Smart Sheet + Workbook single-file bundle. Keep a raw-byte ceiling so
+# generated assets cannot silently balloon; 336 KiB leaves modest headroom.
+MAX_RAW_BYTES = 336 * 1024
 
 
 def test_sheet_web_bundle_is_committed_and_under_raw_budget() -> None:

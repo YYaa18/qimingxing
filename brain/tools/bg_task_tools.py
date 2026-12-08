@@ -134,11 +134,14 @@ class BgTaskListTool(Tool):
                 summary="无后台任务",
                 status="ok",
             )
+        redact = ctx.config.redact_secrets if ctx.config is not None else (lambda s: s)
         lines = []
         for t in tasks:
             line = f"- `{t.task_id}` | {t.title} | 状态: {t.status} ({t.progress_pct}%)"
             if t.current_step:
                 line += f" | 步骤: {t.current_step}"
+            if t.error_message:
+                line += f" | 错误: {redact(str(t.error_message))[:240]}"
             if t.artifact_path:
                 line += f" | 产物: {t.artifact_path}"
             lines.append(line)
