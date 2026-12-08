@@ -2819,9 +2819,9 @@
         "View.qmxCard"
       ],
       "accessibility": [
-        "连接器/规则/审计三段切换使用 QMXSegmentedControl 原生语义",
+        "连接器目录与自动化规则两段切换使用 QMXSegmentedControl 原生语义",
         "连接器状态、trust_tier 与规则状态同时使用文字标签与语义色",
-        "规则启停、测试连接与删除操作在请求中禁用重复提交"
+        "规则启停与删除操作在请求中禁用重复提交"
       ],
       "previews": [
         {
@@ -2858,7 +2858,7 @@
       "usage": {
         "when": "在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。",
         "notWhen": "同步对话中的交互式工具审批或澄清提问（仍由 ApprovalModalView 处理）；切勿用于允许“始终允许/记住选择”的会话级授权场景。",
-        "example": "TodayAsyncApprovalCard(task: item, brainClient: brainClient, onResolved: { _ in refresh() }, onOpenTask: { openTask(item) })"
+        "example": "TodayAsyncApprovalCard(brainClient: brainClient, tasks: tasks)"
       },
       "tokens": [
         "semantic.light.surface.elevated",

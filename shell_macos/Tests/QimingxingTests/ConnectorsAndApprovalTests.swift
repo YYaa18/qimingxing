@@ -55,4 +55,24 @@ final class ConnectorsAndApprovalTests: XCTestCase {
         XCTAssertEqual(prov?.trustTierBadge, "T3 · 外部不可信")
         XCTAssertEqual(prov?.verifiedIdentity, "billing@vendor.com")
     }
+
+    func testApprovalExpiryUsesInjectedClock() {
+        let approval = AsyncParkedApprovalInfo(
+            toolName: "mcp__gmail__send",
+            riskReason: "外部邮件发送",
+            egressPreview: "To: partner@example.com",
+            createdAt: 90,
+            expiresAt: 100,
+            allowRemember: false
+        )
+        let beforeExpiry = Date(timeIntervalSince1970: 99)
+        let atExpiry = Date(timeIntervalSince1970: 100)
+
+        XCTAssertFalse(approval.isExpired(at: beforeExpiry))
+        XCTAssertEqual(approval.remainingSeconds(at: beforeExpiry), 1)
+        XCTAssertEqual(approval.remainingLabel(at: beforeExpiry), "剩余 1 分钟")
+        XCTAssertTrue(approval.isExpired(at: atExpiry))
+        XCTAssertEqual(approval.remainingSeconds(at: atExpiry), 0)
+        XCTAssertEqual(approval.remainingLabel(at: atExpiry), "已超时")
+    }
 }

@@ -645,7 +645,7 @@ content.qmxCard()
 - States: loading, empty, populated, mutating, feedback-success, feedback-error
 - Variants: connectors-catalog, automation-rules, trigger-audit
 - Dependencies: BrainClient, ConnectorCatalogItem, TriggerRuleItem, TriggerAuditEventItem, QMXSegmentedControl, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
-- Accessibility: 连接器/规则/审计三段切换使用 QMXSegmentedControl 原生语义; 连接器状态、trust_tier 与规则状态同时使用文字标签与语义色; 规则启停、测试连接与删除操作在请求中禁用重复提交
+- Accessibility: 连接器目录与自动化规则两段切换使用 QMXSegmentedControl 原生语义; 连接器状态、trust_tier 与规则状态同时使用文字标签与语义色; 规则启停与删除操作在请求中禁用重复提交
 - Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Settings/ConnectorsSettingsPane.swift` — 组件源码参考；当前没有独立截图或 headless fixture
 - Note: 挂载在 SettingsRootView 的 .knowledge > .connectors 子页签，不单独占用 Workspace 详情页。
 - Note: 严格遵循 ADR-0005：展示每个连接器的 trust_tier（trusted_local / semi_trusted / untrusted_external），且不在前端暴露明文密钥。
@@ -657,7 +657,7 @@ content.qmxCard()
 - Source: `shell_macos/Sources/QimingxingUI/Features/Workspace/TodayAsyncApprovalCard.swift:TodayAsyncApprovalCard`
 - Use when: 在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。
 - Do not use when: 同步对话中的交互式工具审批或澄清提问（仍由 ApprovalModalView 处理）；切勿用于允许“始终允许/记住选择”的会话级授权场景。
-- Example: `TodayAsyncApprovalCard(task: item, brainClient: brainClient, onResolved: { _ in refresh() }, onOpenTask: { openTask(item) })`
+- Example: `TodayAsyncApprovalCard(brainClient: brainClient, tasks: tasks)`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.radius.control`, `primitive.space.md`
 - States: pending, submitting-approve, submitting-reject, expired, error-feedback
 - Variants: pending-with-egress-preview, pending-without-egress-preview, expired

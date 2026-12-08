@@ -39,16 +39,32 @@ struct AsyncParkedApprovalInfo: Equatable, Sendable {
     let allowRemember: Bool
 
     var remainingSeconds: Int {
-        max(0, Int(expiresAt - Date().timeIntervalSince1970))
+        remainingSeconds(at: Date())
+    }
+
+    func remainingSeconds(at now: Date) -> Int {
+        max(0, Int(expiresAt - now.timeIntervalSince1970))
     }
 
     var remainingLabel: String {
-        let secs = remainingSeconds
+        remainingLabel(at: Date())
+    }
+
+    func remainingLabel(at now: Date) -> String {
+        let secs = remainingSeconds(at: now)
         if secs <= 0 { return "已超时" }
         let hours = secs / 3600
         let mins = (secs % 3600) / 60
         if hours > 0 { return "剩余 \(hours)h \(mins)m" }
         return "剩余 \(max(1, mins)) 分钟"
+    }
+
+    var isExpired: Bool {
+        isExpired(at: Date())
+    }
+
+    func isExpired(at now: Date) -> Bool {
+        remainingSeconds(at: now) <= 0
     }
 
     static func parse(_ raw: Any?) -> AsyncParkedApprovalInfo? {

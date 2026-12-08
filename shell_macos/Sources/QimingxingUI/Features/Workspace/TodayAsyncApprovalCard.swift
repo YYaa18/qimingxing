@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Today Hub card for event-triggered Workers parked in `waiting_approval`.
@@ -9,6 +10,7 @@ struct TodayAsyncApprovalCard: View {
     @State private var busyTaskIds: Set<String> = []
     @State private var feedbackMessage: String = ""
     @State private var feedbackIsError: Bool = false
+    @State private var now: Date = Date()
 
     var body: some View {
         if !tasks.isEmpty {
@@ -62,6 +64,9 @@ struct TodayAsyncApprovalCard: View {
                 RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
                     .strokeBorder(QMXTheme.warning.opacity(0.45), lineWidth: 1)
             )
+            .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { date in
+                now = date
+            }
         }
     }
 
@@ -69,6 +74,7 @@ struct TodayAsyncApprovalCard: View {
         let approval = task.pendingApproval
         let provenance = task.triggerProvenance
         let isBusy = busyTaskIds.contains(task.taskId)
+        let isExpired = approval?.isExpired(at: now) ?? false
 
         return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: QMXSpacing.sm) {
@@ -78,7 +84,7 @@ struct TodayAsyncApprovalCard: View {
                     .lineLimit(1)
                 Spacer(minLength: QMXSpacing.sm)
                 if let approval {
-                    Text(approval.remainingLabel)
+                    Text(approval.remainingLabel(at: now))
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
                         .monospacedDigit()
@@ -133,24 +139,33 @@ struct TodayAsyncApprovalCard: View {
 
             HStack(spacing: QMXSpacing.sm) {
                 Spacer(minLength: 0)
-                Button(isBusy ? "处理中…" : "拒绝并中止") {
-                    submitDecision(taskId: task.taskId, approved: false)
+                Button(isBusy ? "处理中…" : (isExpired ? "已超时" : "拒绝并中止")) {
+                    submitDecision(taskId: task.taskId, approved: false, approval: approval)
                 }
                 .buttonStyle(.qmxDestructive)
-                .disabled(isBusy)
+                .disabled(isBusy || isExpired)
 
-                Button(isBusy ? "处理中…" : "批准执行") {
-                    submitDecision(taskId: task.taskId, approved: true)
+                Button(isBusy ? "处理中…" : (isExpired ? "已超时" : "批准执行")) {
+                    submitDecision(taskId: task.taskId, approved: true, approval: approval)
                 }
                 .buttonStyle(.qmxProminent)
-                .disabled(isBusy)
+                .disabled(isBusy || isExpired)
             }
         }
         .padding(.horizontal, QMXSpacing.md)
         .padding(.vertical, QMXSpacing.ms)
     }
 
-    private func submitDecision(taskId: String, approved: Bool) {
+    private func submitDecision(
+        taskId: String,
+        approved: Bool,
+        approval: AsyncParkedApprovalInfo?
+    ) {
+        guard let approval, !approval.isExpired(at: Date()) else {
+            feedbackIsError = true
+            feedbackMessage = "审批已过期，无法提交。请刷新任务状态。"
+            return
+        }
         guard !busyTaskIds.contains(taskId) else { return }
         busyTaskIds.insert(taskId)
         Task { @MainActor in
