@@ -10,6 +10,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
     static let sidebarToggleIdentifier = NSToolbarItem.Identifier("com.qimingxing.workspace.sidebarToggle")
     let sidebarState = WorkspaceSidebarState()
     private var window: NSWindow?
+    private weak var sidebarToggleButton: NSButton?
     var workspaceWindow: NSWindow? { window }
     private var windowLease: WindowLease?
 
@@ -47,6 +48,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.sidebarState.updateWindowWidth(self.window?.frame.width ?? 0)
+            self.positionTrafficLights()
         }
     }
 
@@ -92,6 +94,30 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
                 : max(2, titlebarHeight - topOffset - btnHeight)
             btn.setFrameOrigin(NSPoint(x: startX + CGFloat(idx) * spacing, y: y))
         }
+        updateCollapsedLeadingClearance()
+    }
+
+    /// Measures the actual rightmost edge of the traffic lights + native toolbar
+    /// sidebar toggle in window coordinates so collapsed top bars never collide
+    /// across macOS versions (Sonoma / Sequoia / Tahoe).
+    private func updateCollapsedLeadingClearance() {
+        guard let win = window else { return }
+        let zoomMaxX = win.standardWindowButton(.zoomButton).map {
+            $0.convert($0.bounds, to: nil).maxX
+        } ?? 0
+        var toggleMaxX: CGFloat = 0
+        if let button = sidebarToggleButton, button.window != nil {
+            toggleMaxX = button.convert(button.bounds, to: nil).maxX
+            // On macOS 26+, the toolbar item container/glass bezel may extend slightly past the NSButton bounds.
+            if let container = button.superview, container.window != nil, container.bounds.width <= 72 {
+                toggleMaxX = max(toggleMaxX, container.convert(container.bounds, to: nil).maxX)
+            }
+        }
+        let chromeMaxX = max(zoomMaxX, toggleMaxX)
+        guard chromeMaxX > 0 else { return }
+        // Right pane card has an 8pt leading outer padding when collapsed; add 12pt breathing room.
+        let requiredInnerClearance = ceil(chromeMaxX - 8 + 12)
+        sidebarState.updateCollapsedLeadingClearance(requiredInnerClearance)
     }
 
     func focusIfVisible() {
@@ -253,6 +279,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
             button.heightAnchor.constraint(equalToConstant: 28)
         ])
         item.view = button
+        sidebarToggleButton = button
         return item
     }
 

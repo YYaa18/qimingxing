@@ -228,8 +228,9 @@ enum QMXTheme {
     /// Leading clearance on top-edge bars when the left sidebar is collapsed,
     /// clearing the 3 traffic-light buttons plus the native toolbar sidebar toggle.
     static let collapsedSidebarLeadingClearance: CGFloat = 122
-    /// Tighter clearance for the right-hand content bars after the sidebar is hidden.
-    static let collapsedContentLeadingClearance: CGFloat = 88
+    /// Minimum leading clearance for the right-hand content bars after the sidebar is hidden;
+    /// must clear both the traffic-light buttons and the native toolbar sidebar toggle.
+    static let collapsedContentLeadingClearance: CGFloat = 122
     static let footerStripHeight: CGFloat = 36
     static let readingMaxWidth: CGFloat = 780
     static let readingMaxWidthCeiling: CGFloat = 800
