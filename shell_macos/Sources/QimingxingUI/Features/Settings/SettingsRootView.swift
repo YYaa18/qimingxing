@@ -170,6 +170,7 @@ struct SettingsRootView: View {
     private static let extensionSubtabs: [(label: String, section: SettingsSection)] = [
         ("知识与后台", .knowledge),
         ("技能与定时", .skills),
+        ("连接器与自动化", .connectors),
         ("浏览器", .browser),
         ("MCP 扩展", .mcp),
     ]
@@ -180,7 +181,7 @@ struct SettingsRootView: View {
         case .routing: return "模型与服务"
         case .shortcuts: return "快捷键"
         case .voicePrivacy: return "语音与隐私"
-        case .knowledge, .skills, .browser, .mcp: return "知识与扩展"
+        case .knowledge, .skills, .connectors, .browser, .mcp: return "知识与扩展"
         case .experimental: return "实验性"
         }
     }
@@ -271,7 +272,7 @@ struct SettingsRootView: View {
     @ViewBuilder
     private var detailBody: some View {
         switch store.selectedSection {
-        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .routing, .browser, .experimental:
+        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .connectors, .routing, .browser, .experimental:
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     switch store.selectedSection {
@@ -280,6 +281,7 @@ struct SettingsRootView: View {
                     case .voicePrivacy: voicePrivacyEditorialPane
                     case .shortcuts: shortcutsEditorialPane
                     case .mcp: mcpEditorialPane
+                    case .connectors: ConnectorsSettingsPane(brainClient: brainClient)
                     case .routing: routingPane
                     case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                     case .experimental: experimentalPane

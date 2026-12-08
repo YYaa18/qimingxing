@@ -1246,7 +1246,9 @@ final class BrainClient: ObservableObject {
                         wikiTopicPath: (t["wiki_topic_path"] as? String) ?? "",
                         wikiTopicTitle: (t["wiki_topic_title"] as? String) ?? "",
                         reworkCount: (t["rework_count"] as? Int) ?? 0,
-                        sandboxUsed: (t["sandbox_used"] as? Bool) ?? false
+                        sandboxUsed: (t["sandbox_used"] as? Bool) ?? false,
+                        triggerProvenance: TriggerProvenanceInfo.parse(t["trigger_provenance"]),
+                        pendingApproval: AsyncParkedApprovalInfo.parse(t["pending_approval"])
                     )
                 }
             }

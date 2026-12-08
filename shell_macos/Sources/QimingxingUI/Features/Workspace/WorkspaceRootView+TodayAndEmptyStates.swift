@@ -273,7 +273,17 @@ extension WorkspaceRootView {
         displayArtifacts: [WorkspaceItem],
         showingTodayArtifactsOnly: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let parkedApprovals = brainClient.backgroundTasks.filter {
+            $0.status == "waiting_approval" && $0.pendingApproval != nil
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            if !parkedApprovals.isEmpty {
+                TodayAsyncApprovalCard(
+                    brainClient: brainClient,
+                    tasks: parkedApprovals
+                )
+            }
+
             // Card A: Active & Recent Tasks
             TodaySurfaceCard(
                 title: runningTasks.isEmpty ? "后台任务" : "正在推进",

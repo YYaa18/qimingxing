@@ -1,0 +1,166 @@
+import SwiftUI
+
+/// Today Hub card for event-triggered Workers parked in `waiting_approval`.
+/// Enforces ADR-0005 UI invariant: never renders a "Remember / Always Allow" checkbox.
+struct TodayAsyncApprovalCard: View {
+    @ObservedObject var brainClient: BrainClient
+    let tasks: [BackgroundTaskItem]
+
+    @State private var busyTaskIds: Set<String> = []
+    @State private var feedbackMessage: String = ""
+    @State private var feedbackIsError: Bool = false
+
+    var body: some View {
+        if !tasks.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: QMXSpacing.sm) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.warning)
+                    Text("事件任务待审批")
+                        .font(QMXTypography.rowTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text("\(tasks.count) 项")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.warning)
+                        .monospacedDigit()
+                    Spacer(minLength: QMXSpacing.sm)
+                    Text("零缓存 · 仅本次生效")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .padding(.horizontal, QMXSpacing.md)
+                .padding(.vertical, QMXSpacing.ms)
+
+                Rectangle()
+                    .fill(QMXTheme.hairline)
+                    .frame(height: 0.75)
+
+                if !feedbackMessage.isEmpty {
+                    QMXInlineStatusBanner(
+                        message: feedbackMessage,
+                        isError: feedbackIsError,
+                        onDismiss: { feedbackMessage = "" }
+                    )
+                    .padding(.horizontal, QMXSpacing.md)
+                    .padding(.top, QMXSpacing.sm)
+                }
+
+                VStack(spacing: 0) {
+                    ForEach(Array(tasks.enumerated()), id: \.element.id) { idx, task in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(QMXTheme.hairline)
+                                .frame(height: 0.75)
+                        }
+                        approvalRow(task)
+                    }
+                }
+            }
+            .qmxCard()
+            .overlay(
+                RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                    .strokeBorder(QMXTheme.warning.opacity(0.45), lineWidth: 1)
+            )
+        }
+    }
+
+    private func approvalRow(_ task: BackgroundTaskItem) -> some View {
+        let approval = task.pendingApproval
+        let provenance = task.triggerProvenance
+        let isBusy = busyTaskIds.contains(task.taskId)
+
+        return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: QMXSpacing.sm) {
+                Text(task.title)
+                    .font(QMXTypography.cardTitle)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: QMXSpacing.sm)
+                if let approval {
+                    Text(approval.remainingLabel)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                }
+            }
+
+            if let provenance {
+                HStack(spacing: QMXSpacing.sm) {
+                    Text(provenance.trustTierBadge)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.warning)
+                        .padding(.horizontal, QMXSpacing.sm)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(QMXTheme.warning.opacity(0.12)))
+                    if !provenance.verifiedIdentity.isEmpty {
+                        Text("来源：\(provenance.verifiedIdentity)")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            if let approval {
+                Text("待审工具：\(approval.toolName) · \(approval.riskReason)")
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !approval.egressPreview.isEmpty {
+                    VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                        Text("外发 / 写入预览")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.warning)
+                        Text(approval.egressPreview)
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(QMXSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.warning.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(QMXTheme.warning.opacity(0.35), lineWidth: 0.75)
+                    )
+                }
+            }
+
+            HStack(spacing: QMXSpacing.sm) {
+                Spacer(minLength: 0)
+                Button(isBusy ? "处理中…" : "拒绝并中止") {
+                    submitDecision(taskId: task.taskId, approved: false)
+                }
+                .buttonStyle(.qmxDestructive)
+                .disabled(isBusy)
+
+                Button(isBusy ? "处理中…" : "批准执行") {
+                    submitDecision(taskId: task.taskId, approved: true)
+                }
+                .buttonStyle(.qmxProminent)
+                .disabled(isBusy)
+            }
+        }
+        .padding(.horizontal, QMXSpacing.md)
+        .padding(.vertical, QMXSpacing.ms)
+    }
+
+    private func submitDecision(taskId: String, approved: Bool) {
+        guard !busyTaskIds.contains(taskId) else { return }
+        busyTaskIds.insert(taskId)
+        Task { @MainActor in
+            let (ok, msg) = await brainClient.resolveAsyncTaskApproval(
+                taskId: taskId,
+                approved: approved
+            )
+            busyTaskIds.remove(taskId)
+            feedbackIsError = !ok
+            feedbackMessage = msg
+        }
+    }
+}

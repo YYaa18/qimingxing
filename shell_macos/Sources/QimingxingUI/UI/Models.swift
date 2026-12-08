@@ -116,6 +116,8 @@ struct BackgroundTaskItem: Identifiable, Equatable, Sendable {
     var wikiTopicTitle: String = ""
     var reworkCount: Int = 0
     var sandboxUsed: Bool = false
+    var triggerProvenance: TriggerProvenanceInfo? = nil
+    var pendingApproval: AsyncParkedApprovalInfo? = nil
 
     var id: String { taskId }
 
