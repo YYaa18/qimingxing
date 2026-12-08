@@ -2,7 +2,7 @@
 kind: reference
 status: current
 applies_to: v2.3.0 + main
-baseline: 68772eb
+baseline: 937737e
 last_verified: 2026-12-08
 ---
 
