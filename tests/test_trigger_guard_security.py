@@ -105,6 +105,10 @@ def test_nonce_boundary_neutralizes_spoofed_marker() -> None:
 
 def test_credential_and_noise_paths_are_blocked() -> None:
     assert is_blocked_credential_path("/Users/alice/.ssh/id_rsa") is True
+    assert is_blocked_credential_path("~/.ssh") is True
+    assert is_blocked_credential_path("/Users/alice/.aws") is True
+    assert is_blocked_credential_path("/Users/alice/.kube") is True
+    assert is_blocked_credential_path("/Users/alice/project/.git") is True
     assert is_blocked_credential_path("/Users/alice/.aws/credentials") is True
     assert is_blocked_credential_path("/Users/alice/project/.env") is True
     assert is_blocked_credential_path("/Users/alice/project/config.yaml") is True

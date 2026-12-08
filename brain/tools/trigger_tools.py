@@ -5,14 +5,19 @@ from typing import Any, Dict, List
 from brain.connectors import ConnectorRegistry
 from brain.memory.trigger_store import TriggerRuleRecord, new_trigger_id
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from brain.triggers.recipes import (
+    enable_recipe,
+    get_builtin_recipe,
+    list_recipes_with_status,
+)
 from protocol.models import RiskLevel
 
 
 class TriggerManageTool(Tool):
     name = "trigger_manage"
     description = (
-        "管理启明星连接器目录与事件驱动自动化规则（支持查看连接器、创建/暂停/恢复/删除规则及查看触发审计历史）。"
-        "创建邮件类 worker_task 规则时必须提供 allow_senders 发件人白名单（fail-closed）。"
+        "管理启明星连接器目录、内置自动化模板与事件驱动规则（支持查看连接器与模板、一键启用模板、创建/暂停/恢复/删除规则及查看触发审计历史）。"
+        "创建或启用邮件类 worker_task 规则时必须提供 allow_senders 发件人白名单（fail-closed）。"
     )
     default_risk: RiskLevel = "safe"
     parameters_schema = {
@@ -22,6 +27,8 @@ class TriggerManageTool(Tool):
                 "type": "string",
                 "enum": [
                     "list_connectors",
+                    "list_recipes",
+                    "enable_recipe",
                     "list",
                     "create",
                     "pause",
@@ -30,6 +37,14 @@ class TriggerManageTool(Tool):
                     "events",
                 ],
                 "description": "操作类型",
+            },
+            "recipe_id": {
+                "type": "string",
+                "description": "内置模板 ID（enable_recipe 必填，如 inbox_doc_digest / vip_email_reply_draft）",
+            },
+            "params": {
+                "type": "object",
+                "description": "启用模板时的参数覆盖（如 allow_senders / paths / path_globs / lead_minutes / repo）",
             },
             "trigger_id": {
                 "type": "string",
@@ -82,12 +97,19 @@ class TriggerManageTool(Tool):
             return "confirm"
         if action == "create" and str(arguments.get("action_kind") or "") == "worker_task":
             return "confirm"
+        if action == "enable_recipe":
+            recipe = get_builtin_recipe(str(arguments.get("recipe_id") or ""))
+            if recipe is None or recipe.action_kind == "worker_task":
+                return "confirm"
+            return "safe"
         return "safe"
 
     def format_status_label(self, arguments: Dict[str, Any]) -> str:
         action = str(arguments.get("action") or "list").strip().lower()
         labels = {
             "list_connectors": "正在查看连接器目录…",
+            "list_recipes": "正在查看自动化模板…",
+            "enable_recipe": f"正在启用自动化模板：{str(arguments.get('recipe_id') or '')[:24]}",
             "list": "正在查询自动化规则…",
             "create": f"正在创建自动化规则：{str(arguments.get('name') or '')[:20]}",
             "pause": "正在暂停自动化规则…",
@@ -133,6 +155,58 @@ class TriggerManageTool(Tool):
                 ok=True,
                 output="\n".join(lines),
                 summary=f"共 {len(views)} 个内置连接器",
+            )
+
+        if action == "list_recipes":
+            recipes = await list_recipes_with_status(backend)
+            lines = []
+            for r in recipes:
+                state = "已启用" if r["enabled"] else ("已暂停" if r["installed"] else "未安装")
+                req = ", ".join(r["required_params"]) or "无"
+                lines.append(
+                    f"- {r['recipe_id']}（{r['title']}）| {state} | {r['connector_id']}/{r['event_type']} -> {r['action_kind']} | 必填参数: {req}"
+                )
+            return ToolResult(
+                ok=True,
+                output="\n".join(lines),
+                summary=f"共 {len(recipes)} 个开箱即用模板",
+            )
+
+        if action == "enable_recipe":
+            recipe_id = str(arguments.get("recipe_id") or "").strip().lower()
+            if not recipe_id:
+                return _failure("启用模板必须提供 recipe_id。", "缺少 recipe_id")
+            params = arguments.get("params") if isinstance(arguments.get("params"), dict) else {}
+            try:
+                res = await enable_recipe(
+                    recipe_id,
+                    backend=backend,
+                    params=params,
+                    connector_registry=registry,
+                )
+            except KeyError as exc:
+                return _failure(str(exc), "模板不存在")
+            except ValueError as exc:
+                return _failure(
+                    f"启用模板被安全或参数校验拒绝：{exc}",
+                    "模板参数不合法",
+                    status="blocked",
+                )
+            verb = "已创建并启用" if res.created else "已确认启用"
+            return ToolResult(
+                ok=True,
+                output=(
+                    f"{verb}自动化模板 {res.recipe.recipe_id}（{res.recipe.title}）：\n"
+                    f"- 规则 ID：{res.trigger.trigger_id}\n"
+                    f"- 事件源：{res.trigger.connector_id}/{res.trigger.event_type}（信任等级 {res.trigger.trust_tier}）\n"
+                    f"- 动作：{res.trigger.action_kind}"
+                ),
+                summary=f"{verb}「{res.recipe.title[:18]}」",
+                metadata={
+                    "recipe_id": res.recipe.recipe_id,
+                    "trigger_id": res.trigger.trigger_id,
+                    "created": res.created,
+                },
             )
 
         if action == "list":

@@ -90,6 +90,8 @@ def is_blocked_credential_path(path: str) -> bool:
     if base in _NOISE_BASENAMES or base.endswith(_NOISE_SUFFIXES):
         return True
     padded = normalized if normalized.startswith("/") else f"/{normalized}"
+    if any(part in {".ssh", ".aws", ".kube", ".git"} for part in padded.split("/")):
+        return True
     for pattern in _CREDENTIAL_PATH_PATTERNS:
         if fnmatch.fnmatch(padded, pattern) or fnmatch.fnmatch(base, pattern.lstrip("*/")):
             return True

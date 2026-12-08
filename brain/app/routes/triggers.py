@@ -13,6 +13,10 @@ from brain.triggers.adapters.webhook import (
     WEBHOOK_MAX_BODY_BYTES,
     WebhookVerificationError,
 )
+from brain.triggers.recipes import (
+    enable_recipe,
+    list_recipes_with_status,
+)
 
 
 def _rule_to_dict(rule: TriggerRuleRecord) -> Dict[str, Any]:
@@ -21,6 +25,68 @@ def _rule_to_dict(rule: TriggerRuleRecord) -> Dict[str, Any]:
 
 def build_triggers_router(*, deps: RouteDeps) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/api/triggers/recipes")
+    async def list_trigger_recipes(request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Trigger recipe access is restricted to localhost."
+            )
+        recipes = await list_recipes_with_status(deps.backend)
+        return JSONResponse({"status": "ok", "recipes": recipes})
+
+    @router.post("/api/triggers/recipes/{recipe_id}/enable")
+    async def enable_trigger_recipe(recipe_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Trigger recipe enable is restricted to localhost."
+            )
+        raw_body = await request.body()
+        params: Dict[str, Any] = {}
+        if raw_body.strip():
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Body must be valid JSON.") from exc
+            if not isinstance(body, dict):
+                raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+            raw_params = body.get("params")
+            if raw_params is not None:
+                if not isinstance(raw_params, dict):
+                    raise HTTPException(status_code=400, detail="params must be a JSON object.")
+                params = raw_params
+            else:
+                params = {k: v for k, v in body.items() if k != "params"}
+        try:
+            res = await enable_recipe(
+                recipe_id,
+                backend=deps.backend,
+                params=params,
+                connector_registry=deps.connector_registry,
+                webhook_secret_store=deps.webhook_secret_store,
+                trigger_engine=deps.trigger_engine,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            detail = (
+                deps.config.redact_secrets(str(exc))
+                if deps.config is not None and hasattr(deps.config, "redact_secrets")
+                else str(exc)
+            )
+            raise HTTPException(status_code=400, detail=detail) from exc
+
+        resp: Dict[str, Any] = {
+            "status": "ok",
+            "recipe_id": res.recipe.recipe_id,
+            "created": res.created,
+            "trigger": _rule_to_dict(res.trigger),
+        }
+        if res.webhook_secret is not None:
+            resp["webhook_secret"] = res.webhook_secret
+        return JSONResponse(resp, status_code=201 if res.created else 200)
 
     @router.get("/api/triggers")
     async def list_triggers(request: Request) -> JSONResponse:
