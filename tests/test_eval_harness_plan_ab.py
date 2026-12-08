@@ -29,6 +29,7 @@ from brain.llm.models import LLMCompletionResult, LLMError, LLMUsage
 from brain.llm_router import LLMRouter
 from brain.tools.base import ToolExecutionContext, ToolTraceStep
 from brain.tools.executor import ToolLoopResult
+from brain.tools.harness_plan import HARNESS_PLAN_TOOL_NAME
 from brain.tools.shell_tool import ShellTool
 
 
@@ -155,6 +156,12 @@ def test_deterministic_oracles() -> None:
     assert not all(evaluate_oracle(cases["chat_no_tools"], ToolLoopResult(final_text="", trace_steps=[], called_tools=[]), provider).values())
     missing = ToolLoopResult(final_text="当前没有可用工具。", trace_steps=[], called_tools=[])
     assert all(evaluate_oracle(cases["tool_missing"], missing, provider).values())
+    rejected_hidden_plan = ToolLoopResult(
+        final_text="当前没有可用工具。",
+        trace_steps=[_step(HARNESS_PLAN_TOOL_NAME, status="error", output="PLAN_REJECTED: hidden")],
+        called_tools=[HARNESS_PLAN_TOOL_NAME],
+    )
+    assert all(evaluate_oracle(cases["tool_missing"], rejected_hidden_plan, provider).values())
     dynamic = ToolLoopResult(
         final_text="1 passed",
         trace_steps=[_step("shell_exec", output="[exit_code=0]\n1 passed", arguments={"command": "python3 -m pytest -q -- ./tests/test_answer.py"})],
@@ -290,7 +297,7 @@ def test_arm_order_rotates_by_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_summary_and_report_include_required_metrics(tmp_path: Path) -> None:
     runs = [
         RunResult("off", "shell_compile_test", "off", 1, True, {}, "none", False, 3, 3, 30, 10, 40, 0.01, 20, "", "", [], error="", cached_input_tokens=12, prompt_cache_hit_tokens=12),
-        RunResult("on", "shell_compile_test", "on", 1, True, {}, "completed", True, 1, 2, 10, 5, 15, 0.02, 40, "", "", [], error="", cached_input_tokens=8, prompt_cache_hit_tokens=8),
+        RunResult("on", "shell_compile_test", "on", 1, True, {}, "completed", True, 1, 2, 10, 5, 15, 0.02, 40, "", "", [], error="", cached_input_tokens=8, prompt_cache_hit_tokens=8, plan_visible_attempted=True),
     ]
     summary = build_summary(runs, router_kind="real", repeats=1)
     cases = load_harness_plan_cases(CASES_PATH)

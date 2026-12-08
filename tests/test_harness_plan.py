@@ -330,6 +330,21 @@ def test_parse_plan_accepts_optional_shell_tool_and_quoted_semicolons() -> None:
     assert plan.steps[0].tool == "shell_exec"
 
 
+def test_parse_plan_accepts_safe_find_variants_but_rejects_writing_flags() -> None:
+    safe = {
+        "cwd": "/tmp/project",
+        "steps": [
+            {"command": "find . -type f -name \"test_*.py\" -not -path \"*/.git/*\""},
+            {"command": "pytest -q -- {files}", "files_from": {"step": 1}},
+        ],
+    }
+    plan, error = parse_harness_plan(safe)
+    assert error == "" and plan is not None
+    safe["steps"][0]["command"] = "find . -name 'test_*.py' -delete"
+    plan, error = parse_harness_plan(safe)
+    assert plan is None and error
+
+
 async def test_plan_ab_saves_intermediate_and_final_model_calls() -> None:
     commands = ["python3 -m py_compile a.py", "python3 -m pytest -q"]
     planned, plan_router, plan_shell, _, _, _ = await _run_plan(commands)

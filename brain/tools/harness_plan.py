@@ -38,6 +38,27 @@ _TOOL_ARGUMENT_KEYS = {
     "web_search": {"query", "max_results"},
     "web_fetch": {"url"},
 }
+_FIND_DANGEROUS_FLAGS = frozenset({
+    "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0",
+    "-fprintf", "-fls",
+})
+
+
+def _is_file_source_command(command: str) -> bool:
+    if command in _FILE_SOURCE_COMMANDS:
+        return True
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if tokens[:2] != ["find", "."]:
+        return False
+    if any(token in _FIND_DANGEROUS_FLAGS for token in tokens):
+        return False
+    for index, token in enumerate(tokens[:-1]):
+        if token == "-name" and tokens[index + 1] in {"test_*.py", "*.py"}:
+            return True
+    return False
 
 HARNESS_PLAN_TOOL_SCHEMA: Dict[str, Any] = {
     "type": "function",
@@ -48,6 +69,7 @@ HARNESS_PLAN_TOOL_SCHEMA: Dict[str, Any] = {
             "每步仍走正常审批、沙箱和危险命令拦截。任一步失败会停止剩余计划并交还模型。"
             "可用 {files} 将之前步骤列出的 Python 文件安全传给 pytest；"
             "只读工具参数可用完整占位符 {{ /steps/1/data/items/0/path }} 引用前序结构化结果，步骤序号从 1 开始。"
+            "不要用 && echo 标记成功，exit code 已足够。"
         ),
         "parameters": {
             "type": "object",
@@ -114,7 +136,7 @@ HARNESS_PLAN_COMPACT_TOOL_SCHEMA: Dict[str, Any] = {
         "name": HARNESS_PLAN_TOOL_NAME,
         "description": (
             "最多4步确定性计划，失败回退模型。Shell用单条command，其他用tool+arguments；"
-            "Pointer步骤从1开始，如{{ /steps/1/data/items/0/path }}。"
+            "Pointer步骤从1开始，如{{ /steps/1/data/items/0/path }}。不要用 && echo 标记成功，exit code 已足够。"
         ),
         "parameters": {
             "type": "object",
@@ -295,7 +317,7 @@ def parse_harness_plan(arguments: Dict[str, Any]) -> tuple[Optional[HarnessPlan]
                 if command not in _PYTEST_FILE_TEMPLATES:
                     return None, "文件模板命令不在 pytest 白名单内。"
                 source_step = steps[files_from_step - 1]
-                if source_step.tool != "shell_exec" or source_step.command not in _FILE_SOURCE_COMMANDS:
+                if source_step.tool != "shell_exec" or not _is_file_source_command(source_step.command):
                     return None, "files_from 的来源命令不在文件列表白名单内。"
             elif "{files}" in command:
                 return None, "命令包含 {files} 但未声明 files_from。"

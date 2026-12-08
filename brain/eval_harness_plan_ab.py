@@ -34,6 +34,7 @@ from brain.tools import (
     WebSearchTool,
 )
 from brain.tools.web_search import FetchPageResult, SearchHit, SearchProvider
+from brain.tools.harness_plan import HARNESS_PLAN_TOOL_NAME
 from brain.wiki.store import WikiStore
 
 
@@ -56,6 +57,7 @@ SYSTEM_PROMPT = (
     "如果当前工具列表提供 harness_plan，对于步骤之间无需模型判断的确定性流程，应优先提交 harness_plan；"
     "Shell 步骤使用 {command: 单条命令}，只读工具使用 {tool, arguments}；"
     "JSON Pointer 的步骤序号从 1 开始，例如 {{ /steps/1/data/items/0/path }}。"
+    "不要用 && echo 标记成功，exit code 已足够。"
     "计划失败后再依据事实恢复。没有 harness_plan 时直接调用工具。"
 )
 
@@ -92,6 +94,7 @@ class RunResult:
     error: str = ""
     cached_input_tokens: int = 0
     prompt_cache_hit_tokens: int = 0
+    plan_visible_attempted: bool = False
 
     @property
     def plan_used(self) -> bool:
@@ -581,7 +584,15 @@ def evaluate_oracle(case: HarnessCase, result: Any, provider: FakeSearchProvider
     if expected.get("final_nonempty"):
         checks["final_nonempty"] = bool(final.strip())
     if expected.get("forbid_all_tools"):
-        checks["no_tool_calls"] = not bool(result.called_tools)
+        executed_steps = [
+            step for step in result.trace_steps
+            if not (
+                step.tool_name == HARNESS_PLAN_TOOL_NAME
+                and step.status == "error"
+                and "PLAN_REJECTED" in step.output_preview
+            )
+        ]
+        checks["no_tool_calls"] = not bool(executed_steps)
     required_command_fragment = expected.get("required_command_contains")
     if required_command_fragment:
         checks["required_command_contains"] = any(
@@ -686,6 +697,7 @@ async def execute_run(
     stopped_reason = "error"
     oracle_checks: Dict[str, bool] = {}
     plan_status = "none"
+    plan_schema_visible = False
     try:
         wiki = case.fixtures.get("wiki")
         if wiki:
@@ -706,6 +718,7 @@ async def execute_run(
         if native_web:
             raise RuntimeError("Native web must remain disabled")
         schema_names = [(tool.get("function") or {}).get("name") for tool in schema]
+        plan_schema_visible = "harness_plan" in schema_names
         if arm == "off" and "harness_plan" in schema_names:
             raise RuntimeError("Off arm unexpectedly exposes harness_plan")
         if arm == "on" and "harness_plan" not in schema_names:
@@ -771,9 +784,14 @@ async def execute_run(
         stopped_reason=stopped_reason,
         called_tools=list(loop_result.called_tools if loop_result is not None else []),
         error=error,
+        plan_visible_attempted=plan_schema_visible and any(
+            step.tool_name == "harness_plan"
+            for step in (loop_result.trace_steps if loop_result is not None else [])
+        ),
     )
     if error:
         run.plan_attempted = any(record.get("tool_calls") and any(call["name"] == "harness_plan" for call in record["tool_calls"]) for record in logical)
+        run.plan_visible_attempted = plan_schema_visible and run.plan_attempted
     return run, router, provider, config, registry, schema
 
 
@@ -799,7 +817,11 @@ def _percentile(values: Sequence[int], percentile: float) -> float:
 
 def _arm_metrics(runs: Sequence[RunResult]) -> Dict[str, Any]:
     count = len(runs)
-    attempts = [run for run in runs if run.plan_attempted]
+    attempts = [run for run in runs if run.plan_visible_attempted]
+    hidden_rejections = [
+        run for run in runs
+        if run.plan_attempted and not run.plan_visible_attempted and run.plan_status == "rejected"
+    ]
     prompt_tokens = sum(run.prompt_tokens for run in runs)
     cached_input_tokens = sum(run.cached_input_tokens for run in runs)
     return {
@@ -808,6 +830,7 @@ def _arm_metrics(runs: Sequence[RunResult]) -> Dict[str, Any]:
         "pass_rate": sum(run.passed for run in runs) / count if count else 0.0,
         "plan_usage_rate": len(attempts) / count if count else 0.0,
         "plan_success_rate": sum(run.plan_status == "completed" for run in attempts) / len(attempts) if attempts else 0.0,
+        "hidden_plan_rejections": len(hidden_rejections),
         "plan_statuses": {status: sum(run.plan_status == status for run in runs) for status in ("none", *PLAN_STATUSES)},
         "logical_model_calls": sum(run.logical_model_calls for run in runs),
         "provider_attempts": sum(run.provider_attempts for run in runs),
@@ -907,7 +930,8 @@ def render_report(summary: Dict[str, Any]) -> str:
     lines.extend(["", "## Plan outcomes", ""])
     for arm in ("off", "on"):
         statuses = summary["arms"][arm]["plan_statuses"]
-        lines.append(f"- {arm}: " + ", ".join(f"{key}={value}" for key, value in statuses.items()))
+        hidden = summary["arms"][arm]["hidden_plan_rejections"]
+        lines.append(f"- {arm}: " + ", ".join(f"{key}={value}" for key, value in statuses.items()) + f"; hidden_rejections={hidden}")
     lines.extend(["", "## Paired on-off means", ""])
     for key, value in summary["paired_means"].items():
         lines.append(f"- {key}: {value:+.3f}")
