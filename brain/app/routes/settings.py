@@ -278,6 +278,8 @@ def build_settings_router(*, deps: RouteDeps) -> APIRouter:
         deps.config = fresh_cfg
         if getattr(deps, "task_runner", None) is not None:
             deps.task_runner.config = fresh_cfg
+        if getattr(deps, "client_skill_catalog", None) is not None:
+            deps.client_skill_catalog.update_config(fresh_cfg.tools.compat_skills)
         return JSONResponse(
             {
                 "status": "ok",

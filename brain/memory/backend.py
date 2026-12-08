@@ -388,8 +388,12 @@ class MemoryBackend(ABC):
         status: Optional[TaskStatus] = None,
         next_run_at: Optional[float] = None,
         last_run_at: Optional[float] = None,
+        title: Optional[str] = None,
+        schedule_kind: Optional[str] = None,
+        schedule_expr: Optional[str] = None,
+        payload_json: Optional[str] = None,
     ) -> Optional[ScheduledTaskRecord]:
-        """Update status and timestamps of a scheduled task."""
+        """Update status, schedule metadata, and timestamps of a scheduled task."""
 
     # --- GA 1.0: Background Long Tasks ---
 

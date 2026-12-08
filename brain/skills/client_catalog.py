@@ -59,28 +59,34 @@ class ClientSkill:
     metadata: Dict[str, Any] = field(default_factory=dict, repr=False)
     compatibility: str = ""
     has_scripts: bool = False
+    security_blocked: bool = False
+    security_reason: str = ""
 
     @property
     def compat_id(self) -> str:
         return self.skill_id
 
-    def to_metadata(self) -> Dict[str, Any]:
+    def to_metadata(self, *, disabled_by_user: bool = False) -> Dict[str, Any]:
+        active = self.user_invocable and not disabled_by_user and not self.security_blocked
         return {
             "skill_id": self.skill_id,
             "name": self.name,
             "description": self.description,
             "source": self.source,
             "read_only": True,
-            "user_invocable": self.user_invocable,
+            "user_invocable": self.user_invocable and not disabled_by_user,
+            "disabled_by_user": disabled_by_user,
+            "enabled": not disabled_by_user,
             "disable_model_invocation": self.disable_model_invocation,
             "argument_hint": self.argument_hint,
             "compatibility": self.compatibility,
             "fingerprint": self.fingerprint,
             "kind": "procedure",
-            "status": "active" if self.user_invocable else "disabled",
+            "status": "active" if active else "disabled",
             "integrity_ok": True,
-            "security_risk_level": "low",
-            "security_blocked": False,
+            "security_risk_level": "blocked" if self.security_blocked else "low",
+            "security_blocked": self.security_blocked,
+            "security_reason": self.security_reason,
             "path": self.path,
             "allowed_tools": list(self.allowed_tools),
             "has_scripts": self.has_scripts,
@@ -170,11 +176,26 @@ class ClientSkillCatalog:
             self.project_root = Path(project_root).expanduser().resolve()
         else:
             self.project_root = reliable_project_root()
-        self._roots = self._build_roots(extra_readonly_roots)
+        self._extra_readonly_roots = list(extra_readonly_roots or [])
+        self._roots = self._build_roots(self._extra_readonly_roots)
         self._allowed_roots = tuple(root.path.resolve() for root in self._roots)
         self._cache: List[ClientSkill] = []
         self._cache_at = 0.0
         self._last_error = ""
+
+    def update_config(self, config: CompatSkillsConfig) -> None:
+        self.config = config
+        self._roots = self._build_roots(self._extra_readonly_roots)
+        self._allowed_roots = tuple(root.path.resolve() for root in self._roots)
+        self._cache = []
+        self._cache_at = 0.0
+
+    def _disabled_ids(self) -> set[str]:
+        return {
+            str(item).strip()
+            for item in (getattr(self.config, "disabled_skill_ids", None) or [])
+            if str(item).strip()
+        }
 
     def _build_roots(self, extra: Optional[Sequence[Path | str]]) -> List[_Root]:
         roots: List[_Root] = []
@@ -294,6 +315,7 @@ class ClientSkillCatalog:
                     if raw_compat
                     else f"{source}-compatible"
                 )
+                sec_blocked, sec_reason = _inspect_skill_safety(body)
                 skill = ClientSkill(
                     skill_id=skill_id,
                     name=display_name,
@@ -309,6 +331,8 @@ class ClientSkillCatalog:
                     metadata=metadata,
                     compatibility=compatibility,
                     has_scripts=has_scripts,
+                    security_blocked=sec_blocked,
+                    security_reason=sec_reason,
                 )
                 # ID collisions (e.g. same nested command name) retain the first
                 # deterministic path instead of silently overwriting it.
@@ -320,12 +344,29 @@ class ClientSkillCatalog:
         self._cache_at = now
         return list(self._cache)
 
-    def list_metadata(self, *, include_non_invocable: bool = True, force: bool = False) -> List[Dict[str, Any]]:
+    def list_metadata(
+        self,
+        *,
+        include_non_invocable: bool = True,
+        include_disabled: bool = False,
+        force: bool = False,
+    ) -> List[Dict[str, Any]]:
         skills = self.discover(force=force)
-        return [skill.to_metadata() for skill in skills if include_non_invocable or skill.user_invocable]
+        disabled_ids = self._disabled_ids()
+        result: List[Dict[str, Any]] = []
+        for skill in skills:
+            disabled = skill.skill_id in disabled_ids
+            if disabled and not include_disabled:
+                continue
+            if not include_non_invocable and not skill.user_invocable:
+                continue
+            result.append(skill.to_metadata(disabled_by_user=disabled))
+        return result
 
     def load(self, skill_id: str) -> Optional[ClientSkill]:
         if not skill_id.startswith("compat:"):
+            return None
+        if not self.config.enabled or skill_id in self._disabled_ids():
             return None
         for skill in self.discover():
             if skill.skill_id != skill_id or not skill.user_invocable:
@@ -371,3 +412,13 @@ class ClientSkillCatalog:
             return data.decode("utf-8-sig", errors="replace")
         except (OSError, RuntimeError):
             return None
+
+
+def _inspect_skill_safety(body: str) -> tuple[bool, str]:
+    from brain.skills.explicit import has_prompt_injection, has_sensitive_content
+
+    if has_sensitive_content(body):
+        return True, "含疑似密钥或敏感凭证模式"
+    if has_prompt_injection(body):
+        return True, "含提示词注入样例句式，已被安全策略拦截"
+    return False, ""

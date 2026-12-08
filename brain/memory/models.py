@@ -16,8 +16,8 @@ CategoryTier = Literal["core", "episodic", "chitchat"]
 SkillStatus = Literal["active", "deprecated", "cold"]
 SkillKind = Literal["procedure", "pitfall"]
 FeedbackRating = Literal["up", "down"]
-TaskType = Literal["reminder", "llm_summary"]
-ScheduleKind = Literal["once", "daily", "interval"]
+TaskType = Literal["reminder", "llm_summary", "sheet_row_agent"]
+ScheduleKind = Literal["once", "daily", "weekly", "interval"]
 TaskStatus = Literal["active", "paused", "completed", "cancelled"]
 BackgroundTaskStatus = Literal[
     "queued",

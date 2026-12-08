@@ -71,9 +71,32 @@ def render_untrusted_skill(
     overhead = _METER.count(prefix) + _METER.count(suffix)
     if overhead >= max_tokens:
         return "", 0
-    safe_body = truncate_to_tokens(safe_body, max_tokens - overhead)
-    block = prefix + safe_body + suffix
-    return block, _METER.count(block)
+    body_budget = max_tokens - overhead
+    candidate_body = truncate_to_tokens(safe_body, body_budget)
+    block = prefix + candidate_body + suffix
+    block_tokens = _METER.count(block)
+    if block_tokens > max_tokens:
+        # Proportional truncation can overshoot when a skill's head is CJK-dense
+        # and its tail is ASCII code. Binary-search an exact fit so ContextBuilder
+        # never drops the entire skill block.
+        lo, hi = 0, len(safe_body)
+        best = ""
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            trimmed = safe_body[:mid].rstrip()
+            if mid < len(safe_body) and trimmed:
+                trimmed += "…"
+            trial = prefix + trimmed + suffix
+            if _METER.count(trial) <= max_tokens:
+                best = trimmed
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if not best:
+            return "", 0
+        block = prefix + best + suffix
+        block_tokens = _METER.count(block)
+    return block, block_tokens
 
 
 @dataclass
@@ -116,8 +139,7 @@ async def resolve_explicit_skills(
     """
     result = ExplicitSkillResult()
     seen: set[str] = set()
-    blocks: List[str] = []
-    used = 0
+    candidates: List[tuple[str, str, str, str, List[str], bool, List[str]]] = []
     for raw_id in list(selected_skill_ids or [])[:32]:
         skill_id = str(raw_id or "").strip()
         if not skill_id or skill_id in seen or len(skill_id) > 240:
@@ -176,16 +198,38 @@ async def resolve_explicit_skills(
         if not body.strip() or has_sensitive_content(body) or has_prompt_injection(body):
             result.ignored_ids.append(skill_id)
             continue
+        candidates.append((skill_id, name, body, source, allowed_tools, has_scripts, target_list))
+
+    blocks: List[str] = []
+    used = 0
+    total_candidates = len(candidates)
+    for idx, (skill_id, name, body, source, allowed_tools, has_scripts, target_list) in enumerate(candidates):
         separator_tokens = _METER.count("\n\n") if blocks else 0
+        remaining_budget = max_tokens - used - separator_tokens
+        remaining_skills = total_candidates - idx
+        # Share budget across multiple explicitly selected skills so skill #1 does
+        # not starve skills #2..N; if an equal slice cannot even fit the wrapper,
+        # fall back to the full remaining budget so earlier skills take priority.
+        per_skill_budget = remaining_budget // remaining_skills if remaining_skills > 1 else remaining_budget
         block, block_tokens = render_untrusted_skill(
             skill_id=skill_id,
             name=name,
             body=body,
             source=source,
-            max_tokens=max_tokens - used - separator_tokens,
+            max_tokens=per_skill_budget,
             allowed_tools=allowed_tools,
             has_scripts=has_scripts,
         )
+        if not block and per_skill_budget < remaining_budget:
+            block, block_tokens = render_untrusted_skill(
+                skill_id=skill_id,
+                name=name,
+                body=body,
+                source=source,
+                max_tokens=remaining_budget,
+                allowed_tools=allowed_tools,
+                has_scripts=has_scripts,
+            )
         if not block:
             result.ignored_ids.append(skill_id)
             continue

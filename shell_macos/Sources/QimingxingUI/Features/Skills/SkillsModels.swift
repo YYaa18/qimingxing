@@ -90,9 +90,25 @@ struct DiscoverableSkill: Identifiable, Equatable, Sendable {
     let securityRiskLevel: String
     let securityBlocked: Bool
     let path: String
+    var disabledByUser: Bool = false
+    var securityReason: String = ""
 
     var id: String { skillId }
     var displayDescription: String { description.isEmpty ? compatibility : description }
+
+    var clientSourceDisplayName: String {
+        switch source.lowercased() {
+        case "agents", "agent-skills", "agent_skills": return "Agent Skills"
+        case "codex": return "Codex"
+        case "claude", "claude-command", "claude_code": return "Claude Code"
+        case "cursor": return "Cursor"
+        case "gemini": return "Gemini"
+        case "zcode": return "ZCode"
+        case "extra": return "自定义目录"
+        case "project-agents", "project-claude", "project-oil": return "项目技能"
+        default: return source.isEmpty ? "外部来源" : source
+        }
+    }
 
     var sourceGroup: String {
         switch source.lowercased() {
@@ -114,6 +130,10 @@ struct SkillsSnapshot: Equatable, Sendable {
     var autoLearn: Bool = true
     var items: [SkillListItem] = []
     var external: [SkillListItem] = []
+    var compatEnabled: Bool = true
+    var compatExtraRoots: [String] = []
+    var compatDisabledIDs: [String] = []
+    var clientSkills: [DiscoverableSkill] = []
 }
 
 struct ScheduledTaskListItem: Identifiable, Equatable, Sendable {

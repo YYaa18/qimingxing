@@ -11,11 +11,15 @@ struct SkillsSettingsPane: View {
     @State private var errorMessage = ""
     @State private var statusMessage = ""
     @State private var autoLearn = true
+    @State private var compatEnabled = true
+    @State private var clientSearch = ""
+    @State private var clientSourceFilter = "all"
     @State private var expandedSkills: Set<String> = []
     @State private var highlightedSkillID: String?
     @State private var deleteTarget: SkillListItem?
     @State private var cancelTarget: ScheduledTaskListItem?
     @State private var busyIDs: Set<String> = []
+    @State private var compatBusy = false
     private let previewMode: Bool
     private let focusSkillID: Binding<String?>
 
@@ -30,6 +34,7 @@ struct SkillsSettingsPane: View {
         _snapshot = State(initialValue: previewSnapshot ?? SkillsSnapshot())
         _scheduledTasks = State(initialValue: previewTasks)
         _autoLearn = State(initialValue: previewSnapshot?.autoLearn ?? true)
+        _compatEnabled = State(initialValue: previewSnapshot?.compatEnabled ?? true)
         _tab = State(initialValue: previewTab)
         self.focusSkillID = focusSkillID
         previewMode = previewSnapshot != nil
@@ -314,30 +319,376 @@ struct SkillsSettingsPane: View {
 
     // MARK: - External skills
 
+    private var clientSourceTabs: [(id: String, label: String)] {
+        let all = snapshot.clientSkills
+        var counts: [String: Int] = [:]
+        for skill in all {
+            counts[skill.clientSourceDisplayName, default: 0] += 1
+        }
+        let preferred = ["Agent Skills", "Codex", "Claude Code", "Cursor", "Gemini", "ZCode", "自定义目录", "项目技能"]
+        var tabs: [(id: String, label: String)] = [("all", "全部 \(all.count)")]
+        for key in preferred where (counts[key] ?? 0) > 0 {
+            tabs.append((key, "\(key) \(counts[key] ?? 0)"))
+        }
+        for key in counts.keys.sorted() where !preferred.contains(key) {
+            tabs.append((key, "\(key) \(counts[key] ?? 0)"))
+        }
+        let disabledCount = all.filter(\.disabledByUser).count
+        if disabledCount > 0 {
+            tabs.append(("__disabled__", "已屏蔽 \(disabledCount)"))
+        }
+        let blockedCount = all.filter(\.securityBlocked).count
+        if blockedCount > 0 {
+            tabs.append(("__blocked__", "安全拦截 \(blockedCount)"))
+        }
+        return tabs
+    }
+
+    private var filteredClientSkills: [DiscoverableSkill] {
+        let needle = clientSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return snapshot.clientSkills.filter { skill in
+            let sourceMatch: Bool
+            switch clientSourceFilter {
+            case "all": sourceMatch = true
+            case "__disabled__": sourceMatch = skill.disabledByUser
+            case "__blocked__": sourceMatch = skill.securityBlocked
+            default: sourceMatch = skill.clientSourceDisplayName == clientSourceFilter
+            }
+            guard sourceMatch else { return false }
+            guard !needle.isEmpty else { return true }
+            return skill.name.lowercased().contains(needle)
+                || skill.skillId.lowercased().contains(needle)
+                || skill.displayDescription.lowercased().contains(needle)
+                || skill.clientSourceDisplayName.lowercased().contains(needle)
+                || skill.path.lowercased().contains(needle)
+        }
+    }
+
     private var externalSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("安装外部技能前会自动检查来源可信度、文件完整性与潜在风险。")
+        let availableCount = snapshot.clientSkills.filter {
+            !$0.disabledByUser && !$0.securityBlocked && $0.userInvocable
+        }.count
+        let blockedCount = snapshot.clientSkills.filter(\.securityBlocked).count
+
+        return VStack(alignment: .leading, spacing: 18) {
+            // Section 1: Local coding-client discovered skills (read-only mirror + local toggle)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("本机已发现的外部技能")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    if compatEnabled && !snapshot.clientSkills.isEmpty {
+                        Text("可用 \(availableCount) / 共 \(snapshot.clientSkills.count)")
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Capsule(style: .continuous).fill(QMXTheme.driveGlassTrack))
+                    }
+                    if compatEnabled && blockedCount > 0 {
+                        Text("\(blockedCount) 项安全拦截")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.warning)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Capsule(style: .continuous).fill(QMXTheme.warningSoft))
+                    }
+                    Spacer(minLength: 8)
+                    Toggle(
+                        "扫描本机技能",
+                        isOn: Binding(
+                            get: { compatEnabled },
+                            set: { newValue in
+                                compatEnabled = newValue
+                                Task { await persistCompatEnabled(newValue) }
+                            }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(QMXTypography.caption)
+                    .disabled(compatBusy)
+                    refreshButton { await reloadSkills() }
+                }
+                .padding(.horizontal, 2)
+
+                Text("只读扫描本机 .agents / .codex / .claude / .cursor 等目录，在对话框输入 / 即可显式引用；停用仅在启明星侧隐藏，不会修改外部源文件。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                refreshButton { await reloadSkills() }
-            }
-            .padding(.horizontal, 2)
+                    .padding(.horizontal, 2)
 
-            if snapshot.external.isEmpty {
-                emptyCard(
-                    icon: "shippingbox",
-                    title: "尚无外部领域技能",
-                    message: "在对话中直接让启明星搜索并安装需要的技能（安装前会先请你确认）；安装后可在这里启停、重新检查、清空使用记录或卸载。"
-                )
-            } else {
-                ForEach(snapshot.external) { skill in
-                    externalSkillCard(skill)
+                if !compatEnabled {
+                    emptyCard(
+                        icon: "eye.slash",
+                        title: "已关闭本机外部技能扫描",
+                        message: "开启上方开关后，启明星会自动识别本机其他编程客户端安装的技能并在 / 面板中提供只读引用。"
+                    )
+                } else {
+                    HStack(spacing: 10) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(clientSourceTabs, id: \.id) { item in
+                                    let active = clientSourceFilter == item.id
+                                    Button {
+                                        clientSourceFilter = item.id
+                                    } label: {
+                                        Text(item.label)
+                                            .font(QMXTypography.label)
+                                            .fontWeight(active ? .semibold : .medium)
+                                            .foregroundStyle(active ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                            .padding(.horizontal, 10)
+                                            .frame(height: 26)
+                                            .background(
+                                                Capsule(style: .continuous)
+                                                    .fill(active ? QMXTheme.driveGlassControlActive : .clear)
+                                                    .shadow(
+                                                        color: active ? QMXTheme.driveGlassActiveShadow : .clear,
+                                                        radius: 2,
+                                                        y: 0.75
+                                                    )
+                                            )
+                                            .contentShape(Capsule(style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(2)
+                        }
+                        .qmxGlassCapsule(height: 30)
+
+                        QMXSearchField(
+                            text: $clientSearch,
+                            placeholder: "筛选技能名称或路径…",
+                            width: 196
+                        )
+                    }
+
+                    if snapshot.clientSkills.isEmpty {
+                        emptyCard(
+                            icon: "magnifyingglass",
+                            title: "未扫描到本机外部技能",
+                            message: "未在 ~/.agents/skills、~/.codex/skills、~/.claude/skills 等目录找到 SKILL.md，可在下方添加自定义只读目录。"
+                        )
+                    } else if filteredClientSkills.isEmpty {
+                        emptyCard(
+                            icon: "line.3.horizontal.decrease.circle",
+                            title: "没有匹配的技能",
+                            message: "尝试清空搜索词或切换来源筛选。"
+                        )
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(filteredClientSkills) { skill in
+                                clientSkillCard(skill)
+                                    .id(skill.skillId)
+                            }
+                        }
+                    }
+
+                    // Custom extra read-only scan roots
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("自定义只读扫描目录")
+                                .font(QMXTypography.label)
+                                .foregroundStyle(QMXTheme.textSecondary)
+                            Spacer()
+                            Button {
+                                pickExtraReadonlyRoot()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(QMXTypography.caption)
+                                    Text("添加目录")
+                                        .font(QMXTypography.label)
+                                }
+                            }
+                            .buttonStyle(.qmxSecondary)
+                            .disabled(compatBusy)
+                        }
+                        if snapshot.compatExtraRoots.isEmpty {
+                            Text("默认已扫描 ~/.agents/skills、~/.codex/skills、~/.claude/skills、~/.cursor/skills 等目录；如需额外团队目录可点击添加。")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(snapshot.compatExtraRoots, id: \.self) { rootPath in
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "folder")
+                                            .font(QMXTypography.caption)
+                                            .foregroundStyle(QMXTheme.textTertiary)
+                                        Text(rootPath)
+                                            .font(QMXTypography.monoLabel)
+                                            .foregroundStyle(QMXTheme.textPrimary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 8)
+                                        Button {
+                                            revealPath(rootPath)
+                                        } label: {
+                                            Image(systemName: "arrow.up.right.square")
+                                                .font(QMXTypography.caption)
+                                        }
+                                        .buttonStyle(.qmxIcon)
+                                        .help("在访达中打开目录")
+                                        Button {
+                                            Task { await removeExtraReadonlyRoot(rootPath) }
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                        }
+                                        .buttonStyle(.qmxIcon)
+                                        .disabled(compatBusy)
+                                        .help("移除此扫描目录")
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .qmxCard(fill: QMXTheme.listSurface)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+
+            Divider().opacity(0.55)
+
+            // Section 2: Qimingxing-managed external skill packages (ext_*)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("启明星托管外部技能")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    if !snapshot.external.isEmpty {
+                        Text("\(snapshot.external.count)")
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .frame(height: 20)
+                            .background(Capsule(style: .continuous).fill(QMXTheme.driveGlassTrack))
+                    }
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 2)
+
+                if snapshot.external.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "shippingbox")
+                            .font(.system(size: 14))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text("尚未通过启明星托管安装外部技能包；安装前会自动检查来源可信度、完整性与风险，安装后可在此启停、校验或卸载。")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .qmxCard(fill: QMXTheme.surface.opacity(0.6))
+                } else {
+                    ForEach(snapshot.external) { skill in
+                        externalSkillCard(skill)
+                    }
                 }
             }
         }
+    }
+
+    private func clientSkillCard(_ skill: DiscoverableSkill) -> some View {
+        let isEnabled = !skill.disabledByUser
+        let dotColor: Color = {
+            if skill.securityBlocked { return QMXTheme.warning }
+            if !isEnabled || !skill.userInvocable { return QMXTheme.textTertiary }
+            return QMXTheme.success
+        }()
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                Text(skill.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                Text(skill.clientSourceDisplayName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 18)
+                    .background(Capsule(style: .continuous).fill(QMXTheme.driveGlassTrack))
+                if skill.securityBlocked {
+                    Text("安全拦截")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(QMXTheme.warning)
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule(style: .continuous).fill(QMXTheme.warningSoft))
+                } else if skill.disabledByUser {
+                    Text("已在启明星屏蔽")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                Spacer(minLength: 8)
+                if !skill.path.isEmpty {
+                    Button {
+                        revealPath(skill.path)
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(.qmxIcon)
+                    .help("在访达中定位 SKILL.md：\(skill.path)")
+                }
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { isEnabled },
+                        set: { newValue in
+                            Task { await toggleClientSkill(skill, enabled: newValue) }
+                        }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(compatBusy || busyIDs.contains(skill.skillId))
+                .help(isEnabled ? "在启明星 / 面板中屏蔽此技能（不改写原文件）" : "恢复在启明星 / 面板中可见")
+            }
+
+            if !skill.displayDescription.isEmpty {
+                Text(skill.displayDescription)
+                    .font(.system(size: 12))
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if skill.securityBlocked && !skill.securityReason.isEmpty {
+                Text("拦截原因：\(skill.securityReason)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .qmxCard(fill: QMXTheme.listSurface)
+        .opacity(isEnabled && !skill.securityBlocked ? 1 : 0.72)
+    }
+
+    private func revealPath(_ rawPath: String) {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            statusMessage = "该项没有可定位的本地路径"
+            return
+        }
+        let expanded = NSString(string: trimmed).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            statusMessage = "本地路径不存在：\(trimmed)"
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func externalSkillCard(_ skill: SkillListItem) -> some View {
@@ -651,6 +1002,7 @@ struct SkillsSettingsPane: View {
         if let skillsResult {
             snapshot = skillsResult
             autoLearn = skillsResult.autoLearn
+            compatEnabled = skillsResult.compatEnabled
             errorMessage = ""
         } else {
             errorMessage = "无法读取技能列表，请确认本地服务已连接。"
@@ -662,9 +1014,80 @@ struct SkillsSettingsPane: View {
         if let result = await brainClient.fetchSkills() {
             snapshot = result
             autoLearn = result.autoLearn
+            compatEnabled = result.compatEnabled
             errorMessage = ""
         } else {
             errorMessage = "无法读取技能列表，请确认本地服务已连接。"
+        }
+    }
+
+    private func persistCompatEnabled(_ enabled: Bool) async {
+        compatBusy = true
+        defer { compatBusy = false }
+        let (ok, err) = await brainClient.saveCompatSkillsSettings(enabled: enabled)
+        if ok {
+            await reloadSkills()
+            statusMessage = enabled ? "已开启本机外部技能扫描" : "已关闭本机外部技能扫描"
+        } else {
+            compatEnabled = !enabled
+            statusMessage = err.isEmpty ? "保存失败，请稍后重试" : err
+        }
+    }
+
+    private func toggleClientSkill(_ skill: DiscoverableSkill, enabled: Bool) async {
+        busyIDs.insert(skill.skillId)
+        defer { busyIDs.remove(skill.skillId) }
+        var nextDisabled = Set(snapshot.compatDisabledIDs)
+        if enabled {
+            nextDisabled.remove(skill.skillId)
+        } else {
+            nextDisabled.insert(skill.skillId)
+        }
+        let sorted = nextDisabled.sorted()
+        let (ok, err) = await brainClient.saveCompatSkillsSettings(disabledSkillIDs: sorted)
+        if ok {
+            await reloadSkills()
+            statusMessage = enabled ? "已恢复「\(skill.name)」在 / 面板中可用" : "已在启明星侧屏蔽「\(skill.name)」"
+        } else {
+            statusMessage = err.isEmpty ? "保存失败，请稍后重试" : err
+        }
+    }
+
+    private func pickExtraReadonlyRoot() {
+        let panel = NSOpenPanel()
+        panel.title = "选择只读外部技能目录"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.path
+        var next = snapshot.compatExtraRoots
+        if !next.contains(path) {
+            next.append(path)
+        }
+        Task {
+            compatBusy = true
+            defer { compatBusy = false }
+            let (ok, err) = await brainClient.saveCompatSkillsSettings(extraReadonlyRoots: next)
+            if ok {
+                await reloadSkills()
+                statusMessage = "已添加只读技能目录：\(url.lastPathComponent)"
+            } else {
+                statusMessage = err.isEmpty ? "添加目录失败" : err
+            }
+        }
+    }
+
+    private func removeExtraReadonlyRoot(_ rootPath: String) async {
+        compatBusy = true
+        defer { compatBusy = false }
+        let next = snapshot.compatExtraRoots.filter { $0 != rootPath }
+        let (ok, err) = await brainClient.saveCompatSkillsSettings(extraReadonlyRoots: next)
+        if ok {
+            await reloadSkills()
+            statusMessage = "已移除自定义扫描目录"
+        } else {
+            statusMessage = err.isEmpty ? "移除目录失败" : err
         }
     }
 
@@ -678,7 +1101,7 @@ struct SkillsSettingsPane: View {
         let skillID = raw.hasPrefix("skill:")
             ? String(raw.dropFirst("skill:".count))
             : raw
-        tab = skillID.hasPrefix("ext_") ? 1 : 0
+        tab = (skillID.hasPrefix("ext_") || skillID.hasPrefix("compat:")) ? 1 : 0
         await reloadSkills()
         expandedSkills.insert(skillID)
         highlightedSkillID = skillID

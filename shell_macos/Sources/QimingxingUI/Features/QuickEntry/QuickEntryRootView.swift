@@ -41,6 +41,7 @@ struct QuickEntryRootView: View {
     @State private var showFilesDrawer = false
     @State private var filesFilterQuery = ""
     @State private var showModelDrawer = false
+    @State private var isModelButtonHovered = false
     @State private var hoveredModelProfileName: String? = nil
     @State private var showSourcesDrawer = false
     @State private var showReasoningDetail = false
@@ -979,10 +980,14 @@ struct QuickEntryRootView: View {
         ComposerPaletteModel.skills(skillCandidates, query: skillQuery)
     }
 
+    private var orderedSkills: [DiscoverableSkill] {
+        ComposerPaletteModel.orderedSkills(filteredSkills)
+    }
+
     private func skillDrawerRow(_ skill: DiscoverableSkill) -> some View {
         let selected = inputState.selectedSkillIDs.contains(skill.skillId)
-        let highlighted = filteredSkills.indices.contains(skillSelectedIndex)
-            && filteredSkills[skillSelectedIndex].skillId == skill.skillId
+        let highlighted = orderedSkills.indices.contains(skillSelectedIndex)
+            && orderedSkills[skillSelectedIndex].skillId == skill.skillId
         return Button {
             toggleSkill(skill)
         } label: {
@@ -1030,7 +1035,7 @@ struct QuickEntryRootView: View {
             switch key {
             case .up, .down:
                 skillSelectedIndex = ComposerPaletteModel.movedHighlight(
-                    skillSelectedIndex, delta: key == .up ? -1 : 1, count: filteredSkills.count
+                    skillSelectedIndex, delta: key == .up ? -1 : 1, count: orderedSkills.count
                 )
                 return true
             case .enter:
@@ -1062,18 +1067,19 @@ struct QuickEntryRootView: View {
     private func openSkillDrawer(query: String = "") {
         guard !QMXTheme.isHeadlessDump else { return }
         showContextPicker = false
-        removeContextPickerKeyMonitor()
         showFilesDrawer = false
         showModelDrawer = false
         skillQuery = query
         skillSelectedIndex = 0
         showSkillDrawer = true
         isContextPickerFocused = true
+        installContextPickerKeyMonitor()
         onDesiredHeightChange(chatHeight, true)
         Task { await loadSkills() }
     }
 
     private func closeSkillDrawer() {
+        removeContextPickerKeyMonitor()
         showSkillDrawer = false
         isContextPickerFocused = false
         onDesiredHeightChange(chatHeight, true)
@@ -1088,8 +1094,8 @@ struct QuickEntryRootView: View {
     }
 
     private func toggleHighlightedSkill() {
-        guard filteredSkills.indices.contains(skillSelectedIndex) else { return }
-        toggleSkill(filteredSkills[skillSelectedIndex])
+        guard orderedSkills.indices.contains(skillSelectedIndex) else { return }
+        toggleSkill(orderedSkills[skillSelectedIndex])
     }
 
     private func toggleSkill(_ skill: DiscoverableSkill) {
@@ -1365,24 +1371,21 @@ struct QuickEntryRootView: View {
     private func installContextPickerKeyMonitor() {
         removeContextPickerKeyMonitor()
         contextPickerKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard showContextPicker else { return event }
-            let noMods = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
-            guard noMods else { return event }
+            guard showContextPicker || showSkillDrawer else { return event }
+            let hasMarkedText = (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+            guard ComposerPaletteModel.shouldHandlePaletteKeyEvent(
+                hasMarkedText: hasMarkedText,
+                modifiers: event.modifierFlags
+            ) else { return event }
             switch event.keyCode {
             case 125: // Down arrow
-                let count = filteredContextCandidates.count
-                if count > 0 {
-                    contextPickerSelectedIndex = (contextPickerSelectedIndex + 1) % count
-                }
+                _ = handlePaletteKey(.down)
                 return nil
             case 126: // Up arrow
-                let count = filteredContextCandidates.count
-                if count > 0 {
-                    contextPickerSelectedIndex = (contextPickerSelectedIndex - 1 + count) % count
-                }
+                _ = handlePaletteKey(.up)
                 return nil
             case 53: // Escape
-                closeContextPicker()
+                _ = handlePaletteKey(.escape)
                 return nil
             default:
                 return event
@@ -2865,16 +2868,21 @@ struct QuickEntryRootView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .opacity(0.75)
                         }
-                        .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textSecondary)
-                        .padding(.horizontal, 8)
+                        .foregroundStyle(isOpen ? QMXTheme.accent : (isModelButtonHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary))
+                        .padding(.horizontal, 9)
                         .frame(height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                .fill(isOpen ? QMXTheme.accentSoft : .clear)
+                            Capsule(style: .continuous)
+                                .fill(isOpen ? QMXTheme.accentSoft : (isModelButtonHovered ? QMXTheme.quickEntryRowHover : .clear))
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                        .contentShape(Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                            isModelButtonHovered = hovering
+                        }
+                    }
                     .help("切换推理模型")
                 }
 
@@ -2973,17 +2981,17 @@ struct QuickEntryRootView: View {
     private var permissionModeButton: some View {
         let mode = brainClient.permissionMode
         let tint: Color
-        let fill: Color
+        let hoverFill: Color
         switch mode {
         case .plan:
             tint = QMXTheme.warning
-            fill = QMXTheme.warningSoft
+            hoverFill = QMXTheme.warningSoft
         case .confirm:
             tint = QMXTheme.textSecondary
-            fill = QMXTheme.quickEntryKeycapFill
+            hoverFill = QMXTheme.quickEntryRowHover
         case .autonomous, .full:
             tint = QMXTheme.success
-            fill = QMXTheme.successSoft
+            hoverFill = QMXTheme.successSoft
         }
         return QMXDropdownButton(
             variant: .secondary,
@@ -3000,7 +3008,10 @@ struct QuickEntryRootView: View {
             arrowEdge: .top,
             minMenuWidth: 176,
             customTint: tint,
-            customFill: fill
+            customFill: Color.clear,
+            showBorder: false,
+            useCapsule: true,
+            hoverFill: hoverFill
         ) {
             HStack(spacing: 5) {
                 Image(systemName: mode.icon)
@@ -3018,23 +3029,23 @@ struct QuickEntryRootView: View {
         let label: String
         let icon: String
         let tint: Color
-        let fill: Color
+        let hoverFill: Color
         switch mode {
         case "off":
             label = "极速"
             icon = "bolt.fill"
             tint = QMXTheme.warning
-            fill = QMXTheme.warningSoft
+            hoverFill = QMXTheme.warningSoft
         case "deep":
             label = "思考"
             icon = "brain"
             tint = QMXTheme.accent
-            fill = QMXTheme.accentSoft
+            hoverFill = QMXTheme.accentSoft
         default:
             label = "自动"
             icon = "sparkles"
             tint = QMXTheme.textSecondary
-            fill = QMXTheme.quickEntryKeycapFill
+            hoverFill = QMXTheme.quickEntryRowHover
         }
         let options: [QMXDropdownOption] = [
             QMXDropdownOption(
@@ -3071,7 +3082,10 @@ struct QuickEntryRootView: View {
             arrowEdge: .top,
             minMenuWidth: 204,
             customTint: tint,
-            customFill: fill
+            customFill: Color.clear,
+            showBorder: false,
+            useCapsule: true,
+            hoverFill: hoverFill
         ) {
             HStack(spacing: 4) {
                 Image(systemName: icon)

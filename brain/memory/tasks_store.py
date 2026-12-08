@@ -119,6 +119,10 @@ class TasksStoreMixin:
         status: Optional[TaskStatus] = None,
         next_run_at: Optional[float] = None,
         last_run_at: Optional[float] = None,
+        title: Optional[str] = None,
+        schedule_kind: Optional[str] = None,
+        schedule_expr: Optional[str] = None,
+        payload_json: Optional[str] = None,
     ) -> Optional[ScheduledTaskRecord]:
         async with self._lock:
             conn = self._ensure_conn()
@@ -130,13 +134,27 @@ class TasksStoreMixin:
             new_status = status if status is not None else row["status"]
             new_next = next_run_at if next_run_at is not None else float(row["next_run_at"])
             new_last = last_run_at if last_run_at is not None else row["last_run_at"]
+            new_title = title if title is not None else row["title"]
+            new_kind = schedule_kind if schedule_kind is not None else row["schedule_kind"]
+            new_expr = schedule_expr if schedule_expr is not None else row["schedule_expr"]
+            new_payload = payload_json if payload_json is not None else row["payload_json"]
             conn.execute(
                 """
                 UPDATE scheduled_tasks
-                SET status = ?, next_run_at = ?, last_run_at = ?
+                SET status = ?, next_run_at = ?, last_run_at = ?,
+                    title = ?, schedule_kind = ?, schedule_expr = ?, payload_json = ?
                 WHERE task_id = ?
                 """,
-                (new_status, new_next, new_last, task_id),
+                (
+                    new_status,
+                    new_next,
+                    new_last,
+                    new_title,
+                    new_kind,
+                    new_expr,
+                    new_payload,
+                    task_id,
+                ),
             )
             conn.commit()
             updated = conn.execute(

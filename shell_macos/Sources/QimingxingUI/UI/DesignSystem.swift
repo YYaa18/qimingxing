@@ -90,22 +90,26 @@ enum QMXTheme {
         dark: hex(0xFFFFFF, alpha: 0.065)
     )
 
-    /// Frosted translucent glass toolbar surfaces (Option 3 + B)
+    /// Soft recessed toolbar capsule surfaces (borderless trough + shadow-lifted active pill)
     static let driveGlassTrack = dynamic(
-        light: hex(0xFFFFFF, alpha: 0.72),
+        light: hex(0x111113, alpha: 0.048),
         dark: hex(0xFFFFFF, alpha: 0.065)
     )
     static let driveGlassBorder = dynamic(
-        light: hex(0x111113, alpha: 0.09),
-        dark: hex(0xFFFFFF, alpha: 0.11)
+        light: hex(0x111113, alpha: 0.06),
+        dark: hex(0xFFFFFF, alpha: 0.09)
     )
     static let driveGlassControlActive = dynamic(
-        light: hex(0xFFFFFF, alpha: 0.96),
+        light: hex(0xFFFFFF, alpha: 1.0),
         dark: hex(0xFFFFFF, alpha: 0.14)
     )
+    static let driveGlassActiveShadow = dynamic(
+        light: hex(0x111113, alpha: 0.09),
+        dark: hex(0x000000, alpha: 0.30)
+    )
     static let driveGlassDivider = dynamic(
-        light: hex(0x111113, alpha: 0.10),
-        dark: hex(0xFFFFFF, alpha: 0.11)
+        light: hex(0x111113, alpha: 0.09),
+        dark: hex(0xFFFFFF, alpha: 0.10)
     )
     /// Translucent smoked-glass list container & row tokens (Option 4)
     static let driveListGlassSurface = dynamic(

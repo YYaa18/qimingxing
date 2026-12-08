@@ -2,13 +2,31 @@ import "./styles.css";
 import "./workbook/styles.css";
 
 import { SheetHostBridge } from "./core/bridge";
+import {
+  canRunTaskStatus,
+  canUserTransitionTaskStatus,
+  clearPendingRowTask,
+  collectPendingRowTaskIds,
+  findInvalidTaskStatusOps,
+  isAutonomousTaskSheet,
+  isRowRunningStatus,
+  renderTaskHistorySection,
+  resolveTaskStatusColumnId,
+  restorePendingRowTasks,
+} from "./tasks/task_controls";
+import {
+  closeSchedulePicker,
+  openSchedulePickerPopover,
+} from "./tasks/schedule_picker";
 import type { SheetEnvelope } from "./core/engine";
 import { ToolbarDropdownController } from "./core/toolbar";
 import { WorkbookEngine } from "./workbook/workbook_engine";
 import { buildFixture } from "./fixtures";
 import {
   aggregateLabel,
+  attachmentIconSvg,
   attachmentItems,
+  formatAttachmentSize,
   fieldTypeLabel,
   formatCellValue,
   rawCellText,
@@ -246,11 +264,89 @@ const grid = new VirtualSheetGrid(byId<HTMLElement>("grid-root"), {
       title: "",
     });
   },
+  onOpenAttachment: (assetId, name) => {
+    if (!assetId) return;
+    postToHost({
+      type: "sheet.open_attachment",
+      asset_id: assetId,
+      name: name || assetId,
+    });
+  },
+  onPickAttachment: (rowId, columnId) => {
+    if (!payload || !rowId || !columnId) return;
+    if (!hostAvailable) {
+      toast("需要桌面宿主连接才能选择附件");
+      return;
+    }
+    postToHost({
+      type: "sheet.pick_attachment",
+      sheet_path: payload.sheet_path,
+      row_id: rowId,
+      column_id: columnId,
+    });
+  },
+  onRunRowTask: (rowId) => dispatchRowTask("run", rowId),
+  onCancelRowTask: (rowId) => dispatchRowTask("cancel", rowId),
   onToast: (message) => toast(message),
 });
 
 function postToHost(message: OutgoingBridgeMessage | Record<string, unknown>): void {
   hostBridge.post(message);
+}
+
+const pendingRowTaskIds = new Set<string>();
+
+function refreshOpenRowTaskHistoryPanel(): void {
+  if (!payload || activeDrawer !== "row" || !openDetailRowId) return;
+  if (!isAutonomousTaskSheet(payload)) return;
+  const row = payload.rows.find((item) => item.row_id === openDetailRowId);
+  if (!row) return;
+  const panelEl = rowDetailEl.querySelector<HTMLElement>(".task-history-panel");
+  if (!panelEl) return;
+  const statusColId = resolveTaskStatusColumnId(payload.schema.columns);
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = renderTaskHistorySection(
+    row,
+    statusColId,
+    pendingRowTaskIds.has(row.row_id),
+  );
+  const nextPanel = wrapper.firstElementChild;
+  if (nextPanel) panelEl.replaceWith(nextPanel);
+}
+
+function dispatchRowTask(action: "run" | "cancel", rowId: string): void {
+  const cleanRowId = rowId.trim();
+  if (!payload || !cleanRowId) return;
+  if (readOnly) {
+    toast("当前为只读视图");
+    return;
+  }
+  if (pendingRowTaskIds.has(cleanRowId)) {
+    toast("该任务请求正在处理中…");
+    return;
+  }
+  if (action === "run") {
+    const row = payload.rows.find((item) => item.row_id === cleanRowId);
+    const statusColId = resolveTaskStatusColumnId(payload.schema.columns);
+    const status = row?.[statusColId] ?? "待办";
+    if (isRowRunningStatus(status)) {
+      toast("该自主任务正在执行中");
+      return;
+    }
+    if (!canRunTaskStatus(status)) {
+      toast("已完成任务不能直接运行，请新建任务行。");
+      return;
+    }
+  }
+  pendingRowTaskIds.add(cleanRowId);
+  grid.setPendingTaskRows(pendingRowTaskIds);
+  refreshOpenRowTaskHistoryPanel();
+  postToHost({
+    type: action === "run" ? "sheet.run_row_task" : "sheet.cancel_row_task",
+    sheet_path: payload.sheet_path,
+    row_id: cleanRowId,
+  });
+  toast(action === "run" ? "已派发 AI 自主任务…" : "正在停止自主任务…");
 }
 
 function emitToolbarState(): void {
@@ -287,6 +383,7 @@ function emitToolbarState(): void {
     ai_filter_active: aiFilterActive,
     ai_filter_label: aiFilterLabel,
     read_only: readOnly,
+    dirty,
   });
 }
 
@@ -682,7 +779,34 @@ function escapeAttr(value: string): string {
   return escapeText(value);
 }
 
-function renderFieldLine(field: { column: SheetColumn; display: string }): string {
+function renderFieldLine(field: { column: SheetColumn; value?: unknown; display: string }): string {
+  const attachments = attachmentItems(field.value);
+  if (field.column.type === "attachment" || attachments.length > 0) {
+    const chips = attachments
+      .slice(0, 2)
+      .map((att) => {
+        const sizeText = formatAttachmentSize(att.size);
+        const tip = sizeText ? `点击打开附件：${att.name} (${sizeText})` : `点击打开附件：${att.name}`;
+        return `<button type="button" class="cell-att-chip" data-open-attachment="${escapeAttr(
+          att.asset_id
+        )}" data-attachment-name="${escapeAttr(att.name)}" title="${escapeAttr(
+          tip
+        )}">${attachmentIconSvg(att)}<span class="cell-att-name">${escapeText(
+          att.name
+        )}</span></button>`;
+      })
+      .join("");
+    const more =
+      attachments.length > 2
+        ? `<span class="cell-att-more">+${attachments.length - 2}</span>`
+        : "";
+    return `<div class="view-field">
+      <span class="view-field-label">${escapeText(field.column.name)}</span>
+      <span class="view-field-value cell-attachments-wrap">${
+        chips || `<span class="attachment-empty">—</span>`
+      }${more}</span>
+    </div>`;
+  }
   return `<div class="view-field">
     <span class="view-field-label">${escapeText(field.column.name)}</span>
     <span class="view-field-value">${escapeText(field.display)}</span>
@@ -1220,12 +1344,38 @@ function renderDetailFieldControl(
   }
 
   if (column.type === "long_text") {
-    return `<textarea class="detail-textarea" rows="3" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" placeholder="输入内容…">${escapeText(
+    return `<textarea class="detail-textarea" rows="4" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" placeholder="输入内容…">${escapeText(
       rawCellText(rawValue)
     )}</textarea>`;
   }
 
   const rawText = rawCellText(rawValue);
+  if (column.type === "wikilink" || column.type === "doc") {
+    const linkBody = rawText.trim().replace(/^\[\[|\]\]$/g, "").trim();
+    const pipeIndex = linkBody.indexOf("|");
+    const docPath = (pipeIndex >= 0 ? linkBody.slice(0, pipeIndex) : linkBody).trim();
+    const docLabel = (pipeIndex >= 0 ? linkBody.slice(pipeIndex + 1) : linkBody).trim() || docPath;
+    if (docPath) {
+      return `<div class="detail-doc-field">
+        <div class="detail-doc-row">
+          <button type="button" class="cell-doc-chip detail-doc-chip-btn" data-doc-target="${escapeAttr(docPath)}" title="点击侧滑预览关联活文档"><svg class="task-doc-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.5 2.5h4.75L12.5 5.75V13.5h-8V2.5Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.5V6h3.5M6 8.5h4M6 11h2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span>${escapeText(docLabel)}</span></button>
+          <button type="button" class="detail-doc-edit-toggle" data-toggle-doc-edit aria-expanded="false">修改</button>
+        </div>
+        <input type="text" class="detail-input detail-doc-raw-input hidden" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" value="${escapeAttr(
+          rawText
+        )}" placeholder="输入或粘贴文档路径…" />
+      </div>`;
+    }
+    return `<input type="text" class="detail-input" data-detail-row="${rowIdAttr}" data-detail-col="${colIdAttr}" value="${escapeAttr(
+      rawText
+    )}" placeholder="输入或粘贴文档路径…" />`;
+  }
+  if (
+    isAutonomousTaskSheet(payload) &&
+    (column.column_id === "schedule_expr" || column.name === "定时规则")
+  ) {
+    return `<button type="button" class="detail-input detail-schedule-trigger" data-schedule-row="${rowIdAttr}" data-schedule-col="${colIdAttr}" data-schedule-val="${escapeAttr(rawText)}"><span>${escapeText(rawText || "点击配置定时规则…")}</span><span>⏱</span></button>`;
+  }
   const inputType = column.type === "date" ? "date" : "text";
   const inputVal = column.type === "date" ? rawText.slice(0, 10) : rawText;
   const inputMode =
@@ -1347,13 +1497,21 @@ function openRowDetail(rowId: string): void {
           row.row_id
         )}">添加批注</button>
       </div>`;
+  const taskSheet = isAutonomousTaskSheet(payload);
+  const firstColId = payload.schema.columns[0]?.column_id ?? "";
+  const primaryTitle = firstColId ? rawCellText(row[firstColId]).trim() : "";
+  const drawerHeading = primaryTitle || (taskSheet ? "任务详情" : "行详情");
+  const statusColId = resolveTaskStatusColumnId(payload.schema.columns);
+  const taskHistoryHtml = taskSheet
+    ? renderTaskHistorySection(row, statusColId, pendingRowTaskIds.has(row.row_id))
+    : "";
   rowDetailEl.innerHTML = `
     <div class="sheet-drawer-header">
-      <span class="sheet-drawer-title">行详情</span>
-      <span class="sheet-drawer-subtitle">${escapeText(row.row_id)}</span>
+      <span class="sheet-drawer-title">${escapeText(drawerHeading)}</span>
       <button class="sheet-drawer-close" type="button" data-close-drawer aria-label="关闭">×</button>
     </div>
     <div class="drawer-body">
+      ${taskHistoryHtml}
       ${fields || '<div class="ai-empty">没有可展示的字段。</div>'}
       ${annotationForm}
       ${
@@ -1398,6 +1556,7 @@ function formatDetailValue(value: unknown, column: SheetColumn): string {
 }
 
 function closeDetailSelectMenu(): void {
+  closeSchedulePicker();
   const menu = detailSelectMenu;
   if (!menu) return;
   detailSelectMenu = null;
@@ -1427,6 +1586,16 @@ function openDetailSelectMenu(anchor: HTMLButtonElement, column: SheetColumn): v
   closeDetailSelectMenu();
   const current = anchor.dataset.value ?? "";
   const options = detailSelectOptions(column, current);
+  if (
+    payload &&
+    isAutonomousTaskSheet(payload) &&
+    (column.column_id === "status" || column.name === "状态")
+  ) {
+    const allowed = options.filter(
+      (option) => option.value === current || canUserTransitionTaskStatus(current, option.value),
+    );
+    options.splice(0, options.length, ...allowed);
+  }
   const element = document.createElement("div");
   const menuId = `detail-select-menu-${Date.now()}`;
   element.className = "cell-select-menu";
@@ -2398,6 +2567,11 @@ function saveOps(
     toast("正在保存，请稍候");
     return false;
   }
+  const invalidTaskStatus = findInvalidTaskStatusOps(payload, ops);
+  if (invalidTaskStatus) {
+    toast(invalidTaskStatus);
+    return false;
+  }
   if (!hostAvailable) {
     toast("需要桌面宿主连接才能编辑");
     return false;
@@ -3243,6 +3417,24 @@ function bindToolbar(): void {
     } else if (String(current ?? "") === laneValue) {
       return;
     }
+    const isTaskStatusLane =
+      isAutonomousTaskSheet(payload) &&
+      (column.column_id === "status" || column.name === "状态");
+    if (isTaskStatusLane && isRowRunningStatus(laneValue)) {
+      altViewRootEl
+        .querySelectorAll(".is-dragging")
+        .forEach((node) => node.classList.remove("is-dragging"));
+      if (isRowRunningStatus(current)) {
+        toast("该自主任务正在执行中");
+        return;
+      }
+      const draggedCard = altViewRootEl.querySelector<HTMLElement>(
+        `.kanban-card[data-row-id="${rowId}"]`
+      );
+      draggedCard?.classList.add("is-pending-run");
+      dispatchRowTask("run", rowId);
+      return;
+    }
     let next: unknown = laneValue === "未填写" ? "" : laneValue;
     if (column.type === "checkbox") next = laneValue === "已勾选";
     else if (column.type === "multi_select") next = laneValue ? [laneValue] : [];
@@ -3401,6 +3593,20 @@ function bindToolbar(): void {
       renderAltView();
       return;
     }
+    const openAtt = target.closest<HTMLElement>("[data-open-attachment]");
+    if (openAtt) {
+      event.preventDefault();
+      event.stopPropagation();
+      const assetId = (openAtt.dataset.openAttachment ?? "").trim();
+      if (assetId) {
+        postToHost({
+          type: "sheet.open_attachment",
+          asset_id: assetId,
+          name: openAtt.dataset.attachmentName ?? assetId,
+        });
+      }
+      return;
+    }
     const detail = target.closest<HTMLElement>("[data-open-row]");
     if (detail) {
       event.stopPropagation();
@@ -3424,6 +3630,15 @@ function bindToolbar(): void {
       const row: Record<string, unknown> = {};
       const columnId = add.dataset.addRowColumn ?? "";
       const value = add.dataset.addRowValue ?? "";
+      if (
+        payload &&
+        isAutonomousTaskSheet(payload) &&
+        (columnId === "status" || payload.schema.columns.find((item) => item.column_id === columnId)?.name === "状态") &&
+        value !== "待办"
+      ) {
+        toast("请先创建到「待办」泳道，再运行或推进任务。");
+        return;
+      }
       if (columnId && value && value !== "未填写") {
         const column = payload?.schema.columns.find(
           (item) => item.column_id === columnId
@@ -3669,6 +3884,67 @@ function bindToolbar(): void {
 
   rowDetailEl.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    const taskRunBtn = target.closest<HTMLElement>("[data-task-run]");
+    if (taskRunBtn) {
+      dispatchRowTask("run", taskRunBtn.dataset.taskRun ?? "");
+      return;
+    }
+    const taskCancelBtn = target.closest<HTMLElement>("[data-task-cancel]");
+    if (taskCancelBtn) {
+      dispatchRowTask("cancel", taskCancelBtn.dataset.taskCancel ?? "");
+      return;
+    }
+    const scheduleBtn = target.closest<HTMLButtonElement>(".detail-schedule-trigger");
+    if (scheduleBtn && payload && !readOnly) {
+      const rid = (scheduleBtn.dataset.scheduleRow ?? "").trim();
+      const cid = (scheduleBtn.dataset.scheduleCol ?? "").trim();
+      const currentRule = scheduleBtn.dataset.scheduleVal ?? "";
+      if (rid && cid) {
+        openSchedulePickerPopover({
+          anchor: scheduleBtn,
+          initialValue: currentRule,
+          onApply: (nextRule) => {
+            if (nextRule === currentRule) return;
+            const redoOps = [
+              { op: "update_cells", cells: [{ row_id: rid, column_id: cid, value: nextRule }] },
+            ];
+            const undoOps = [
+              { op: "update_cells", cells: [{ row_id: rid, column_id: cid, value: currentRule }] },
+            ];
+            saveOps(redoOps, nextRule ? `已设置定时规则：${nextRule}` : "已清空定时规则", {
+              label: "设置定时规则",
+              undoOps,
+              redoOps,
+            });
+          },
+        });
+      }
+      return;
+    }
+    const toggleDocEdit = target.closest<HTMLButtonElement>("[data-toggle-doc-edit]");
+    if (toggleDocEdit) {
+      const container = toggleDocEdit.closest(".detail-doc-field");
+      const rawInput = container?.querySelector<HTMLInputElement>(".detail-doc-raw-input");
+      if (rawInput) {
+        const opening = rawInput.classList.contains("hidden");
+        rawInput.classList.toggle("hidden", !opening);
+        toggleDocEdit.setAttribute("aria-expanded", String(opening));
+        toggleDocEdit.textContent = opening ? "收起" : "修改";
+        if (opening) {
+          rawInput.focus();
+          rawInput.select();
+        }
+      }
+      return;
+    }
+    const docBtn = target.closest<HTMLElement>(".cell-doc-chip[data-doc-target]");
+    if (docBtn) {
+      const docTarget = (docBtn.dataset.docTarget ?? "").trim();
+      if (docTarget) {
+        postToHost({ type: "sheet.open_doc", doc_path: docTarget, title: "" });
+      }
+      return;
+    }
     const detailSelect = target.closest<HTMLButtonElement>(".detail-select-editor");
     if (detailSelect) {
       if (!payload || readOnly) return;
@@ -4682,6 +4958,43 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
     }
     case "sheet.attachment_result": {
       toast(message.message || (message.ok ? "附件已打开" : "打开附件失败"));
+      break;
+    }
+    case "sheet.row_task_result": {
+      pendingRowTaskIds.delete(message.row_id);
+      grid.setPendingTaskRows(pendingRowTaskIds);
+      refreshOpenRowTaskHistoryPanel();
+      const pendingRowIds = collectPendingRowTaskIds(altViewRootEl);
+      clearPendingRowTask(altViewRootEl, message.row_id);
+      if (!message.ok && activeRenderMode === "kanban") {
+        renderAltView();
+        restorePendingRowTasks(altViewRootEl, pendingRowIds, message.row_id);
+      }
+      toast(
+        message.message ||
+          (message.ok
+            ? message.action === "cancel"
+              ? "已停止自主任务"
+              : "已启动自主任务"
+            : "自主任务操作失败")
+      );
+      break;
+    }
+    case "sheet.sync_rows": {
+      if (!payload || activeKind !== "record") break;
+      if (message.sheet_path && message.sheet_path !== payload.sheet_path) break;
+      if (message.revision) {
+        payload.revision = message.revision;
+      }
+      if (Array.isArray(message.rows)) {
+        payload.rows = message.rows;
+        grid.syncRowsInPlace(message.rows);
+        if (activeRenderMode !== "table") {
+          renderAltView();
+        }
+        refreshOpenRowTaskHistoryPanel();
+        updateStatus();
+      }
       break;
     }
     case "sheet.proposal_result":

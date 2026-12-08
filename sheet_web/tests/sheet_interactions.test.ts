@@ -44,6 +44,45 @@ function makePayload(overrides: Partial<SheetPayload> = {}): SheetPayload {
   };
 }
 
+function makeAutonomousPayload(status: string): SheetPayload {
+  return makePayload({
+    metadata: { preset: "autonomous_tasks" },
+    schema: {
+      columns: [
+        { column_id: "title", name: "任务名称", type: "text" },
+        { column_id: "status", name: "状态", type: "select", options: ["待办", "排队中", "执行中", "待审阅", "已完成", "失败"] },
+        { column_id: "prompt", name: "执行指令", type: "long_text" },
+      ],
+    },
+    views: [{ view_id: "all", name: "全部", type: "table" }],
+    rows: [{ row_id: "row_1", title: "自主任务", status, prompt: "执行指令" }],
+  });
+}
+
+function dragCardToLane(rowId: string, laneValue: string): void {
+  const card = document.querySelector<HTMLElement>(`.kanban-card[data-row-id="${rowId}"]`);
+  const lane = document.querySelector<HTMLElement>(`[data-kanban-lane][data-group-value="${laneValue}"]`);
+  expect(card).not.toBeNull();
+  expect(lane).not.toBeNull();
+  const data = new Map<string, string>();
+  const dataTransfer = {
+    setData: (type: string, value: string) => data.set(type, value),
+    getData: (type: string) => data.get(type) ?? "",
+    effectAllowed: "move",
+    dropEffect: "move",
+  };
+  const start = new Event("dragstart", { bubbles: true });
+  Object.defineProperty(start, "dataTransfer", { value: dataTransfer });
+  card?.dispatchEvent(start);
+  const over = new Event("dragover", { bubbles: true });
+  Object.defineProperty(over, "dataTransfer", { value: dataTransfer });
+  lane?.dispatchEvent(over);
+  const drop = new Event("drop", { bubbles: true });
+  Object.defineProperty(drop, "dataTransfer", { value: dataTransfer });
+  lane?.dispatchEvent(drop);
+  card?.dispatchEvent(new Event("dragend", { bubbles: true }));
+}
+
 function receiveSaveSuccess(revision = "rev000000002"): void {
   window.QMXSheet?.receive({
     type: "sheet.save_result",
@@ -239,6 +278,29 @@ describe("Smart Sheet button-by-button interactions", () => {
     expect(document.querySelector(".cell-select-menu")).toBeNull();
 
     receiveSaveSuccess();
+  });
+
+  it("dispatches run intent when an autonomous card is dropped into a running lane", () => {
+    postedMessages.length = 0;
+    window.QMXSheet?.receive({ type: "sheet.load", ...makeAutonomousPayload("待办") });
+    window.QMXSheet?.receive({ type: "sheet.set_render_mode", render_mode: "kanban" });
+
+    dragCardToLane("row_1", "执行中");
+
+    expect(lastMessage("sheet.run_row_task")?.row_id).toBe("row_1");
+    expect(lastMessage("sheet.save_ops")).toBeUndefined();
+  });
+
+  it("blocks dragging a running autonomous card back to todo", () => {
+    postedMessages.length = 0;
+    window.QMXSheet?.receive({ type: "sheet.load", ...makeAutonomousPayload("执行中") });
+    window.QMXSheet?.receive({ type: "sheet.set_render_mode", render_mode: "kanban" });
+
+    dragCardToLane("row_1", "待办");
+
+    expect(lastMessage("sheet.save_ops")).toBeUndefined();
+    expect(lastMessage("sheet.run_row_task")).toBeUndefined();
+    expect(document.getElementById("toast")?.textContent).toContain("请先停止");
   });
 
   it("dynamically toggles type-specific view config fields in Views drawer", () => {

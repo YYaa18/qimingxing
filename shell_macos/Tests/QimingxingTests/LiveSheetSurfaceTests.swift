@@ -141,4 +141,56 @@ final class LiveSheetSurfaceTests: XCTestCase {
         XCTAssertEqual(workbook?.rowCount, 30)
         XCTAssertEqual(workbook?.columnCount, 12)
     }
+
+    func testApplySavedSheetPayloadUpdatesMatchingWorkbookInPlace() {
+        let store = WorkspaceStore(
+            previewSheetSummaries: [],
+            sheetPayload: [
+                "kind": "workbook",
+                "sheet_path": "budget.qsheet.json",
+                "title": "Q4 预算",
+                "revision": "rev1",
+                "active_sheet": "s1",
+            ]
+        )
+
+        store.applySavedSheetPayload(
+            path: "other.qsheet.json",
+            table: ["title": "不应覆盖", "active_sheet": "s2"],
+            revision: "rev_other"
+        )
+        XCTAssertEqual(store.sheetPayload?["revision"] as? String, "rev1")
+        XCTAssertEqual(store.sheetPayload?["title"] as? String, "Q4 预算")
+
+        store.applySavedSheetPayload(
+            path: "budget.qsheet.json",
+            table: ["title": "Q4 预算（已修）", "active_sheet": "s2"],
+            revision: "rev2"
+        )
+        XCTAssertEqual(store.sheetPayload?["revision"] as? String, "rev2")
+        XCTAssertEqual(store.sheetPayload?["title"] as? String, "Q4 预算（已修）")
+        XCTAssertEqual(store.sheetPayload?["active_sheet"] as? String, "s2")
+    }
+
+    func testToolbarStateTracksWorkbookHighlightAndReadOnly() {
+        let bridge = LiveSheetSurfaceBridge()
+        bridge.updateToolbarState([
+            "kind": "workbook",
+            "read_only": true,
+            "highlight_active": true,
+            "highlight_label": "已高亮 2 处超支区域",
+        ])
+        XCTAssertEqual(bridge.toolbarState.kind, "workbook")
+        XCTAssertTrue(bridge.toolbarState.readOnly)
+        XCTAssertTrue(bridge.toolbarState.wbHighlightActive)
+        XCTAssertEqual(bridge.toolbarState.wbHighlightLabel, "已高亮 2 处超支区域")
+
+        bridge.updateToolbarState([
+            "kind": "workbook",
+            "highlight_active": false,
+            "highlight_label": "",
+        ])
+        XCTAssertFalse(bridge.toolbarState.wbHighlightActive)
+        XCTAssertEqual(bridge.toolbarState.wbHighlightLabel, "")
+    }
 }

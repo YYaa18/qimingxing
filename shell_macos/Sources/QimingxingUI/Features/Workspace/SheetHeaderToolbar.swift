@@ -20,7 +20,10 @@ struct SheetToolbarState: Equatable {
     var aiFilterActive: Bool = false
     var aiFilterLabel: String = ""
     var readOnly: Bool = false
+    var dirty: Bool = false
     var mergeLabel: String = "合并单元格"
+    var wbHighlightActive: Bool = false
+    var wbHighlightLabel: String = ""
 }
 
 /// Unified native top-bar controls for embedded `sheet_web` Smart Tables.
@@ -28,6 +31,7 @@ struct SheetToolbarState: Equatable {
 struct SheetHeaderToolbar: View {
     @ObservedObject var bridge: LiveSheetSurfaceBridge
     @State private var searchText: String = ""
+    @State private var showCompactSearchPopover: Bool = false
     @State private var searchDebounceTask: Task<Void, Never>?
 
     private var state: SheetToolbarState { bridge.toolbarState }
@@ -44,22 +48,60 @@ struct SheetHeaderToolbar: View {
         if state.kind == "workbook" {
             workbookToolbar
         } else if state.kind == "record" {
-            HStack(spacing: 6) {
-                viewDropdown
-                renderModeDropdown
+            ViewThatFits(in: .horizontal) {
+                recordToolbarRow(compact: false)
+                recordToolbarRow(compact: true)
+            }
+            .onChange(of: bridge.activeSheetPath) { _ in
+                searchText = ""
+                showCompactSearchPopover = false
+            }
+        }
+    }
 
-                if state.aiFilterActive {
-                    Button {
-                        searchText = ""
-                        bridge.sendToolbarAction("clear_ai_filter")
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(state.aiFilterLabel.isEmpty ? "AI 筛选中" : "AI 筛选：\(state.aiFilterLabel)")
-                                .lineLimit(1)
-                            Text("· 显示全部 ×")
-                                .fontWeight(.semibold)
-                        }
-                        .font(.system(size: 11.5, weight: .medium))
+    private func recordToolbarRow(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            viewDropdown(compact: compact)
+            renderModeDropdown
+
+            if state.aiFilterActive {
+                Button {
+                    searchText = ""
+                    bridge.sendToolbarAction("clear_ai_filter")
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(state.aiFilterLabel.isEmpty ? "AI 筛选中" : "AI 筛选：\(state.aiFilterLabel)")
+                            .lineLimit(1)
+                        Text("· 显示全部 ×")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.accent)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.accentSoft)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("点击清除筛选并显示全部行")
+            }
+
+            Spacer(minLength: 6)
+
+            if compact {
+                compactSearchButton
+            } else {
+                searchField
+            }
+
+            if state.proposalCount > 0 {
+                Button {
+                    bridge.sendToolbarAction("open_proposals")
+                } label: {
+                    Text(compact ? "提案 \(state.proposalCount)" : "AI 提案 · \(state.proposalCount)")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(QMXTheme.accent)
                         .padding(.horizontal, 8)
                         .frame(height: 26)
@@ -67,64 +109,49 @@ struct SheetHeaderToolbar: View {
                             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                                 .fill(QMXTheme.accentSoft)
                         )
-                    }
-                    .buttonStyle(.plain)
-                    .help("点击清除筛选并显示全部行")
+                        .overlay(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .strokeBorder(QMXTheme.accent.opacity(0.35), lineWidth: 0.75)
+                        )
                 }
-
-                Spacer(minLength: 8)
-
-                searchField
-
-                if state.proposalCount > 0 {
-                    Button {
-                        bridge.sendToolbarAction("open_proposals")
-                    } label: {
-                        Text("AI 提案 · \(state.proposalCount)")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(QMXTheme.accent)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill(QMXTheme.accentSoft)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .strokeBorder(QMXTheme.accent.opacity(0.35), lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("查看待审阅的 AI 修改提案")
-                }
-
-                toolsDropdown
-
-                if !state.readOnly {
-                    Button {
-                        bridge.sendToolbarAction("add_row")
-                    } label: {
-                        Text("+ 新建行")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(QMXTheme.primaryText)
-                            .padding(.horizontal, 10)
-                            .frame(height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill(QMXTheme.primaryFill)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("新增一行记录")
-                }
+                .buttonStyle(.plain)
+                .help("查看待审阅的 AI 修改提案")
             }
-            .onChange(of: bridge.activeSheetPath) { _ in
-                searchText = ""
+
+            toolsDropdown
+
+            if !state.readOnly {
+                Button {
+                    bridge.sendToolbarAction("add_row")
+                } label: {
+                    Text(compact ? "+ 新建" : "+ 新建行")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(QMXTheme.primaryText)
+                        .padding(.horizontal, compact ? 8 : 10)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(QMXTheme.primaryFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("新增一行记录")
             }
         }
     }
 
     private var workbookToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            workbookToolbarRow(compact: false)
+            workbookToolbarRow(compact: true)
+        }
+        .onChange(of: bridge.activeSheetPath) { _ in
+            searchText = ""
+            showCompactSearchPopover = false
+        }
+    }
+
+    private func workbookToolbarRow(compact: Bool) -> some View {
         HStack(spacing: 6) {
             workbookFormatDropdown
             workbookSkinDropdown
@@ -132,23 +159,47 @@ struct SheetHeaderToolbar: View {
             Button {
                 bridge.sendToolbarAction("wb_merge")
             } label: {
-                Text(state.mergeLabel)
+                Text(compact ? (state.mergeLabel.contains("拆分") ? "拆分" : "合并") : state.mergeLabel)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .padding(.horizontal, 9)
-                    .frame(height: 28)
+                    .frame(height: 26)
             }
             .buttonStyle(.qmxSecondary)
             .disabled(state.readOnly)
             .help("合并或拆分选中的单元格")
 
-            Spacer(minLength: 8)
+            if state.wbHighlightActive {
+                Button {
+                    bridge.sendToolbarAction("wb_clear_highlight")
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(state.wbHighlightLabel.isEmpty ? "已高亮区域" : state.wbHighlightLabel)
+                            .lineLimit(1)
+                        Text("清除 ×")
+                            .fontWeight(.semibold)
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(QMXTheme.warning)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(QMXTheme.warningSoft)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("清除当前 AI 高亮标记")
+            }
 
-            searchField
+            Spacer(minLength: 6)
+
+            if compact {
+                compactSearchButton
+            } else {
+                searchField
+            }
             workbookToolsDropdown
-        }
-        .onChange(of: bridge.activeSheetPath) { _ in
-            searchText = ""
         }
     }
 
@@ -162,7 +213,9 @@ struct SheetHeaderToolbar: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textPrimary)
         }
-        .help("单元格格式、颜色、边框与冻结")
+        .disabled(state.readOnly)
+        .opacity(state.readOnly ? 0.55 : 1.0)
+        .help(state.readOnly ? "只读模式下不可修改格式" : "单元格格式、颜色、边框与冻结")
     }
 
     private var workbookFormatOptions: [QMXDropdownOption] {
@@ -263,7 +316,9 @@ struct SheetHeaderToolbar: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(QMXTheme.textPrimary)
         }
-        .help("一键套用专业报表皮肤")
+        .disabled(state.readOnly)
+        .opacity(state.readOnly ? 0.55 : 1.0)
+        .help(state.readOnly ? "只读模式下不可套用皮肤" : "一键套用专业报表皮肤")
     }
 
     private var workbookToolsDropdown: some View {
@@ -272,7 +327,7 @@ struct SheetHeaderToolbar: View {
                 id: "wb_tool_undo",
                 title: "撤销 (⌘Z)",
                 icon: "arrow.uturn.backward",
-                isDisabled: !state.canUndo
+                isDisabled: state.readOnly || !state.canUndo
             ) {
                 bridge.sendToolbarAction("wb_tool", data: ["tool": "undo"])
             },
@@ -280,7 +335,7 @@ struct SheetHeaderToolbar: View {
                 id: "wb_tool_redo",
                 title: "重做 (⇧⌘Z)",
                 icon: "arrow.uturn.forward",
-                isDisabled: !state.canRedo
+                isDisabled: state.readOnly || !state.canRedo
             ) {
                 bridge.sendToolbarAction("wb_tool", data: ["tool": "redo"])
             },
@@ -288,6 +343,7 @@ struct SheetHeaderToolbar: View {
                 id: "wb_tool_add_sheet",
                 title: "+ 新建工作表",
                 icon: "plus.rectangle",
+                isDisabled: state.readOnly,
                 isDividerBefore: true
             ) {
                 bridge.sendToolbarAction("wb_tool", data: ["tool": "add-sheet"])
@@ -312,7 +368,7 @@ struct SheetHeaderToolbar: View {
         .help("工作表、撤销/重做与模式转换")
     }
 
-    private var viewDropdown: some View {
+    private func viewDropdown(compact: Bool) -> some View {
         var options: [QMXDropdownOption] = state.views.map { view in
             QMXDropdownOption(
                 id: "view_\(view.id)",
@@ -327,6 +383,7 @@ struct SheetHeaderToolbar: View {
                 id: "view_add",
                 title: "新建视图",
                 icon: "plus",
+                isDisabled: state.readOnly,
                 isDividerBefore: true
             ) {
                 bridge.sendToolbarAction("add_view")
@@ -336,7 +393,8 @@ struct SheetHeaderToolbar: View {
             QMXDropdownOption(
                 id: "view_manage",
                 title: "管理视图…",
-                icon: "slider.horizontal.3"
+                icon: "slider.horizontal.3",
+                isDisabled: state.readOnly
             ) {
                 bridge.sendToolbarAction("manage_views")
             }
@@ -347,9 +405,11 @@ struct SheetHeaderToolbar: View {
             minMenuWidth: 168
         ) {
             HStack(spacing: 4) {
-                Text("视图")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                if !compact {
+                    Text("视图")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
                 Text(state.activeViewName)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -413,7 +473,7 @@ struct SheetHeaderToolbar: View {
                 id: "tool_undo",
                 title: "撤销 (⌘Z)",
                 icon: "arrow.uturn.backward",
-                isDisabled: !state.canUndo,
+                isDisabled: state.readOnly || !state.canUndo,
                 isDividerBefore: true
             ) {
                 bridge.sendToolbarAction("undo")
@@ -422,7 +482,7 @@ struct SheetHeaderToolbar: View {
                 id: "tool_redo",
                 title: "重做 (⇧⌘Z)",
                 icon: "arrow.uturn.forward",
-                isDisabled: !state.canRedo
+                isDisabled: state.readOnly || !state.canRedo
             ) {
                 bridge.sendToolbarAction("redo")
             },
@@ -450,6 +510,43 @@ struct SheetHeaderToolbar: View {
             }
         }
         .help("字段、提案、脚本与撤销/重做")
+    }
+
+    private var compactSearchButton: some View {
+        Button {
+            showCompactSearchPopover.toggle()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(searchText.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(searchText.isEmpty ? QMXTheme.surfaceMuted.opacity(0.5) : QMXTheme.accentSoft)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .strokeBorder(searchText.isEmpty ? QMXTheme.hairline : QMXTheme.accent.opacity(0.35), lineWidth: 0.75)
+                    )
+                if !searchText.isEmpty {
+                    Circle()
+                        .fill(QMXTheme.accent)
+                        .frame(width: 6, height: 6)
+                        .offset(x: -3, y: 3)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showCompactSearchPopover, arrowEdge: .bottom) {
+            VStack(spacing: 8) {
+                searchField
+                    .frame(width: 220)
+            }
+            .padding(10)
+            .background(QMXTheme.surface)
+        }
+        .help(searchText.isEmpty ? "搜索表格内容" : "搜索中：\(searchText)")
     }
 
     private var searchField: some View {

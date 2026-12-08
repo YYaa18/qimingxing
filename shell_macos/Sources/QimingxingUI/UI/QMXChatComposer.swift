@@ -43,7 +43,13 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     @State private var isLoadingSkills = false
     @State private var activePaletteMode: ComposerPaletteMode?
     @State private var activePaletteTrigger: ComposerPaletteTrigger?
+    @State private var dismissedPaletteToken: String? = nil
+    @State private var keepPopoverOpenOnTriggerRemoval = false
     @State private var paletteKeyMonitor: Any?
+    @State private var isAttachHovered = false
+    @State private var isRefHovered = false
+    @State private var isSkillHovered = false
+    @State private var isMicHovered = false
 
     private var hasInput: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -64,11 +70,15 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     }
 
     private var filteredCandidates: [QuickEntryContextCandidate] {
-        ComposerPaletteModel.resources(refCandidates, query: refQuery, category: refCategoryFilter)
+        ComposerPaletteModel.displayedResources(refCandidates, query: refQuery, category: refCategoryFilter)
     }
 
     private var filteredSkills: [DiscoverableSkill] {
         ComposerPaletteModel.skills(skillCandidates, query: skillQuery)
+    }
+
+    private var orderedSkills: [DiscoverableSkill] {
+        ComposerPaletteModel.orderedSkills(filteredSkills)
     }
 
     private func categoryCount(_ key: String) -> Int {
@@ -327,21 +337,34 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     private func toolbar(density: ToolbarDensity) -> some View {
         let isCompact = density != .regular
         let isMinimal = density == .minimal
-        return HStack(spacing: isCompact ? 5 : 8) {
+        let refActive = showRefPopover || !contextRefs.isEmpty
+        let skillActive = showSkillPopover || !selectedSkillIDs.isEmpty
+        return HStack(spacing: isCompact ? 4 : 6) {
             Button {
                 pickLocalAttachment()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(attachments.isEmpty ? QMXTheme.textSecondary : QMXTheme.accent)
+                    .foregroundStyle(
+                        !attachments.isEmpty
+                            ? QMXTheme.accent
+                            : (isAttachHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                    )
                     .frame(width: 28, height: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(attachments.isEmpty ? Color.clear : QMXTheme.accentSoft)
+                        Circle()
+                            .fill(
+                                !attachments.isEmpty
+                                    ? QMXTheme.accentSoft
+                                    : (isAttachHovered ? QMXTheme.sidebarHoverRow : Color.clear)
+                            )
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .onHover { inside in
+                withAnimation(.easeOut(duration: 0.14)) { isAttachHovered = inside }
+            }
             .help("附带本地文件（也支持直接粘贴截图）")
 
             Button {
@@ -352,14 +375,18 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                         Image(systemName: "at")
                             .font(QMXTypography.label)
                             .foregroundStyle(
-                                (showRefPopover || !contextRefs.isEmpty)
+                                refActive
                                     ? QMXTheme.accent
-                                    : QMXTheme.textSecondary
+                                    : (isRefHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                             )
                             .frame(width: 28, height: 28)
                             .background(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .fill((showRefPopover || !contextRefs.isEmpty) ? QMXTheme.accentSoft : Color.clear)
+                                Circle()
+                                    .fill(
+                                        refActive
+                                            ? QMXTheme.accentSoft
+                                            : (isRefHovered ? QMXTheme.sidebarHoverRow : Color.clear)
+                                    )
                             )
                         if !contextRefs.isEmpty {
                             Text("\(contextRefs.count)")
@@ -371,37 +398,33 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                                 .offset(x: 2, y: -1)
                         }
                     }
-                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                    .contentShape(Circle())
                 } else {
                     HStack(spacing: 4) {
                         Image(systemName: "at")
                             .font(QMXTypography.label)
+                            .foregroundStyle(refActive ? QMXTheme.accent : (isRefHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary))
                         Text(contextRefs.isEmpty ? "引用" : "引用 \(contextRefs.count)")
                             .font(QMXTypography.label)
+                            .foregroundStyle(refActive ? QMXTheme.textPrimary : (isRefHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary))
                     }
-                    .foregroundStyle(
-                        (showRefPopover || !contextRefs.isEmpty)
-                            ? QMXTheme.textPrimary
-                            : QMXTheme.textSecondary
-                    )
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
                     .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        Capsule(style: .continuous)
                             .fill(
-                                (showRefPopover || !contextRefs.isEmpty)
-                                    ? QMXTheme.quickEntryPillFillActive
-                                    : QMXTheme.surfaceRaised.opacity(0.7)
+                                refActive
+                                    ? QMXTheme.accentSoft
+                                    : (isRefHovered ? QMXTheme.sidebarHoverRow : Color.clear)
                             )
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                    .contentShape(Capsule(style: .continuous))
                 }
             }
             .buttonStyle(.plain)
+            .onHover { inside in
+                withAnimation(.easeOut(duration: 0.14)) { isRefHovered = inside }
+            }
             .popover(isPresented: $showRefPopover, arrowEdge: .top) {
                 refPopoverContent
             }
@@ -410,40 +433,61 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             Button {
                 Task { await openSkillPopover() }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "slash")
-                        .font(QMXTypography.label)
-                    if isCompact {
+                if isCompact {
+                    ZStack(alignment: .topTrailing) {
+                        Text("/")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(
+                                skillActive
+                                    ? QMXTheme.accent
+                                    : (isSkillHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                            )
+                            .frame(width: 28, height: 28)
+                            .background(
+                                Circle()
+                                    .fill(
+                                        skillActive
+                                            ? QMXTheme.accentSoft
+                                            : (isSkillHovered ? QMXTheme.sidebarHoverRow : Color.clear)
+                                    )
+                            )
                         if !selectedSkillIDs.isEmpty {
                             Text("\(selectedSkillIDs.count)")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(QMXTheme.accent)
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3.5)
+                                .frame(minWidth: 13, minHeight: 13, maxHeight: 13)
+                                .background(Capsule().fill(QMXTheme.accent))
+                                .offset(x: 2, y: -1)
                         }
-                    } else {
+                    }
+                    .contentShape(Circle())
+                } else {
+                    HStack(spacing: 4) {
+                        Text("/")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(skillActive ? QMXTheme.accent : (isSkillHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary))
                         Text(selectedSkillIDs.isEmpty ? "技能" : "技能 \(selectedSkillIDs.count)")
                             .font(QMXTypography.label)
+                            .foregroundStyle(skillActive ? QMXTheme.textPrimary : (isSkillHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary))
                     }
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                skillActive
+                                    ? QMXTheme.accentSoft
+                                    : (isSkillHovered ? QMXTheme.sidebarHoverRow : Color.clear)
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
                 }
-                .foregroundStyle(
-                    showSkillPopover || !selectedSkillIDs.isEmpty ? QMXTheme.textPrimary : QMXTheme.textSecondary
-                )
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .fill(
-                            showSkillPopover || !selectedSkillIDs.isEmpty
-                                ? QMXTheme.quickEntryPillFillActive
-                                : QMXTheme.surfaceRaised.opacity(0.7)
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
             }
             .buttonStyle(.plain)
+            .onHover { inside in
+                withAnimation(.easeOut(duration: 0.14)) { isSkillHovered = inside }
+            }
             .popover(isPresented: $showSkillPopover, arrowEdge: .top) {
                 skillPopoverContent
             }
@@ -470,7 +514,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     arrowEdge: .top,
                     minMenuWidth: 184,
                     customTint: QMXTheme.textSecondary,
-                    customFill: Color.clear
+                    customFill: Color.clear,
+                    showBorder: false,
+                    useCapsule: true,
+                    hoverFill: QMXTheme.sidebarHoverRow
                 ) {
                     Text(activeModelName)
                         .font(isCompact ? QMXTypography.caption : QMXTypography.label)
@@ -496,11 +543,18 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 } label: {
                     Image(systemName: "mic")
                         .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(QMXTheme.textSecondary)
+                        .foregroundStyle(isMicHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
                         .frame(width: 28, height: 28)
-                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                        .background(
+                            Circle()
+                                .fill(isMicHovered ? QMXTheme.sidebarHoverRow : Color.clear)
+                        )
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    withAnimation(.easeOut(duration: 0.14)) { isMicHovered = inside }
+                }
                 .help("语音输入")
             }
 
@@ -587,11 +641,6 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                         .font(.system(size: 13))
                         .foregroundStyle(QMXTheme.textPrimary)
                         .onChange(of: refQuery) { _ in refSelectedIndex = 0 }
-                        .onSubmit {
-                            if filteredCandidates.indices.contains(refSelectedIndex) {
-                                toggleCandidate(filteredCandidates[refSelectedIndex])
-                            }
-                        }
                     if !refQuery.isEmpty {
                         Button {
                             refQuery = ""
@@ -680,80 +729,94 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(filteredCandidates.prefix(60).enumerated()), id: \.element.id) { index, candidate in
-                                let selected = contextRefs.contains { $0.id == candidate.id }
-                                let hovered = hoveredRefID == candidate.id || index == refSelectedIndex
-                                let color = kindColor(candidate.kind)
-                                Button {
-                                    toggleCandidate(candidate)
-                                } label: {
-                                    HStack(spacing: 11) {
-                                        Image(systemName: kindIcon(candidate.kind))
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(color)
-                                            .frame(width: 28, height: 28)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
-                                                    .fill(color.opacity(selected ? 0.2 : 0.12))
-                                            )
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(candidate.title)
-                                                .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                                                .foregroundStyle(QMXTheme.textPrimary)
-                                                .lineLimit(1)
-                                            Text(candidate.subtitle)
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(QMXTheme.textTertiary)
-                                                .lineLimit(1)
-                                        }
-
-                                        Spacer(minLength: 8)
-
-                                        if selected {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .font(.system(size: 15))
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(filteredCandidates.enumerated()), id: \.element.id) { index, candidate in
+                                    let selected = contextRefs.contains { $0.id == candidate.id }
+                                    let atLimit = !selected && contextRefs.count >= 8
+                                    let hovered = hoveredRefID == candidate.id || index == refSelectedIndex
+                                    let color = kindColor(candidate.kind)
+                                    Button {
+                                        toggleCandidate(candidate)
+                                    } label: {
+                                        HStack(spacing: 11) {
+                                            Image(systemName: kindIcon(candidate.kind))
+                                                .font(.system(size: 13, weight: .medium))
                                                 .foregroundStyle(color)
-                                        } else if hovered {
-                                            Text("引用")
-                                                .font(.system(size: 11, weight: .medium))
-                                                .foregroundStyle(QMXTheme.textSecondary)
-                                                .padding(.horizontal, 8)
-                                                .frame(height: 22)
+                                                .frame(width: 28, height: 28)
                                                 .background(
-                                                    Capsule(style: .continuous)
-                                                        .fill(QMXTheme.surfaceMuted)
+                                                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 1, style: .continuous)
+                                                        .fill(color.opacity(selected ? 0.2 : 0.12))
                                                 )
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(candidate.title)
+                                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                                    .foregroundStyle(QMXTheme.textPrimary)
+                                                    .lineLimit(1)
+                                                Text(candidate.subtitle)
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(QMXTheme.textTertiary)
+                                                    .lineLimit(1)
+                                            }
+
+                                            Spacer(minLength: 8)
+
+                                            if selected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.system(size: 15))
+                                                    .foregroundStyle(color)
+                                            } else if atLimit {
+                                                Text("已达上限")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(QMXTheme.textTertiary)
+                                            } else if hovered {
+                                                Text("引用")
+                                                    .font(.system(size: 11, weight: .medium))
+                                                    .foregroundStyle(QMXTheme.textSecondary)
+                                                    .padding(.horizontal, 8)
+                                                    .frame(height: 22)
+                                                    .background(
+                                                        Capsule(style: .continuous)
+                                                            .fill(QMXTheme.surfaceMuted)
+                                                    )
+                                            }
                                         }
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 48)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
+                                                .fill(
+                                                    selected
+                                                        ? color.opacity(0.10)
+                                                        : (hovered ? QMXTheme.quickEntryRowHover : .clear)
+                                                )
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
+                                                .strokeBorder(selected ? color.opacity(0.35) : .clear, lineWidth: 0.85)
+                                        )
+                                        .opacity(atLimit ? 0.55 : 1.0)
+                                        .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous))
                                     }
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 48)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
-                                            .fill(
-                                                selected
-                                                    ? color.opacity(0.10)
-                                                    : (hovered ? QMXTheme.quickEntryRowHover : .clear)
-                                            )
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
-                                            .strokeBorder(selected ? color.opacity(0.35) : .clear, lineWidth: 0.85)
-                                    )
-                                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { inside in
-                                    hoveredRefID = inside ? candidate.id : (hoveredRefID == candidate.id ? nil : hoveredRefID)
+                                    .buttonStyle(.plain)
+                                    .disabled(atLimit)
+                                    .id(candidate.id)
+                                    .onHover { inside in
+                                        hoveredRefID = inside ? candidate.id : (hoveredRefID == candidate.id ? nil : hoveredRefID)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onChange(of: refSelectedIndex) { nextIndex in
+                            guard filteredCandidates.indices.contains(nextIndex) else { return }
+                            proxy.scrollTo(filteredCandidates[nextIndex].id, anchor: .center)
+                        }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
 
@@ -761,9 +824,9 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
             // Footer
             HStack(spacing: 8) {
-                Text("点击多选挂载 · 最多引用 8 项")
+                Text(contextRefs.count >= 8 ? "已达 8 项引用上限，移除后可再选" : "点击多选挂载 · 最多引用 8 项")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(QMXTheme.textTertiary)
+                    .foregroundStyle(contextRefs.count >= 8 ? QMXTheme.warning : QMXTheme.textTertiary)
                 Spacer()
                 if !contextRefs.isEmpty {
                     Button("清空已选") {
@@ -789,8 +852,15 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     private func installPaletteKeyMonitor() {
         removePaletteKeyMonitor()
         paletteKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags.intersection([.command, .option, .control]).isEmpty else { return event }
+            guard showRefPopover || showSkillPopover else { return event }
+            let activeInputClient = (event.window ?? NSApp.keyWindow)?.firstResponder as? NSTextInputClient
+            let hasMarkedText = activeInputClient?.hasMarkedText() == true
+            guard ComposerPaletteModel.shouldHandlePaletteKeyEvent(
+                hasMarkedText: hasMarkedText,
+                modifiers: event.modifierFlags
+            ) else {
+                return event
+            }
             let key: ComposerPaletteKey?
             switch event.keyCode {
             case 126: key = .up
@@ -849,7 +919,6 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textPrimary)
                     .onChange(of: skillQuery) { _ in skillSelectedIndex = 0 }
-                    .onSubmit { acceptHighlightedSkill() }
             }
             .padding(.horizontal, 11)
             .frame(height: 34)
@@ -886,23 +955,30 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(groups, id: \.source) { group in
-                                Text(group.source)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.top, 6)
-                                ForEach(group.items) { skill in
-                                    skillCandidateRow(skill)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(groups, id: \.source) { group in
+                                    Text(group.source)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(QMXTheme.textTertiary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.top, 6)
+                                    ForEach(group.items) { skill in
+                                        skillCandidateRow(skill)
+                                            .id(skill.skillId)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onChange(of: skillSelectedIndex) { nextIndex in
+                            guard orderedSkills.indices.contains(nextIndex) else { return }
+                            proxy.scrollTo(orderedSkills[nextIndex].skillId, anchor: .center)
+                        }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
 
@@ -931,8 +1007,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
     private func skillCandidateRow(_ skill: DiscoverableSkill) -> some View {
         let selected = selectedSkillIDs.contains(skill.skillId)
-        let highlighted = filteredSkills.indices.contains(skillSelectedIndex)
-            && filteredSkills[skillSelectedIndex].skillId == skill.skillId
+        let highlighted = orderedSkills.indices.contains(skillSelectedIndex)
+            && orderedSkills[skillSelectedIndex].skillId == skill.skillId
         return Button {
             toggleSkill(skill)
         } label: {
@@ -1003,32 +1079,46 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     }
 
     private func updatePalette(for value: String) {
-        let resourceTrigger = ComposerPaletteModel.trigger(in: value, mode: .resourceMention)
-        let skillTrigger = ComposerPaletteModel.trigger(in: value, mode: .skillInvocation)
-        if let resourceTrigger {
+        if keepPopoverOpenOnTriggerRemoval {
+            keepPopoverOpenOnTriggerRemoval = false
+            activePaletteTrigger = nil
+            return
+        }
+        guard let trigger = ComposerPaletteModel.activeTrigger(in: value) else {
+            dismissedPaletteToken = nil
+            if showRefPopover || showSkillPopover {
+                showRefPopover = false
+                showSkillPopover = false
+                activePaletteMode = nil
+                activePaletteTrigger = nil
+            }
+            return
+        }
+        if dismissedPaletteToken == trigger.rawToken {
+            return
+        }
+        dismissedPaletteToken = nil
+        switch trigger.mode {
+        case .resourceMention:
             activePaletteMode = .resourceMention
-            activePaletteTrigger = resourceTrigger
-            refQuery = resourceTrigger.query
+            activePaletteTrigger = trigger
+            refQuery = trigger.query
+            refSelectedIndex = 0
             showSkillPopover = false
             if !showRefPopover {
                 showRefPopover = true
                 Task { await loadResourceCandidates() }
             }
-        } else if let skillTrigger {
+        case .skillInvocation:
             activePaletteMode = .skillInvocation
-            activePaletteTrigger = skillTrigger
-            skillQuery = skillTrigger.query
+            activePaletteTrigger = trigger
+            skillQuery = trigger.query
             skillSelectedIndex = 0
             showRefPopover = false
             if !showSkillPopover {
                 showSkillPopover = true
                 Task { await loadSkills() }
             }
-        } else if showRefPopover || showSkillPopover {
-            showRefPopover = false
-            showSkillPopover = false
-            activePaletteMode = nil
-            activePaletteTrigger = nil
         }
     }
 
@@ -1036,7 +1126,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         let isResources = showRefPopover && activePaletteMode == .resourceMention
         let isSkills = showSkillPopover && activePaletteMode == .skillInvocation
         guard isResources || isSkills else { return false }
-        let count = isResources ? filteredCandidates.count : filteredSkills.count
+        let count = isResources ? filteredCandidates.count : orderedSkills.count
         switch key {
         case .up, .down:
             let index = isResources ? refSelectedIndex : skillSelectedIndex
@@ -1048,11 +1138,13 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             if isResources {
                 if count > 0 { toggleCandidate(filteredCandidates[min(refSelectedIndex, count - 1)]) }
             } else if count > 0 {
-                toggleSkill(filteredSkills[min(skillSelectedIndex, count - 1)])
+                toggleSkill(orderedSkills[min(skillSelectedIndex, count - 1)])
             }
             return true
         case .escape:
-            removeActiveTrigger()
+            if let trigger = activePaletteTrigger {
+                dismissedPaletteToken = trigger.rawToken
+            }
             showRefPopover = false
             showSkillPopover = false
             activePaletteMode = nil
@@ -1061,20 +1153,20 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         }
     }
 
-    private func removeActiveTrigger() {
+    private func removeActiveTrigger(keepOpen: Bool = true) {
         guard let trigger = activePaletteTrigger,
               let range = Range(trigger.range, in: text),
-              String(text[range]) == "\(trigger.mode.trigger)\(trigger.query)" else {
+              String(text[range]) == trigger.rawToken else {
             activePaletteTrigger = nil
             return
         }
+        keepPopoverOpenOnTriggerRemoval = keepOpen
         text.removeSubrange(range)
         activePaletteTrigger = nil
-        activePaletteMode = nil
     }
 
     private func toggleSkill(_ skill: DiscoverableSkill) {
-        removeActiveTrigger()
+        removeActiveTrigger(keepOpen: true)
         if let index = selectedSkillIDs.firstIndex(of: skill.skillId) {
             selectedSkillIDs.remove(at: index)
         } else {
@@ -1083,8 +1175,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     }
 
     private func acceptHighlightedSkill() {
-        guard filteredSkills.indices.contains(skillSelectedIndex) else { return }
-        toggleSkill(filteredSkills[skillSelectedIndex])
+        guard orderedSkills.indices.contains(skillSelectedIndex) else { return }
+        toggleSkill(orderedSkills[skillSelectedIndex])
     }
 
     private func loadResourceCandidates() async {
@@ -1147,10 +1239,11 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     }
 
     private func toggleCandidate(_ candidate: QuickEntryContextCandidate) {
-        removeActiveTrigger()
         if let idx = contextRefs.firstIndex(where: { $0.id == candidate.id }) {
+            removeActiveTrigger(keepOpen: true)
             contextRefs.remove(at: idx)
         } else if contextRefs.count < 8 {
+            removeActiveTrigger(keepOpen: true)
             contextRefs.append(candidate.asRef)
         }
     }

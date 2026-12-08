@@ -83,13 +83,23 @@ async function requestJSON(
   return { ok: res.ok, status: res.status, data };
 }
 
-export async function fetchSheetIndex(assetBaseUrl: string): Promise<SheetIndexItem[]> {
+export async function fetchSheetIndexStrict(assetBaseUrl: string): Promise<SheetIndexItem[]> {
   const origin = deriveApiOrigin(assetBaseUrl);
-  if (!origin) return [];
+  if (!origin) throw new Error("未连接到本地服务");
   const response = await requestJSON(`${origin}/api/sheet/index?limit=100`);
-  if (!response.ok || !response.data || typeof response.data !== "object") return [];
+  if (!response.ok || !response.data || typeof response.data !== "object") {
+    throw new Error(`加载工作区表格失败 (${response.status || "网络错误"})`);
+  }
   const data = response.data as { items?: SheetIndexItem[] };
   return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function fetchSheetIndex(assetBaseUrl: string): Promise<SheetIndexItem[]> {
+  try {
+    return await fetchSheetIndexStrict(assetBaseUrl);
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchEmbedData(

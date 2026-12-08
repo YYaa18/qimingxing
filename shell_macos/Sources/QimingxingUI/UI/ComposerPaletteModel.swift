@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// The composer keeps resource mentions and skill invocations as separate palettes.
@@ -16,6 +17,8 @@ struct ComposerPaletteTrigger: Equatable, Sendable {
     /// Half-open UTF-16 range, matching AppKit's NSTextView selection coordinates.
     let range: NSRange
 
+    var rawToken: String { "\(mode.trigger)\(query)" }
+
     func textByRemoving(from text: String) -> String {
         guard let range = Range(range, in: text) else { return text }
         return String(text[..<range.lowerBound]) + String(text[range.upperBound...])
@@ -24,6 +27,8 @@ struct ComposerPaletteTrigger: Equatable, Sendable {
 
 /// Pure parsing, filtering, grouping and keyboard navigation for both palettes.
 enum ComposerPaletteModel {
+    static let maxDisplayedResources = 60
+
     /// The rightmost trigger token opens a palette. It must start the text or
     /// follow whitespace, and its query cannot contain a path slash. This
     /// deliberately rejects email addresses, URLs and filesystem paths.
@@ -35,7 +40,7 @@ enum ComposerPaletteModel {
         while tokenEnd > text.startIndex {
             let precedingWhitespace = text[..<tokenEnd].lastIndex(where: \.isWhitespace)
             let tokenStart = precedingWhitespace.map(text.index(after:)) ?? text.startIndex
-            if text[tokenStart] == mode.trigger {
+            if tokenStart < tokenEnd, text[tokenStart] == mode.trigger {
                 let query = String(text[text.index(after: tokenStart)..<tokenEnd])
                 guard !query.contains("/") else { return nil }
                 if mode == .skillInvocation, tokenStart != text.startIndex {
@@ -53,6 +58,23 @@ enum ComposerPaletteModel {
             tokenEnd = precedingWhitespace
         }
         return nil
+    }
+
+    /// Resolves the active trigger when both `@` and `/` may appear in the draft:
+    /// the rightmost trigger wins so a previous mention never blocks a newer `/skill`.
+    static func activeTrigger(in text: String) -> ComposerPaletteTrigger? {
+        let resource = trigger(in: text, mode: .resourceMention)
+        let skill = trigger(in: text, mode: .skillInvocation)
+        switch (resource, skill) {
+        case let (lhs?, rhs?):
+            return rhs.range.location > lhs.range.location ? rhs : lhs
+        case let (lhs?, nil):
+            return lhs
+        case let (nil, rhs?):
+            return rhs
+        case (nil, nil):
+            return nil
+        }
     }
 
     static func resources(
@@ -78,6 +100,14 @@ enum ComposerPaletteModel {
         }
     }
 
+    static func displayedResources(
+        _ candidates: [QuickEntryContextCandidate],
+        query: String,
+        category: String = "all"
+    ) -> [QuickEntryContextCandidate] {
+        Array(resources(candidates, query: query, category: category).prefix(maxDisplayedResources))
+    }
+
     static func skills(
         _ candidates: [DiscoverableSkill],
         query: String,
@@ -101,10 +131,34 @@ enum ComposerPaletteModel {
     static func skillGroups(_ skills: [DiscoverableSkill]) -> [(source: String, items: [DiscoverableSkill])] {
         let order = ["启明星", "经验", "Claude Code", "Agent Skills", "其他来源"]
         let grouped = Dictionary(grouping: skills) { $0.sourceGroup }
-        return order.compactMap { source in
+        var result: [(source: String, items: [DiscoverableSkill])] = order.compactMap { source in
             guard let items = grouped[source], !items.isEmpty else { return nil }
             return (source, items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
         }
+        let extraSources = grouped.keys
+            .filter { !order.contains($0) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        for source in extraSources {
+            if let items = grouped[source], !items.isEmpty {
+                result.append((source, items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }))
+            }
+        }
+        return result
+    }
+
+    /// Flat skill list matching the exact visual order rendered by `skillGroups(_:)`.
+    static func orderedSkills(_ skills: [DiscoverableSkill]) -> [DiscoverableSkill] {
+        skillGroups(skills).flatMap(\.items)
+    }
+
+    /// Ensures global key monitors never hijack active IME composition or modified shortcuts (e.g. Shift+Return).
+    static func shouldHandlePaletteKeyEvent(
+        hasMarkedText: Bool,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        guard !hasMarkedText else { return false }
+        let relevant = modifiers.intersection(.deviceIndependentFlagsMask)
+        return relevant.intersection([.shift, .command, .option, .control]).isEmpty
     }
 
     static func movedHighlight(_ index: Int, delta: Int, count: Int) -> Int {

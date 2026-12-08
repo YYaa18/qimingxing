@@ -2690,7 +2690,9 @@ final class BrainClient: ObservableObject {
             integrityOK: (raw["integrity_ok"] as? Bool) ?? true,
             securityRiskLevel: (raw["security_risk_level"] as? String) ?? "low",
             securityBlocked: (raw["security_blocked"] as? Bool) ?? false,
-            path: (raw["path"] as? String) ?? ""
+            path: (raw["path"] as? String) ?? "",
+            disabledByUser: (raw["disabled_by_user"] as? Bool) ?? false,
+            securityReason: (raw["security_reason"] as? String) ?? ""
         )
     }
 
@@ -2701,10 +2703,15 @@ final class BrainClient: ObservableObject {
             guard let obj = JSONHelper.dict(from: data) else { return nil }
             let items = (obj["items"] as? [[String: Any]] ?? []).compactMap(Self.skillItem)
             let external = (obj["external"] as? [[String: Any]] ?? []).compactMap(Self.skillItem)
+            let clientSkills = (obj["client_skills"] as? [[String: Any]] ?? []).compactMap(Self.discoverableSkill)
             return SkillsSnapshot(
                 autoLearn: (obj["auto_learn"] as? Bool) ?? true,
                 items: items,
-                external: external
+                external: external,
+                compatEnabled: (obj["compat_enabled"] as? Bool) ?? true,
+                compatExtraRoots: (obj["compat_extra_roots"] as? [String]) ?? [],
+                compatDisabledIDs: (obj["compat_disabled_ids"] as? [String]) ?? [],
+                clientSkills: clientSkills
             )
         } catch {
             return nil
@@ -2787,6 +2794,22 @@ final class BrainClient: ObservableObject {
     func saveSkillAutoLearn(_ enabled: Bool) async -> Bool {
         let (ok, _) = await saveSettings(["skills": ["auto_learn": enabled]])
         return ok
+    }
+
+    func saveCompatSkillsSettings(
+        enabled: Bool? = nil,
+        extraReadonlyRoots: [String]? = nil,
+        disabledSkillIDs: [String]? = nil
+    ) async -> (Bool, String) {
+        var patch: [String: Any] = [:]
+        if let enabled { patch["enabled"] = enabled }
+        if let extraReadonlyRoots { patch["extra_readonly_roots"] = extraReadonlyRoots }
+        if let disabledSkillIDs { patch["disabled_skill_ids"] = disabledSkillIDs }
+        let result = await saveSettings(["compat_skills": patch])
+        if result.0 {
+            discoverableSkillsCachedAt = nil
+        }
+        return result
     }
 
     private static func scheduledTaskItem(_ raw: [String: Any]) -> ScheduledTaskListItem? {

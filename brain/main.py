@@ -184,11 +184,7 @@ def create_app(
     from brain.skills.client_catalog import ClientSkillCatalog
     from brain.skills.external_store import ExternalSkillStore
 
-    client_skill_catalog = (
-        ClientSkillCatalog(cfg.tools.compat_skills)
-        if cfg.tools.compat_skills.enabled
-        else None
-    )
+    client_skill_catalog = ClientSkillCatalog(cfg.tools.compat_skills)
     external_skill_store = (
         ExternalSkillStore(cfg.tools.external_skills, backend)
         if cfg.tools.external_skills.enabled
@@ -264,6 +260,23 @@ def create_app(
         wiki_organizer=wiki_organizer,
     )
     hub.task_runner = task_runner
+    from brain.sheet.task_executor import SheetTaskExecutor
+
+    sheet_task_executor = SheetTaskExecutor(
+        wiki_root=Path(str(cfg.wiki.root_dir)).expanduser(),
+        task_runner=task_runner,
+        redact=cfg.redact_secrets,
+    )
+    task_runner.sheet_task_executor = sheet_task_executor
+
+    async def _trigger_sheet_row(sheet_path: str, row_id: str, trigger: str) -> Optional[str]:
+        res = await sheet_task_executor.trigger_row(sheet_path, row_id, trigger=trigger)
+        if not res.get("ok"):
+            return None
+        return str(res.get("message") or f"已启动任务行 {row_id}")
+
+    if getattr(active_scheduler, "on_sheet_row_trigger", None) is None:
+        active_scheduler.on_sheet_row_trigger = _trigger_sheet_row
 
     trace_query_service = TraceQueryService(backend)
     trace_emitter = (
@@ -390,6 +403,10 @@ def create_app(
                     await wiki_organizer.stop()
                 except Exception:
                     logger.debug("Wiki organizer shutdown degraded", exc_info=True)
+            try:
+                await sheet_task_executor.shutdown()
+            except Exception:
+                logger.debug("Sheet task executor shutdown degraded", exc_info=True)
             await task_runner.shutdown()
             try:
                 await proposal_service.stop()
@@ -474,6 +491,7 @@ def create_app(
     app.state.tool_registry = hub.tool_registry
     app.state.scheduler = active_scheduler
     app.state.task_runner = task_runner
+    app.state.sheet_task_executor = sheet_task_executor
     app.state.trace_query_service = trace_query_service
     app.state.trace_emitter = trace_emitter
     app.state.proposal_service = proposal_service
@@ -569,6 +587,7 @@ def create_app(
         external_skill_store=external_skill_store,
         client_skill_catalog=client_skill_catalog,
         vein_store=vein_store,
+        sheet_task_executor=sheet_task_executor,
     )
     app.include_router(build_memory_router(deps=deps))
 

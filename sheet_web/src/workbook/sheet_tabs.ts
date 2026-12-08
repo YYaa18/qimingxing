@@ -4,6 +4,7 @@ export interface SheetTabsCallbacks {
   onSelect: (sheetId: string) => void;
   onAdd: () => void;
   onRename: (sheetId: string, newName: string) => void;
+  onCancelRename?: () => void;
   onDelete: (sheetId: string) => void;
 }
 
@@ -90,22 +91,33 @@ export class SheetTabsBar {
     input.focus();
     input.select();
 
-    const commit = () => {
+    let settled = false;
+    let cancelled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
       const next = input.value.trim();
-      if (next && next !== sheet.name) {
-        this.callbacks.onRename(sheet.sheet_id, next);
-      } else {
-        this.callbacks.onSelect(sheet.sheet_id);
+      if (cancelled || !next || next === sheet.name) {
+        if (this.callbacks.onCancelRename) {
+          this.callbacks.onCancelRename();
+        } else {
+          this.callbacks.onSelect(sheet.sheet_id);
+        }
+        return;
       }
+      this.callbacks.onRename(sheet.sheet_id, next);
     };
-    input.addEventListener("blur", commit);
+    input.addEventListener("blur", finish);
     input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        input.blur();
+        finish();
       } else if (e.key === "Escape") {
-        input.value = sheet.name;
-        input.blur();
+        e.preventDefault();
+        cancelled = true;
+        finish();
       }
     });
   }

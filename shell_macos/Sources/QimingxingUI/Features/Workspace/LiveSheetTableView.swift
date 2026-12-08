@@ -29,6 +29,12 @@ typealias SheetSaveOpsHandler = @MainActor (
     _ ops: [[String: Any]]
 ) async -> (ok: Bool, message: String, revision: String)
 
+typealias SheetSaveTableHandler = @MainActor (
+    _ sheetPath: String,
+    _ baseRevision: String,
+    _ table: [String: Any]
+) async -> (ok: Bool, message: String, revision: String)
+
 typealias SheetAIFillHandler = @MainActor (
     _ sheetPath: String,
     _ baseRevision: String,
@@ -96,9 +102,12 @@ struct WorkspaceSmartTablePane: View {
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
+    var onSaveTable: SheetSaveTableHandler? = nil
     var onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)? = nil
     var onOpenDoc: (@MainActor (_ docPath: String, _ title: String) -> Void)? = nil
     var onConvertMode: (@MainActor (_ direction: String, _ sourcePath: String, _ sheet: String, _ range: String) -> Void)? = nil
+    var onRunRowTask: (@MainActor (_ sheetPath: String, _ rowId: String) -> Void)? = nil
+    var onCancelRowTask: (@MainActor (_ sheetPath: String, _ rowId: String) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -125,9 +134,12 @@ struct WorkspaceSmartTablePane: View {
                 onUploadAttachment: onUploadAttachment,
                 onDownloadAttachment: onDownloadAttachment,
                 onProposalApplied: onProposalApplied,
+                onSaveTable: onSaveTable,
                 onOpenAIDrawer: onOpenAIDrawer,
                 onOpenDoc: onOpenDoc,
-                onConvertMode: onConvertMode
+                onConvertMode: onConvertMode,
+                onRunRowTask: onRunRowTask,
+                onCancelRowTask: onCancelRowTask
             )
         }
     }
@@ -187,9 +199,12 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     let onUploadAttachment: SheetUploadAttachmentHandler
     let onDownloadAttachment: SheetDownloadAttachmentHandler
     let onProposalApplied: @MainActor () -> Void
+    let onSaveTable: SheetSaveTableHandler?
     let onOpenAIDrawer: (@MainActor (_ prefillPrompt: String?, _ toggle: Bool) -> Void)?
     let onOpenDoc: (@MainActor (_ docPath: String, _ title: String) -> Void)?
     let onConvertMode: (@MainActor (_ direction: String, _ sourcePath: String, _ sheet: String, _ range: String) -> Void)?
+    let onRunRowTask: (@MainActor (_ sheetPath: String, _ rowId: String) -> Void)?
+    let onCancelRowTask: (@MainActor (_ sheetPath: String, _ rowId: String) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -225,12 +240,17 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        guard !context.coordinator.isDismantled else { return }
         context.coordinator.parent = self
-        bridge.attach(webView: webView)
+        if !bridge.hasAttachedWebView {
+            bridge.attach(webView: webView)
+        }
+        guard bridge.isAttached(to: webView) else { return }
         context.coordinator.syncSheetIfNeeded(payload: payload, theme: theme)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.isDismantled = true
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "qmxSheet")
         coordinator.parent.bridge.detach(webView: webView)
     }
@@ -239,6 +259,7 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var parent: LiveSheetWebViewRepresentable
         weak var webView: WKWebView?
+        var isDismantled = false
 
         private var loadedPath = ""
         private var loadedRevision = ""
@@ -249,8 +270,21 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
         }
 
         func syncSheetIfNeeded(payload: [String: Any], theme: String) {
+            guard !isDismantled, let webView, parent.bridge.isAttached(to: webView) else { return }
             let path = (payload["sheet_path"] as? String) ?? ""
             let revision = (payload["revision"] as? String) ?? ""
+            if path == loadedPath,
+               !revision.isEmpty,
+               revision != loadedRevision,
+               parent.bridge.lastInPlaceSyncedPath == path,
+               parent.bridge.lastInPlaceSyncedRevision == revision {
+                loadedRevision = revision
+                if theme != appliedTheme {
+                    appliedTheme = theme
+                    parent.bridge.setTheme(theme)
+                }
+                return
+            }
             if path != loadedPath || revision != loadedRevision {
                 loadedPath = path
                 loadedRevision = revision
@@ -290,14 +324,16 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.name == "qmxSheet",
+            guard !isDismantled,
+                  message.name == "qmxSheet",
                   let dict = message.body as? [String: Any],
                   let type = dict["type"] as? String
             else { return }
 
             switch type {
             case "sheet.ready":
-                parent.bridge.markSheetReady()
+                guard let webView else { return }
+                parent.bridge.markSheetReady(from: webView)
                 requestProposals()
                 requestScripts()
             case "sheet.context_changed":
@@ -327,6 +363,20 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !direction.isEmpty, !sourcePath.isEmpty else { return }
                 parent.onConvertMode?(direction, sourcePath, sheet, range)
+            case "sheet.run_row_task":
+                let path = ((dict["sheet_path"] as? String) ?? (parent.payload["sheet_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let rowId = ((dict["row_id"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !path.isEmpty, !rowId.isEmpty else { return }
+                parent.onRunRowTask?(path, rowId)
+            case "sheet.cancel_row_task":
+                let path = ((dict["sheet_path"] as? String) ?? (parent.payload["sheet_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let rowId = ((dict["row_id"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !path.isEmpty, !rowId.isEmpty else { return }
+                parent.onCancelRowTask?(path, rowId)
             case "sheet.ask_ai":
                 let requestId = (dict["request_id"] as? String) ?? ""
                 let prompt = ((dict["prompt"] as? String) ?? "")
@@ -359,6 +409,34 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                 }
             case "sheet.refresh_proposals":
                 requestProposals()
+            case "sheet.save":
+                let path = ((dict["sheet_path"] as? String) ?? (parent.payload["sheet_path"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let revision = (dict["base_revision"] as? String)
+                    ?? (parent.payload["revision"] as? String)
+                    ?? ""
+                let tablePayload = (dict["table"] as? [String: Any])
+                    ?? (dict["workbook"] as? [String: Any])
+                guard !path.isEmpty, let tablePayload, let onSaveTable = parent.onSaveTable else {
+                    parent.bridge.sendSaveResult(
+                        ok: false,
+                        message: "无法保存工作簿内容。",
+                        revision: revision
+                    )
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await onSaveTable(path, revision, tablePayload)
+                    if result.ok, !result.revision.isEmpty, self.loadedPath == path {
+                        self.loadedRevision = result.revision
+                    }
+                    self.parent.bridge.sendSaveResult(
+                        ok: result.ok,
+                        message: result.message,
+                        revision: result.revision
+                    )
+                }
             case "sheet.save_ops":
                 let path = (parent.payload["sheet_path"] as? String) ?? ""
                 let revision = (dict["base_revision"] as? String)

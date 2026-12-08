@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import QimingxingUI
@@ -58,6 +59,51 @@ final class ComposerPaletteTests: XCTestCase {
         XCTAssertEqual(ComposerPaletteModel.skillGroups(filtered).map(\.source), ["启明星", "经验", "Claude Code", "Agent Skills", "其他来源"])
         XCTAssertEqual(ComposerPaletteModel.skills(filtered, query: "MAN").map(\.skillId), ["managed"])
         XCTAssertEqual(ComposerPaletteModel.skills(filtered, query: "", safetyBlockedIDs: ["managed"]).count, 4)
+    }
+
+    func testTrailingWhitespaceAndNewlineDoNotCrashTriggerParser() {
+        for text in [" ", "   ", "\n", "你好 ", "你好\n", "第一行\n第二行  ", "@资料 ", "/skill\n"] {
+            _ = ComposerPaletteModel.trigger(in: text, mode: .resourceMention)
+            _ = ComposerPaletteModel.trigger(in: text, mode: .skillInvocation)
+            _ = ComposerPaletteModel.activeTrigger(in: text)
+        }
+        XCTAssertNil(ComposerPaletteModel.activeTrigger(in: "你好 "))
+        XCTAssertNil(ComposerPaletteModel.activeTrigger(in: "你好\n"))
+        XCTAssertEqual(ComposerPaletteModel.activeTrigger(in: "@资料 ")?.query, "资料")
+        XCTAssertEqual(ComposerPaletteModel.activeTrigger(in: "/review\n")?.query, "review")
+    }
+
+    func testActiveTriggerPrefersRightmostToken() throws {
+        let skill = try XCTUnwrap(ComposerPaletteModel.activeTrigger(in: "参考 @预算 /review"))
+        XCTAssertEqual(skill.mode, .skillInvocation)
+        XCTAssertEqual(skill.query, "review")
+
+        let resource = try XCTUnwrap(ComposerPaletteModel.activeTrigger(in: "用 /review 检查 @预算"))
+        XCTAssertEqual(resource.mode, .resourceMention)
+        XCTAssertEqual(resource.query, "预算")
+    }
+
+    func testOrderedSkillsMatchesGroupedVisualOrder() {
+        let skills = [
+            skill("z_codex", source: "codex"),
+            skill("b_managed", source: "managed"),
+            skill("a_managed", source: "managed"),
+            skill("c_claude", source: "claude"),
+            skill("d_learned", source: "learned"),
+        ]
+        let groups = ComposerPaletteModel.skillGroups(skills)
+        let ordered = ComposerPaletteModel.orderedSkills(skills)
+        XCTAssertEqual(ordered.map(\.skillId), groups.flatMap(\.items).map(\.skillId))
+        XCTAssertEqual(ordered.map(\.skillId), ["a_managed", "b_managed", "d_learned", "c_claude", "z_codex"])
+    }
+
+    func testPaletteKeyMonitorGuardsIMEAndModifiedShortcuts() {
+        XCTAssertTrue(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: false, modifiers: []))
+        XCTAssertFalse(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: true, modifiers: []))
+        XCTAssertFalse(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: false, modifiers: [.shift]))
+        XCTAssertFalse(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: false, modifiers: [.command]))
+        XCTAssertFalse(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: false, modifiers: [.option]))
+        XCTAssertFalse(ComposerPaletteModel.shouldHandlePaletteKeyEvent(hasMarkedText: false, modifiers: [.control]))
     }
 
     func testPayloadIncludesSelectedSkillIDsWithoutMutatingReferences() {

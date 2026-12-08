@@ -26,3 +26,4 @@ class RouteDeps:
     external_skill_store: Any = None
     client_skill_catalog: Any = None
     vein_store: Any = None
+    sheet_task_executor: Any = None

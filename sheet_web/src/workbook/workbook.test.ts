@@ -193,3 +193,154 @@ describe("Workbook row/col mutations, skins, and markdown export", () => {
     expect(md).toContain("| 研发 | 100 |");
   });
 });
+
+describe("Workbook keyboard, IME, context menu, and sheet tab interactions", () => {
+  it("ignores workbook shortcuts while typing inside inputs and respects IME composition", async () => {
+    const { WorkbookEngine } = await import("./workbook_engine");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const toasts: string[] = [];
+    const engine = new WorkbookEngine({
+      postMessage: () => {},
+      showToast: (text) => toasts.push(text),
+    });
+    engine.mount(container);
+    engine.load(samplePayload() as unknown as Parameters<typeof engine.load>[0]);
+
+    const searchInput = container.querySelector<HTMLInputElement>("#wb-search-input")!;
+    expect(searchInput).not.toBeNull();
+
+    // Pressing Cmd+B inside an input must not format cell A1
+    const keyInInput = new KeyboardEvent("keydown", {
+      key: "b",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    searchInput.dispatchEvent(keyInInput);
+    expect(keyInInput.defaultPrevented).toBe(false);
+
+    // IME composing Enter in formula bar must not commit prematurely
+    const formulaInput = container.querySelector<HTMLInputElement>(".wb-formula-input")!;
+    formulaInput.value = "拼音组合中";
+    const imeEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(imeEnter, "isComposing", { value: true });
+    formulaInput.dispatchEvent(imeEnter);
+    expect(imeEnter.defaultPrevented).toBe(false);
+
+    // Search action from native host toolbar filters cells
+    const handled = engine.handleMessage({
+      type: "sheet.toolbar_action",
+      action: "search",
+      query: "研发部",
+    } as unknown as Parameters<typeof engine.handleMessage>[0]);
+    expect(handled).toBe(true);
+    expect(container.querySelectorAll("td.wb-cell.is-search-hit").length).toBeGreaterThan(0);
+
+    // Deleting a sheet shows an undo-hint toast
+    const closeButtons = container.querySelectorAll<HTMLButtonElement>(".wb-tab-close");
+    closeButtons[1]?.click();
+    expect(toasts.some((msg) => msg.includes("⌘Z"))).toBe(true);
+
+    engine.destroy();
+    container.remove();
+  });
+
+  it("cancels inactive sheet tab rename on Escape without switching active sheet", async () => {
+    const { WorkbookEngine } = await import("./workbook_engine");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const engine = new WorkbookEngine({
+      postMessage: () => {},
+      showToast: () => {},
+    });
+    engine.mount(container);
+    engine.load(samplePayload() as unknown as Parameters<typeof engine.load>[0]);
+
+    const tabs = container.querySelectorAll<HTMLButtonElement>(".wb-tab-label");
+    expect(tabs[0]?.textContent).toBe("总预算");
+    expect(tabs[1]?.textContent).toBe("汇总");
+
+    // Double-click inactive second tab to rename, then press Escape
+    tabs[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const renameInput = container.querySelector<HTMLInputElement>(".wb-tab-input")!;
+    expect(renameInput).not.toBeNull();
+    renameInput.value = "新名字";
+
+    // IME composing Enter should not close rename input
+    const imeEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(imeEnter, "isComposing", { value: true });
+    renameInput.dispatchEvent(imeEnter);
+    expect(container.querySelector(".wb-tab-input")).not.toBeNull();
+
+    // Escape cancels rename and keeps first sheet active
+    renameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(engine.getContextSnapshot()?.active_view).toBe("总预算");
+    expect(container.querySelectorAll(".wb-tab-label")[1]?.textContent).toBe("汇总");
+
+    engine.destroy();
+    container.remove();
+  });
+
+  it("supports keyboard navigation and restores focus in SheetContextMenu", async () => {
+    const { SheetContextMenu } = await import("../core/context_menu");
+    const trigger = document.createElement("button");
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const menu = new SheetContextMenu();
+    let clicked = "";
+    menu.show(40, 40, [
+      { type: "item", label: "第一项", onSelect: () => { clicked = "1"; } },
+      { type: "item", label: "禁用项", disabled: true, onSelect: () => { clicked = "2"; } },
+      { type: "item", label: "第三项", onSelect: () => { clicked = "3"; } },
+    ]);
+
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>(".qmx-context-item"));
+    expect(document.activeElement).toBe(items[0]);
+
+    // ArrowDown skips disabled item and moves to item 3
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(items[2]);
+
+    // Escape closes menu and restores focus to trigger
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(document.querySelector(".qmx-context-menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(clicked).toBe("");
+    trigger.remove();
+  });
+
+  it("selects entire row or column when right-clicking headers", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const renderer = new WorkbookGridRenderer(container, {
+      onSelect: () => {},
+      onEditCommit: () => {},
+      onColResize: () => {},
+      onContextMenu: () => {},
+    });
+    const payload = samplePayload();
+    const sheet = payload.sheets[0];
+    const engine = new OfflineFormulaEngine();
+    engine.rebuild(payload);
+    renderer.render(sheet, payload.styles, new MergeIndex(sheet.merges), engine, false);
+
+    // Right-click row header 3 (index 2)
+    const rowHeader = container.querySelector<HTMLElement>('th.wb-row-header[data-row="2"]')!;
+    rowHeader.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(renderer.getSelection()).toEqual({ r1: 2, c1: 0, r2: 2, c2: 9 });
+
+    // Right-click col header C (index 2)
+    const colHeader = container.querySelector<HTMLElement>('th.wb-col-header[data-col="2"]')!;
+    colHeader.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(renderer.getSelection()).toEqual({ r1: 0, c1: 2, r2: 19, c2: 2 });
+
+    renderer.destroy();
+    container.remove();
+  });
+});

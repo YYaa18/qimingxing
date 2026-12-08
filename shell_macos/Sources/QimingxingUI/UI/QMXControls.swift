@@ -1,18 +1,13 @@
 import SwiftUI
 
-/// Quiet precision toolbar chrome aligned across all workbench spaces (concentric 8pt container around 6pt controls).
+/// Quiet precision recessed capsule chrome aligned across all workbench spaces (borderless soft trough).
 extension View {
     func qmxGlassCapsule(height: CGFloat = 30) -> some View {
-        let radius = QMXTheme.controlRadius + 2
-        return self
+        self
             .frame(height: height)
             .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                Capsule(style: .continuous)
                     .fill(QMXTheme.driveGlassTrack)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(QMXTheme.driveGlassBorder, lineWidth: 0.75)
             )
     }
 }
@@ -44,7 +39,7 @@ struct QMXAdaptiveSearchControl: View {
                             .offset(x: -5, y: 6)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous))
+                .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
             .qmxGlassCapsule(height: 30)
@@ -128,16 +123,66 @@ struct QMXSearchField: View {
                 .accessibilityLabel("清空搜索")
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(width: width, height: 30)
         .background(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(QMXTheme.driveGlassTrack)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-        )
+    }
+}
+
+/// Shared icon-only Grid/List toggle pill aligned between Docs/Sheets and Veins toolbars.
+struct QMXViewModeToggle<Value: Hashable>: View {
+    let options: [(value: Value, icon: String, help: String)]
+    @Binding var selection: Value
+
+    @State private var hoveredValue: Value? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let active = selection == option.value
+                let hovered = hoveredValue == option.value
+                Button {
+                    withAnimation(reduceMotion ? nil : .qmxSnap) {
+                        selection = option.value
+                    }
+                } label: {
+                    Image(systemName: option.icon)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(
+                            active
+                                ? QMXTheme.textPrimary
+                                : (hovered ? QMXTheme.textSecondary : QMXTheme.textTertiary)
+                        )
+                        .frame(width: 28, height: 24)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(
+                                    active
+                                        ? QMXTheme.driveGlassControlActive
+                                        : (hovered ? QMXTheme.sidebarHoverRow : .clear)
+                                )
+                                .shadow(
+                                    color: active ? QMXTheme.driveGlassActiveShadow : .clear,
+                                    radius: 2,
+                                    y: 0.75
+                                )
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(option.help)
+                .accessibilityLabel(option.help)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .onHover { inside in
+                    hoveredValue = inside ? option.value : (hoveredValue == option.value ? nil : hoveredValue)
+                }
+            }
+        }
+        .padding(.horizontal, 3)
     }
 }
 
@@ -151,6 +196,10 @@ struct QMXSegmentedControl<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     var style: Style = .segmented
+
+    @State private var hoveredIndex: Int? = nil
+    @Namespace private var thumbNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(options: [(value: Value, title: String)], selection: Binding<Value>, style: Style = .segmented) {
         self.options = options
@@ -169,60 +218,60 @@ struct QMXSegmentedControl<Value: Hashable>: View {
 
     private var segmentedBody: some View {
         HStack(spacing: 2) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                optionButton(option, activeStyle: .segmented)
+            ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
+                optionButton(option, index: idx)
             }
         }
         .padding(3)
         .background(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(QMXTheme.driveGlassTrack)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
         )
     }
 
     private var toolbarBody: some View {
         HStack(spacing: 2) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                optionButton(option, activeStyle: .toolbar)
+            ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
+                optionButton(option, index: idx)
             }
         }
         .padding(2)
         .qmxGlassCapsule(height: 30)
     }
 
-    private func optionButton(_ option: (value: Value, title: String), activeStyle: Style) -> some View {
+    private func optionButton(_ option: (value: Value, title: String), index: Int) -> some View {
         let active = selection == option.value
+        let hovered = hoveredIndex == index
         return Button {
-            withAnimation(.qmxSnap) {
+            withAnimation(reduceMotion ? nil : .qmxSnap) {
                 selection = option.value
             }
         } label: {
             Text(option.title)
                 .font(QMXTypography.label)
-                .foregroundStyle(active ? QMXTheme.textPrimary : QMXTheme.textSecondary)
-                .padding(.horizontal, 10)
+                .fontWeight(active ? .semibold : .medium)
+                .foregroundStyle(
+                    active
+                        ? QMXTheme.textPrimary
+                        : (hovered ? QMXTheme.textPrimary.opacity(0.86) : QMXTheme.textSecondary)
+                )
+                .padding(.horizontal, 11)
                 .frame(height: 26)
                 .background {
-                    if active && activeStyle == .toolbar {
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    if active {
+                        Capsule(style: .continuous)
                             .fill(QMXTheme.driveGlassControlActive)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                                    .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
-                            )
-                    } else if active {
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(QMXTheme.driveGlassControlActive)
+                            .shadow(color: QMXTheme.driveGlassActiveShadow, radius: 2, y: 0.75)
+                            .matchedGeometryEffect(id: "qmxSegmentedThumb", in: thumbNamespace)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
+        .onHover { inside in
+            hoveredIndex = inside ? index : (hoveredIndex == index ? nil : hoveredIndex)
+        }
     }
 }
 
@@ -461,6 +510,9 @@ struct QMXDropdownButton<Label: View>: View {
     var showChevron: Bool = true
     var customTint: Color? = nil
     var customFill: Color? = nil
+    var showBorder: Bool = true
+    var useCapsule: Bool = false
+    var hoverFill: Color? = nil
     @ViewBuilder let label: () -> Label
 
     @State private var isPresented = false
@@ -470,6 +522,9 @@ struct QMXDropdownButton<Label: View>: View {
     var body: some View {
         Group {
             if let customTint, let customFill {
+                let activeFill = hoverFill ?? QMXTheme.surfaceMuted.opacity(0.78)
+                let fill = (isHovering || isPresented) ? activeFill : customFill
+                let border = isPresented ? QMXTheme.cardBorderHover : QMXTheme.hairline
                 Button {
                     isPresented.toggle()
                 } label: {
@@ -485,15 +540,28 @@ struct QMXDropdownButton<Label: View>: View {
                     .foregroundStyle(customTint)
                     .padding(.horizontal, 9)
                     .frame(height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(isHovering || isPresented ? QMXTheme.surfaceMuted.opacity(0.78) : customFill)
+                    .background {
+                        if useCapsule {
+                            Capsule(style: .continuous).fill(fill)
+                        } else {
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous).fill(fill)
+                        }
+                    }
+                    .overlay {
+                        if showBorder {
+                            if useCapsule {
+                                Capsule(style: .continuous).strokeBorder(border, lineWidth: 0.75)
+                            } else {
+                                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                    .strokeBorder(border, lineWidth: 0.75)
+                            }
+                        }
+                    }
+                    .contentShape(
+                        useCapsule
+                            ? AnyShape(Capsule(style: .continuous))
+                            : AnyShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .strokeBorder(isPresented ? QMXTheme.cardBorderHover : QMXTheme.hairline, lineWidth: 0.75)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
                 }
                 .buttonStyle(TactileButtonStyle(haptic: nil))
                 .onHover { hovering in

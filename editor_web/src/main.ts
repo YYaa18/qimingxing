@@ -17,7 +17,7 @@ import { common, createLowlight } from "lowlight";
 import { Callout, DocImage, MediaEmbed, WikiLink } from "./extensions";
 import { SheetEmbedNode } from "./embeds/sheetEmbedNode";
 import { MetricPillNode } from "./embeds/metricPillNode";
-import { fetchSheetIndex, sheetIndexPath, type SheetIndexItem } from "./embeds/embedClient";
+import { fetchSheetIndexStrict, sheetIndexPath, type SheetIndexItem } from "./embeds/embedClient";
 import { docToMarkdown, markdownToHtml } from "./markdownCodec";
 import {
   acceptAllHunksInEditor,
@@ -170,6 +170,8 @@ class LiveDocApp {
   private readonly outlinePopoverEl = document.getElementById("doc-outline-popover")!;
   private readonly metaPillEl = document.getElementById("doc-meta-pill")!;
   private outlineOpen = false;
+  private mediaPopoverToken = 0;
+  private mediaPopoverOutsideHandler: ((event: PointerEvent) => void) | null = null;
 
   private readonly slashMenu: SlashMenuController;
   private readonly bubbleMenu: BubbleMenuController;
@@ -462,7 +464,7 @@ class LiveDocApp {
       if (event.key === "Escape") {
         if (!this.mediaPopoverEl.classList.contains("hidden")) {
           event.preventDefault();
-          this.hideMediaPopover();
+          this.hideMediaPopover(true);
           return;
         }
         if (this.inlineAI.isOpen()) {
@@ -781,9 +783,42 @@ class LiveDocApp {
     this.scheduleContextPush(80);
   }
 
-  private hideMediaPopover(): void {
+  private hideMediaPopover(restoreEditorFocus = false): void {
+    this.mediaPopoverToken += 1;
+    if (this.mediaPopoverOutsideHandler) {
+      window.removeEventListener("pointerdown", this.mediaPopoverOutsideHandler, true);
+      this.mediaPopoverOutsideHandler = null;
+    }
     this.mediaPopoverEl.classList.add("hidden");
     this.mediaPopoverEl.innerHTML = "";
+    if (restoreEditorFocus) {
+      this.editor?.commands.focus();
+    }
+  }
+
+  private bindMediaPopoverOutsideClose(): void {
+    if (this.mediaPopoverOutsideHandler) {
+      window.removeEventListener("pointerdown", this.mediaPopoverOutsideHandler, true);
+    }
+    this.mediaPopoverOutsideHandler = (event: PointerEvent) => {
+      if (this.mediaPopoverEl.classList.contains("hidden")) return;
+      if (event.target instanceof Node && this.mediaPopoverEl.contains(event.target)) return;
+      this.hideMediaPopover(false);
+    };
+    window.addEventListener("pointerdown", this.mediaPopoverOutsideHandler, true);
+  }
+
+  private positionMediaPopover(): void {
+    try {
+      const shellRect = this.editorColumnEl.getBoundingClientRect();
+      const coords = this.editor!.view.coordsAtPos(this.editor!.state.selection.from);
+      const rawTop = Math.max(12, coords.bottom - shellRect.top + 10);
+      const popHeight = this.mediaPopoverEl.offsetHeight || 200;
+      const maxTop = Math.max(12, shellRect.height - popHeight - 16);
+      this.mediaPopoverEl.style.top = `${Math.min(rawTop, maxTop)}px`;
+    } catch {
+      this.mediaPopoverEl.style.top = "64px";
+    }
   }
 
   private openMediaPopover(kind: MediaInsertKind): void {
@@ -921,8 +956,9 @@ class LiveDocApp {
     this.inlineAI.close();
     this.slashMenu.hide();
     this.bubbleMenu.hide();
+    this.hideMediaPopover(false);
+    const token = ++this.mediaPopoverToken;
 
-    this.mediaPopoverEl.innerHTML = "";
     const header = document.createElement("div");
     header.className = "inline-ai-header";
     const titleSpan = document.createElement("span");
@@ -933,8 +969,7 @@ class LiveDocApp {
     closeBtn.className = "inline-ai-esc";
     closeBtn.textContent = "Esc";
     closeBtn.addEventListener("click", () => {
-      this.hideMediaPopover();
-      this.editor?.commands.focus();
+      this.hideMediaPopover(true);
     });
     header.append(titleSpan, closeBtn);
     this.mediaPopoverEl.appendChild(header);
@@ -943,8 +978,13 @@ class LiveDocApp {
     body.className = "media-popover-body";
     const select = document.createElement("select");
     select.className = "media-popover-input";
+    select.disabled = true;
     select.innerHTML = `<option value="">正在加载工作区表格…</option>`;
     body.appendChild(select);
+
+    const errorRow = document.createElement("div");
+    errorRow.className = "media-popover-error hidden";
+    body.appendChild(errorRow);
 
     const extraInput = document.createElement("input");
     extraInput.type = "text";
@@ -952,7 +992,7 @@ class LiveDocApp {
     extraInput.placeholder =
       kind === "sheet"
         ? "可选：视图 ID 或自由表范围（如 A1:G20）"
-        : "指标表达式后缀（如 agg=count 或 agg=sum&col=amount 或 cell=E18）";
+        : "聚合表达式（如 agg=count 或 agg=sum&col=amount）";
     if (kind === "metric") {
       extraInput.value = "agg=count";
     }
@@ -964,47 +1004,41 @@ class LiveDocApp {
     insertBtn.type = "button";
     insertBtn.className = "inline-ai-btn inline-ai-btn-primary";
     insertBtn.textContent = kind === "sheet" ? "插入实时表格" : "插入指标芯片";
+    insertBtn.disabled = true;
     footer.appendChild(insertBtn);
     body.appendChild(footer);
 
     this.mediaPopoverEl.appendChild(body);
     this.mediaPopoverEl.classList.remove("hidden");
+    this.positionMediaPopover();
+    this.bindMediaPopoverOutsideClose();
 
-    try {
-      const shellRect = this.editorColumnEl.getBoundingClientRect();
-      const coords = this.editor.view.coordsAtPos(this.editor.state.selection.from);
-      this.mediaPopoverEl.style.top = `${Math.max(12, coords.bottom - shellRect.top + 10)}px`;
-    } catch {
-      this.mediaPopoverEl.style.top = "64px";
-    }
-
-    let items: SheetIndexItem[] = [];
-    try {
-      items = await fetchSheetIndex(this.assetBaseUrl);
-    } catch {
-      items = [];
-    }
-    select.innerHTML = "";
-    if (items.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "工作区暂无可嵌入表格";
-      select.appendChild(opt);
-    } else {
-      for (const item of items) {
-        const opt = document.createElement("option");
-        opt.value = sheetIndexPath(item);
-        const badge = item.kind === "workbook" ? "[自由表]" : "[智能表]";
-        opt.textContent = `${badge} ${item.title || item.sheet_path}`;
-        select.appendChild(opt);
+    const syncExtraFieldForSelection = () => {
+      const path = select.value.trim();
+      const isWorkbook = path.endsWith(".qsheet.json");
+      insertBtn.disabled = !path;
+      if (kind === "sheet") {
+        extraInput.placeholder = isWorkbook
+          ? "可选：自由表范围（如 A1:G20）"
+          : "可选：筛选视图 ID（留空展示默认视图）";
+      } else {
+        extraInput.placeholder = isWorkbook
+          ? "自由表单元格（如 cell=C6 或 sheet=预算总览&cell=C6）"
+          : "聚合表达式（如 agg=count 或 agg=sum&col=amount）";
+        const cur = extraInput.value.trim();
+        if (isWorkbook && (cur === "" || cur === "agg=count")) {
+          extraInput.value = "cell=A1";
+        } else if (!isWorkbook && (cur === "" || cur === "cell=A1")) {
+          extraInput.value = "agg=count";
+        }
       }
-    }
+    };
 
     const commit = () => {
       const path = select.value.trim();
-      if (!path || !this.editor) return;
+      if (!path || !this.editor || insertBtn.disabled) return;
       const extra = extraInput.value.trim();
-      this.hideMediaPopover();
+      this.hideMediaPopover(false);
       if (kind === "sheet") {
         const attrs: Record<string, unknown> = { path, height: 320 };
         if (path.endsWith(".qsheet.json")) {
@@ -1019,7 +1053,8 @@ class LiveDocApp {
           .insertContent([{ type: "sheetEmbed", attrs }, { type: "paragraph" }])
           .run();
       } else {
-        const expr = extra ? `${path}#${extra}` : `${path}#agg=count`;
+        const fallback = path.endsWith(".qsheet.json") ? "cell=A1" : "agg=count";
+        const expr = extra ? `${path}#${extra}` : `${path}#${fallback}`;
         this.editor
           .chain()
           .focus()
@@ -1030,18 +1065,90 @@ class LiveDocApp {
       this.scheduleContextPush(80);
     };
 
+    select.addEventListener("change", syncExtraFieldForSelection);
     insertBtn.addEventListener("click", commit);
-    extraInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.isComposing) {
+
+    body.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") {
         e.preventDefault();
         commit();
       } else if (e.key === "Escape") {
         e.preventDefault();
-        this.hideMediaPopover();
-        this.editor?.commands.focus();
+        e.stopPropagation();
+        this.hideMediaPopover(true);
       }
     });
-    window.setTimeout(() => select.focus(), 20);
+
+    const loadIndex = async () => {
+      select.disabled = true;
+      insertBtn.disabled = true;
+      errorRow.classList.add("hidden");
+      errorRow.innerHTML = "";
+      select.innerHTML = `<option value="">正在加载工作区表格…</option>`;
+
+      let items: SheetIndexItem[] = [];
+      let loadError = "";
+      try {
+        items = await fetchSheetIndexStrict(this.assetBaseUrl);
+      } catch (err) {
+        loadError = err instanceof Error ? err.message : "加载工作区表格失败";
+      }
+      if (token !== this.mediaPopoverToken || this.mediaPopoverEl.classList.contains("hidden")) {
+        return;
+      }
+
+      select.innerHTML = "";
+      if (loadError) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "无法获取工作区表格";
+        select.appendChild(opt);
+        select.disabled = true;
+        insertBtn.disabled = true;
+        errorRow.classList.remove("hidden");
+        const msgSpan = document.createElement("span");
+        msgSpan.textContent = loadError;
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "inline-ai-btn";
+        retryBtn.textContent = "重试";
+        retryBtn.addEventListener("click", () => {
+          void loadIndex();
+        });
+        errorRow.append(msgSpan, retryBtn);
+        this.positionMediaPopover();
+        return;
+      }
+
+      if (items.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "工作区暂无可嵌入表格";
+        select.appendChild(opt);
+        select.disabled = true;
+        insertBtn.disabled = true;
+        return;
+      }
+
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = sheetIndexPath(item);
+        const badge = item.kind === "workbook" ? "[自由表]" : "[智能表]";
+        opt.textContent = `${badge} ${item.title || item.sheet_path}`;
+        select.appendChild(opt);
+      }
+      select.disabled = false;
+      syncExtraFieldForSelection();
+      this.positionMediaPopover();
+      window.setTimeout(() => {
+        if (token === this.mediaPopoverToken && !this.mediaPopoverEl.classList.contains("hidden")) {
+          select.focus();
+        }
+      }, 20);
+    };
+
+    await loadIndex();
   }
 
   private setSourceMode(enabled: boolean): void {
@@ -1053,6 +1160,7 @@ class LiveDocApp {
       this.editorMountEl.classList.add("hidden");
       this.sourceEditorEl.classList.remove("hidden");
       this.inlineAI.close();
+      this.hideMediaPopover(false);
       this.bubbleMenu.hide();
       this.slashMenu.hide();
       this.sourceEditorEl.focus();

@@ -432,6 +432,13 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
                 for item in (compat_raw.get("extra_readonly_roots") or [])
                 if str(item).strip()
             ],
+            disabled_skill_ids=list(
+                dict.fromkeys(
+                    str(item).strip()
+                    for item in (compat_raw.get("disabled_skill_ids") or [])
+                    if str(item).strip()
+                )
+            ),
         ),
         external_skills=ExternalSkillsConfig(
             enabled=bool(external_raw.get("enabled", True)),
@@ -1127,6 +1134,7 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "max_file_bytes": cfg.tools.compat_skills.max_file_bytes,
             "ttl_seconds": cfg.tools.compat_skills.ttl_seconds,
             "extra_readonly_roots": list(cfg.tools.compat_skills.extra_readonly_roots),
+            "disabled_skill_ids": list(cfg.tools.compat_skills.disabled_skill_ids),
         },
         "external_skills": {
             "enabled": cfg.tools.external_skills.enabled,
@@ -1711,6 +1719,35 @@ def save_settings_to_yaml(
                 learn_profile = str(skills_up.get("learn_profile") or "").strip()
                 if learn_profile:
                     sk_sec["learn_profile"] = learn_profile
+
+    compat_up = updates.get("compat_skills")
+    if isinstance(compat_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            cs_sec = tools_sec.setdefault("compat_skills", {})
+            if isinstance(cs_sec, dict):
+                if "enabled" in compat_up:
+                    cs_sec["enabled"] = bool(compat_up["enabled"])
+                if "extra_readonly_roots" in compat_up and isinstance(
+                    compat_up["extra_readonly_roots"], list
+                ):
+                    cs_sec["extra_readonly_roots"] = list(
+                        dict.fromkeys(
+                            str(item).strip()
+                            for item in compat_up["extra_readonly_roots"]
+                            if str(item).strip()
+                        )
+                    )
+                if "disabled_skill_ids" in compat_up and isinstance(
+                    compat_up["disabled_skill_ids"], list
+                ):
+                    cs_sec["disabled_skill_ids"] = list(
+                        dict.fromkeys(
+                            str(item).strip()
+                            for item in compat_up["disabled_skill_ids"]
+                            if str(item).strip()
+                        )
+                    )
 
     external_up = updates.get("external_skills")
     if isinstance(external_up, dict):

@@ -36,6 +36,16 @@ export function serializeSheetEmbedMarkdown(attrs: Record<string, unknown>): str
   return `:::sheet-embed{${parts.join(" ")}}:::`;
 }
 
+export const SHEET_EMBED_UPDATED_EVENT = "qmx:sheet-embed-updated";
+
+export function notifySheetEmbedUpdated(path: string): void {
+  const clean = path.trim();
+  if (!clean || typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(SHEET_EMBED_UPDATED_EVENT, { detail: { path: clean } }),
+  );
+}
+
 export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
   name: "sheetEmbed",
   group: "block",
@@ -124,6 +134,7 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
 
       const switcher = document.createElement("select");
       switcher.className = "qmx-embed-switcher";
+      switcher.setAttribute("aria-label", "切换表格视图或工作表");
       switcher.style.display = "none";
 
       const refreshBtn = document.createElement("button");
@@ -131,6 +142,7 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
       refreshBtn.className = "qmx-embed-btn";
       refreshBtn.textContent = "↻";
       refreshBtn.title = "刷新实时数据";
+      refreshBtn.setAttribute("aria-label", "刷新实时数据");
 
       const openBtn = document.createElement("button");
       openBtn.type = "button";
@@ -142,19 +154,51 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
       removeBtn.className = "qmx-embed-btn";
       removeBtn.textContent = "×";
       removeBtn.title = "移除嵌入块";
+      removeBtn.setAttribute("aria-label", "移除嵌入块");
 
       controls.append(switcher, refreshBtn, openBtn, removeBtn);
       header.append(titleWrap, controls);
+
+      const noticeEl = document.createElement("div");
+      noticeEl.className = "qmx-embed-notice hidden";
+      noticeEl.setAttribute("role", "status");
 
       const body = document.createElement("div");
       body.className = "qmx-embed-body";
       body.style.maxHeight = `${Number(node.attrs.height || 320)}px`;
       body.innerHTML = `<div class="qmx-embed-state">正在加载实时表格…</div>`;
 
-      card.append(header, body);
+      card.append(header, noticeEl, body);
 
+      let currentNode = node;
       let currentAttrs = { ...node.attrs };
       let currentRevision = "";
+      let loadSeq = 0;
+      let noticeTimer: number | null = null;
+
+      const showNotice = (message: string, isError: boolean) => {
+        if (noticeTimer !== null) {
+          window.clearTimeout(noticeTimer);
+          noticeTimer = null;
+        }
+        noticeEl.textContent = message;
+        noticeEl.className = `qmx-embed-notice${isError ? " is-error" : ""}`;
+        if (!isError) {
+          noticeTimer = window.setTimeout(() => {
+            noticeEl.className = "qmx-embed-notice hidden";
+            noticeEl.textContent = "";
+          }, 2600);
+        }
+      };
+
+      const clearNotice = () => {
+        if (noticeTimer !== null) {
+          window.clearTimeout(noticeTimer);
+          noticeTimer = null;
+        }
+        noticeEl.className = "qmx-embed-notice hidden";
+        noticeEl.textContent = "";
+      };
 
       const updateNodeAttr = (patch: Record<string, unknown>) => {
         currentAttrs = { ...currentAttrs, ...patch };
@@ -169,11 +213,14 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
       };
 
       const load = async () => {
+        const seq = ++loadSeq;
         const path = String(currentAttrs.path || "").trim();
         if (!path) {
           body.innerHTML = `<div class="qmx-embed-state">未指定表格路径</div>`;
           return;
         }
+        refreshBtn.disabled = true;
+        refreshBtn.classList.add("is-loading");
         try {
           const data = await fetchEmbedData(this.options.getAssetBaseUrl(), {
             path,
@@ -181,12 +228,20 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
             sheet: String(currentAttrs.sheet || ""),
             range: String(currentAttrs.range || ""),
           });
+          if (seq !== loadSeq) return;
           currentRevision = data.revision;
+          clearNotice();
           renderLoaded(data);
         } catch (err) {
+          if (seq !== loadSeq) return;
           body.innerHTML = `<div class="qmx-embed-state is-error">${escapeHtml(
             err instanceof Error ? err.message : "加载失败",
           )}</div>`;
+        } finally {
+          if (seq === loadSeq) {
+            refreshBtn.disabled = false;
+            refreshBtn.classList.remove("is-loading");
+          }
         }
       };
 
@@ -242,20 +297,31 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
             const val = row[col.column_id];
             td.textContent = val === null || val === undefined ? "" : String(val);
             td.title = "双击原地编辑并同步回源表";
-            td.addEventListener("dblclick", () => {
+            td.addEventListener("dblclick", (event) => {
+              event.stopPropagation();
               beginInlineEdit(td, td.textContent || "", async (nextVal) => {
-                const res = await saveEmbedCell(this.options.getAssetBaseUrl(), {
-                  path: data.path,
-                  base_revision: currentRevision,
-                  row_id: rowId,
-                  column_id: col.column_id,
-                  value: nextVal,
-                });
-                if (res.ok && res.revision) {
-                  currentRevision = res.revision;
-                  td.textContent = nextVal;
-                } else {
-                  await load();
+                try {
+                  const res = await saveEmbedCell(this.options.getAssetBaseUrl(), {
+                    path: data.path,
+                    base_revision: currentRevision,
+                    row_id: rowId,
+                    column_id: col.column_id,
+                    value: nextVal,
+                  });
+                  if (res.ok) {
+                    if (res.revision) currentRevision = res.revision;
+                    clearNotice();
+                    notifySheetEmbedUpdated(data.path);
+                    return { ok: true };
+                  }
+                  const errMsg = res.detail || "保存失败，已恢复原值";
+                  showNotice(errMsg, true);
+                  return { ok: false, error: errMsg };
+                } catch (err) {
+                  const errMsg =
+                    err instanceof Error ? err.message : "保存失败，已恢复原值";
+                  showNotice(errMsg, true);
+                  return { ok: false, error: errMsg };
                 }
               });
             });
@@ -269,7 +335,7 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
         if (data.truncated) {
           const foot = document.createElement("div");
           foot.className = "qmx-embed-foot";
-          foot.textContent = `已展示前 ${data.rows.length} / ${data.total_rows} 行 · 点击右上角在完整表格中查看`;
+          foot.textContent = `已展示前 ${data.rows.length} / ${data.total_rows} 行`;
           body.appendChild(foot);
         }
       };
@@ -309,18 +375,43 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
             }
             const cell = rowObj.cells[colLetter];
             td.textContent = cell?.v !== undefined ? String(cell.v) : cell?.f || "";
+            td.title = "双击原地编辑并同步回源表";
             const ref = `${colLetter}${rowObj.row}`;
-            td.addEventListener("dblclick", () => {
-              beginInlineEdit(td, cell?.f || td.textContent || "", async (nextVal) => {
-                const res = await saveEmbedCell(this.options.getAssetBaseUrl(), {
-                  path: data.path,
-                  base_revision: currentRevision,
-                  sheet: data.sheet_name,
-                  cell_ref: ref,
-                  value: nextVal,
-                });
-                if (res.ok) await load();
-              });
+            td.addEventListener("dblclick", (event) => {
+              event.stopPropagation();
+              const displayBefore = td.textContent || "";
+              const initialInput = cell?.f || displayBefore;
+              beginInlineEdit(
+                td,
+                initialInput,
+                async (nextVal) => {
+                  try {
+                    const res = await saveEmbedCell(this.options.getAssetBaseUrl(), {
+                      path: data.path,
+                      base_revision: currentRevision,
+                      sheet: data.sheet_name,
+                      cell_ref: ref,
+                      value: nextVal,
+                    });
+                    if (res.ok) {
+                      if (res.revision) currentRevision = res.revision;
+                      clearNotice();
+                      notifySheetEmbedUpdated(data.path);
+                      await load();
+                      return { ok: true };
+                    }
+                    const errMsg = res.detail || "保存失败，已恢复原值";
+                    showNotice(errMsg, true);
+                    return { ok: false, error: errMsg };
+                  } catch (err) {
+                    const errMsg =
+                      err instanceof Error ? err.message : "保存失败，已恢复原值";
+                    showNotice(errMsg, true);
+                    return { ok: false, error: errMsg };
+                  }
+                },
+                displayBefore,
+              );
             });
             tr.appendChild(td);
           }
@@ -362,22 +453,56 @@ export const SheetEmbedNode = Node.create<SheetEmbedOptions>({
         if (typeof getPos === "function") {
           const pos = getPos();
           if (typeof pos === "number") {
-            editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run();
+            editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
           }
         }
       });
 
       void load();
-      return { dom: card };
+      return {
+        dom: card,
+        stopEvent: (event: Event) => {
+          const target = event.target;
+          return target instanceof Node && card.contains(target);
+        },
+        ignoreMutation: () => true,
+        update: (updatedNode) => {
+          if (updatedNode.type.name !== currentNode.type.name) return false;
+          const prev = currentAttrs;
+          const next = updatedNode.attrs;
+          currentNode = updatedNode;
+          currentAttrs = { ...next };
+          body.style.maxHeight = `${Number(next.height || 320)}px`;
+          const queryChanged =
+            String(prev.path || "") !== String(next.path || "") ||
+            String(prev.view || "") !== String(next.view || "") ||
+            String(prev.sheet || "") !== String(next.sheet || "") ||
+            String(prev.range || "") !== String(next.range || "");
+          if (queryChanged) {
+            void load();
+          }
+          return true;
+        },
+        destroy: () => {
+          loadSeq += 1;
+          if (noticeTimer !== null) {
+            window.clearTimeout(noticeTimer);
+            noticeTimer = null;
+          }
+        },
+      };
     };
   },
 });
 
-function beginInlineEdit(
+export function beginInlineEdit(
   td: HTMLTableCellElement,
   initial: string,
-  onCommit: (next: string) => Promise<void>,
+  onCommit: (next: string) => Promise<{ ok: boolean; error?: string }>,
+  fallbackDisplay?: string,
 ): void {
+  if (td.querySelector("input")) return;
+  const restoreText = fallbackDisplay ?? initial;
   const input = document.createElement("input");
   input.type = "text";
   input.className = "qmx-embed-cell-input";
@@ -393,27 +518,41 @@ function beginInlineEdit(
     done = true;
     const next = input.value;
     if (!save || next === initial) {
-      td.textContent = initial;
+      td.textContent = restoreText;
       return;
     }
     td.textContent = next;
-    await onCommit(next);
+    td.classList.add("is-saving");
+    try {
+      const result = await onCommit(next);
+      if (!result.ok) {
+        td.textContent = restoreText;
+      }
+    } finally {
+      td.classList.remove("is-saving");
+    }
   };
   input.addEventListener("blur", () => void finish(true));
+  input.addEventListener("dblclick", (e) => e.stopPropagation());
   const stopKeyboardPropagation = (event: KeyboardEvent) => {
     event.stopPropagation();
     event.stopImmediatePropagation();
   };
-  input.addEventListener("keydown", (e) => {
-    stopKeyboardPropagation(e);
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void finish(true);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      void finish(false);
-    }
-  }, true);
+  input.addEventListener(
+    "keydown",
+    (e) => {
+      stopKeyboardPropagation(e);
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        void finish(false);
+      }
+    },
+    true,
+  );
   input.addEventListener("keypress", stopKeyboardPropagation, true);
   input.addEventListener("keyup", stopKeyboardPropagation, true);
 }

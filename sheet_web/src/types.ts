@@ -87,6 +87,7 @@ export interface SheetPayload {
   rows: SheetRow[];
   active_view?: string;
   theme?: "light" | "dark";
+  metadata?: Record<string, unknown>;
   read_only?: boolean;
   relation_targets?: Record<string, RelationTarget[]>;
 }
@@ -190,7 +191,21 @@ export type IncomingBridgeMessage =
       column_id: string;
       asset: SheetAttachment | null;
     }
-  | { type: "sheet.attachment_result"; ok: boolean; message: string };
+  | { type: "sheet.attachment_result"; ok: boolean; message: string }
+  | {
+      type: "sheet.row_task_result";
+      action: "run" | "cancel";
+      row_id: string;
+      ok: boolean;
+      message: string;
+      bg_task_id?: string;
+    }
+  | {
+      type: "sheet.sync_rows";
+      sheet_path: string;
+      revision: string;
+      rows: SheetRow[];
+    };
 
 export type OutgoingBridgeMessage =
   | { type: "sheet.ready" }

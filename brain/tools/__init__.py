@@ -71,10 +71,12 @@ from brain.tools.screen_tool import ScreenUnderstandTool
 from brain.tools.sheet_tools import (
     DocInsertSheetEmbedTool,
     SheetControlViewTool,
+    SheetCreateTaskBoardTool,
     SheetLinkDocTool,
     SheetProposeDiffTool,
     SheetQueryTool,
     SheetReadTool,
+    SheetRunRowTaskTool,
     SheetRunScriptTool,
     SheetSaveViewTool,
     SheetScriptSaveTool,
@@ -181,6 +183,8 @@ def build_default_tool_registry(
     registry.register(WorkbookConvertModeTool())
     registry.register(DocInsertSheetEmbedTool())
     registry.register(SheetLinkDocTool())
+    registry.register(SheetCreateTaskBoardTool())
+    registry.register(SheetRunRowTaskTool())
     registry.register(SheetTransformTool())
     registry.register(PDFOpsTool())
     registry.register(DocGenerateTool())
@@ -284,7 +288,9 @@ __all__ = [
     "WorkbookProposeEditsTool",
     "WorkbookReadRangeTool",
     "DocInsertSheetEmbedTool",
+    "SheetCreateTaskBoardTool",
     "SheetLinkDocTool",
+    "SheetRunRowTaskTool",
     "SheetTransformTool",
     "ShellTool",
     "PythonSandboxTool",

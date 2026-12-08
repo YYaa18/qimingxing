@@ -208,6 +208,7 @@ struct WorkspaceRootView: View {
     @FocusState var isSheetTitleFocused: Bool
     @State var isSheetAIDrawerOpen = false
     @State var sheetPreviewDocPath: String? = nil
+    @State var sheetTaskPollTask: Task<Void, Never>? = nil
     @AppStorage("qmx.sheet.aiDrawerWidth") var sheetAIDrawerWidth: Double = 380
     @State var sheetAIChatText = ""
     @State var sheetAIAttachments: [StagedAttachment] = []
@@ -703,6 +704,15 @@ struct WorkspaceRootView: View {
         if filter.usesDriveBrowser && showDriveBrowser {
             return "drive:\(filter.primarySpace.rawValue)"
         }
+        // Keep WKWebView-backed Live Doc & Smart Sheet surfaces mounted across same-space tab
+        // switches so switching tabs updates content in-place instead of destroying & recreating
+        // overlapping WKWebViews during the opacity transition.
+        if filter == .sheets {
+            return "surface:live-sheet"
+        }
+        if filter.isDocumentBacked && store.wikiPage != nil {
+            return "surface:live-doc"
+        }
         if let activeID = activeTabID {
             return "tab:\(activeID)"
         }
@@ -714,6 +724,10 @@ struct WorkspaceRootView: View {
     }
 
     func activateTab(_ tab: WorkspaceTab) {
+        if filter.isDocumentBacked, !showDriveBrowser,
+           !(tab.filter.isDocumentBacked && tab.selectionID == store.wikiPage?.path) {
+            brainClient.liveDocBridge.flushSave()
+        }
         let currentIdx = activeTabOrderIndex
         let targetIdx = currentSpaceTabs.firstIndex(where: { $0.id == tab.id }) ?? (currentIdx + 1)
         tabSwitchForward = targetIdx >= currentIdx
@@ -1130,7 +1144,7 @@ struct WorkspaceRootView: View {
         .frame(height: 40, alignment: .bottom)
         .animation(
             QMXMotion.animation(.qmxSnap, reduceMotion: reduceMotion),
-            value: activeTabContentTransitionKey
+            value: activeTabID
         )
         .background {
             ZStack(alignment: .bottom) {

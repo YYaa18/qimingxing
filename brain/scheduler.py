@@ -27,6 +27,17 @@ _EMOTION_TAG_RE = re.compile(r"^\[EMOTION:[a-zA-Z]+\]\s*")
 
 NoticeCallback = Callable[[OutputProactiveNoticePayload], Awaitable[None]]
 SoftAlertCallback = Callable[[str], Awaitable[None]]
+SheetRowTriggerCallback = Callable[[str, str, str], Awaitable[Optional[str]]]
+
+_WEEKDAY_MAP = {
+    "mon": 0, "monday": 0, "周一": 0, "星期一": 0, "1": 0,
+    "tue": 1, "tues": 1, "tuesday": 1, "周二": 1, "星期二": 1, "2": 1,
+    "wed": 2, "wednesday": 2, "周三": 2, "星期三": 2, "3": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "周四": 3, "星期四": 3, "4": 3,
+    "fri": 4, "friday": 4, "周五": 4, "星期五": 4, "5": 4,
+    "sat": 5, "saturday": 5, "周六": 5, "星期六": 5, "6": 5,
+    "sun": 6, "sunday": 6, "周日": 6, "周天": 6, "星期日": 6, "星期天": 6, "7": 6, "0": 6,
+}
 
 
 def _parse_duration_seconds(expr: str) -> Optional[float]:
@@ -73,6 +84,38 @@ def compute_next_run_at(
             target_dt = target_dt + timedelta(days=1)
         return target_dt.timestamp()
 
+    if schedule_kind == "weekly":
+        parts = expr.split()
+        if len(parts) < 2:
+            return None
+        day_spec, time_spec = parts[0].lower(), parts[1]
+        m = _DAILY_HM_RE.match(time_spec)
+        if not m:
+            return None
+        hour, minute, second = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+        if hour > 23 or minute > 59 or second > 59:
+            return None
+        days: set[int] = set()
+        if day_spec in ("weekdays", "workdays", "工作日"):
+            days = {0, 1, 2, 3, 4}
+        elif day_spec in ("weekends", "周末"):
+            days = {5, 6}
+        else:
+            for tok in re.split(r"[,，、]+", day_spec):
+                clean = tok.strip()
+                if clean in _WEEKDAY_MAP:
+                    days.add(_WEEKDAY_MAP[clean])
+        if not days:
+            return None
+        base_dt = datetime.fromtimestamp(current)
+        for offset in range(0, 8):
+            cand = (base_dt + timedelta(days=offset)).replace(
+                hour=hour, minute=minute, second=second, microsecond=0
+            )
+            if cand.weekday() in days and cand.timestamp() > current + 0.5:
+                return cand.timestamp()
+        return None
+
     if schedule_kind == "once":
         if expr.startswith("+") or expr.endswith(("s", "m", "h", "d", "S", "M", "H", "D")):
             sec = _parse_duration_seconds(expr)
@@ -109,12 +152,14 @@ class TaskScheduler:
         *,
         on_notice: Optional[NoticeCallback] = None,
         on_soft_alert: Optional[SoftAlertCallback] = None,
+        on_sheet_row_trigger: Optional[SheetRowTriggerCallback] = None,
     ) -> None:
         self.backend = backend
         self.llm_router = llm_router
         self.config = config
         self.on_notice = on_notice
         self.on_soft_alert = on_soft_alert
+        self.on_sheet_row_trigger = on_sheet_row_trigger
         self._task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
         self._lock = asyncio.Lock()
@@ -296,6 +341,33 @@ class TaskScheduler:
                 payload = {}
         except json.JSONDecodeError:
             payload = {}
+
+        if task.task_type == "sheet_row_agent":
+            sheet_path = str(payload.get("sheet_path") or "").strip()
+            row_id = str(payload.get("row_id") or "").strip()
+            if not sheet_path or not row_id or self.on_sheet_row_trigger is None:
+                return None
+            try:
+                summary = await self.on_sheet_row_trigger(sheet_path, row_id, "schedule")
+            except Exception as exc:
+                logger.warning(
+                    "sheet_row_agent trigger failed (%s#%s): %s",
+                    sheet_path,
+                    row_id,
+                    exc,
+                )
+                return None
+            if not summary:
+                return None
+            created_iso = datetime.fromtimestamp(now).isoformat(timespec="seconds")
+            return OutputProactiveNoticePayload(
+                notice_id=new_notice_id(),
+                task_id=task.task_id,
+                kind="reminder",
+                title=f"定时任务已启动：{task.title}",
+                content=summary,
+                created_at=created_iso,
+            )
 
         if task.task_type == "reminder":
             msg = str(payload.get("message") or payload.get("content") or task.title).strip()

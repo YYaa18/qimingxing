@@ -1,5 +1,6 @@
 import { Node, mergeAttributes, nodeInputRule } from "@tiptap/core";
 import { fetchMetricData } from "./embedClient";
+import { SHEET_EMBED_UPDATED_EVENT } from "./sheetEmbedNode";
 
 export interface MetricPillOptions {
   getAssetBaseUrl: () => string;
@@ -112,34 +113,78 @@ export const MetricPillNode = Node.create<MetricPillOptions>({
 
       pill.append(icon, valueEl);
 
-      if (parsed) {
+      let loadSeq = 0;
+      let isError = false;
+
+      const loadMetric = () => {
+        if (!parsed) {
+          isError = true;
+          valueEl.textContent = "—";
+          pill.classList.add("is-error");
+          pill.title = "无效的指标表达式";
+          return;
+        }
+        const seq = ++loadSeq;
+        isError = false;
+        pill.classList.remove("is-error");
+        valueEl.textContent = "…";
         void fetchMetricData(this.options.getAssetBaseUrl(), parsed)
           .then((res) => {
+            if (seq !== loadSeq) return;
+            isError = false;
+            pill.classList.remove("is-error");
             valueEl.textContent = res.display;
             pill.title = `${res.label}（点击跳转源表）`;
           })
           .catch(() => {
+            if (seq !== loadSeq) return;
+            isError = true;
             valueEl.textContent = "—";
             pill.classList.add("is-error");
-            pill.title = `指标加载失败：${expr}`;
+            pill.title = `指标加载失败：${expr}（点击重试）`;
           });
-      }
+      };
 
-      const openSheet = (event: MouseEvent | KeyboardEvent) => {
+      loadMetric();
+
+      const handleEmbedUpdated = (event: Event) => {
+        if (!parsed) return;
+        const detail = (event as CustomEvent<{ path?: string }>).detail;
+        if (detail?.path && detail.path === parsed.path) {
+          loadMetric();
+        }
+      };
+      window.addEventListener(SHEET_EMBED_UPDATED_EVENT, handleEmbedUpdated);
+
+      const activatePill = (event: MouseEvent | KeyboardEvent) => {
         event.preventDefault();
         event.stopPropagation();
+        if (isError && parsed) {
+          loadMetric();
+          return;
+        }
         if (parsed && this.options.onOpenSheet) {
           this.options.onOpenSheet(parsed.path, parsed.view || parsed.sheet || "");
         }
       };
-      pill.addEventListener("click", openSheet);
+      pill.addEventListener("click", activatePill);
       pill.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
-          openSheet(event);
+          activatePill(event);
         }
       });
 
-      return { dom: pill };
+      return {
+        dom: pill,
+        stopEvent: (event: Event) => {
+          const target = event.target;
+          return target instanceof Node && pill.contains(target);
+        },
+        destroy: () => {
+          loadSeq += 1;
+          window.removeEventListener(SHEET_EMBED_UPDATED_EVENT, handleEmbedUpdated);
+        },
+      };
     };
   },
 });
