@@ -63,6 +63,8 @@ def _task_payload(t: Any) -> Dict[str, Any]:
             )
             else []
         ),
+        "trigger_provenance": checkpoint.get("trigger_provenance"),
+        "pending_approval": checkpoint.get("pending_approval"),
         "error_message": t.error_message,
         "created_at": t.created_at,
         "started_at": t.started_at,
@@ -135,6 +137,23 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
         return JSONResponse(
             {"status": "ok" if ok else "noop", "ok": ok, "message": msg}
         )
+
+    @router.post("/api/tasks/{task_id}/approval")
+    async def resolve_task_approval(task_id: str, request: Request) -> JSONResponse:
+        client_host = request.client.host if request.client else ""
+        if client_host not in deps.loopback_hosts:
+            raise HTTPException(
+                status_code=403, detail="Task approval is restricted to localhost."
+            )
+        body = await request.json()
+        if not isinstance(body, dict) or "approved" not in body:
+            raise HTTPException(status_code=400, detail="Missing boolean 'approved' field.")
+        ok, msg = await deps.task_runner.resolve_approval(
+            task_id, approved=bool(body.get("approved"))
+        )
+        if not ok and "未找到" in msg:
+            raise HTTPException(status_code=404, detail=msg)
+        return JSONResponse({"status": "ok" if ok else "error", "ok": ok, "message": msg})
 
     @router.post("/api/tasks/{task_id}/steer")
     async def steer_background_task(task_id: str, request: Request) -> JSONResponse:

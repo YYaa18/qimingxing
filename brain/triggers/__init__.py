@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from brain.triggers.dispatcher import EventDispatcher
+from brain.triggers.engine import EventTriggerEngine
 from brain.triggers.guard import (
     EventMandatePolicy,
     TriggerGuard,
@@ -13,7 +15,9 @@ from brain.triggers.models import (
 )
 
 __all__ = [
+    "EventDispatcher",
     "EventMandatePolicy",
+    "EventTriggerEngine",
     "NormalizedTriggerEvent",
     "TriggerDecision",
     "TriggerGuard",
