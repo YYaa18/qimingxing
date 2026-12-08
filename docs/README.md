@@ -41,6 +41,7 @@
 | [DeepSeek](current/deepseek-api-adaptation.md) | API | current | DeepSeek 能力适配 |
 | [Gemini](current/gemini-api-adaptation.md) | API | current | Gemini Native 能力适配 |
 | [Provider-Agnostic Voice](adr/0004-provider-agnostic-voice.md) | ADR | accepted | 公共语音会话分层、Google Live 适配边界与语音体验增强方案 |
+| [Connector Catalog & Event Triggers](adr/0005-connector-catalog-and-event-driven-triggers.md) | ADR | proposed | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 |
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
 

@@ -57,6 +57,7 @@ from brain.memory.tasks_store import TasksStoreMixin
 from brain.memory.sheet_index import SheetIndexMixin
 from brain.memory.sheet_proposals import SheetProposalMixin
 from brain.memory.snapshot import SnapshotMixin
+from brain.memory.trigger_store import TriggerStoreMixin
 from brain.memory.wiki_index import WikiIndexMixin
 from brain.memory.wiki_outbox import WikiOutboxMixin
 from brain.memory.backend import SNAPSHOT_SCHEMA_VERSION, MemoryBackend
@@ -224,6 +225,7 @@ class SQLiteMemoryStore(
     FactsMixin,
     SkillsUsageMixin,
     TasksStoreMixin,
+    TriggerStoreMixin,
     SnapshotMixin,
     WikiIndexMixin,
     WikiOutboxMixin,
