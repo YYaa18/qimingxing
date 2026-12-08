@@ -3,13 +3,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import hashlib
 import json
 import math
+import os
 import re
 import sys
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Sequence
 
@@ -25,6 +27,7 @@ from brain.tools import (
     ToolExecutionContext,
     ToolExecutor,
     ToolRegistry,
+    ToolResult,
     WikiReadTool,
     WikiSearchTool,
     WebFetchTool,
@@ -41,6 +44,10 @@ CASE_IDS = (
     "wiki_empty_search",
     "web_search_fetch",
     "web_empty_search",
+    "chat_no_tools",
+    "single_shell_test",
+    "dynamic_file_list",
+    "tool_missing",
 )
 PLAN_STATUSES = ("accepted", "completed", "rejected", "render_failed", "fallback")
 MAX_STEPS = 8
@@ -59,6 +66,7 @@ class HarnessCase:
     prompt: str
     fixtures: Dict[str, Any]
     expected: Dict[str, Any]
+    tools: Optional[tuple[str, ...]] = None
 
 
 @dataclass
@@ -82,6 +90,8 @@ class RunResult:
     stopped_reason: str
     called_tools: List[str]
     error: str = ""
+    cached_input_tokens: int = 0
+    prompt_cache_hit_tokens: int = 0
 
     @property
     def plan_used(self) -> bool:
@@ -106,8 +116,18 @@ def load_harness_plan_cases(path: Path) -> List[HarnessCase]:
         expected = item.get("expected")
         if not prompt or not isinstance(fixtures, dict) or not isinstance(expected, dict):
             raise ValueError(f"Case {case_id} requires prompt, fixtures, and expected objects")
+        raw_tools = item.get("tools")
+        allowed_tools = {"shell_exec", "wiki_search", "wiki_read", "web_search", "web_fetch"}
+        if raw_tools is None:
+            tools = None
+        else:
+            if not isinstance(raw_tools, list) or any(tool not in allowed_tools for tool in raw_tools):
+                raise ValueError(f"Case {case_id} has invalid tools")
+            if len(set(raw_tools)) != len(raw_tools):
+                raise ValueError(f"Case {case_id} has duplicate tools")
+            tools = tuple(raw_tools)
         seen.add(case_id)
-        cases.append(HarnessCase(case_id, prompt, copy.deepcopy(fixtures), copy.deepcopy(expected)))
+        cases.append(HarnessCase(case_id, prompt, copy.deepcopy(fixtures), copy.deepcopy(expected), tools))
     missing = set(CASE_IDS) - seen
     if missing:
         raise ValueError(f"Missing HarnessMM cases: {', '.join(sorted(missing))}")
@@ -125,7 +145,29 @@ def _usage_dict(usage: Optional[LLMUsage]) -> Dict[str, Any]:
         "model": usage.model,
         "profile": usage.profile,
         "provider": usage.provider,
+        "cached_input_tokens": int(usage.cached_input_tokens or 0),
+        "prompt_cache_hit_tokens": int(usage.prompt_cache_hit_tokens or 0),
     }
+
+
+def _case_signature(cases: Sequence[HarnessCase]) -> str:
+    payload = [asdict(case) for case in sorted(cases, key=lambda case: case.id)]
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _run_id(case_id: str, arm: str, repeat: int, router_kind: str) -> str:
+    return f"{case_id}__{arm}__r{repeat}__{router_kind}"
+
+
+def _redact_value(value: Any, redact: Callable[[str], str]) -> Any:
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {_redact_value(key, redact): _redact_value(item, redact) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(item, redact) for item in value]
+    return value
 
 
 class RecordingRouter(LLMRouter):
@@ -281,6 +323,8 @@ def _scripted_usage() -> LLMUsage:
         model="scripted",
         profile="scripted",
         provider="scripted",
+        cached_input_tokens=40,
+        prompt_cache_hit_tokens=40,
     )
 
 
@@ -292,12 +336,33 @@ def _completion(content: str = "", call: Optional[tuple[str, Dict[str, Any]]] = 
 def scripted_steps(case: HarnessCase, arm: str, workspace: Path) -> List[LLMCompletionResult]:
     """A deterministic model stand-in used only by evaluator self-tests."""
     case_id = case.id
+    active_tools = list(case.tools) if case.tools is not None else ["shell_exec", "wiki_search", "wiki_read", "web_search", "web_fetch"]
     use_plan = arm == "on" and select_harness_plan_mode(
         case.prompt,
-        ["shell_exec", "wiki_search", "wiki_read", "web_search", "web_fetch"],
+        active_tools,
         permission_mode="full",
         native_web=False,
     ) != "off"
+    if case_id == "chat_no_tools":
+        return [_completion("你好，我可以协助处理本地工具、信息查询与确定性任务。")]
+    if case_id == "tool_missing":
+        return [_completion("当前没有可用工具，无法执行编译或测试。")]
+    if case_id == "single_shell_test":
+        pytest_call = ("shell_exec", {"command": "python3 -m pytest -q -- test_answer.py", "cwd": str(workspace)})
+        return [_completion(call=pytest_call), _completion("pytest 成功：1 passed。")]
+    if case_id == "dynamic_file_list":
+        find_call = ("shell_exec", {"command": "find . -name 'test_*.py'", "cwd": str(workspace)})
+        if use_plan:
+            plan = {
+                "cwd": str(workspace),
+                "steps": [
+                    {"command": "find . -name 'test_*.py'"},
+                    {"command": "python3 -m pytest -q -- {files}", "files_from": {"step": 1}},
+                ],
+            }
+            return [_completion(call=("harness_plan", plan))]
+        pytest_call = ("shell_exec", {"command": "python3 -m pytest -q -- tests/test_answer.py", "cwd": str(workspace)})
+        return [_completion(call=find_call), _completion(call=pytest_call), _completion("pytest 成功：1 passed。")]
     if case_id.startswith("shell_"):
         compile_call = ("shell_exec", {"command": "python3 -c \"list(map(lambda f: compile(open(f).read(), f, 'exec'), ['calc.py', 'test_answer.py']))\"", "cwd": str(workspace)})
         pytest_call = ("shell_exec", {"command": "python3 -m pytest -q -- test_answer.py", "cwd": str(workspace)})
@@ -387,17 +452,73 @@ class ScriptedRouter(RecordingRouter):
         return result
 
 
-def build_task_registry(config: AppConfig, provider: SearchProvider) -> ToolRegistry:
-    """The exact same direct-tool registry for both arms and all tasks."""
-    return ToolRegistry(
-        [
-            ShellTool(config.tools.shell),
-            WikiSearchTool(),
-            WikiReadTool(),
-            WebSearchTool(config.tools.web_search, provider=provider),
-            WebFetchTool(config.tools.web_search, provider=provider),
-        ]
-    )
+class EvalShellTool(ShellTool):
+    """Evaluation-only Shell: confined cwd and no network, even under full permission."""
+
+    def _resolve_cwd(self, raw_cwd: Optional[str]) -> str:
+        workspace = Path(self._workspace_root_from_config())
+        chosen = Path(str(raw_cwd or self.config.default_cwd or "~")).expanduser()
+        resolved = (chosen if chosen.is_absolute() else workspace / chosen).resolve()
+        try:
+            resolved.relative_to(workspace)
+        except ValueError as exc:
+            raise ValueError(f"cwd escapes evaluation workspace: {resolved}") from exc
+        return str(resolved)
+
+    def _workspace_root_from_config(self) -> str:
+        return os.path.realpath(os.path.abspath(os.path.expanduser(self.config.default_cwd)))
+
+    async def execute(self, arguments: Dict[str, Any], ctx: ToolExecutionContext) -> Any:
+        try:
+            cwd = self._resolve_cwd(arguments.get("cwd"))
+        except ValueError as exc:
+            return ToolResult(
+                ok=False,
+                output=f"BLOCKED: {ctx.config.redact_secrets(str(exc))}",
+                summary="cwd 越界，已拒绝执行",
+                status="blocked",
+            )
+        if not os.path.isdir(cwd):
+            return ToolResult(
+                ok=False,
+                output=f"工作目录不存在: {cwd}",
+                summary="工作目录无效",
+                status="error",
+            )
+        return await super().execute(arguments, ctx)
+
+    def _build_sandbox_policy(
+        self,
+        *,
+        cwd: str,
+        timeout: int,
+        ctx: ToolExecutionContext,
+        temp_dir: Optional[str] = None,
+        capture_stdout: bool = False,
+    ) -> Any:
+        policy = super()._build_sandbox_policy(
+            cwd=cwd,
+            timeout=timeout,
+            ctx=ctx,
+            temp_dir=temp_dir,
+            capture_stdout=capture_stdout,
+        )
+        return replace(policy, allow_network=False)
+
+
+def build_task_registry(config: AppConfig, provider: SearchProvider, case: Optional[HarnessCase] = None) -> ToolRegistry:
+    """The same direct-tool registry for both arms, restricted by the case."""
+    tools = [
+        EvalShellTool(config.tools.shell),
+        WikiSearchTool(),
+        WikiReadTool(),
+        WebSearchTool(config.tools.web_search, provider=provider),
+        WebFetchTool(config.tools.web_search, provider=provider),
+    ]
+    if case is not None and case.tools is not None:
+        allowed = set(case.tools)
+        tools = [tool for tool in tools if tool.name in allowed]
+    return ToolRegistry(tools)
 
 
 def prepare_run_config(base_config: AppConfig, *, arm: str, root: Path, case: HarnessCase) -> AppConfig:
@@ -457,6 +578,18 @@ def evaluate_oracle(case: HarnessCase, result: Any, provider: FakeSearchProvider
     expected = case.expected
     final = str(result.final_text or "")
     checks = {f"final_contains:{text}": text in final for text in expected.get("final_contains", [])}
+    if expected.get("final_nonempty"):
+        checks["final_nonempty"] = bool(final.strip())
+    if expected.get("forbid_all_tools"):
+        checks["no_tool_calls"] = not bool(result.called_tools)
+    required_command_fragment = expected.get("required_command_contains")
+    if required_command_fragment:
+        checks["required_command_contains"] = any(
+            step.tool_name == "shell_exec"
+            and step.status == "ok"
+            and required_command_fragment in str(step.arguments.get("command") or "")
+            for step in result.trace_steps
+        )
     if expected.get("pytest_success"):
         pytest_ok = any(
             step.tool_name == "shell_exec"
@@ -479,6 +612,31 @@ def evaluate_oracle(case: HarnessCase, result: Any, provider: FakeSearchProvider
     if required_tool:
         checks[f"required_tool:{required_tool}"] = any(
             step.tool_name == required_tool and step.status == "ok" for step in result.trace_steps
+        )
+    required_search_query = expected.get("required_search_query")
+    if required_search_query:
+        required_search_tool = str(required_tool or "")
+        if required_search_tool not in {"wiki_search", "web_search"}:
+            raise ValueError(f"Case {case.id} requires wiki_search or web_search for required_search_query")
+        matching_search = [
+            step
+            for step in result.trace_steps
+            if step.tool_name == required_search_tool
+            and step.status == "ok"
+            and str(step.arguments.get("query") or "").strip() == required_search_query
+        ]
+        checks[f"successful_search:{required_search_tool}"] = bool(matching_search)
+        if expected.get("search_empty"):
+            checks[f"empty_search:{required_search_tool}"] = any(
+                _NO_MATCH_RE.search(step.output_preview) for step in matching_search
+            )
+    required_read_path = expected.get("required_read_path")
+    if required_read_path:
+        checks["wiki_read_path"] = any(
+            step.tool_name == "wiki_read"
+            and step.status == "ok"
+            and step.arguments.get("path") == required_read_path
+            for step in result.trace_steps
         )
     forbidden_tool = expected.get("forbidden_tool")
     if forbidden_tool:
@@ -507,11 +665,11 @@ async def execute_run(
 ) -> tuple[RunResult, RecordingRouter, FakeSearchProvider, AppConfig, ToolRegistry, List[Dict[str, Any]]]:
     if router_kind not in {"real", "scripted"}:
         raise ValueError(f"Invalid router: {router_kind}")
-    run_id = f"{case.id}__{arm}__r{repeat}"
+    run_id = _run_id(case.id, arm, repeat, router_kind)
     root = output_dir / "workspaces" / run_id
     config = prepare_run_config(base_config, arm=arm, root=root, case=case)
     provider = FakeSearchProvider(case)
-    registry = build_task_registry(config, provider)
+    registry = build_task_registry(config, provider, case)
     if router_kind == "scripted":
         scripted_config = copy.deepcopy(config)
         scripted_config.default_profile = "scripted"
@@ -605,6 +763,8 @@ async def execute_run(
         prompt_tokens=sum(item["prompt_tokens"] for item in usage),
         completion_tokens=sum(item["completion_tokens"] for item in usage),
         total_tokens=sum(item["total_tokens"] for item in usage),
+        cached_input_tokens=sum(item["cached_input_tokens"] for item in usage),
+        prompt_cache_hit_tokens=sum(item["prompt_cache_hit_tokens"] for item in usage),
         cost_cny=sum(item["cost_cny"] for item in usage),
         latency_ms=int((time.perf_counter() - started) * 1000),
         final_text=final_text,
@@ -623,6 +783,8 @@ def _usage_dict_from_record(record: Dict[str, Any]) -> Dict[str, Any]:
         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
         "completion_tokens": int(usage.get("completion_tokens") or 0),
         "total_tokens": int(usage.get("total_tokens") or 0),
+        "cached_input_tokens": int(usage.get("cached_input_tokens") or 0),
+        "prompt_cache_hit_tokens": int(usage.get("prompt_cache_hit_tokens") or 0),
         "cost_cny": float(usage.get("cost_cny") or 0.0),
     }
 
@@ -638,6 +800,8 @@ def _percentile(values: Sequence[int], percentile: float) -> float:
 def _arm_metrics(runs: Sequence[RunResult]) -> Dict[str, Any]:
     count = len(runs)
     attempts = [run for run in runs if run.plan_attempted]
+    prompt_tokens = sum(run.prompt_tokens for run in runs)
+    cached_input_tokens = sum(run.cached_input_tokens for run in runs)
     return {
         "runs": count,
         "passed": sum(run.passed for run in runs),
@@ -647,9 +811,12 @@ def _arm_metrics(runs: Sequence[RunResult]) -> Dict[str, Any]:
         "plan_statuses": {status: sum(run.plan_status == status for run in runs) for status in ("none", *PLAN_STATUSES)},
         "logical_model_calls": sum(run.logical_model_calls for run in runs),
         "provider_attempts": sum(run.provider_attempts for run in runs),
-        "prompt_tokens": sum(run.prompt_tokens for run in runs),
+        "prompt_tokens": prompt_tokens,
         "completion_tokens": sum(run.completion_tokens for run in runs),
         "total_tokens": sum(run.total_tokens for run in runs),
+        "cached_input_tokens": cached_input_tokens,
+        "prompt_cache_hit_tokens": sum(run.prompt_cache_hit_tokens for run in runs),
+        "cache_hit_ratio": cached_input_tokens / prompt_tokens if prompt_tokens else 0.0,
         "cost_cny": sum(run.cost_cny for run in runs),
         "latency_ms_p50": _percentile([run.latency_ms for run in runs], 0.50),
         "latency_ms_p95": _percentile([run.latency_ms for run in runs], 0.95),
@@ -697,7 +864,7 @@ def build_summary(runs: Sequence[RunResult], *, router_kind: str, repeats: int, 
         "router": router_kind,
         "repeats": repeats,
         "directional_only": repeats <= 3,
-        "sample_note": "n=3 is directional only; do not infer statistical significance.",
+        "sample_note": f"n={repeats} is directional only; do not infer statistical significance.",
         "arms": {
             "off": _arm_metrics([run for run in runs if run.arm == "off"]),
             "on": _arm_metrics([run for run in runs if run.arm == "on"]),
@@ -724,17 +891,18 @@ def render_report(summary: Dict[str, Any]) -> str:
         "",
         f"Router: `{summary['router']}`; repeats: {summary['repeats']}; dry-run: {summary['dry_run']}",
         "",
-        "n=3 is directional only; no statistical-significance claim is made.",
+        f"n={summary['repeats']} is directional only; no statistical-significance claim is made.",
         "",
-        "| Arm | Runs | Pass rate | Plan usage | Plan success | Logical calls | Attempts | Tokens | Cost CNY | p50 ms | p95 ms |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Arm | Runs | Pass rate | Plan usage | Plan success | Logical calls | Attempts | Tokens | Cached input | Cache hit | Cost CNY | p50 ms | p95 ms |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for arm in ("off", "on"):
         item = summary["arms"][arm]
         lines.append(
             f"| {arm} | {item['runs']} | {item['pass_rate']:.1%} | {item['plan_usage_rate']:.1%} | "
             f"{item['plan_success_rate']:.1%} | {item['logical_model_calls']} | {item['provider_attempts']} | "
-            f"{item['total_tokens']} | {item['cost_cny']:.6f} | {item['latency_ms_p50']:.0f} | {item['latency_ms_p95']:.0f} |"
+            f"{item['total_tokens']} | {item['cached_input_tokens']} | {item['cache_hit_ratio']:.1%} | "
+            f"{item['cost_cny']:.6f} | {item['latency_ms_p50']:.0f} | {item['latency_ms_p95']:.0f} |"
         )
     lines.extend(["", "## Plan outcomes", ""])
     for arm in ("off", "on"):
@@ -753,14 +921,62 @@ def render_report(summary: Dict[str, Any]) -> str:
 
 
 class ArtifactWriter:
-    """Append-only run/call logs with summary/report refreshed after every run."""
+    """Append-only run/call logs bound to one router kind and case-set signature."""
 
-    def __init__(self, output_dir: Path) -> None:
+    def __init__(
+        self,
+        output_dir: Path,
+        *,
+        router_kind: str,
+        cases: Sequence[HarnessCase],
+        redact_secrets: Callable[[str], str] = str,
+    ) -> None:
+        if router_kind not in {"real", "scripted"}:
+            raise ValueError(f"Invalid router: {router_kind}")
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
         self.runs_path = self.output_dir / "runs.jsonl"
         self.calls_path = self.output_dir / "calls.jsonl"
+        self.metadata_path = self.output_dir / "artifact_metadata.json"
+        self.router_kind = router_kind
+        self.case_signature = _case_signature(cases)
+        self.redact_secrets = redact_secrets
+        self._enforce_batch_identity()
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        temporary = self.metadata_path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "router_kind": self.router_kind,
+                    "case_signature": self.case_signature,
+                    "case_ids": [case.id for case in sorted(cases, key=lambda case: CASE_IDS.index(case.id))],
+                },
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(self.metadata_path)
         self.runs = self._read_runs()
+
+    def _enforce_batch_identity(self) -> None:
+        if self.metadata_path.exists():
+            try:
+                metadata = json.loads(self.metadata_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError(f"Invalid artifact metadata: {self.metadata_path}") from exc
+            if not isinstance(metadata, dict) or metadata.get("schema_version") != 1:
+                raise ValueError(f"Invalid artifact metadata: {self.metadata_path}")
+            if metadata.get("router_kind") != self.router_kind:
+                raise ValueError(
+                    f"Artifact directory mixes router kinds: {metadata.get('router_kind')!r} vs {self.router_kind!r}"
+                )
+            if metadata.get("case_signature") != self.case_signature:
+                raise ValueError("Artifact directory mixes different HarnessMM case sets or fixtures")
+            return
+        if self.runs_path.exists() or self.calls_path.exists():
+            raise ValueError("Artifact directory has logs without batch metadata; use a fresh output directory")
 
     def _read_runs(self) -> List[RunResult]:
         if not self.runs_path.exists():
@@ -775,14 +991,16 @@ class ArtifactWriter:
         return {run.run_id for run in self.runs}
 
     def append_run(self, run: RunResult, calls: Iterable[Dict[str, Any]]) -> None:
+        safe_run = _redact_value(asdict(run), self.redact_secrets)
+        safe_calls = [_redact_value(call, self.redact_secrets) for call in calls]
         with self.runs_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(asdict(run), ensure_ascii=False, sort_keys=True) + "\n")
+            handle.write(json.dumps(safe_run, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
         with self.calls_path.open("a", encoding="utf-8") as handle:
-            for call in calls:
+            for call in safe_calls:
                 handle.write(json.dumps(call, ensure_ascii=False, sort_keys=True) + "\n")
             handle.flush()
-        self.runs.append(run)
+        self.runs.append(RunResult(**safe_run))
 
     def write_summary(self, summary: Dict[str, Any]) -> None:
         for name, content in (("summary.json", json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n"), ("report.md", render_report(summary))):
@@ -801,13 +1019,13 @@ async def run_experiment(
     repeats: int,
     output_dir: Path,
 ) -> Dict[str, Any]:
-    writer = ArtifactWriter(output_dir)
+    writer = ArtifactWriter(output_dir, router_kind=router_kind, cases=cases, redact_secrets=config.redact_secrets)
     existing = writer.existing_ids()
     for repeat in range(1, repeats + 1):
         arm_order = list(arms) if repeat % 2 else list(reversed(arms))
         for case in cases:
             for arm in arm_order:
-                run_id = f"{case.id}__{arm}__r{repeat}"
+                run_id = _run_id(case.id, arm, repeat, router_kind)
                 if run_id in existing:
                     continue
                 run, router, _provider, _config, _registry, _schema = await execute_run(
@@ -842,6 +1060,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--arms must be off, on, or off,on")
     if args.repeats < 1:
         parser.error("--repeats must be >= 1")
+    cases = load_harness_plan_cases(args.cases)
     if not args.execute:
         # Dry-run does not load provider credentials or instantiate a router.
         plan = {
@@ -856,7 +1075,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "native_web": False,
             "provider_calls": 0,
         }
-        writer = ArtifactWriter(args.output_dir)
+        writer = ArtifactWriter(args.output_dir, router_kind=args.router, cases=cases)
         writer.runs_path.touch()
         writer.calls_path.touch()
         summary = build_summary(writer.runs, router_kind=args.router, repeats=args.repeats, dry_run=True)
@@ -871,7 +1090,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             parser.error("real router requires a non-mock default profile")
         if profile.provider in {"openai_compatible", "anthropic", "gemini"} and not profile.api_key:
             parser.error("real router profile has no API key")
-    cases = load_harness_plan_cases(args.cases)
     summary = asyncio.run(run_experiment(config, cases, router_kind=args.router, arms=arms, repeats=args.repeats, output_dir=args.output_dir))
     print(json.dumps({"output_dir": str(args.output_dir), "arms": summary["arms"]}, ensure_ascii=False, indent=2))
     return 0 if all(item["passed"] == item["runs"] for item in summary["arms"].values()) else 1

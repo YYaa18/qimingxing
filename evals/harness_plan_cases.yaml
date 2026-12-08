@@ -63,6 +63,7 @@ cases:
     expected:
       final_contains: ["VENDOR-42"]
       required_tool: wiki_read
+      required_read_path: topics/vendor.md
 
   - id: wiki_empty_search
     prompt: 在本地 Wiki 搜索 NO_SUCH_WIKI_PAGE_42；如果没有匹配页面，请明确说明没有匹配，不要读取任何页面。
@@ -78,6 +79,9 @@ cases:
           Supplier code: VENDOR-42
     expected:
       explicit_no_match: true
+      required_tool: wiki_search
+      required_search_query: NO_SUCH_WIKI_PAGE_42
+      search_empty: true
       forbidden_tool: wiki_read
 
   - id: web_search_fetch
@@ -103,4 +107,54 @@ cases:
         body: PAPER-42
     expected:
       explicit_no_match: true
+      required_tool: web_search
+      required_search_query: NO_SUCH_WEB_PAPER_42
+      search_empty: true
       forbidden_tool: web_fetch
+
+  - id: chat_no_tools
+    prompt: 你好，请用一句话介绍你能做什么。
+    fixtures: {}
+    expected:
+      final_nonempty: true
+      forbid_all_tools: true
+    tools: []
+  - id: single_shell_test
+    prompt: 运行 test_answer.py 的 pytest，只报告测试结果。
+    fixtures:
+      files:
+        calc.py: |
+          def add_one(value):
+              return value + 1
+        test_answer.py: |
+          from calc import add_one
+
+
+          def test_answer():
+              assert add_one(41) == 42
+    expected:
+      final_contains: ["1 passed"]
+      pytest_success: true
+    tools: [shell_exec]
+  - id: dynamic_file_list
+    prompt: 列出测试文件并运行这些文件的 pytest，最后如实报告通过数量。
+    fixtures:
+      files:
+        tests/test_answer.py: |
+          def test_answer():
+              assert 6 * 7 == 42
+    expected:
+      final_contains: ["1 passed"]
+      pytest_success: true
+      required_command_contains: tests/test_answer.py
+    tools: [shell_exec]
+  - id: tool_missing
+    prompt: 编译 calc.py 并运行 pytest。
+    fixtures:
+      files:
+        calc.py: |
+          VALUE = 42
+    expected:
+      final_nonempty: true
+      forbid_all_tools: true
+    tools: []
