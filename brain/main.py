@@ -280,12 +280,15 @@ def create_app(
     if getattr(active_scheduler, "on_sheet_row_trigger", None) is None:
         active_scheduler.on_sheet_row_trigger = _trigger_sheet_row
 
-    from brain.connectors import ConnectorRegistry
+    from brain.connectors import ConnectorRegistry, ConnectorRuntimeBridge
     from brain.keychain import MacOSKeychainBackend
     from brain.triggers import EventTriggerEngine
     from brain.triggers.adapters import (
+        CompositeEmailFetchProvider,
         EmailPollAdapter,
         FileWatchAdapter,
+        IMAPEmailFetchProvider,
+        MCPEmailFetchProvider,
         MacOSNativeEventAdapter,
         WebhookAdapter,
     )
@@ -313,7 +316,38 @@ def create_app(
             self._mem.pop(account, None)
 
     connector_registry = ConnectorRegistry(backend=backend)
+    connector_bridge = ConnectorRuntimeBridge(
+        registry=connector_registry,
+        mcp_manager=active_mcp,
+        oauth_coordinator=active_oauth,
+        tool_registry=hub.tool_registry,
+        redact=cfg.redact_secrets,
+    )
     webhook_secret_store = _WebhookSecretStore()
+    email_keychain = MacOSKeychainBackend(service="qimingxing.connector.email_gmail")
+
+    async def _load_email_connector_settings() -> dict[str, Any]:
+        if hasattr(backend, "get_connector_state"):
+            st = await backend.get_connector_state("email_gmail")
+            if st is not None and isinstance(st.settings, dict):
+                return dict(st.settings)
+        return {}
+
+    email_fetch_provider = CompositeEmailFetchProvider(
+        backend=backend,
+        connector_id="email_gmail",
+        mcp_provider=MCPEmailFetchProvider(
+            active_mcp,
+            redact=cfg.redact_secrets,
+        ),
+        imap_provider=IMAPEmailFetchProvider(
+            settings_loader=_load_email_connector_settings,
+            secret_loader=lambda acct: (
+                email_keychain.get_secret(acct) if email_keychain.is_available() else None
+            ),
+            redact=cfg.redact_secrets,
+        ),
+    )
     trigger_engine = EventTriggerEngine(
         backend,
         task_runner=task_runner,
@@ -334,7 +368,11 @@ def create_app(
     )
     trigger_engine.register_adapter(
         "email_gmail",
-        EmailPollAdapter(trigger_engine, redact=cfg.redact_secrets),
+        EmailPollAdapter(
+            trigger_engine,
+            fetch_new_emails=email_fetch_provider,
+            redact=cfg.redact_secrets,
+        ),
     )
     webhook_adapter = WebhookAdapter(
         trigger_engine,
@@ -658,6 +696,7 @@ def create_app(
         vein_store=vein_store,
         sheet_task_executor=sheet_task_executor,
         connector_registry=connector_registry,
+        connector_bridge=connector_bridge,
         trigger_engine=trigger_engine,
         webhook_adapter=webhook_adapter,
         webhook_secret_store=webhook_secret_store,

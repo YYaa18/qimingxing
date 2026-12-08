@@ -125,7 +125,8 @@ extension WorkspaceRootView {
                     .help("更多操作")
                 }
             }
-            .padding(.horizontal, 16)
+            .qmxTopBarLeadingClearance(base: 16)
+            .padding(.trailing, 16)
             .frame(height: QMXTheme.topbarHeight)
             .background(QMXTheme.surface)
             .overlay(alignment: .bottom) {

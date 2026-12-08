@@ -37,6 +37,7 @@ from brain.platform import HostCapabilityResult, SurfaceActionResult
 from brain.tools.base import ToolExecutionContext, current_tool_trace, finish_trace_span, resolve_trace_emitter, start_trace_span
 from brain.tools.executor import ToolExecutor
 from brain.tools.registry import ToolRegistry
+from brain.tools.result_cache import ToolResultCache
 from brain.watchdog import SemanticWatchdog, WatchdogDecision
 from brain.workspace_context import WorkspaceContextAssembler
 from brain.worker import (
@@ -205,6 +206,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             self.config.background_tasks,
             semantic_classifier=self._semantic_watchdog_verdict,
         )
+        self.tool_result_cache = ToolResultCache(
+            persist_path=self.artifact_dir.parent / "tool_result_cache.json"
+        )
 
     async def initialize(self) -> int:
         """Recover interrupted Workers according to auto_resume_on_restart."""
@@ -284,6 +288,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self._tasks.clear()
         self._cancel_events.clear()
         self._resume_events.clear()
+        self.tool_result_cache.close()
 
     def active_count(self) -> int:
         return sum(1 for t in self._tasks.values() if not t.done())
@@ -312,7 +317,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         task_id = new_bg_task_id()
         inherited = current_tool_trace()
         parent_span_id = parent_span_id or inherited.get("parent_span_id", "")
-        trace_id = trace_id or inherited.get("trace_id", "")
+        trace_id = trace_id or inherited.get("trace_id", "") or f"trc_{task_id}"
         origin_turn_id = origin_turn_id or inherited.get("origin_turn_id", "")
         run_mode = run_mode if run_mode in ("prod", "dry_run") else inherited.get("run_mode", "prod")
         trace_emitter = trace_emitter or inherited.get("trace_emitter") or resolve_trace_emitter(self)
@@ -1020,15 +1025,19 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         except Exception:
             pass
         if self.config.has_explicit_routing:
+            from brain.llm.gateway import resolve_fast_worker_slot
+
+            fast_slot = resolve_fast_worker_slot(self.config)
+            if fast_slot:
+                return fast_slot
             return "@slot:worker"
         return None
 
     def _resolve_worker_phase_profile(self, phase: str) -> Optional[str]:
         """Pick a model per cognitive phase, with a worker -> chat cascade.
 
-        `plan`/`replan` may use a stronger reasoner; `execute` keeps the cheap
-        worker route; `critic` uses the review route. Unconfigured phase slots
-        resolve exactly like the existing worker route.
+        `plan`/`replan` may use a stronger reasoner; `execute` prefers fast
+        worker/fast_utility execution; `critic` uses the review route.
         """
         phase_clean = (phase or "execute").strip().lower()
         slot = {
@@ -1042,7 +1051,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             return self._resolve_bg_profile_name()
         route = getattr(self.config.model_routing, slot, None)
         if route is None or not route.provider or not route.model:
-            return self._resolve_bg_profile_name()
+            return "@slot:worker"
         return f"@slot:{slot}"
 
     async def _humanize_failure(

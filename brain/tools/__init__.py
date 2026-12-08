@@ -106,9 +106,11 @@ from brain.tools.vein_tools import (
 from brain.tools.wiki_tools import (
     JournalAppendTool,
     WikiCompileTool,
+    WikiCreateDocTool,
     WikiNeighborsTool,
     WikiReadTool,
     WikiSearchTool,
+    WikiUpdateDocTool,
 )
 from brain.tools.web_search import (
     DeepSeekSearchProvider,
@@ -152,6 +154,8 @@ def build_default_tool_registry(
         registry.register(WikiNeighborsTool())
         registry.register(JournalAppendTool())
         registry.register(WikiCompileTool())
+        registry.register(WikiCreateDocTool())
+        registry.register(WikiUpdateDocTool())
 
     if config.tools.external_skills.enabled:
         registry.register(SkillDiscoverTool())
@@ -306,6 +310,8 @@ __all__ = [
     "WikiNeighborsTool",
     "JournalAppendTool",
     "WikiCompileTool",
+    "WikiCreateDocTool",
+    "WikiUpdateDocTool",
     "VeinSearchTool",
     "VeinResourceContextTool",
     "VeinMutateNodeTool",

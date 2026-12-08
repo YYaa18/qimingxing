@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from protocol.models import RiskLevel
+
+_SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+@dataclass(frozen=True)
+class ObservationRef:
+    obs_id: str
+    tool_name: str
+    file_path: Path
+    total_chars: int
+    total_lines: int
+    summary: str = ""
+
+
+class ObservationStore:
+    """Lossless per-task externalization store for oversized tool outputs.
+
+    Writes full outputs to isolated UTF-8 files under the task's observation
+    directory and hands the LLM a compact head/tail stub plus `obs_id` handle.
+    Zero sqlite3 usage — pure filesystem storage.
+    """
+
+    def __init__(
+        self,
+        *,
+        root_dir: Path,
+        threshold_chars: int = 2800,
+        head_chars: int = 450,
+        tail_chars: int = 250,
+    ) -> None:
+        self.root_dir = Path(root_dir).expanduser().resolve()
+        self.threshold_chars = max(200, int(threshold_chars))
+        self.head_chars = max(100, int(head_chars))
+        self.tail_chars = max(80, int(tail_chars))
+        self._lock = threading.RLock()
+        self._seq = 0
+        self._refs: Dict[str, ObservationRef] = {}
+
+    def should_externalize(self, tool_name: str, output: str) -> bool:
+        if tool_name == ReadObservationTool.name:
+            return False
+        return len(output or "") > self.threshold_chars
+
+    def store(
+        self,
+        tool_name: str,
+        output: str,
+        *,
+        summary: str = "",
+    ) -> ObservationRef:
+        text = str(output or "")
+        safe_tool = _SAFE_NAME_RE.sub("_", str(tool_name or "tool")).strip("_")[:40] or "tool"
+        with self._lock:
+            self._seq += 1
+            obs_id = f"obs_{self._seq:03d}"
+            self.root_dir.mkdir(parents=True, exist_ok=True)
+            file_path = self.root_dir / f"{obs_id}_{safe_tool}.txt"
+            file_path.write_text(text, encoding="utf-8")
+            total_lines = text.count("\n") + (1 if text else 0)
+            ref = ObservationRef(
+                obs_id=obs_id,
+                tool_name=str(tool_name or ""),
+                file_path=file_path,
+                total_chars=len(text),
+                total_lines=total_lines,
+                summary=str(summary or ""),
+            )
+            self._refs[obs_id] = ref
+            return ref
+
+    def format_stub(self, ref: ObservationRef, output: str) -> str:
+        text = str(output or "")
+        head = text[: self.head_chars].rstrip()
+        tail = text[-self.tail_chars :].lstrip() if len(text) > self.head_chars + self.tail_chars else ""
+        parts = [
+            f"[大输出已自动归档 | obs_id: {ref.obs_id} | 工具: {ref.tool_name} | "
+            f"共 {ref.total_chars} 字符 / {ref.total_lines} 行]",
+            head,
+        ]
+        if tail:
+            parts.append("…[中间内容已无损归档至本地，未截断丢失]…")
+            parts.append(tail)
+        parts.append(
+            f'如需查看指定行区间或检索关键词，请调用 observation_read(obs_id="{ref.obs_id}", '
+            f'query="关键词") 或 observation_read(obs_id="{ref.obs_id}", start_line=1, max_lines=80)。'
+        )
+        return "\n".join(parts)
+
+    def get_ref(self, obs_id: str) -> ObservationRef:
+        key = str(obs_id or "").strip()
+        with self._lock:
+            ref = self._refs.get(key)
+        if ref is None:
+            raise KeyError(f"Unknown observation id: {obs_id!r}")
+        return ref
+
+    def list_refs(self) -> List[ObservationRef]:
+        with self._lock:
+            return list(self._refs.values())
+
+    def read(
+        self,
+        obs_id: str,
+        *,
+        query: str = "",
+        start_line: int = 1,
+        max_lines: int = 80,
+        context_lines: int = 2,
+    ) -> str:
+        ref = self.get_ref(obs_id)
+        text = ref.file_path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        total = len(lines)
+        cap = max(1, min(200, int(max_lines or 80)))
+        clean_query = str(query or "").strip()
+
+        if clean_query:
+            low_q = clean_query.lower()
+            matched_indices: List[int] = []
+            for idx, line in enumerate(lines):
+                if low_q in line.lower():
+                    matched_indices.append(idx)
+            if not matched_indices:
+                return f"[{ref.obs_id}] 未在全部 {total} 行中找到关键词 `{clean_query}`。"
+
+            ctx_radius = max(0, min(5, int(context_lines)))
+            selected_set: set[int] = set()
+            for m_idx in matched_indices:
+                for pos in range(max(0, m_idx - ctx_radius), min(total, m_idx + ctx_radius + 1)):
+                    selected_set.add(pos)
+                    if len(selected_set) >= cap:
+                        break
+                if len(selected_set) >= cap:
+                    break
+            ordered = sorted(selected_set)
+            out_lines = [
+                f"[{ref.obs_id}] 关键词 `{clean_query}` 命中 {len(matched_indices)} 行"
+                f"（展示 {len(ordered)} 行 / 共 {total} 行）："
+            ]
+            prev = -2
+            for idx in ordered:
+                if prev >= 0 and idx > prev + 1:
+                    out_lines.append("...")
+                out_lines.append(f"{idx + 1} | {lines[idx]}")
+                prev = idx
+            return "\n".join(out_lines)
+
+        start = max(1, int(start_line or 1))
+        if start > total and total > 0:
+            return f"[{ref.obs_id}] 起始行 {start} 超出总行数 {total}。"
+        end = min(total, start + cap - 1)
+        out_lines = [f"[{ref.obs_id}] 第 {start}–{end} 行（共 {total} 行）："]
+        for line_no in range(start, end + 1):
+            out_lines.append(f"{line_no} | {lines[line_no - 1]}")
+        return "\n".join(out_lines)
+
+
+class ReadObservationTool(Tool):
+    """Surgical reader/searcher over lossless externalized tool observations."""
+
+    name = "observation_read"
+    description = (
+        "按 obs_id 读取被自动归档的超长工具输出（无损原文）。"
+        "优先传 query 做关键词检索（返回命中行及上下文），或传 start_line/max_lines 分页读取。"
+    )
+    default_risk: RiskLevel = "safe"
+    concurrency_safe = True
+    parameters_schema = {
+        "type": "object",
+        "properties": {
+            "obs_id": {
+                "type": "string",
+                "description": "归档句柄 ID，例如 obs_001",
+            },
+            "query": {
+                "type": "string",
+                "description": "可选关键词（不区分大小写），传入时返回匹配行及上下 2 行上下文",
+            },
+            "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "分页读取的 1-based 起始行号，默认 1",
+            },
+            "max_lines": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200,
+                "description": "最多返回行数，默认 80",
+            },
+        },
+        "required": ["obs_id"],
+    }
+
+    def __init__(self, store: ObservationStore) -> None:
+        self._store = store
+
+    def format_status_label(self, arguments: Dict[str, Any]) -> str:
+        obs_id = str(arguments.get("obs_id") or "").strip()
+        q = str(arguments.get("query") or "").strip()
+        if q:
+            return f"正在检索归档 {obs_id}：{q[:20]}…"
+        return f"正在读取归档 {obs_id}…"
+
+    async def execute(
+        self,
+        arguments: Dict[str, Any],
+        ctx: ToolExecutionContext,
+    ) -> ToolResult:
+        obs_id = str(arguments.get("obs_id") or "").strip()
+        if not obs_id:
+            avail = ", ".join(r.obs_id for r in self._store.list_refs())
+            return ToolResult(
+                ok=False,
+                output=f"obs_id 不能为空。当前可用归档：{avail or '无'}",
+                summary="缺少 obs_id",
+                status="error",
+            )
+        query = str(arguments.get("query") or "").strip()
+        try:
+            start_line = int(arguments.get("start_line") or 1)
+        except (TypeError, ValueError):
+            start_line = 1
+        try:
+            max_lines = int(arguments.get("max_lines") or 80)
+        except (TypeError, ValueError):
+            max_lines = 80
+        try:
+            content = self._store.read(
+                obs_id,
+                query=query,
+                start_line=start_line,
+                max_lines=max_lines,
+            )
+        except KeyError:
+            avail = ", ".join(r.obs_id for r in self._store.list_refs())
+            return ToolResult(
+                ok=False,
+                output=f"未找到归档 `{obs_id}`。当前可用归档：{avail or '无'}",
+                summary="归档不存在",
+                status="error",
+            )
+        except Exception as exc:
+            return ToolResult(
+                ok=False,
+                output=f"读取归档 `{obs_id}` 失败: {exc}",
+                summary="读取归档失败",
+                status="error",
+            )
+        return ToolResult(
+            ok=True,
+            output=content,
+            summary=f"已读取归档 {obs_id}",
+            status="ok",
+            metadata={"obs_id": obs_id, "query": query},
+        )

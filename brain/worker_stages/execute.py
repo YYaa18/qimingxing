@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from brain.llm_router import LLMUsage
 from brain.skills.profile_merge import ProfileProjection, apply_tool_policy
+from brain.tools.batch_map_tool import BatchMapTool
+from brain.tools.observation_store import ObservationStore, ReadObservationTool
 from brain.tools.orchestration_tools import (
     SubagentExploreTool,
     build_readonly_subagent_mandate,
@@ -20,7 +22,10 @@ from brain.worker_plan import PlanUpdateTool, WorkerPlan
 from brain.worker_stages.checkpoint import restore_durable_checkpoint
 from brain.worker_stages.deliver import has_side_effect_step
 from brain.worker_stages.formatting import build_worker_initial_messages
-from brain.worker_stages.mandate import mark_mcp_tools_deferred
+from brain.worker_stages.mandate import (
+    mark_legacy_bulk_tools_deferred,
+    mark_mcp_tools_deferred,
+)
 from brain.workers.dry_run import apply_worker_spec_tool_policy
 from brain.workers.spec import WorkerSpec
 
@@ -36,6 +41,8 @@ def assemble_worker_registry(
     profile_projection: Optional[ProfileProjection] = None,
     worker_spec: Optional[WorkerSpec] = None,
     worktree_path: Optional[str] = None,
+    observation_store: Optional[ObservationStore] = None,
+    result_cache: Optional[Any] = None,
 ) -> ToolRegistry:
     """Apply plan/profile/spec narrowing, worktree shell binding, MCP deferral, and subagent mount."""
     if plan_enabled:
@@ -51,22 +58,45 @@ def assemble_worker_registry(
             ShellTool(replace(config.tools.shell, default_cwd=str(worktree_path)))
         )
     mark_mcp_tools_deferred(sub_registry)
+    if not mandate.allowed_packs:
+        mark_legacy_bulk_tools_deferred(sub_registry)
     subagent_disabled = bool(
         profile_projection is not None
         and "subagent_explore" in (profile_projection.disabled_tools or [])
     )
-    if not subagent_disabled and sub_registry.get("subagent_explore") is None:
+    batch_map_disabled = bool(
+        profile_projection is not None
+        and (
+            "batch_map" in (profile_projection.disabled_tools or [])
+            or "subagent_explore" in (profile_projection.disabled_tools or [])
+        )
+    )
+    if (
+        (not subagent_disabled and sub_registry.get("subagent_explore") is None)
+        or (not batch_map_disabled and sub_registry.get("batch_map") is None)
+    ):
         probe_readonly = build_readonly_subagent_registry(
             sub_registry,
             build_readonly_subagent_mandate(mandate),
         )
         if len(probe_readonly) > 0:
-            sub_registry.register(
-                SubagentExploreTool(
-                    parent_registry=sub_registry,
-                    profile_name=profile_name,
+            if not subagent_disabled and sub_registry.get("subagent_explore") is None:
+                sub_registry.register(
+                    SubagentExploreTool(
+                        parent_registry=sub_registry,
+                        profile_name=profile_name,
+                    )
                 )
-            )
+            if not batch_map_disabled and sub_registry.get("batch_map") is None:
+                sub_registry.register(
+                    BatchMapTool(
+                        parent_registry=sub_registry,
+                        profile_name=profile_name,
+                        result_cache=result_cache,
+                    )
+                )
+    if observation_store is not None and sub_registry.get(ReadObservationTool.name) is None:
+        sub_registry.register(ReadObservationTool(observation_store))
     return sub_registry
 
 
@@ -136,24 +166,34 @@ def compute_step_complete_state(
 ) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
     """Compute updated watchdog state and checkpoint after a tool step completes.
 
+    Detects both direct consecutive repeats (`A, A`) and alternating parallel
+    loops (`A, B, A, B`) via a bounded rolling signature window.
+
     Returns `(next_watchdog_state, next_checkpoint, repeat_loop_detected)`.
     """
     state = dict(base_state or {})
     signature = hashlib.sha1(
         json.dumps([tool_name, arguments], ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    repeat_loop = False
+    recent = [str(s) for s in (state.get("recent_signatures") or []) if str(s)][-11:]
+    recent.append(signature)
+    window_count = recent.count(signature)
+
     if state.get("last_signature") == signature:
-        state["repeat_count"] = int(state.get("repeat_count") or 0) + 1
-        repeat_loop = state["repeat_count"] >= 2
+        consecutive = int(state.get("repeat_count") or 0) + 1
     else:
-        state["repeat_count"] = 1
-        state["last_signature"] = signature
+        consecutive = 1
+    effective_repeat = max(consecutive, window_count)
+    repeat_loop = effective_repeat >= 2
+    state["repeat_count"] = effective_repeat
+    state["last_signature"] = signature
+    state["recent_signatures"] = recent
 
     if status == "ok":
         state["error_streak"] = 0
-        state["last_progress_at"] = now
-        state["last_progress_step"] = step_idx
+        if not repeat_loop or not state.get("last_progress_at"):
+            state["last_progress_at"] = now
+            state["last_progress_step"] = step_idx
     else:
         state["error_streak"] = int(state.get("error_streak") or 0) + 1
     state["last_tool"] = tool_name

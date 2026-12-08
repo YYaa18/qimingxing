@@ -254,7 +254,19 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             self.tool_registry,
             extra_tool_names=self.router_extra_tool_names,
         )
-        self.tool_executor = tool_executor or ToolExecutor(llm_router)
+        from brain.tools.result_cache import ToolResultCache
+
+        cache_file: Optional[Path] = None
+        sqlite_path = str(getattr(self.config.memory, "sqlite_path", "") or "").strip()
+        if sqlite_path and sqlite_path != ":memory:":
+            try:
+                cache_file = Path(sqlite_path).expanduser().resolve().parent / "tool_result_cache.json"
+            except Exception:
+                cache_file = None
+        self.tool_result_cache = ToolResultCache(persist_path=cache_file)
+        self.tool_executor = tool_executor or ToolExecutor(
+            llm_router, result_cache=self.tool_result_cache
+        )
         if skill_manager is not None:
             self.skill_manager: Optional[SkillManager] = skill_manager
         elif memory_backend is not None:

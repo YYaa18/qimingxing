@@ -16,6 +16,10 @@ from brain.connectors.manifest import (
     assert_no_plaintext_secrets,
 )
 from brain.connectors.registry import ConnectorRegistry, ConnectorView
+from brain.connectors.runtime_bridge import (
+    ConnectorRuntimeBridge,
+    managed_mcp_server_name,
+)
 
 __all__ = [
     "BUILTIN_MANIFEST_MAP",
@@ -25,6 +29,7 @@ __all__ = [
     "ConnectorEventSourceSpec",
     "ConnectorManifest",
     "ConnectorRegistry",
+    "ConnectorRuntimeBridge",
     "ConnectorRuntimeKind",
     "ConnectorRuntimeSpec",
     "ConnectorToolSpec",
@@ -34,4 +39,5 @@ __all__ = [
     "TrustTier",
     "assert_no_plaintext_secrets",
     "build_builtin_manifests",
+    "managed_mcp_server_name",
 ]

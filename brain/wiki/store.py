@@ -39,6 +39,152 @@ _ASSET_EXT_TYPES: Dict[str, str] = {
     ".m4v": "video",
 }
 _MAX_ASSET_BYTES = 50 * 1024 * 1024
+_WIKI_ASCII_TERM_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*")
+_WIKI_CJK_STOP_RE = re.compile(r"[的了在是和与把请帮我这那里到给个]+")
+_WIKI_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+
+
+def _extract_wiki_query_terms(query: str) -> Tuple[List[str], List[str]]:
+    ascii_terms: List[str] = []
+    seen_ascii: set[str] = set()
+    for match in _WIKI_ASCII_TERM_RE.finditer(query):
+        token = match.group(0).lower().strip("._-")
+        if len(token) >= 2 and token not in seen_ascii:
+            seen_ascii.add(token)
+            ascii_terms.append(token)
+
+    cjk_bigrams: List[str] = []
+    seen_cjk: set[str] = set()
+    cleaned = _WIKI_CJK_STOP_RE.sub(" ", query)
+    for match in _WIKI_CJK_RUN_RE.finditer(cleaned):
+        run = match.group(0)
+        if len(run) == 1:
+            if not ascii_terms and run not in seen_cjk:
+                seen_cjk.add(run)
+                cjk_bigrams.append(run)
+        else:
+            for i in range(len(run) - 1):
+                bg = run[i : i + 2]
+                if bg not in seen_cjk:
+                    seen_cjk.add(bg)
+                    cjk_bigrams.append(bg)
+    return ascii_terms, cjk_bigrams
+
+
+def _wiki_page_matches_query(
+    query: str,
+    ascii_terms: List[str],
+    cjk_bigrams: List[str],
+    haystack: str,
+) -> bool:
+    if query.lower() in haystack:
+        return True
+    total = len(ascii_terms) + len(cjk_bigrams)
+    if total == 0:
+        return True
+    ascii_hits = sum(1 for tok in ascii_terms if tok in haystack)
+    cjk_hits = sum(1 for bg in cjk_bigrams if bg in haystack)
+    if ascii_terms and ascii_hits == 0:
+        if not cjk_bigrams:
+            return False
+        # Require strong CJK coverage if explicit ASCII tokens did not appear.
+        required = max(3, int(len(cjk_bigrams) * 0.5 + 0.999))
+        return cjk_hits >= required
+    hits = ascii_hits + cjk_hits
+    if hits == 0:
+        return False
+    if total <= 3:
+        return True
+    return (hits / total) >= 0.30 or (ascii_hits >= 1 and hits >= 2)
+
+
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+_ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+
+
+def _upsert_markdown_section(
+    body: str,
+    heading: str,
+    section_markdown: str,
+) -> Tuple[str, str]:
+    """Replace or insert a Markdown section by heading while ignoring fenced code blocks."""
+    raw_heading = str(heading or "").strip()
+    m_target = _ATX_HEADING_RE.match(raw_heading)
+    if m_target:
+        target_level = len(m_target.group(1))
+        target_title = m_target.group(2).strip()
+    else:
+        target_level = 2
+        target_title = raw_heading.lstrip("#").strip()
+    if not target_title:
+        raise ValueError("heading 不能为空")
+
+    heading_line = f"{'#' * target_level} {target_title}"
+    clean_content = str(section_markdown or "").strip()
+    first_line = clean_content.splitlines()[0].strip() if clean_content else ""
+    m_first = _ATX_HEADING_RE.match(first_line)
+    if m_first and m_first.group(2).strip().lower() == target_title.lower():
+        replacement_block = clean_content
+    else:
+        replacement_block = f"{heading_line}\n\n{clean_content}" if clean_content else f"{heading_line}\n"
+
+    lines = (body or "").splitlines()
+    in_fence = False
+    fence_char = ""
+    start_idx = -1
+    matched_level = target_level
+
+    for idx, line in enumerate(lines):
+        m_fence = _FENCE_RE.match(line)
+        if m_fence:
+            marker = m_fence.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = marker
+            elif marker == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if in_fence:
+            continue
+        m_h = _ATX_HEADING_RE.match(line)
+        if m_h and m_h.group(2).strip().lower() == target_title.lower():
+            start_idx = idx
+            matched_level = len(m_h.group(1))
+            break
+
+    if start_idx < 0:
+        prefix = (body or "").rstrip()
+        combined = f"{prefix}\n\n{replacement_block}\n" if prefix else f"{replacement_block}\n"
+        return combined, "inserted"
+
+    end_idx = len(lines)
+    in_fence = False
+    fence_char = ""
+    for idx in range(start_idx + 1, len(lines)):
+        line = lines[idx]
+        m_fence = _FENCE_RE.match(line)
+        if m_fence:
+            marker = m_fence.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_char = marker
+            elif marker == fence_char:
+                in_fence = False
+                fence_char = ""
+            continue
+        if in_fence:
+            continue
+        m_h = _ATX_HEADING_RE.match(line)
+        if m_h and len(m_h.group(1)) <= matched_level:
+            end_idx = idx
+            break
+
+    rep_lines = replacement_block.splitlines()
+    if end_idx < len(lines):
+        rep_lines.append("")
+    new_lines = lines[:start_idx] + rep_lines + lines[end_idx:]
+    return "\n".join(new_lines).rstrip() + "\n", "updated"
 
 
 def _kind_for_path(rel: str) -> str:
@@ -386,18 +532,50 @@ class WikiStore:
         query = (query or "").strip()
         if not query:
             return []
+        ascii_terms, cjk_bigrams = _extract_wiki_query_terms(query)
         paths: List[str] = []
         scores: Dict[str, float] = {}
         expr = tokenize_query_for_fts(query)
+        fts_limit = max(limit * 3, 30)
         if self.backend is not None and hasattr(self.backend, "search_wiki"):
             try:
-                hits = await self.backend.search_wiki(expr, limit=limit)
+                hits = await self.backend.search_wiki(expr, limit=fts_limit)
             except Exception:
                 hits = []
             for path, score in hits:
                 paths.append(path)
                 scores[path] = score
-        if not paths:
+
+        results: List[Dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        for rel in paths:
+            if rel in seen_paths:
+                continue
+            try:
+                page = await self.read_page(rel)
+            except Exception:
+                continue
+            body = page["markdown"]
+            haystack = f"{page['title']}\n{rel}\n{body}".lower()
+            if not _wiki_page_matches_query(query, ascii_terms, cjk_bigrams, haystack):
+                continue
+            seen_paths.add(rel)
+            pos = body.lower().find(query.lower())
+            snippet = body[max(0, pos - 60) : pos + 180] if pos >= 0 else page["title"]
+            results.append(
+                {
+                    "path": rel,
+                    "title": page["title"],
+                    "kind": page["kind"],
+                    "origin": page.get("origin", _origin({}, rel)),
+                    "summary": " ".join(snippet.split())[:240],
+                    "score": scores.get(rel, 0.0),
+                }
+            )
+            if len(results) >= limit:
+                return results
+
+        if not results:
             lowered = query.lower()
             for base in (self.root / "docs", self.root / "topics", self.root / "Journal", self.root / "sources"):
                 if not base.exists():
@@ -411,29 +589,28 @@ class WikiStore:
                         continue
                     if lowered in text.lower():
                         rel = self._relative(path)
-                        paths.append(rel)
-                        scores[rel] = 1.0
-                        if len(paths) >= limit:
-                            break
-        results: List[Dict[str, Any]] = []
-        for rel in paths[:limit]:
-            try:
-                page = await self.read_page(rel)
-            except Exception:
-                continue
-            body = page["markdown"]
-            pos = body.lower().find(query.lower())
-            snippet = body[max(0, pos - 60) : pos + 180] if pos >= 0 else page["title"]
-            results.append(
-                {
-                    "path": rel,
-                    "title": page["title"],
-                    "kind": page["kind"],
-                    "origin": page.get("origin", _origin({}, rel)),
-                    "summary": " ".join(snippet.split())[:240],
-                    "score": scores.get(rel, 0.0),
-                }
-            )
+                        if rel in seen_paths:
+                            continue
+                        seen_paths.add(rel)
+                        try:
+                            page = await self.read_page(rel)
+                        except Exception:
+                            continue
+                        body = page["markdown"]
+                        pos = body.lower().find(lowered)
+                        snippet = body[max(0, pos - 60) : pos + 180] if pos >= 0 else page["title"]
+                        results.append(
+                            {
+                                "path": rel,
+                                "title": page["title"],
+                                "kind": page["kind"],
+                                "origin": page.get("origin", _origin({}, rel)),
+                                "summary": " ".join(snippet.split())[:240],
+                                "score": 1.0,
+                            }
+                        )
+                        if len(results) >= limit:
+                            return results
         return results
 
     async def neighbors(self, path: str, *, limit: int = 50) -> List[Dict[str, Any]]:
@@ -633,6 +810,67 @@ class WikiStore:
 
         await self.write_page(candidate, body, frontmatter=meta)
         return await self.read_page(candidate)
+
+    async def update_doc_section(
+        self,
+        path: str,
+        *,
+        mode: str = "upsert_section",
+        markdown: str = "",
+        heading: str = "",
+    ) -> Dict[str, Any]:
+        """Progressively update an existing Smart Document under `docs/` without touching private pages."""
+        self.ensure()
+        clean_path = str(path or "").strip()
+        if clean_path and "/" not in clean_path and clean_path.lower().endswith(".md"):
+            clean_path = f"docs/{clean_path}"
+        target = self._path(clean_path, must_exist=True)
+        rel = self._relative(target)
+        if not rel.startswith("docs/") or target.suffix.lower() != ".md":
+            raise ValueError(f"wiki_update_doc 仅允许更新 docs/ 下的智能文档: {rel}")
+
+        page = await self.read_page(rel)
+        if page.get("private"):
+            raise PermissionError(
+                f"文档 `{rel}` 已标记为 private，禁止直接覆盖；请改用 doc_propose_diff 提交修订建议。"
+            )
+
+        clean_mode = str(mode or "upsert_section").strip().lower()
+        body = str(page.get("markdown") or "")
+        clean_md = str(markdown or "").strip()
+
+        if clean_mode == "upsert_section":
+            if not str(heading or "").strip():
+                raise ValueError("mode=upsert_section 必须提供 heading 参数")
+            updated_body, action = _upsert_markdown_section(body, heading, clean_md)
+        elif clean_mode == "append":
+            if not clean_md:
+                raise ValueError("mode=append 时 markdown 不能为空")
+            base = body.rstrip()
+            updated_body = f"{base}\n\n{clean_md}\n" if base else f"{clean_md}\n"
+            action = "appended"
+        elif clean_mode == "replace":
+            if not clean_md:
+                raise ValueError("mode=replace 时 markdown 不能为空")
+            updated_body = f"{clean_md}\n"
+            action = "replaced"
+        else:
+            raise ValueError(f"不支持的 mode: {mode}（仅支持 upsert_section / append / replace）")
+
+        saved = await self.write_page(
+            rel,
+            updated_body,
+            frontmatter=dict(page.get("frontmatter") or {}),
+        )
+        return {
+            "path": saved["path"],
+            "title": saved["title"],
+            "revision": saved["revision"],
+            "mode": clean_mode,
+            "heading": str(heading or "").strip(),
+            "action": action,
+            "file_url": str(saved.get("file_url") or target.as_uri()),
+        }
 
     async def delete_page(self, path: str) -> Dict[str, Any]:
         """Move a local Markdown page inside safe page roots into .trash and clean indexes."""

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -41,17 +42,28 @@ async def create_worker_plan(
         logger.info("Worker planning skipped for %s: %s", record.task_id, budget_reason)
         return None, None
     try:
+        plan_router = network_restricted_router(
+            llm_router,
+            effective_mandate,
+            profile_name,
+        )
+        plan_kwargs: Dict[str, Any] = {"profile_name": profile_name}
+        try:
+            sig = inspect.signature(plan_router.complete_with_tools)
+            if "thinking_effort" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            ):
+                plan_kwargs["thinking_effort"] = "off"
+        except (TypeError, ValueError):
+            pass
         result = await asyncio.wait_for(
-            network_restricted_router(
-                llm_router,
-                effective_mandate,
-                profile_name,
-            ).complete_with_tools(
+            plan_router.complete_with_tools(
                 build_plan_messages(record.goal_prompt, context_text),
                 [],
-                profile_name=profile_name,
+                **plan_kwargs,
             ),
-            timeout=45.0,
+            timeout=20.0,
         )
     except Exception:
         logger.warning("Worker planning call failed; continuing without a plan", exc_info=True)

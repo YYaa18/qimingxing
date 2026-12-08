@@ -94,16 +94,31 @@ struct ConnectorCatalogItem: Identifiable, Equatable, Sendable {
     let authKind: String
     let enabled: Bool
     let healthStatus: String
+    let hasOAuthToken: Bool
+    let lastError: String
+    let connectedTools: [String]
     let eventTypes: [String]
     let toolCount: Int
 
     var id: String { connectorId }
 
+    var requiresOAuth: Bool { authKind == "oauth2" }
+
     var authLabel: String {
         switch authKind {
-        case "oauth2": return "OAuth 2.0"
+        case "oauth2": return hasOAuthToken ? "OAuth 已授权" : "OAuth 2.0"
         case "keychain_secret": return "Keychain HMAC"
         default: return "免鉴权"
+        }
+    }
+
+    var healthLabel: String {
+        switch healthStatus {
+        case "ready": return "已连接"
+        case "needs_auth": return "需 OAuth 授权"
+        case "offline": return "离线"
+        case "error": return "异常"
+        default: return enabled ? "待命" : "未启用"
         }
     }
 
@@ -134,10 +149,20 @@ struct ConnectorCatalogItem: Identifiable, Equatable, Sendable {
             authKind: (auth["kind"] as? String) ?? "none",
             enabled: (raw["enabled"] as? Bool) ?? false,
             healthStatus: (raw["health_status"] as? String) ?? "idle",
+            hasOAuthToken: (raw["has_oauth_token"] as? Bool) ?? false,
+            lastError: (raw["last_error"] as? String) ?? "",
+            connectedTools: (raw["connected_tools"] as? [String]) ?? [],
             eventTypes: events,
             toolCount: tools.count
         )
     }
+}
+
+struct ConnectorAuthorizeOutcome: Equatable, Sendable {
+    let ok: Bool
+    let status: String
+    let authUrl: String
+    let message: String
 }
 
 struct TriggerRuleItem: Identifiable, Equatable, Sendable {
@@ -218,6 +243,87 @@ struct TriggerAuditEventItem: Identifiable, Equatable, Sendable {
     }
 }
 
+struct TriggerRecipeItem: Identifiable, Equatable, Sendable {
+    let recipeId: String
+    let title: String
+    let description: String
+    let category: String
+    let connectorId: String
+    let eventType: String
+    let actionKind: String
+    let trustTier: String
+    let requiredParams: [String]
+    let optionalParams: [String]
+    let installed: Bool
+    let enabled: Bool
+    let existingTriggerId: String?
+    let existingStatus: String?
+
+    var id: String { recipeId }
+
+    var requiresAllowSenders: Bool {
+        requiredParams.contains("allow_senders")
+    }
+
+    var trustTierBadge: String {
+        switch trustTier {
+        case "local_event": return "T1 · 本地事件"
+        case "verified_webhook": return "T2 · 已验签 Webhook"
+        default: return "T3 · 外部不可信"
+        }
+    }
+
+    var actionLabel: String {
+        switch actionKind {
+        case "proactive_notice": return "主动提醒"
+        case "sheet_row": return "触发智能表"
+        case "worker_task": return "受限 Worker"
+        default: return actionKind
+        }
+    }
+
+    var statusLabel: String {
+        if enabled { return "运行中" }
+        if installed { return existingStatus == "tripped" ? "已熔断" : "已暂停" }
+        return "未启用"
+    }
+
+    static func parseAllowSendersInput(_ raw: String) -> [String] {
+        let separators = CharacterSet(charactersIn: ",;，；\n\r")
+        return raw
+            .components(separatedBy: separators)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func parse(_ raw: [String: Any]) -> TriggerRecipeItem? {
+        guard let rid = raw["recipe_id"] as? String, !rid.isEmpty else { return nil }
+        return TriggerRecipeItem(
+            recipeId: rid,
+            title: (raw["title"] as? String) ?? rid,
+            description: (raw["description"] as? String) ?? "",
+            category: (raw["category"] as? String) ?? "local",
+            connectorId: (raw["connector_id"] as? String) ?? "",
+            eventType: (raw["event_type"] as? String) ?? "",
+            actionKind: (raw["action_kind"] as? String) ?? "proactive_notice",
+            trustTier: (raw["trust_tier"] as? String) ?? "untrusted_external",
+            requiredParams: (raw["required_params"] as? [String]) ?? [],
+            optionalParams: (raw["optional_params"] as? [String]) ?? [],
+            installed: (raw["installed"] as? Bool) ?? false,
+            enabled: (raw["enabled"] as? Bool) ?? false,
+            existingTriggerId: raw["existing_trigger_id"] as? String,
+            existingStatus: raw["existing_status"] as? String
+        )
+    }
+}
+
+struct EnableRecipeOutcome: Equatable, Sendable {
+    let ok: Bool
+    let created: Bool
+    let message: String
+    let webhookSecret: String?
+}
+
 extension BrainClient {
     func fetchConnectors() async -> [ConnectorCatalogItem] {
         guard let url = URL(string: "\(apiBase)/api/connectors") else { return [] }
@@ -229,6 +335,46 @@ extension BrainClient {
             return items.compactMap(ConnectorCatalogItem.parse)
         } catch {
             return []
+        }
+    }
+
+    func fetchTriggerRecipes() async -> [TriggerRecipeItem] {
+        guard let url = URL(string: "\(apiBase)/api/triggers/recipes") else { return [] }
+        do {
+            let (data, response) = try await urlSession.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = JSONHelper.dict(from: data),
+                  let items = obj["recipes"] as? [[String: Any]] else { return [] }
+            return items.compactMap(TriggerRecipeItem.parse)
+        } catch {
+            return []
+        }
+    }
+
+    func enableTriggerRecipe(recipeId: String, params: [String: Any] = [:]) async -> EnableRecipeOutcome {
+        guard let encoded = recipeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(apiBase)/api/triggers/recipes/\(encoded)/enable"),
+              let body = try? JSONSerialization.data(withJSONObject: ["params": params]) else {
+            return EnableRecipeOutcome(ok: false, created: false, message: "模板参数无效", webhookSecret: nil)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        do {
+            let (data, response) = try await urlSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            if code == 200 || code == 201 {
+                let created = (obj["created"] as? Bool) ?? (code == 201)
+                let secret = obj["webhook_secret"] as? String
+                let msg = created ? "已创建并启用自动化模板" : "已恢复并启用自动化模板"
+                return EnableRecipeOutcome(ok: true, created: created, message: msg, webhookSecret: secret)
+            }
+            let detail = (obj["detail"] as? String) ?? "启用模板失败"
+            return EnableRecipeOutcome(ok: false, created: false, message: detail, webhookSecret: nil)
+        } catch {
+            return EnableRecipeOutcome(ok: false, created: false, message: error.localizedDescription, webhookSecret: nil)
         }
     }
 
@@ -252,6 +398,30 @@ extension BrainClient {
             return (false, detail)
         } catch {
             return (false, error.localizedDescription)
+        }
+    }
+
+    func authorizeConnector(connectorId: String) async -> ConnectorAuthorizeOutcome {
+        guard let encoded = connectorId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(apiBase)/api/connectors/\(encoded)/authorize") else {
+            return ConnectorAuthorizeOutcome(ok: false, status: "error", authUrl: "", message: "连接器 ID 无效")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        do {
+            let (data, response) = try await urlSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = JSONHelper.dict(from: data) ?? [:]
+            let status = (obj["status"] as? String) ?? (code == 200 ? "connected" : "error")
+            let authUrl = (obj["auth_url"] as? String) ?? ""
+            if code == 200 && status != "error" {
+                let msg = status == "authorizing" ? "已在浏览器打开 OAuth 授权页" : "连接器已完成 OAuth 授权"
+                return ConnectorAuthorizeOutcome(ok: true, status: status, authUrl: authUrl, message: msg)
+            }
+            let err = (obj["error"] as? String) ?? (obj["detail"] as? String) ?? "发起 OAuth 授权失败"
+            return ConnectorAuthorizeOutcome(ok: false, status: "error", authUrl: "", message: err)
+        } catch {
+            return ConnectorAuthorizeOutcome(ok: false, status: "error", authUrl: "", message: error.localizedDescription)
         }
     }
 

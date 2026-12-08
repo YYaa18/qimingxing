@@ -268,26 +268,92 @@ class TaskFollowupTool(Tool):
 
 class TaskInspectTool(Tool):
     name = "task_inspect"
-    description = "查看后台任务状态、摘要或按 Ref 读取产物；用于追问任务细节。"
+    description = (
+        "查看后台任务列表或单个任务详情、失败原因与产物 Ref。"
+        "传 task_id 查指定任务详情；不传 task_id 时按可选 status（如 failed/running/completed）列出近期后台任务及报错信息。"
+    )
     default_risk: RiskLevel = "safe"
     concurrency_safe = True
     parameters_schema = {
         "type": "object",
         "properties": {
-            "task_id": {"type": "string"},
+            "task_id": {
+                "type": "string",
+                "description": "可选后台任务 ID；留空时列出近期后台任务",
+            },
             "ref_id": {"type": "string", "description": "可选产物 Ref，如 ref:task_42:report"},
+            "status": {
+                "type": "string",
+                "enum": [
+                    "queued",
+                    "running",
+                    "waiting_approval",
+                    "waiting_input",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "interrupted",
+                ],
+                "description": "留空 task_id 时可选按状态筛选（如 failed）",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 30,
+                "description": "留空 task_id 时的返回数量上限，默认 10",
+            },
         },
-        "required": ["task_id"],
+        "required": [],
     }
 
     def format_status_label(self, arguments: Dict[str, Any]) -> str:
-        return f"正在查看后台任务 {arguments.get('task_id', '')}…"
+        tid = str(arguments.get("task_id") or "").strip()
+        if tid:
+            return f"正在查看后台任务 {tid}…"
+        status = str(arguments.get("status") or "").strip()
+        return f"正在查询后台任务（{status}）…" if status else "正在查询近期后台任务…"
 
     async def execute(self, arguments: Dict[str, Any], ctx: ToolExecutionContext) -> ToolResult:
         runner = _runner(ctx)
         if runner is None:
             return ToolResult(ok=False, output="后台 Worker 未就绪。", summary="Worker 未挂载", status="error")
-        task = await runner.get_task(str(arguments.get("task_id") or "").strip())
+        redact = ctx.config.redact_secrets if ctx.config is not None else (lambda s: s)
+        task_id = str(arguments.get("task_id") or "").strip()
+        if not task_id:
+            status = str(arguments.get("status") or "").strip() or None
+            limit = max(1, min(30, int(arguments.get("limit") or 10)))
+            tasks = await runner.list_tasks(status=status, limit=limit)
+            if not tasks:
+                return ToolResult(
+                    ok=True,
+                    output="当前没有匹配的后台任务记录。",
+                    summary="无后台任务",
+                    status="ok",
+                    metadata={"count": 0, "status": status or ""},
+                )
+            lines = [f"近期后台任务（共 {len(tasks)} 条）："]
+            for t in tasks:
+                line = f"- `{t.task_id}` | {t.title} | 状态: {t.status} ({t.progress_pct}%)"
+                if t.current_step:
+                    line += f" | 步骤: {t.current_step}"
+                trace_id = str((t.checkpoint or {}).get("trace_id") or "").strip()
+                if trace_id:
+                    line += f" | trace_id: `{trace_id}`"
+                if t.error_message:
+                    line += f" | 错误: {redact(str(t.error_message))[:240]}"
+                elif t.result_summary and t.status in ("failed", "interrupted", "cancelled"):
+                    line += f" | 摘要: {redact(str(t.result_summary))[:160]}"
+                if t.artifact_path:
+                    line += f" | 产物: {t.artifact_path}"
+                lines.append(line)
+            return ToolResult(
+                ok=True,
+                output="\n".join(lines),
+                summary=f"共 {len(tasks)} 条后台任务",
+                status="ok",
+                metadata={"count": len(tasks), "status": status or ""},
+            )
+        task = await runner.get_task(task_id)
         if task is None:
             return ToolResult(ok=False, output="未找到该后台任务。", summary="任务不存在", status="error")
         ref_id = str(arguments.get("ref_id") or "").strip()
@@ -325,14 +391,17 @@ class TaskInspectTool(Tool):
             f"状态: {task.status} ({task.progress_pct}%)",
             f"步骤: {task.current_step}",
         ]
+        trace_id = str((task.checkpoint or {}).get("trace_id") or "").strip()
+        if trace_id:
+            parts.append(f"Trace ID: {trace_id}")
         if task.result_summary:
-            parts.append(f"摘要: {task.result_summary}")
+            parts.append(f"摘要: {redact(str(task.result_summary))}")
         if task.result_refs:
             parts.append("Refs: " + ", ".join(task.result_refs))
         if task.error_message:
-            parts.append(f"错误: {task.error_message}")
+            parts.append(f"错误: {redact(str(task.error_message))}")
         return ToolResult(ok=True, output="\n".join(parts), summary="已读取后台任务",
-                          status="ok", metadata={"task_id": task.task_id})
+                          status="ok", metadata={"task_id": task.task_id, "trace_id": trace_id})
 
 
 class TaskCancelTool(Tool):
@@ -368,6 +437,7 @@ DEFAULT_SUBAGENT_STEPS = 4
 _SUBAGENT_EXCLUDED_TOOLS = frozenset(
     {
         "subagent_explore",
+        "batch_map",
         "task_dispatch",
         "task_followup",
         "task_inspect",

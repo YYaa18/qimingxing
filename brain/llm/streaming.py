@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -12,6 +13,13 @@ from brain.config import AppConfig, ProfileConfig, is_local_provider
 from brain.gemini_native import is_gemini_native_profile
 from brain.providers import resolve_provider_adapter
 
+from brain.llm.gateway import (
+    ProviderHealthTracker,
+    discover_auto_fallbacks,
+    iter_sse_lines_with_timeouts,
+    resolve_stream_timeout_policy,
+)
+from brain.llm.message_sanitizer import sanitize_messages_for_llm
 from brain.llm.models import (
     LLMCompletionResult,
     LLMError,
@@ -23,6 +31,99 @@ from brain.llm.models import (
 )
 
 logger = logging.getLogger("qimingxing.llm.streaming")
+
+_ADVISOR_OPEN_PREFIX = "[Advisor consultation #"
+_ADVISOR_OPEN_RE = re.compile(r"^\[Advisor consultation #\d+\]")
+_ADVISOR_CLOSE_PREFIX = "[End of advisor consultation #"
+_ADVISOR_CLOSE_RE = re.compile(r"\[End of advisor consultation #\d+\]")
+
+
+class _AdvisorStreamFilter:
+    """Split StepFun internal `[Advisor consultation #N]` blocks out of visible text.
+
+    Routes internal advisor review blocks to reasoning deltas so they never leak
+    into user-facing chat bubbles or assistant message history, while passing
+    ordinary text through with zero buffering overhead.
+    """
+
+    def __init__(self) -> None:
+        self._in_advisor = False
+        self._buf = ""
+        self._trim_leading_ws = False
+
+    def feed(self, chunk: str) -> Tuple[str, str]:
+        """Return `(visible_text, reasoning_text)` for an incoming content chunk."""
+        if not chunk:
+            return "", ""
+        visible_parts: List[str] = []
+        reasoning_parts: List[str] = []
+        data = self._buf + chunk
+        self._buf = ""
+
+        while data:
+            if self._in_advisor:
+                m = _ADVISOR_CLOSE_RE.search(data)
+                if m is not None:
+                    reasoning_parts.append(data[: m.end()])
+                    data = data[m.end() :]
+                    self._in_advisor = False
+                    self._trim_leading_ws = True
+                    continue
+                # Hold back only a possible partial closing tag at the tail.
+                hold = data.rfind("[")
+                if hold >= 0 and len(data) - hold < 40:
+                    tail = data[hold:]
+                    if _ADVISOR_CLOSE_PREFIX.startswith(tail) or tail.startswith(_ADVISOR_CLOSE_PREFIX):
+                        if hold > 0:
+                            reasoning_parts.append(data[:hold])
+                        self._buf = tail
+                        break
+                reasoning_parts.append(data)
+                break
+
+            if self._trim_leading_ws:
+                stripped = data.lstrip("\r\n")
+                if not stripped:
+                    break
+                data = stripped
+                self._trim_leading_ws = False
+
+            bracket = data.find("[")
+            if bracket < 0:
+                visible_parts.append(data)
+                break
+            if bracket > 0:
+                visible_parts.append(data[:bracket])
+                data = data[bracket:]
+
+            m_open = _ADVISOR_OPEN_RE.match(data)
+            if m_open is not None:
+                self._in_advisor = True
+                reasoning_parts.append(data[: m_open.end()])
+                data = data[m_open.end() :]
+                continue
+
+            if len(data) < 36 and (
+                _ADVISOR_OPEN_PREFIX.startswith(data)
+                or (data.startswith(_ADVISOR_OPEN_PREFIX) and "]" not in data)
+            ):
+                self._buf = data
+                break
+
+            visible_parts.append("[")
+            data = data[1:]
+
+        return "".join(visible_parts), "".join(reasoning_parts)
+
+    def finish(self) -> Tuple[str, str]:
+        """Flush any residual buffer at stream end."""
+        if not self._buf:
+            return "", ""
+        tail = self._buf
+        self._buf = ""
+        if self._in_advisor:
+            return "", tail
+        return tail, ""
 
 
 class OpenAIStreamMixin:
@@ -38,6 +139,7 @@ class OpenAIStreamMixin:
         on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> AsyncIterator[str]:
         adapter = resolve_provider_adapter(profile)
+        messages, _ = sanitize_messages_for_llm(messages)
         try:
             request = adapter.build_request(
                 messages,
@@ -55,11 +157,19 @@ class OpenAIStreamMixin:
         body = request.body
         self.last_usage = None
 
-        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        routing = getattr(self._config, "model_routing", None)
+        timeout_policy = resolve_stream_timeout_policy(
+            profile,
+            adapter.timeout_seconds(profile),
+            routing=routing,
+            has_fallback=False,
+        )
+        timeout = timeout_policy.httpx_timeout()
         logged_reasoning = False
         finish_reason = "stop"
         refusal = ""
         emitted_content = False
+        advisor_filter = _AdvisorStreamFilter()
         async with self._client_ctx(timeout) as client:
             async with client.stream("POST", url, headers=headers, json=body, timeout=timeout) as resp:
                 if resp.status_code >= 400:
@@ -68,7 +178,11 @@ class OpenAIStreamMixin:
                         f"UPSTREAM_HTTP_{resp.status_code}",
                         _upstream_error_message(self._config, resp.status_code, raw_err),
                     )
-                async for line in resp.aiter_lines():
+                async for line in iter_sse_lines_with_timeouts(
+                    resp,
+                    ttft_timeout=timeout_policy.ttft_timeout,
+                    idle_timeout=timeout_policy.idle_timeout,
+                ):
                     if not line or not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()
@@ -110,8 +224,18 @@ class OpenAIStreamMixin:
                             )
                     content = delta.get("content")
                     if content:
-                        emitted_content = True
-                        yield str(content)
+                        vis_tok, adv_reason = advisor_filter.feed(str(content))
+                        if adv_reason and on_reasoning_delta is not None:
+                            await on_reasoning_delta(adv_reason)
+                        if vis_tok:
+                            emitted_content = True
+                            yield vis_tok
+        vis_tail, adv_tail = advisor_filter.finish()
+        if adv_tail and on_reasoning_delta is not None:
+            await on_reasoning_delta(adv_tail)
+        if vis_tail:
+            emitted_content = True
+            yield vis_tail
         if not emitted_content:
             if refusal:
                 yield f"（内容安全策略拒绝了这次请求：{refusal}）"
@@ -200,7 +324,26 @@ class OpenAIStreamMixin:
                 continue
             seen.add(sig)
             candidates.append(cand)
+        candidates.extend(discover_auto_fallbacks(self._config, self, primary, seen))
+        health = getattr(self, "_health", None)
+        if health is not None:
+            return health.order_candidates(candidates)
         return candidates
+
+    def _get_health_tracker(self) -> ProviderHealthTracker:
+        tracker = getattr(self, "_health", None)
+        if tracker is None:
+            cooldown = float(
+                getattr(
+                    getattr(self._config, "model_routing", None),
+                    "circuit_breaker_cooldown_sec",
+                    60.0,
+                )
+                or 60.0
+            )
+            tracker = ProviderHealthTracker(base_cooldown_sec=cooldown)
+            self._health = tracker
+        return tracker
 
     async def _complete_with_tools_once(
         self,
@@ -213,6 +356,7 @@ class OpenAIStreamMixin:
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
+        has_fallback: bool = False,
     ) -> LLMCompletionResult:
         try:
             if profile.provider == "mock":
@@ -240,6 +384,7 @@ class OpenAIStreamMixin:
                     on_reasoning_delta=on_reasoning_delta,
                     on_search_status=on_search_status,
                     thinking_effort=thinking_effort,
+                    has_fallback=has_fallback,
                 )
                 self.last_usage = res.usage
                 return res
@@ -252,6 +397,7 @@ class OpenAIStreamMixin:
                     on_reasoning_delta=on_reasoning_delta,
                     on_server_tool_event=on_server_tool_event,
                     thinking_effort=thinking_effort,
+                    has_fallback=has_fallback,
                 )
                 self.last_usage = res.usage
                 return res
@@ -263,6 +409,7 @@ class OpenAIStreamMixin:
                     profile,
                     on_text_delta=on_text_delta,
                     thinking_effort=thinking_effort,
+                    has_fallback=has_fallback,
                 )
                 self.last_usage = res.usage
                 return res
@@ -313,6 +460,7 @@ class OpenAIStreamMixin:
         base_delay = max(0.0, float(getattr(routing, "retry_base_delay_sec", 0.8) or 0.0))
         max_delay = max(base_delay, float(getattr(routing, "retry_max_delay_sec", 8.0) or 8.0))
 
+        health = self._get_health_tracker()
         started = time.perf_counter()
         last_error: Optional[LLMError] = None
         used_profile = candidates[0]
@@ -320,9 +468,11 @@ class OpenAIStreamMixin:
         try:
             for cand_idx, profile in enumerate(candidates):
                 used_profile = profile
+                has_next = cand_idx + 1 < len(candidates)
                 attempt = 0
                 while True:
                     emitted_any_delta = False
+                    attempt_started = time.perf_counter()
 
                     async def _guarded_delta(tok: str) -> None:
                         nonlocal emitted_any_delta
@@ -332,7 +482,7 @@ class OpenAIStreamMixin:
 
                     delta_cb = _guarded_delta if on_text_delta is not None else None
                     try:
-                        return await self._complete_with_tools_once(
+                        res = await self._complete_with_tools_once(
                             messages,
                             tools,
                             profile,
@@ -341,15 +491,33 @@ class OpenAIStreamMixin:
                             on_server_tool_event=on_server_tool_event,
                             on_search_status=on_search_status,
                             thinking_effort=thinking_effort,
+                            has_fallback=has_next,
                         )
+                        health.record_success(
+                            profile,
+                            ttft_ms=(time.perf_counter() - attempt_started) * 1000.0,
+                        )
+                        return res
                     except asyncio.CancelledError:
                         raise
                     except LLMError as exc:
                         last_error = exc
+                        attempt_elapsed = time.perf_counter() - attempt_started
                         # Never replay or fail over once partial tokens reached the caller.
                         if emitted_any_delta:
                             raise
-                        if self._is_retryable_llm_error(exc) and attempt < max_retries:
+                        # If a slow timeout already burned >=15s and a healthy fallback exists,
+                        # fail over immediately instead of stacking multiple slow retries.
+                        skip_retry_for_slow_timeout = (
+                            exc.code == "LLM_TIMEOUT"
+                            and has_next
+                            and attempt_elapsed >= 15.0
+                        )
+                        if (
+                            not skip_retry_for_slow_timeout
+                            and self._is_retryable_llm_error(exc)
+                            and attempt < max_retries
+                        ):
                             delay = min(max_delay, base_delay * (2 ** attempt))
                             attempt += 1
                             logger.warning(
@@ -364,8 +532,10 @@ class OpenAIStreamMixin:
                             if delay > 0:
                                 await asyncio.sleep(delay)
                             continue
-                        has_next = cand_idx + 1 < len(candidates)
                         if has_next and self._is_failover_llm_error(exc):
+                            health.record_failure(
+                                profile, exc.code, open_immediately=True
+                            )
                             nxt = candidates[cand_idx + 1]
                             logger.warning(
                                 "LLM failover: %s (%s) -> %s (%s) due to %s",
@@ -376,6 +546,10 @@ class OpenAIStreamMixin:
                                 exc.code,
                             )
                             break
+                        if self._is_failover_llm_error(exc):
+                            health.record_failure(
+                                profile, exc.code, open_immediately=False
+                            )
                         raise
             assert last_error is not None
             raise last_error
@@ -396,8 +570,10 @@ class OpenAIStreamMixin:
         on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
+        has_fallback: bool = False,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
+        messages, _ = sanitize_messages_for_llm(messages)
         try:
             request = adapter.build_request(
                 messages, tools, profile, self._config, thinking_effort=thinking_effort
@@ -408,7 +584,14 @@ class OpenAIStreamMixin:
         url = request.url
         headers = request.headers
         body = request.body
-        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        routing = getattr(self._config, "model_routing", None)
+        timeout_policy = resolve_stream_timeout_policy(
+            profile,
+            adapter.timeout_seconds(profile),
+            routing=routing,
+            has_fallback=has_fallback,
+        )
+        timeout = timeout_policy.httpx_timeout()
         content_parts: List[str] = []
         reasoning_parts: List[str] = []
         annotations: List[Dict[str, Any]] = []
@@ -417,6 +600,7 @@ class OpenAIStreamMixin:
         refusal = ""
         tc_acc: Dict[int, Dict[str, Any]] = {}
         finish_reason = "stop"
+        advisor_filter = _AdvisorStreamFilter()
         usage = LLMUsage(
             model=profile.model,
             profile=profile.name,
@@ -432,7 +616,11 @@ class OpenAIStreamMixin:
                         f"UPSTREAM_HTTP_{resp.status_code}",
                         _upstream_error_message(self._config, resp.status_code, raw_err),
                     )
-                async for line in resp.aiter_lines():
+                async for line in iter_sse_lines_with_timeouts(
+                    resp,
+                    ttft_timeout=timeout_policy.ttft_timeout,
+                    idle_timeout=timeout_policy.idle_timeout,
+                ):
                     if not line or not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()
@@ -486,10 +674,15 @@ class OpenAIStreamMixin:
                         refusal = str(merged_refusal)
                     text_tok = delta.get("content")
                     if text_tok:
-                        tok_str = str(text_tok)
-                        content_parts.append(tok_str)
-                        if on_text_delta is not None:
-                            await on_text_delta(tok_str)
+                        vis_tok, adv_reason = advisor_filter.feed(str(text_tok))
+                        if adv_reason:
+                            reasoning_parts.append(adv_reason)
+                            if on_reasoning_delta is not None:
+                                await on_reasoning_delta(adv_reason)
+                        if vis_tok:
+                            content_parts.append(vis_tok)
+                            if on_text_delta is not None:
+                                await on_text_delta(vis_tok)
                     for tc_delta in delta.get("tool_calls") or []:
                         idx = int(tc_delta.get("index", 0))
                         entry = tc_acc.setdefault(
@@ -502,6 +695,16 @@ class OpenAIStreamMixin:
                             entry["name"] += str(fn["name"])
                         if fn.get("arguments"):
                             entry["arguments"].append(str(fn["arguments"]))
+
+        vis_tail, adv_tail = advisor_filter.finish()
+        if adv_tail:
+            reasoning_parts.append(adv_tail)
+            if on_reasoning_delta is not None:
+                await on_reasoning_delta(adv_tail)
+        if vis_tail:
+            content_parts.append(vis_tail)
+            if on_text_delta is not None:
+                await on_text_delta(vis_tail)
 
         tool_calls = [
             ToolCallRequest(

@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from brain.llm.message_sanitizer import sanitize_messages_for_llm
 from brain.llm.models import LLMUsage
 
 CHECKPOINT_VERSION = 1
@@ -168,6 +169,7 @@ def restore_durable_checkpoint(
         for m in raw_messages
         if isinstance(m, dict) and str(m.get("role") or "").strip()
     ]
+    messages, _ = sanitize_messages_for_llm(messages)
     if not messages or not any(m.get("role") == "user" for m in messages):
         return None
     return DurableCheckpointState(

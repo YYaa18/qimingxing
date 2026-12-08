@@ -65,8 +65,11 @@ _EXPECTED_ROUTER_TOOLS = {
     "trigger_manage",
     "web_image_search",
     "web_search",
+    "wiki_create_doc",
     "wiki_read",
     "wiki_search",
+    "wiki_update_doc",
+    "work_history_inspect",
 }
 
 

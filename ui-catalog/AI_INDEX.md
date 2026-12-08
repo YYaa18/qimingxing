@@ -51,7 +51,7 @@
 | `swift.worker-health-pitfall-tags` | Worker 高频踩坑 Top 3 | swiftui | stable | Worker 列表或工作台展示 /api/workers stats.top_pitfalls 提供的高频踩坑 Top 3。 |
 | `web.sheet-task-controls` | 自主任务表行内控件与执行轨迹 | html | experimental | 自主任务表需要行内运行/停止、执行历史、任务 ID 与产出文档入口。 |
 | `web.sheet-schedule-picker` | 自主任务可视化定时规则选择器 | html | experimental | 自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。 |
-| `swift.connectors-settings-pane` | 连接器目录与自动化规则设置面板 | swiftui | experimental | 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、自动化规则启停/删除与最近触发审计日志。 |
+| `swift.connectors-settings-pane` | 连接器目录、快捷模板与自动化规则设置面板 | swiftui | experimental | 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、一键启用 5 个快捷模板、启停/删除自动化规则与查看最近触发审计日志。 |
 | `swift.today-async-approval-card` | Today Hub 事件触发异步审批卡片 | swiftui | experimental | 在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。 |
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
@@ -634,21 +634,21 @@ content.qmxCard()
 - Note: 输出规则与 brain/sheet/task_schedule_sync.py:parse_human_schedule 对齐。
 - Note: 预览按本地日历重建候选时间，避免夏令时偏移。
 
-## swift.connectors-settings-pane — 连接器目录与自动化规则设置面板
+## swift.connectors-settings-pane — 连接器目录、快捷模板与自动化规则设置面板
 
 - Category: `workspace` / `component`
 - Source: `shell_macos/Sources/QimingxingUI/Features/Settings/ConnectorsSettingsPane.swift:ConnectorsSettingsPane`
-- Use when: 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、自动化规则启停/删除与最近触发审计日志。
+- Use when: 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、一键启用 5 个快捷模板、启停/删除自动化规则与查看最近触发审计日志。
 - Do not use when: 工作区主详情页、独立 OAuth 授权向导，或脱离 BrainClient 连接器/触发器 API 的通用列表。
 - Example: `ConnectorsSettingsPane(brainClient: brainClient)`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.radius.control`, `primitive.space.md`
 - States: loading, empty, populated, mutating, feedback-success, feedback-error
-- Variants: connectors-catalog, automation-rules, trigger-audit
-- Dependencies: BrainClient, ConnectorCatalogItem, TriggerRuleItem, TriggerAuditEventItem, QMXSegmentedControl, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
-- Accessibility: 连接器目录与自动化规则两段切换使用 QMXSegmentedControl 原生语义; 连接器状态、trust_tier 与规则状态同时使用文字标签与语义色; 规则启停与删除操作在请求中禁用重复提交
+- Variants: connectors-catalog, trigger-recipes, automation-rules, trigger-audit, one-time-webhook-secret
+- Dependencies: BrainClient, ConnectorCatalogItem, TriggerRecipeItem, EnableRecipeOutcome, TriggerRuleItem, TriggerAuditEventItem, QMXSegmentedControl, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
+- Accessibility: 连接器目录、快捷模板与自动化规则三段切换使用 QMXSegmentedControl 原生语义; 连接器状态、trust_tier、模板状态与规则状态同时使用文字标签与语义色; 连接器切换、模板启用、规则启停与删除操作在请求中禁用重复提交
 - Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Settings/ConnectorsSettingsPane.swift` — 组件源码参考；当前没有独立截图或 headless fixture
 - Note: 挂载在 SettingsRootView 的 .knowledge > .connectors 子页签，不单独占用 Workspace 详情页。
-- Note: 严格遵循 ADR-0005：展示每个连接器的 trust_tier（trusted_local / semi_trusted / untrusted_external），且不在前端暴露明文密钥。
+- Note: 严格遵循 ADR-0005：展示每个模板的 trust_tier（T1/T2/T3），邮件 Worker 模板强制前置填写 allow_senders（fail-closed），Webhook 验签密钥仅在首次启用时一次性展示并支持复制关闭。
 - Note: 尚无独立截图；reference 仅表示源码可查阅，不代表视觉验收。
 
 ## swift.today-async-approval-card — Today Hub 事件触发异步审批卡片

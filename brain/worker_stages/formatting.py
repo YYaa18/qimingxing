@@ -20,6 +20,8 @@ BG_TASK_SYSTEM_PROMPT = (
     "它已产出副本与核对报告，不要拆成 sheet_transform + doc_rename 多步；"
     "除非任务目标明确要求配图、找图或下载照片，禁止调用 web_image_search 或附带无关图片；"
     "历史记忆与过往任务默认不预注入上下文，仅当确实需要个人背景时按需调用 memory_search / work_history_inspect / wiki_search，查询实时外部信息严禁翻旧记录；"
+    "若任务要求将结果整理/保存为智能文档（活文档），直接调用 wiki_create_doc 写入知识库 docs/（长任务可先建骨架再用 wiki_update_doc 分阶段更新章节），不要用 doc_generate 落本地临时文件代替；"
+    "若需要批量调研或提取 3 个以上独立文件/网页/条目，优先调用 batch_map 并行扇出处理，避免在主上下文里串行消耗步数；"
     "禁止复述工具调用步骤、内心独白、‘我将/我会先…’等过程性叙述。"
 )
 
@@ -27,6 +29,14 @@ _RESULT_HEADING_RE = re.compile(
     r"^\s*(?:#{1,4}\s*)?(?:结论|结果|交付结果|核对结果|最终结果|交付物)\s*[:：]?\s*$",
     re.MULTILINE,
 )
+_ADVISOR_CONSULTATION_RE = re.compile(
+    r"\[Advisor consultation #\d+\].*?\[End of advisor consultation #\d+\]\s*",
+    re.DOTALL,
+)
+_ADVISOR_UNCLOSED_RE = re.compile(
+    r"\[Advisor consultation #\d+\][\s\S]*$",
+)
+_ADVISOR_REVIEW_RE = re.compile(r"(?m)^\[Advisor review\].*\n?")
 _PROCESS_LEAD_RE = re.compile(
     r"^\s*(?:"
     r"我(?:先|会|将|已经|已|来|再)|"
@@ -79,6 +89,11 @@ def clean_result_narration(text: str) -> str:
     cleaned = str(text or "").strip()
     if not cleaned:
         return cleaned
+    cleaned = _ADVISOR_CONSULTATION_RE.sub("", cleaned)
+    cleaned = _ADVISOR_UNCLOSED_RE.sub("", cleaned)
+    cleaned = _ADVISOR_REVIEW_RE.sub("", cleaned).strip()
+    if not cleaned:
+        return ""
     cleaned, dsml_calls = parse_dsml_tool_calls(cleaned)
     if dsml_calls and not cleaned:
         cleaned = "任务已完成，但上游返回了无法解析的工具调用；建议重试。"
@@ -169,10 +184,13 @@ def build_worker_initial_messages(
     now: Optional[_dt.datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Assemble the deterministic initial message prefix for a Worker run."""
+    system_head = f"{BG_TASK_SYSTEM_PROMPT}\n\n{current_local_time_anchor(now)}"
+    if deferred_tools_prompt:
+        system_head = f"{system_head}\n\n{deferred_tools_prompt}"
     messages: List[Dict[str, Any]] = [
         {
             "role": "system",
-            "content": f"{BG_TASK_SYSTEM_PROMPT}\n\n{current_local_time_anchor(now)}",
+            "content": system_head,
         },
     ]
     if worktree_path:
@@ -202,8 +220,6 @@ def build_worker_initial_messages(
                 "content": f"[WorkerSpec:{worker_slug} 专职约束]\n" + worker_instructions,
             }
         )
-    if deferred_tools_prompt:
-        messages.append({"role": "system", "content": deferred_tools_prompt})
     if plan is not None:
         messages.append({"role": "system", "content": plan.render_for_prompt()})
     if resumed_with_plan and plan is not None:

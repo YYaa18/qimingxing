@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import inspect
 import json
 import logging
@@ -151,8 +152,27 @@ class ToolLoopResult:
 class ToolExecutor:
     """Multi-step native Function Calling orchestrator with risk guards and turn cancellation."""
 
-    def __init__(self, llm_router: LLMRouter) -> None:
+    def __init__(
+        self,
+        llm_router: LLMRouter,
+        *,
+        result_cache: Optional[Any] = None,
+        observation_store: Optional[Any] = None,
+    ) -> None:
         self.llm_router = llm_router
+        self.result_cache = result_cache
+        self.observation_store = observation_store
+
+    @staticmethod
+    def _wiki_root_for(ctx: ToolExecutionContext) -> Optional[Path]:
+        wiki_cfg = getattr(getattr(ctx, "config", None), "wiki", None)
+        root_str = str(getattr(wiki_cfg, "root", "") or getattr(wiki_cfg, "root_dir", "") or "").strip()
+        if not root_str:
+            return None
+        try:
+            return Path(root_str).expanduser().resolve()
+        except Exception:
+            return None
 
     async def run(
         self,
@@ -214,6 +234,8 @@ class ToolExecutor:
         called_tools: List[str] = []
         final_sources: List[Dict[str, Any]] = []
         consecutive_errors: Dict[str, int] = {}
+        identical_ok_counts: Dict[str, int] = {}
+        circuit_break_reason = ""
         model_span_id = ""
         base_parent_span_id = ctx.parent_span_id
 
@@ -774,12 +796,21 @@ class ToolExecutor:
                     )
                     continue
 
-                if (
-                    risk == "confirm"
+                is_internal_artifact_doc = (
+                    tc.name == "doc_generate"
                     and ctx.worker_mandate is not None
-                    and ctx.worker_mandate.origin == "explicit_user"
-                    and tc.name in _MANDATE_COVERED_WRITE_TOOLS
-                    and ctx.worker_mandate.writable_paths
+                    and ctx.worker_mandate.surface_write_policy == "direct"
+                    and not str(ctx.worker_mandate.origin or "").startswith("event_trigger")
+                    and not str(args.get("output_path") or "").strip()
+                )
+                if risk == "confirm" and (
+                    (
+                        ctx.worker_mandate is not None
+                        and ctx.worker_mandate.origin == "explicit_user"
+                        and tc.name in _MANDATE_COVERED_WRITE_TOOLS
+                        and ctx.worker_mandate.writable_paths
+                    )
+                    or is_internal_artifact_doc
                 ):
                     risk = "safe"
 
@@ -966,27 +997,50 @@ class ToolExecutor:
                                 status="error",
                             )
                     if not app_lock_blocked:
-                        try:
-                            with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
-                                result = await tool.execute(args, ctx)
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as exc:
-                            logger.exception("Tool execution failed unexpectedly: tool=%s", tc.name)
-                            safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-                            result = ToolResult(
-                                ok=False,
-                                output=f"工具执行发生异常: {safe_err}",
-                                summary=f"异常: {type(exc).__name__}",
-                                status="error",
+                        cache_hit_result = None
+                        wiki_root = self._wiki_root_for(ctx)
+                        if (
+                            self.result_cache is not None
+                            and getattr(tool, "concurrency_safe", False)
+                            and self.result_cache.is_cacheable(tc.name)
+                        ):
+                            cache_hit_result = self.result_cache.get(
+                                tc.name, args, wiki_root=wiki_root
                             )
-                        finally:
-                            if app_lock is not None:
-                                backend, key, owner = app_lock
-                                try:
-                                    await backend.release_resource_lock(key, owner)
-                                except Exception:
-                                    logger.debug("Failed releasing router app lock %s", key)
+                        if cache_hit_result is not None:
+                            result = cache_hit_result
+                        else:
+                            try:
+                                with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
+                                    result = await tool.execute(args, ctx)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                logger.exception("Tool execution failed unexpectedly: tool=%s", tc.name)
+                                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                                result = ToolResult(
+                                    ok=False,
+                                    output=f"工具执行发生异常: {safe_err}",
+                                    summary=f"异常: {type(exc).__name__}",
+                                    status="error",
+                                )
+                            finally:
+                                if app_lock is not None:
+                                    backend, key, owner = app_lock
+                                    try:
+                                        await backend.release_resource_lock(key, owner)
+                                    except Exception:
+                                        logger.debug("Failed releasing router app lock %s", key)
+                            if self.result_cache is not None and result.ok:
+                                if (
+                                    getattr(tool, "concurrency_safe", False)
+                                    and self.result_cache.is_cacheable(tc.name)
+                                ):
+                                    self.result_cache.put(
+                                        tc.name, args, result, wiki_root=wiki_root
+                                    )
+                                elif not getattr(tool, "concurrency_safe", False):
+                                    self.result_cache.invalidate_for_write(tc.name)
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
                 # Tools may run their own budgeted Critic/Decision calls. Fold
@@ -1045,11 +1099,41 @@ class ToolExecutor:
                         ],
                     )
                 )
-                tool_output = truncate_head_tail(
-                    result.output,
-                    max_chars=6000,
-                    notice="工具输出已按单次 8K token 预算截断",
-                )
+                if (
+                    self.observation_store is not None
+                    and result.ok
+                    and self.observation_store.should_externalize(tc.name, result.output)
+                ):
+                    obs_ref = self.observation_store.store(
+                        tc.name,
+                        result.output,
+                        summary=result.summary,
+                    )
+                    tool_output = self.observation_store.format_stub(obs_ref, result.output)
+                else:
+                    tool_output = truncate_head_tail(
+                        result.output,
+                        max_chars=6000,
+                        notice="工具输出已按单次 8K token 预算截断",
+                    )
+                repeat_ok_count = 0
+                if (
+                    result.ok
+                    and getattr(tool, "concurrency_safe", False)
+                    and tc.name not in _META_TOOL_NAMES
+                    and tc.name != "ask_user"
+                ):
+                    out_digest = hashlib.sha1(
+                        (result.output or "").encode("utf-8", errors="ignore")
+                    ).hexdigest()[:16]
+                    ok_sig = f"{error_key}:{out_digest}"
+                    repeat_ok_count = identical_ok_counts.get(ok_sig, 0) + 1
+                    identical_ok_counts[ok_sig] = repeat_ok_count
+                    if repeat_ok_count == 2:
+                        tool_output += (
+                            "\n\n[系统提示] 本次工具调用与先前完全相同的参数返回了完全一致的结果。"
+                            "请勿继续重复同一查询，立即基于已有信息推进下一步或输出最终结论。"
+                        )
                 working_messages.append(
                     {"role": "tool", "tool_call_id": tc.id, "content": tool_output}
                 )
@@ -1061,6 +1145,16 @@ class ToolExecutor:
                         tc.name,
                     )
                     circuit_broken = True
+                    circuit_break_reason = "repeated_error"
+                    stopped_reason = "circuit_breaker"
+                elif repeat_ok_count >= 3:
+                    logger.warning(
+                        "Loop breaker tripped for tool=%s after %d identical no-progress calls",
+                        tc.name,
+                        repeat_ok_count,
+                    )
+                    circuit_broken = True
+                    circuit_break_reason = "repeated_noop"
                     stopped_reason = "circuit_breaker"
                 if not circuit_broken and ctx.pop_steer_messages is not None:
                     incoming_steers = [str(s).strip() for s in (ctx.pop_steer_messages() or []) if str(s).strip()]
@@ -1099,7 +1193,12 @@ class ToolExecutor:
         if not ctx.is_cancelled():
             effective_limit = max(1, limit - meta_exemptions)
             guard_note = (
-                "同一工具调用重复失败两次，已自动止损停止重试。请向用户如实说明当前结果与遇到的问题，不要继续调用工具。"
+                (
+                    "检测到连续多次重复调用同一工具且返回完全相同的结果，已自动止损停止空转。"
+                    "请基于目前已经拿到的信息向用户汇总当前进展与最终结论，不要继续调用工具。"
+                    if circuit_break_reason == "repeated_noop"
+                    else "同一工具调用重复失败两次，已自动止损停止重试。请向用户如实说明当前结果与遇到的问题，不要继续调用工具。"
+                )
                 if stopped_reason == "circuit_breaker"
                 else (
                     f"已达到单轮有效执行步数上限（{effective_limit} 步；"
@@ -1351,31 +1450,54 @@ class ToolExecutor:
                         "Turn cancelled during parallel tool batch"
                     )
                 t0 = time.perf_counter()
-                try:
-                    with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
-                        result = await tool.execute(args, ctx)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.exception(
-                        "Parallel tool execution failed unexpectedly: tool=%s",
-                        tc.name,
+                wiki_root = self._wiki_root_for(ctx)
+                cached = (
+                    self.result_cache.get(tc.name, args, wiki_root=wiki_root)
+                    if (
+                        self.result_cache is not None
+                        and getattr(tool, "concurrency_safe", False)
+                        and self.result_cache.is_cacheable(tc.name)
                     )
-                    safe_err = ctx.config.redact_secrets(
-                        f"{type(exc).__name__}: {exc}"
-                    )
-                    result = ToolResult(
-                        ok=False,
-                        output=f"工具执行发生异常: {safe_err}",
-                        summary=f"异常: {type(exc).__name__}",
-                        status="error",
-                    )
+                    else None
+                )
+                if cached is not None:
+                    result = cached
+                else:
+                    try:
+                        with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
+                            result = await tool.execute(args, ctx)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.exception(
+                            "Parallel tool execution failed unexpectedly: tool=%s",
+                            tc.name,
+                        )
+                        safe_err = ctx.config.redact_secrets(
+                            f"{type(exc).__name__}: {exc}"
+                        )
+                        result = ToolResult(
+                            ok=False,
+                            output=f"工具执行发生异常: {safe_err}",
+                            summary=f"异常: {type(exc).__name__}",
+                            status="error",
+                        )
+                    if (
+                        self.result_cache is not None
+                        and result.ok
+                        and getattr(tool, "concurrency_safe", False)
+                        and self.result_cache.is_cacheable(tc.name)
+                    ):
+                        self.result_cache.put(tc.name, args, result, wiki_root=wiki_root)
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 finish_trace_span(
                     ctx.config, tool_handle,
                     outcome="ok" if result.ok else "error",
                     summary=result.summary, output_preview=result.output,
-                    metrics={"duration_ms": elapsed_ms},
+                    metrics={
+                        "duration_ms": elapsed_ms,
+                        **({"cache_hit": True} if cached is not None else {}),
+                    },
                 )
                 return result, elapsed_ms
 

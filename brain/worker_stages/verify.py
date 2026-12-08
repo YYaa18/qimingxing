@@ -77,6 +77,7 @@ async def run_verify_and_rework_stage(
     trace_context_fn: Callable[[], Dict[str, Any]],
     verify_delivery_fn: Callable[..., tuple[bool, List[str]]],
     verify_semantic_fn: Callable[..., Awaitable[SemanticVerdict]],
+    max_context_tokens: Optional[int] = None,
 ) -> VerifyStageResult:
     """Two-layer pre-delivery verification (deterministic + semantic Critic) with bounded rework."""
     task_id = record.task_id
@@ -300,10 +301,13 @@ async def run_verify_and_rework_stage(
                 ctx=ctx,
                 profile_name=replan_profile,
                 max_steps=min(3, max_steps),
+                max_context_tokens=max_context_tokens,
             ),
             timeout=min(120.0, float(timeout_sec)),
         )
-        trace_steps.extend(rework.trace_steps)
+        for rework_step in rework.trace_steps:
+            if not any(existing is rework_step for existing in trace_steps):
+                trace_steps.append(rework_step)
         new_rework_usages = list(rework.usages)
         rework_usages.extend(new_rework_usages)
         if new_rework_usages:

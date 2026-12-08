@@ -14,6 +14,11 @@ from brain.gemini_native import (
 )
 from brain.providers import normalize_cached_input_tokens, resolve_provider_adapter
 
+from brain.llm.gateway import (
+    iter_sse_lines_with_timeouts,
+    resolve_stream_timeout_policy,
+)
+from brain.llm.message_sanitizer import sanitize_messages_for_llm
 from brain.llm.models import (
     LLMCompletionResult,
     LLMError,
@@ -53,7 +58,13 @@ class ProviderStreamMixin:
         url = request.url
         headers = request.headers
         body = request.body
-        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        timeout_policy = resolve_stream_timeout_policy(
+            profile,
+            adapter.timeout_seconds(profile),
+            routing=getattr(self._config, "model_routing", None),
+            has_fallback=False,
+        )
+        timeout = timeout_policy.httpx_timeout()
         self.last_usage = None
         sources: List[Dict[str, str]] = []
         emitted = False
@@ -67,7 +78,11 @@ class ProviderStreamMixin:
                         f"UPSTREAM_HTTP_{resp.status_code}",
                         _upstream_error_message(self._config, resp.status_code, raw_err),
                     )
-                async for line in resp.aiter_lines():
+                async for line in iter_sse_lines_with_timeouts(
+                    resp,
+                    ttft_timeout=timeout_policy.ttft_timeout,
+                    idle_timeout=timeout_policy.idle_timeout,
+                ):
                     if not line or not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()
@@ -129,8 +144,10 @@ class ProviderStreamMixin:
         on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
+        has_fallback: bool = False,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
+        messages, _ = sanitize_messages_for_llm(messages)
         try:
             request = adapter.build_request(
                 messages, tools, profile, self._config, thinking_effort=thinking_effort
@@ -140,7 +157,13 @@ class ProviderStreamMixin:
         url = request.url
         headers = request.headers
         body = request.body
-        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        timeout_policy = resolve_stream_timeout_policy(
+            profile,
+            adapter.timeout_seconds(profile),
+            routing=getattr(self._config, "model_routing", None),
+            has_fallback=has_fallback,
+        )
+        timeout = timeout_policy.httpx_timeout()
         usage = LLMUsage(
             model=profile.model,
             profile=profile.name,
@@ -184,7 +207,11 @@ class ProviderStreamMixin:
                         f"UPSTREAM_HTTP_{resp.status_code}",
                         _upstream_error_message(self._config, resp.status_code, raw_err),
                     )
-                async for line in resp.aiter_lines():
+                async for line in iter_sse_lines_with_timeouts(
+                    resp,
+                    ttft_timeout=timeout_policy.ttft_timeout,
+                    idle_timeout=timeout_policy.idle_timeout,
+                ):
                     if not line or not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()
@@ -467,15 +494,23 @@ class ProviderStreamMixin:
         *,
         on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
+        has_fallback: bool = False,
     ) -> LLMCompletionResult:
         adapter = resolve_provider_adapter(profile)
+        messages, _ = sanitize_messages_for_llm(messages)
         try:
             request = adapter.build_request(
                 messages, tools, profile, self._config, thinking_effort=thinking_effort
             )
         except ValueError as exc:
             raise LLMError("MISSING_API_KEY", str(exc)) from exc
-        timeout = httpx.Timeout(adapter.timeout_seconds(profile), connect=10.0)
+        timeout_policy = resolve_stream_timeout_policy(
+            profile,
+            adapter.timeout_seconds(profile),
+            routing=getattr(self._config, "model_routing", None),
+            has_fallback=has_fallback,
+        )
+        timeout = timeout_policy.httpx_timeout()
         usage = LLMUsage(
             model=profile.model,
             profile=profile.name,
@@ -498,7 +533,11 @@ class ProviderStreamMixin:
                         f"UPSTREAM_HTTP_{resp.status_code}",
                         f"Anthropic API 返回 HTTP {resp.status_code}: {safe_err}",
                     )
-                async for line in resp.aiter_lines():
+                async for line in iter_sse_lines_with_timeouts(
+                    resp,
+                    ttft_timeout=timeout_policy.ttft_timeout,
+                    idle_timeout=timeout_policy.idle_timeout,
+                ):
                     if not line or not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()

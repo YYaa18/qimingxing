@@ -28,6 +28,7 @@ from brain.skills.profile_merge import (
 from brain.skills.profile_store import WorkerProfileStore
 from brain.tools.base import ToolExecutionContext, ToolResult, finish_trace_span, resolve_trace_emitter, start_trace_span, trace_metrics, trace_span_id
 from brain.tools.executor import ToolExecutor, network_restricted_router
+from brain.tools.observation_store import ObservationStore
 from brain.tools.shell_tool import ShellTool
 from brain.worker import WorkerMandate, artifact_ref, result_ref, verify_delivery
 from brain.worker_bundle import (
@@ -71,10 +72,12 @@ from brain.worker_stages import (
     compute_worker_progress_pct,
     create_worker_plan,
     has_side_effect_step,
+    is_recoverable_worker_llm_error,
     mark_mcp_tools_deferred,
     maybe_archive_wiki,
     narrow_mandate_for_worker_spec,
     prepare_execution_messages,
+    prepare_step_recovery,
     restore_durable_checkpoint,
     result_summary_preview,
     run_verify_and_rework_stage,
@@ -393,7 +396,11 @@ class WorkerRunMixin:
         except Exception:
             logger.debug("Trace ticket lookup failed", exc_info=True)
             initial_ticket = None
-        trace_id = str(checkpoint.get("trace_id") or (initial_ticket.trace_id if initial_ticket else "") or "")
+        trace_id = str(
+            checkpoint.get("trace_id")
+            or (initial_ticket.trace_id if initial_ticket else "")
+            or f"trc_{task_id}"
+        )
         origin_turn_id = str(checkpoint.get("origin_turn_id") or (initial_ticket.origin_turn_id if initial_ticket else "") or "")
         run_mode = str(checkpoint.get("run_mode") or (initial_ticket.run_mode if initial_ticket else "prod"))
         trace_emitter = resolve_trace_emitter(self)
@@ -660,6 +667,9 @@ class WorkerRunMixin:
                     if worker_spec is not None and worker_spec.model.profile_name
                     else self._resolve_bg_profile_name()
                 )
+                observation_store = ObservationStore(
+                    root_dir=self.artifact_dir / task_id / "observations"
+                )
                 sub_registry = assemble_worker_registry(
                     sub_registry=self._build_sub_registry(
                         record,
@@ -678,6 +688,8 @@ class WorkerRunMixin:
                         if worktree_handle is not None
                         else None
                     ),
+                    observation_store=observation_store,
+                    result_cache=getattr(self, "tool_result_cache", None),
                 )
                 if harness_policy == "lean":
                     apply_lean_tool_policy(sub_registry, mandate.allowed_packs)
@@ -700,7 +712,11 @@ class WorkerRunMixin:
                         return self._resolve_worker_phase_profile("replan")
                     return profile_name
 
-                executor = ToolExecutor(self.llm_router)
+                executor = ToolExecutor(
+                    self.llm_router,
+                    result_cache=getattr(self, "tool_result_cache", None),
+                    observation_store=observation_store,
+                )
                 progress_state = {
                     "pct": int(record.progress_pct or started_pct),
                     "step": 0,
@@ -848,6 +864,7 @@ class WorkerRunMixin:
                 # Watchdog nudge switches exactly the next LLM round to the
                 # planner/replan route, then execution returns to the worker.
                 watchdog_replan_step = {"value": 0}
+                live_exec_state: Dict[str, Any] = {"step": 1, "messages": []}
                 async def _on_step_start(
                     step_idx: int, working_messages: List[Dict[str, Any]]
                 ) -> None:
@@ -888,6 +905,8 @@ class WorkerRunMixin:
                                 "content": f"[运行中补充指令/{item.sender}] {item.content}",
                             }
                         )
+                    live_exec_state["step"] = step_idx
+                    live_exec_state["messages"] = list(working_messages)
                     for key in held_locks:
                         await self.backend.renew_resource_lock(key, task_id, lease_seconds=120.0)
                     latest = await self.backend.get_background_task(task_id)
@@ -920,6 +939,8 @@ class WorkerRunMixin:
                     )
 
                 async def _on_step_complete(step_idx: int, step: Any) -> None:
+                    if not any(existing is step for existing in trace_steps):
+                        trace_steps.append(step)
                     now = time.time()
                     latest = await self.backend.get_background_task(task_id)
                     base_state = (
@@ -1104,6 +1125,8 @@ class WorkerRunMixin:
                     next_step: int,
                     working_messages: List[Dict[str, Any]],
                 ) -> None:
+                    live_exec_state["step"] = next_step
+                    live_exec_state["messages"] = list(working_messages)
                     snapshot = build_durable_checkpoint_snapshot(
                         next_step=next_step,
                         working_messages=working_messages,
@@ -1126,24 +1149,119 @@ class WorkerRunMixin:
                         last_heartbeat_at=time.time(),
                     )
 
-                loop_res = await asyncio.wait_for(
-                    executor.run(
-                        messages=messages,
-                        registry=sub_registry,
-                        ctx=ctx,
-                        profile_name=profile_name,
-                        max_steps=max_steps,
-                        profile_name_resolver=_profile_for_step,
-                        thinking_effort=(
-                            worker_spec.model.thinking_effort
-                            if worker_spec is not None
-                            else None
-                        ),
-                        start_step=start_step,
-                        on_checkpoint=_on_checkpoint,
-                    ),
-                    timeout=timeout_sec,
+                ctx_window = 0
+                try:
+                    exec_profile = self.llm_router.get_profile(profile_name)
+                    ctx_window = int(getattr(exec_profile, "context_window", 0) or 0)
+                except Exception:
+                    ctx_window = 0
+                if ctx_window <= 0:
+                    ctx_window = int(
+                        getattr(
+                            getattr(self.config, "context", None),
+                            "fallback_context_window",
+                            64000,
+                        )
+                        or 64000
+                    )
+                worker_max_context_tokens = max(8000, min(ctx_window // 2, 28000))
+
+                exec_deadline = time.monotonic() + float(timeout_sec)
+                max_recoveries = max(
+                    0,
+                    int(getattr(self.config.background_tasks, "max_step_recoveries", 2) or 0),
                 )
+                recovery_attempt = 0
+                run_messages = messages
+                run_start_step = start_step
+                live_exec_state["step"] = start_step
+                live_exec_state["messages"] = list(messages)
+
+                while True:
+                    remaining_sec = exec_deadline - time.monotonic()
+                    if remaining_sec <= 1.0:
+                        raise asyncio.TimeoutError()
+                    try:
+                        loop_res = await asyncio.wait_for(
+                            executor.run(
+                                messages=run_messages,
+                                registry=sub_registry,
+                                ctx=ctx,
+                                profile_name=profile_name,
+                                max_steps=max_steps,
+                                max_context_tokens=worker_max_context_tokens,
+                                profile_name_resolver=_profile_for_step,
+                                thinking_effort=(
+                                    worker_spec.model.thinking_effort
+                                    if worker_spec is not None
+                                    else None
+                                ),
+                                start_step=run_start_step,
+                                on_checkpoint=_on_checkpoint,
+                            ),
+                            timeout=remaining_sec,
+                        )
+                        break
+                    except Exception as exc:
+                        if (
+                            cancel_ev.is_set()
+                            or recovery_attempt >= max_recoveries
+                            or not is_recoverable_worker_llm_error(exc)
+                        ):
+                            raise
+                        remaining_after = exec_deadline - time.monotonic()
+                        if remaining_after < 10.0:
+                            raise
+                        recovery_attempt += 1
+                        recovery_plan = prepare_step_recovery(
+                            exc=exc,  # type: ignore[arg-type]
+                            live_step=int(live_exec_state["step"]),
+                            live_messages=list(live_exec_state["messages"]),
+                            durable_checkpoint=context_checkpoint.get("durable_state"),
+                            max_context_tokens=worker_max_context_tokens,
+                            executor=executor,
+                            attempt=recovery_attempt,
+                        )
+                        if recovery_plan is None:
+                            raise
+                        heal_summary = (
+                            f"第 {recovery_plan.resume_step} 步自愈续跑"
+                            f"（{recovery_attempt}/{max_recoveries}）：{getattr(exc, 'code', type(exc).__name__)}"
+                        )
+                        heal_preview = ", ".join(recovery_plan.repair_notes[:6]) or str(exc)[:200]
+                        heal_handle = _start_span(
+                            phase="execute",
+                            component="worker:self_heal",
+                            summary=heal_summary,
+                            output_preview=heal_preview,
+                        )
+                        finish_trace_span(
+                            self.config,
+                            heal_handle,
+                            outcome="retried",
+                            summary=heal_summary,
+                            output_preview=heal_preview,
+                            metrics={
+                                "resume_step": recovery_plan.resume_step,
+                                "recovery_attempt": recovery_attempt,
+                                "folded_context": recovery_plan.folded_context,
+                                "error_code": str(getattr(exc, "code", "")),
+                            },
+                        )
+                        heal_rec = await self.backend.update_background_task(
+                            task_id,
+                            status="running",
+                            current_step=(
+                                f"第 {recovery_plan.resume_step} 步遇到上游异常，"
+                                f"正在自动修复上下文并续跑（{recovery_attempt}/{max_recoveries}）…"
+                            ),
+                            last_heartbeat_at=time.time(),
+                        )
+                        if heal_rec is not None:
+                            await self._emit_status(heal_rec)
+                        run_messages = recovery_plan.messages
+                        run_start_step = recovery_plan.resume_step
+
                 if "durable_state" in context_checkpoint:
                     cleaned_cp = await _checkpoint_with({"durable_state": None})
                     cleaned_cp.pop("durable_state", None)
@@ -1154,7 +1272,12 @@ class WorkerRunMixin:
                         checkpoint=cleaned_cp,
                         last_heartbeat_at=time.time(),
                     )
-                trace_steps = loop_res.trace_steps
+                if recovery_attempt == 0:
+                    trace_steps = loop_res.trace_steps
+                else:
+                    for step_item in loop_res.trace_steps:
+                        if not any(existing is step_item for existing in trace_steps):
+                            trace_steps.append(step_item)
                 exec_usages.extend(loop_res.usages)
                 if not usages:
                     usages.extend(loop_res.usages)
@@ -1211,6 +1334,7 @@ class WorkerRunMixin:
                     trace_context_fn=_trace_context,
                     verify_delivery_fn=verify_delivery,
                     verify_semantic_fn=verify_semantic,
+                    max_context_tokens=worker_max_context_tokens,
                 )
                 summary_text = verify_stage.summary_text
                 verify_ok = verify_stage.verify_ok

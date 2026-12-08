@@ -86,6 +86,9 @@ def _sheet_tool_scope(instruction: str) -> Set[str]:
 _TOOL_LABELS: Dict[str, str] = {
     "wiki_search": "正在检索知识库…",
     "wiki_read": "正在阅读知识页…",
+    "wiki_create_doc": "正在创建智能文档…",
+    "wiki_update_doc": "正在更新智能文档章节…",
+    "work_history_inspect": "正在查看历史任务记录…",
     "doc_propose_diff": "正在生成文档修订建议…",
     "sheet_read": "正在读取智能表…",
     "sheet_query": "正在查询智能表…",
