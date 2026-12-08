@@ -36,7 +36,7 @@ def test_memory_first_import_does_not_create_cycle() -> None:
 def test_builtin_manifests_valid_schema() -> None:
     manifests = build_builtin_manifests()
     ids = [m.connector_id for m in manifests]
-    assert ids == ["local_fs", "macos_native", "webhook"]
+    assert ids == ["local_fs", "macos_native", "webhook", "email_gmail", "github"]
     for manifest in manifests:
         assert manifest.builtin is True
         for tool in manifest.tools:

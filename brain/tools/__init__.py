@@ -95,6 +95,7 @@ from brain.tools.skill_tools import (
 )
 from brain.tools.surface_tools import DocProposeDiffTool
 from brain.tools.trace_tools import TraceInspectTool
+from brain.tools.trigger_tools import TriggerManageTool
 from brain.tools.ui_control import OpenQimingxingUITool
 from brain.tools.ui_surface_tool import RenderUISurfaceTool
 from brain.tools.vein_tools import (
@@ -201,6 +202,7 @@ def build_default_tool_registry(
     registry.register(ScheduleTaskTool())
     registry.register(ListTasksTool())
     registry.register(CancelTaskTool())
+    registry.register(TriggerManageTool())
     if config.background_tasks.enabled:
         registry.register(BgTaskSubmitTool())
         registry.register(BgTaskListTool())
@@ -255,6 +257,7 @@ __all__ = [
     "TaskFollowupTool",
     "TaskInspectTool",
     "TraceInspectTool",
+    "TriggerManageTool",
     "ListTasksTool",
     "MCPClientManager",
     "MCPOAuthCoordinator",

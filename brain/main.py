@@ -284,6 +284,7 @@ def create_app(
     from brain.keychain import MacOSKeychainBackend
     from brain.triggers import EventTriggerEngine
     from brain.triggers.adapters import (
+        EmailPollAdapter,
         FileWatchAdapter,
         MacOSNativeEventAdapter,
         WebhookAdapter,
@@ -330,6 +331,10 @@ def create_app(
     trigger_engine.register_adapter(
         "macos_native",
         MacOSNativeEventAdapter(trigger_engine),
+    )
+    trigger_engine.register_adapter(
+        "email_gmail",
+        EmailPollAdapter(trigger_engine),
     )
     webhook_adapter = WebhookAdapter(
         trigger_engine,

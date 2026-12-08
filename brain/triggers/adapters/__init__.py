@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from brain.triggers.adapters.base import EventSourceAdapter
+from brain.triggers.adapters.email_poll import EmailPollAdapter
 from brain.triggers.adapters.file_watch import FileWatchAdapter
 from brain.triggers.adapters.macos_native import MacOSNativeEventAdapter
 from brain.triggers.adapters.webhook import (
@@ -13,6 +14,7 @@ from brain.triggers.adapters.webhook import (
 )
 
 __all__ = [
+    "EmailPollAdapter",
     "EventSourceAdapter",
     "FileWatchAdapter",
     "MacOSNativeEventAdapter",
