@@ -145,3 +145,11 @@ _Avoid_: UI command, frontend callback, editor mutation
 **Inline Diff Proposal**:
 A non-destructive, revision-checked set of document hunks (`replace`, `insert_after`, `append`) or table operations staged inside a **Live Document** / **AI Smart Table** for per-item or batch Accept/Reject review before any change is committed to the editor state or persisted to `WikiStore` / `SheetStore`.
 _Avoid_: Auto-edit, silent patch, draft file
+
+**Harness Plan**:
+An opt-in, bounded sequence of deterministic tool calls submitted once by the model and executed without intermediate model requests. A plan stops on failure, cancellation, or steering and returns control to the model.
+_Avoid_: Autonomous workflow, hidden tool chain, background checkpoint
+
+**Tool Result Data**:
+Structured, JSON-compatible tool output kept in memory for deterministic plan parameter handoff. It is not model-visible output, trace content, or persistent storage.
+_Avoid_: Prompt injection channel, trace payload, implicit cache
