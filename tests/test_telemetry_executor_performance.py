@@ -82,22 +82,33 @@ async def _run_once(enabled: bool, index: int) -> Dict[str, Any]:
 
 
 def test_twenty_tool_trace_overhead_stays_below_one_percent() -> None:
+    # Warm caches/JIT before measuring, then compare paired runs so shared-runner
+    # scheduling noise does not bias one mode's median.
+    asyncio.run(_run_once(True, -1))
+    asyncio.run(_run_once(False, -1))
     results = []
     for index in range(5):
         for enabled in (True, False):
             results.append(asyncio.run(_run_once(enabled, index)))
 
-    enabled = [item["elapsed_ms"] for item in results if item["mode"] == "enabled"]
-    disabled = [item["elapsed_ms"] for item in results if item["mode"] == "disabled"]
-    enabled_median = statistics.median(enabled)
-    disabled_median = statistics.median(disabled)
-    delta_pct = (enabled_median / disabled_median - 1) * 100
+    by_mode = {
+        mode: {item["index"]: item["elapsed_ms"] for item in results if item["mode"] == mode}
+        for mode in ("enabled", "disabled")
+    }
+    paired_deltas = [
+        (by_mode["enabled"][index] / by_mode["disabled"][index] - 1) * 100
+        for index in range(5)
+    ]
+    enabled_median = statistics.median(by_mode["enabled"].values())
+    disabled_median = statistics.median(by_mode["disabled"].values())
+    delta_pct = statistics.median(paired_deltas)
     report = {
         "tool_count": 20,
         "tool_delay_ms": 50,
         "runs": results,
         "enabled_median_ms": enabled_median,
         "disabled_median_ms": disabled_median,
+        "paired_delta_pct": paired_deltas,
         "median_delta_pct": delta_pct,
     }
     assert all(item["span_count"] == 41 for item in results if item["mode"] == "enabled")

@@ -340,7 +340,10 @@ final class TraceModelsTests: XCTestCase {
             ticketID: "task_bg_trace_test",
             startedAt: 2
         ))
-        try await Task.sleep(nanoseconds: 120_000_000)
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline && model.spans.map(\.spanID) != ["spn_mine"] {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
         XCTAssertEqual(model.spans.map(\.spanID), ["spn_mine"])
     }
 
