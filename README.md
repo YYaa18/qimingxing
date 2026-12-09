@@ -1,12 +1,30 @@
-# 启明星（Qimingxing）— v2.2.0
+# 启明星（Qimingxing）— v2.4.0
 
-> 当前版本：**v2.2.0**。本版交付 Worker 执行与进化闭环、Stitch v3.0 统一外壳、7 天提案对照、执行透视镜分支对比与 UI Catalog 原语归档。文档入口见 [docs/README.md](docs/README.md)。
+> 当前版本：**v2.4.0**。本版交付**长程任务无损引用压缩与极致 KV-Cache 引擎**、**多后端联网检索与双模式 Excel 公式验收**、**商业级 L3 长任务评测体系（QMX-LTQ）**、**交付物优先的任务结果展示重构**，以及**事件触发器/连接器目录**与**脉络（Veins）知识图谱工作区**。文档入口见 [docs/README.md](docs/README.md)，完整变更见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
 ---
 
 ## 核心特性
+
+- **长程任务无损引用压缩与极致 KV-Cache 引擎（v2.4.0 新核心）**
+  - **无损引用归档（`obs_id` + 结构化目录卡）**：替代 4K–6K 一刀切截断，保留完整工具输出原件并自动生成含 URL、Markdown 标题与表格表头行号的目录索引卡，支持按需精确回查。
+  - **API 真实读数锚定 + 三层有效预算**：基于上一轮真实 `usage.prompt_tokens` 锚定估算并结合模型延迟安全上限（慢推理 `64K` / 快速大窗口 `160K`），按 **72% 软折叠 / 88% 语义压缩 / 96% 应急** 分档触发。
+  - **7 项前缀缓存保护**：全局静态 L0 系统前缀、两级工具 Schema 掩码拦截、SHA-256 零 Token 内容指纹去重、暖前缀续写返工（Warm-Prefix Rework）、Anthropic 双块 System 断点与尾部 `<system-reminder>`、OpenAI `prompt_cache_key` 亲和、前台多轮高低水位批淘汰（Hysteresis Watermark），以及 `CACHE_MISS_SPIKE` 骤降监控。
+  - **多后端联网检索与可靠验收**：支持 DeepSeek + Tavily（`/search` + `/extract`）多后端自动路由、`lxml` Markdown 提取与 SPA/Playwright 兜底；支持 XML/JSON `<tool_call>` 解析、双模式 `openpyxl` 公式验收回显与必需交付路径校验。
+
+- **商业级 L3 长任务评测标准（QMX-LTQ）**
+  - 对齐 DeepResearch Bench（RACE+FACT）、GAIA、BrowseComp / BrowseComp-ZH、GDPval 与 Terminal-Bench / OSWorld，沉淀 [长任务商业评测标准](docs/current/long-task-commercial-benchmark-standard.md) 与 `evals/l3_commercial_long_tasks.yaml` 真实长任务套件。
+
+- **任务结果展示原生重构（Deliverable-First Editorial Brief）**
+  - 任务详情页重构为「交付物优先编辑简报 + 292pt 安静检查器右栏」，宽屏（`>= 820pt`）双栏分治、窄屏自动切分段控件标签页，统一去重聚合文档/附件/结果引用。
+
+- **事件触发器、连接器目录与弹性网关**
+  - 内置 `EventTriggerEngine`、`WebhookAdapter`（HMAC 验签）、`FileWatchAdapter`、`EmailPollAdapter` 与 macOS 原生事件适配器，配合 `TriggerGuard` 降权上限、异步驻留审批卡与多槽位自动熔断自愈网关。
+
+- **脉络（Veins）知识图谱工作区（v2.3.0）**
+  - 独立「脉络」知识空间，支持 5 类节点、贝塞尔端口连线、跨分支组合、本地 SQLite FTS5 索引与普通对话 1-Hop 上下文扩散，以及 `QMXDropdownButton` 等全局统一原生自定义控件。
 
 - **Stitch v3.0 统一外壳与响应式工具栏**
   - 今天、文档、表格、对话、产物与专职代理统一为双浮层工作台，侧栏、窗口按钮和顶栏对齐同一基线。
@@ -70,18 +88,19 @@
 
 - `protocol/`：Pydantic v2 通信协议与信封模型（Single Source of Truth），定义 `host_capabilities` 与双 Surface（`live_doc` / `live_sheet`）协同协议，支持一键导出 `protocol.schema.json`。
 - `brain/`：FastAPI WebSocket / HTTP 大脑服务：
-  - `sheet/` & `app/routes/sheet.py` & `tools/sheet_tools.py`：智能表 `.qtable.json` 持久化存储、乐观锁、公式引擎、跨表关联/Lookup/Rollup、AI 列填充、附件资产、Seatbelt 脚本/配方引擎与提案队列。
-  - `wiki/` & `app/routes/wiki.py`：活文档知识库、双链索引与文档/表格共享的行内流式协同引擎（`inline_assist.py`）。
+  - `context_builder.py`、`context_budget.py`、`context_compactor.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（含高低水位批淘汰）、三层模型有效窗口预算与 API 锚定两阶段压缩器。
+  - `veins/`、`connectors/`、`triggers/`：脉络知识图谱（SQLite + FTS5）、连接器目录与事件触发器引擎（Webhook / FileWatch / EmailPoll / macOS 原生事件）。
+  - `sheet/` & `app/routes/sheet.py` & `tools/sheet_tools.py`：智能表 `.qtable.json` 持久化存储、乐观锁、公式引擎、跨表关联/Lookup/Rollup、AI 列填充、附件资产、自主任务表、Seatbelt 脚本/配方引擎与提案队列。
+  - `wiki/` & `app/routes/wiki.py`：活文档知识库、双链索引、异步整理服务与文档/表格共享的行内流式协同引擎（`inline_assist.py`）。
   - `platform/`：`HostCapabilityBroker` 与 `SurfaceBroker`（支持 `live_doc` + `live_sheet` 双 Surface 路由）以及非 macOS `NoopPlatformAdapter`。
-  - `context_builder.py`：Prefix-Cache 友好 4 层静动分层 Prompt 拼装（`L0 静态人设` → `L1 稳定画像` → `L2 滚动摘要/近期原文` → `L3 召回记忆/活跃 Surface/焦点/OCR`）。
   - `memory/`：后端无关的三层长期记忆子包（`SQLiteMemoryStore` WAL/FTS5、动态分类注册表、热/冷消息分离、RRF 混合检索留槽、`MemoryExtractor` 冲突消解与运维 `cli.py`）。
-  - `hub/`、`worker.py`、`worker_runner.py`、`watchdog.py`、`doc_office.py`、`browser_runtime.py`、`rich_content.py`、`media_cache.py`。
+  - `llm/gateway.py`、`tools/observation_store.py`、`tools/web_search.py`、`hub/`、`worker.py`、`worker_runner.py`、`worker_verifier.py`、`watchdog.py`、`doc_office.py`、`browser_runtime.py`。
   - `telemetry/`：有界异步 Trace、SQLite Span 索引、Digest、Distiller 与人工确认的 Worker 进化提案。
 - `editor_web/` & `sheet_web/`：TypeScript + Vite 单文件离线前端，分别构建至 `shell_macos/Sources/QimingxingUI/Resources/LiveDocEditor/index.html` 与 `LiveSheetTable/index.html`。
 - `senses/` & `mock_senses/`：跨平台桌面感官客户端（`WindowProvider` + `PrivacyGuard` + `ScreenCapture`）及离线模拟器。
-- `shell_macos/`：原生 Swift 6 / SwiftUI 桌面壳（QuickEntry、Workspace 模块化 7 子视图、LiveDoc/LiveSheet `WKWebView` 双宿主桥接、Settings、MenuBar、12 项 Host Capabilities 提供者）。
+- `shell_macos/`：原生 Swift 6 / SwiftUI 桌面壳（QuickEntry、Workspace 模块化视图、任务结果编辑简报、LiveDoc/LiveSheet `WKWebView` 双宿主桥接、Veins、Connectors、Settings、MenuBar、12 项 Host Capabilities 提供者）。
 - `.stitch/`：32 份 DESIGN_V2 历史 UI 参考稿；当前 UI 资产以 `ui-catalog/` 与 `design-tokens.json` 为准。
-- `tests/`：全量自动化测试集（**723 Python pytest** + **215 Swift XCTest** + **48 Vitest**）。
+- `tests/`：全量自动化测试集（**1101 Python pytest** + **271 Swift XCTest** + **62 Vitest**）。
 
 ---
 
@@ -165,6 +184,8 @@ cd shell_macos && swift test
 
 ## 版本历史
 
+- **v2.4.0**：长程任务商业评测标准（QMX-LTQ）与 L3 套件、无损引用归档 + API 真实 Token 锚定 + 三层有效预算、7 项极致 KV-Cache 引擎、多后端联网检索（DeepSeek + Tavily）、双模式 Excel 公式验收、任务结果展示原生重构，以及事件触发器/连接器目录与弹性网关。详见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
+- **v2.3.0**：脉络（Veins）知识图谱工作区、活文档与智能表深度升级、全局自定义原生控件、交互式 UI Surface 与实机验收精修。详见 [docs/releases/release-notes-v2.3.0.md](docs/releases/release-notes-v2.3.0.md)。
 - **v2.2.0**：Worker 执行与进化闭环、Stitch v3.0 统一外壳、响应式工具栏、7 天进化提案对照、执行透视镜分支对比与 UI Catalog 原语归档。详见 [docs/releases/release-notes-v2.2.0.md](docs/releases/release-notes-v2.2.0.md)。
 - **v2.1.0**：契约式思考强度与独立思考流、虚拟文件夹网盘、Keychain/回收站/ZIP 备份、StepFun 与 DeepSeek 额度查询，以及 Router/上下文/尾端响应性能优化。详见 [docs/releases/release-notes-v2.1.0.md](docs/releases/release-notes-v2.1.0.md)。
 - **v2.0.1**：双主题精修、首次使用引导、Step Router V1、快捷键速查、诊断脱敏与智能表绘制修复。详见 [docs/releases/release-notes-v2.0.1.md](docs/releases/release-notes-v2.0.1.md)。
