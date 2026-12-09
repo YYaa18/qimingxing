@@ -114,9 +114,12 @@ from brain.tools.wiki_tools import (
 )
 from brain.tools.web_search import (
     DeepSeekSearchProvider,
+    MultiSearchProvider,
     SearchProvider,
+    TavilySearchProvider,
     WebFetchTool,
     WebSearchTool,
+    build_search_provider,
 )
 from brain.utils import truncate_head_tail
 
@@ -132,7 +135,7 @@ def build_default_tool_registry(
         return registry
 
     if config.tools.web_search.enabled:
-        provider = search_provider or DeepSeekSearchProvider(config.tools.web_search)
+        provider = search_provider or build_search_provider(config.tools.web_search)
         registry.register(WebSearchTool(config.tools.web_search, provider=provider))
         registry.register(WebFetchTool(config.tools.web_search, provider=provider))
 
@@ -325,8 +328,11 @@ __all__ = [
     "CompositeImageSearchProvider",
     "ImageGenerationTool",
     "TavilyImageSearchProvider",
+    "TavilySearchProvider",
+    "MultiSearchProvider",
     "WebFetchTool",
     "WebSearchTool",
+    "build_search_provider",
     "MemorySearchTool",
     "WorkHistoryInspectTool",
     "actions_for_media_type",

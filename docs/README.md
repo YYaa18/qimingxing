@@ -19,7 +19,7 @@
 | 修改协议或宿主桥接 | [Host Capabilities](current/protocol-host-capabilities.md)、[Surface](current/protocol-surface.md)、[Smart Table](current/protocol-sheet.md)、相关 ADR |
 | 修改模型或 Provider | [DeepSeek](current/deepseek-api-adaptation.md)、[Gemini](current/gemini-api-adaptation.md)、[公共语音架构](adr/0004-provider-agnostic-voice.md) |
 | 修改 Worker、Trace、Evolution | [当前行为摘要](current/workers-and-trace.md)、[完整规格](current/trace-observability-evolution-spec.md)、[Agent 指南](agents/trace-observability.md) |
-| 设计或评审能力测试 | [Agent harness 测试方法研究](current/agent-harness-testing-research.md) |
+| 设计或评审能力测试 | [Agent harness 测试方法研究](current/agent-harness-testing-research.md)、[长任务商业标准评测与产出质量体系](current/long-task-commercial-benchmark-standard.md) |
 | 修改 UI | [UI Catalog AI Index](../ui-catalog/AI_INDEX.md)、[UI 维护规范](agents/ui-catalog.md) |
 | 理解产品设计思想 | [设计演化史](design-history/README.md) |
 | 查询版本变化 | [版本时间线](releases/README.md) |
@@ -33,6 +33,7 @@
 | :--- | :--- | :--- | :--- |
 | [当前架构](current/architecture.md) | Reference | current | 模块边界、数据流与权威优先级 |
 | [Worker / Trace 当前行为](current/workers-and-trace.md) | Reference | current | Worker v2、Trace、Evolution 的当前契约 |
+| [长任务商业标准评测与产出质量体系](current/long-task-commercial-benchmark-standard.md) | Reference | current | 对标 DeepResearch Bench / GAIA / BrowseComp / GDPval 的 QMX-LTQ 评分体系与 L3 评测规范 |
 | [脉络（Veins）设计与架构](current/vein_workspace_design_spec.md) | Reference | current | 脉络库、多标签空间画布与全局检索 1-Hop 扩散契约 |
 | [Trace & Evolution 规格](current/trace-observability-evolution-spec.md) | Spec | current | 已实施，附性能与真实模型验收证据 |
 | [Host Capabilities](current/protocol-host-capabilities.md) | Protocol | current | 宿主能力桥接契约 |

@@ -26,6 +26,7 @@ from brain.worker_stages.formatting import (
     build_worker_initial_messages,
     clean_result_narration,
     compute_worker_progress_pct,
+    fallback_summary_from_deliverables,
     result_summary_preview,
     with_doc_key_facts,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "compute_worker_progress_pct",
     "create_worker_plan",
     "deserialize_usage_ledger",
+    "fallback_summary_from_deliverables",
     "has_side_effect_step",
     "is_recoverable_worker_llm_error",
     "mark_mcp_tools_deferred",

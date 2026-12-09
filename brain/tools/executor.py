@@ -6,16 +6,24 @@ import hashlib
 import inspect
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from brain.context_budget import estimate_tools_tokens
 from brain.context_builder import estimate_tokens
+from brain.context_compactor import (
+    ContextTokenTracker,
+    compact_messages,
+    estimate_messages_tokens,
+    fold_referenced_tool_outputs,
+)
 from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
 from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep, finish_trace_span, tool_trace_context, trace_metrics, trace_span_id
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
-from brain.worker_bundle import describe_deliverable_disk_state
+from brain.worker_bundle import collect_result_files, describe_deliverable_disk_state
 
 logger = logging.getLogger("qimingxing.tools.executor")
 
@@ -51,6 +59,10 @@ _READONLY_PARALLEL_LIMIT = 4
 _META_TOOL_NAMES = frozenset({"plan_update", "tool_expand"})
 _META_ROUND_EXEMPTION_LIMIT = 6
 
+
+# Minimum steps between consecutive Stage-0 reference folds when below hard limit
+# (prevents thrashing the KV-cache prefix right along the 72% soft boundary).
+_STAGE0_COOLDOWN_STEPS = 4
 
 # Task-control tools already represent delegation/inspection and should not
 # trigger automatic foreground-to-worker escalation.
@@ -147,6 +159,7 @@ class ToolLoopResult:
     called_tools: List[str] = field(default_factory=list)
     sources: List[Dict[str, Any]] = field(default_factory=list)
     escalation_context: str = ""
+    final_messages: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class ToolExecutor:
@@ -185,6 +198,7 @@ class ToolExecutor:
         on_reasoning_delta: Optional[Callable[[str], Awaitable[None]]] = None,
         max_steps: Optional[int] = None,
         max_context_tokens: Optional[int] = None,
+        soft_compact_tokens: Optional[int] = None,
         tools_schema: Optional[List[Dict[str, Any]]] = None,
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
@@ -226,6 +240,18 @@ class ToolExecutor:
             ]
 
         schema = _resolve_active_schema()
+        base_tools_tokens = estimate_tools_tokens(schema)
+        token_tracker = ContextTokenTracker()
+        hard_compact_limit = max_context_tokens
+        soft_fold_limit = (
+            soft_compact_tokens
+            if soft_compact_tokens is not None
+            else (
+                max(1, int(max_context_tokens * 0.78))
+                if max_context_tokens is not None
+                else None
+            )
+        )
         working_messages: List[Dict[str, Any]] = [dict(m) for m in messages]
 
         spoken_parts: List[str] = []
@@ -236,6 +262,11 @@ class ToolExecutor:
         consecutive_errors: Dict[str, int] = {}
         identical_ok_counts: Dict[str, int] = {}
         circuit_break_reason = ""
+        convergence_nudged = False
+        suppressed_tools: set[str] = set()
+        schema_evicted_tools: set[str] = set()
+        suppressed_violation_counts: Dict[str, int] = {}
+        last_stage0_step = -999
         model_span_id = ""
         base_parent_span_id = ctx.parent_span_id
 
@@ -306,6 +337,7 @@ class ToolExecutor:
                 stopped_reason="budget_exceeded",
                 called_tools=called_tools,
                 sources=final_sources,
+                final_messages=[dict(m) for m in working_messages],
             )
 
         def _router_for_call(profile_name: Optional[str]) -> LLMRouter:
@@ -377,52 +409,136 @@ class ToolExecutor:
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
 
-            if max_context_tokens is not None and self._message_tokens(working_messages) > max_context_tokens:
-                from brain.context_compactor import compact_messages
-
-                compact_handle = ctx.start_trace_span(
-                    component="context_compaction",
-                    summary="上下文超出预算，执行结构化压缩检查点",
+            history_mutated_before_turn = False
+            if hard_compact_limit is not None:
+                usage_est = token_tracker.estimate(
+                    working_messages, tools_tokens=base_tools_tokens
                 )
-                compacted = await compact_messages(
-                    working_messages,
-                    max_context_tokens=max_context_tokens,
-                    llm_router=_router_for_call(profile_name),
-                    profile_name=profile_name,
-                    keep_recent_turns=2,
+                # Stage-0: lossless zero-token reference folding triggered only at the
+                # soft threshold with cooldown (preserves KV-cache prefix on normal turns
+                # and avoids thrashing along the soft boundary; always allowed if already
+                # above hard_compact_limit as a last-chance lossless save).
+                stage0_cooled_down = (
+                    (step_idx - last_stage0_step) >= _STAGE0_COOLDOWN_STEPS
+                    or usage_est.tokens > hard_compact_limit
                 )
-                if compacted.compacted:
-                    working_messages = compacted.messages
-                    finish_trace_span(
-                        ctx.config,
-                        compact_handle,
-                        outcome="ok",
-                        summary=(
-                            f"已压缩 {compacted.dropped_messages} 条历史消息 "
-                            f"({compacted.before_tokens} -> {compacted.after_tokens} tokens)"
-                        ),
-                        metrics={
-                            "before_tokens": compacted.before_tokens,
-                            "after_tokens": compacted.after_tokens,
-                            "dropped_messages": compacted.dropped_messages,
-                            "used_llm": compacted.used_llm,
-                        },
-                    )
-                else:
-                    finish_trace_span(
-                        ctx.config,
-                        compact_handle,
-                        outcome="wasted",
-                        summary="无可压缩历史消息，降级折叠旧工具输出",
-                        pitfall_code="CONTEXT_OVERFLOW",
-                        metrics={"max_tokens": max_context_tokens},
-                    )
-                if self._message_tokens(working_messages) > max_context_tokens:
-                    working_messages = self._fold_old_tool_outputs(
+                if (
+                    soft_fold_limit is not None
+                    and usage_est.tokens > soft_fold_limit
+                    and stage0_cooled_down
+                    and self.observation_store is not None
+                ):
+                    before_stage0 = usage_est.tokens
+                    before_stage0_raw = estimate_messages_tokens(working_messages)
+                    working_messages, folded_refs = fold_referenced_tool_outputs(
                         working_messages,
-                        max_tokens=max_context_tokens,
-                        keep_last=2,
+                        self.observation_store,
+                        keep_recent_turns=2,
                     )
+                    if folded_refs > 0:
+                        history_mutated_before_turn = True
+                        last_stage0_step = step_idx
+                        after_est = token_tracker.estimate_after_fold(
+                            before_estimate=usage_est,
+                            before_raw_tokens=before_stage0_raw,
+                            after_messages=working_messages,
+                            tools_tokens=base_tools_tokens,
+                        )
+                        stage0_handle = ctx.start_trace_span(
+                            component="context_fold_stage0",
+                            summary=f"软阈值无损引用折叠 {folded_refs} 条旧输出",
+                        )
+                        finish_trace_span(
+                            ctx.config,
+                            stage0_handle,
+                            outcome="ok",
+                            summary=(
+                                f"已无损折叠 {folded_refs} 条旧输出为 obs_id 引用卡 "
+                                f"({before_stage0} -> {after_est.tokens} tokens)"
+                            ),
+                            metrics={
+                                "folded_refs": folded_refs,
+                                "before_tokens": before_stage0,
+                                "after_tokens": after_est.tokens,
+                                "soft_limit": soft_fold_limit,
+                                "estimate_source": usage_est.source,
+                                "calibration_scale": token_tracker.calibration_scale,
+                                "last_cache_hit_tokens": usage_est.last_cache_hit_tokens,
+                            },
+                        )
+                        logger.info(
+                            "Stage-0 reference folding collapsed %d old tool output(s) (%d -> %d tokens, source=%s)",
+                            folded_refs,
+                            before_stage0,
+                            after_est.tokens,
+                            usage_est.source,
+                        )
+                        usage_est = after_est
+
+                if usage_est.tokens > hard_compact_limit:
+                    compact_handle = ctx.start_trace_span(
+                        component="context_compaction",
+                        summary="上下文超出预算，执行结构化压缩检查点",
+                    )
+                    compacted = await compact_messages(
+                        working_messages,
+                        max_context_tokens=hard_compact_limit,
+                        llm_router=_router_for_call(profile_name),
+                        profile_name=profile_name,
+                        keep_recent_turns=2,
+                        current_tokens=usage_est.tokens,
+                        calibration_scale=token_tracker.calibration_scale,
+                    )
+                    if compacted.compacted:
+                        working_messages = compacted.messages
+                        history_mutated_before_turn = True
+                        token_tracker.invalidate_anchor()
+                        finish_trace_span(
+                            ctx.config,
+                            compact_handle,
+                            outcome="ok",
+                            summary=(
+                                f"已压缩 {compacted.dropped_messages} 条历史消息 "
+                                f"({compacted.before_tokens} -> {compacted.after_tokens} tokens)"
+                            ),
+                            metrics={
+                                "before_tokens": compacted.before_tokens,
+                                "after_tokens": compacted.after_tokens,
+                                "dropped_messages": compacted.dropped_messages,
+                                "used_llm": compacted.used_llm,
+                                "estimate_source": usage_est.source,
+                                "anchored_prompt_tokens": usage_est.anchored_prompt_tokens,
+                                "calibration_scale": token_tracker.calibration_scale,
+                                "last_cache_hit_tokens": usage_est.last_cache_hit_tokens,
+                            },
+                        )
+                    else:
+                        finish_trace_span(
+                            ctx.config,
+                            compact_handle,
+                            outcome="wasted",
+                            summary="无可压缩历史消息，降级折叠旧工具输出",
+                            pitfall_code="CONTEXT_OVERFLOW",
+                            metrics={
+                                "max_tokens": hard_compact_limit,
+                                "estimated_tokens": usage_est.tokens,
+                                "estimate_source": usage_est.source,
+                                "calibration_scale": token_tracker.calibration_scale,
+                            },
+                        )
+                    post_est = token_tracker.estimate(
+                        working_messages, tools_tokens=base_tools_tokens
+                    )
+                    if post_est.tokens > hard_compact_limit:
+                        working_messages = self._fold_old_tool_outputs(
+                            working_messages,
+                            max_tokens=hard_compact_limit,
+                            keep_last=2,
+                            calibration_scale=token_tracker.calibration_scale,
+                            tools_tokens=base_tools_tokens,
+                        )
+                        history_mutated_before_turn = True
+                        token_tracker.invalidate_anchor()
             if ctx.on_step_start is not None:
                 await ctx.on_step_start(step_idx, working_messages)
 
@@ -446,13 +562,94 @@ class ToolExecutor:
                 completion_kwargs["on_reasoning_delta"] = on_reasoning_delta
             if thinking_effort is not None and self._supports_thinking_effort():
                 completion_kwargs["thinking_effort"] = thinking_effort
+            step_schema = schema
+            if ctx.worker_mandate is not None and limit >= 12:
+                remaining = max(0, limit - step_idx)
+                search_calls = sum(
+                    1
+                    for st in trace_steps
+                    if st.tool_name in ("web_search", "web_fetch")
+                )
+                if search_calls >= 4 and not collect_result_files(trace_steps):
+                    if not convergence_nudged and (
+                        search_calls >= 12
+                        or step_idx >= max(8, int(limit * 0.65))
+                        or remaining <= 6
+                    ):
+                        convergence_nudged = True
+                        # Append as user <system-reminder> at the tail so static
+                        # system/tools prefix KV-cache stays 100% intact.
+                        working_messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "<system-reminder>\n"
+                                    f"【阶段收敛提示】已累计执行 {search_calls} 次联网检索，"
+                                    f"当前剩余约 {remaining + 1} 轮预算且工作区尚未落盘任何交付文件。"
+                                    "请立即停止扩展检索，基于已获取的证据着手撰写并落盘全部目标文件；"
+                                    "未核实的字段请明确标注「无法确认」，不要继续空转搜索。\n"
+                                    "</system-reminder>"
+                                ),
+                            }
+                        )
+                    if search_calls >= 18 or remaining <= 3:
+                        suppressed_tools.update(("web_search", "web_fetch"))
+            # KV-Cache protection (Two-Tier Masking): keep `step_schema` intact
+            # when a tool is first suppressed (zero Token-0 cache loss). Only if
+            # the model ignores `BLOCKED_CONVERGENCE` and repeats calls (>=2x),
+            # physically evict it from `step_schema` so weak fallback models
+            # cannot burn 30 turns retrying a blocked tool.
+            if schema_evicted_tools:
+                filtered_schema = [
+                    item
+                    for item in step_schema
+                    if (item.get("function") or {}).get("name") not in schema_evicted_tools
+                ]
+                if filtered_schema:
+                    step_schema = filtered_schema
+
             # Text deltas are per-round; a previous round's leaked DSML must
             # never become this round's final answer.
             spoken_parts.clear()
             res = await _complete_model(
-                working_messages, schema, completion_kwargs,
+                working_messages, step_schema, completion_kwargs,
                 summary=f"第 {step_idx} 步模型推理",
             )
+            step_tools_tokens = (
+                base_tools_tokens
+                if step_schema is schema
+                else estimate_tools_tokens(step_schema)
+            )
+            cache_drop = token_tracker.observe_turn_usage(
+                working_messages,
+                tools_tokens=step_tools_tokens,
+                usage=res.usage,
+                history_mutated=history_mutated_before_turn,
+            )
+            if cache_drop is not None:
+                logger.warning(
+                    "Unexpected KV-cache miss spike at step=%d: prev=%.1f%% -> now=%.1f%% (prompt_tokens=%d)",
+                    step_idx,
+                    cache_drop["prev_cache_hit_ratio"] * 100.0,
+                    cache_drop["cache_hit_ratio"] * 100.0,
+                    cache_drop["prompt_tokens"],
+                )
+                drop_handle = ctx.start_trace_span(
+                    component="cache_monitor",
+                    summary="检测到非预期前缀缓存骤降",
+                )
+                finish_trace_span(
+                    ctx.config,
+                    drop_handle,
+                    outcome="wasted",
+                    summary=(
+                        f"前缀缓存命中率骤降 "
+                        f"{cache_drop['prev_cache_hit_ratio'] * 100:.0f}% -> "
+                        f"{cache_drop['cache_hit_ratio'] * 100:.0f}%"
+                    ),
+                    pitfall_code="CACHE_MISS_SPIKE",
+                    metrics=cache_drop,
+                )
             ctx.parent_span_id = model_span_id
             usages.append(res.usage)
             ctx.usage_collector.append(res.usage)
@@ -487,13 +684,14 @@ class ToolExecutor:
                     )
                 else:
                     return ToolLoopResult(
-                    final_text=(res.content or "".join(spoken_parts)),
-                    trace_steps=trace_steps,
-                    usages=usages,
-                    stopped_reason="completed",
-                    called_tools=called_tools,
-                    sources=list(res.annotations),
-                )
+                        final_text=(res.content or "".join(spoken_parts)),
+                        trace_steps=trace_steps,
+                        usages=usages,
+                        stopped_reason="completed",
+                        called_tools=called_tools,
+                        sources=list(res.annotations),
+                        final_messages=[dict(m) for m in working_messages],
+                    )
 
             # Structural foreground-to-worker escalation gate: if the Router
             # has already completed `escalate_after_steps` tool rounds and the
@@ -520,6 +718,7 @@ class ToolExecutor:
                     called_tools=called_tools,
                     sources=list(res.annotations),
                     escalation_context="\n".join(obs_lines),
+                    final_messages=[dict(m) for m in working_messages],
                 )
 
             assistant_message: Dict[str, Any] = {
@@ -559,15 +758,73 @@ class ToolExecutor:
                     limit += 1
                     meta_exemptions += 1
 
-            parallel_groups = self._parallel_group_indices(
+            raw_parallel_groups = self._parallel_group_indices(
                 res.tool_calls, registry, ctx
             )
+            parallel_groups: Dict[int, List[int]] = {}
+            for start_idx, grp in raw_parallel_groups.items():
+                allowed_grp = [
+                    idx for idx in grp if res.tool_calls[idx].name not in suppressed_tools
+                ]
+                if len(allowed_grp) >= 2:
+                    parallel_groups[allowed_grp[0]] = allowed_grp
             parallel_call_indices = {idx for group in parallel_groups.values() for idx in group}
             parallel_results: Dict[int, tuple[ToolResult, int]] = {}
             steered_messages: List[str] = []
             for call_idx, tc in enumerate(res.tool_calls):
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError("Turn cancelled during tool dispatch")
+                if tc.name in suppressed_tools and call_idx not in parallel_results:
+                    suppressed_violation_counts[tc.name] = (
+                        suppressed_violation_counts.get(tc.name, 0) + 1
+                    )
+                    if suppressed_violation_counts[tc.name] >= 2:
+                        schema_evicted_tools.add(tc.name)
+                    suppress_msg = (
+                        f"BLOCKED_CONVERGENCE: 工具 `{tc.name}` 已在本任务收敛阶段暂停调用"
+                        "（避免重复空转）。请直接基于已获取的证据与 obs_id 归档完成目标文件落盘与最终汇报。"
+                    )
+                    called_tools.append(tc.name)
+                    trace_steps.append(
+                        ToolTraceStep(
+                            step=step_idx,
+                            tool_name=tc.name,
+                            arguments=tc.parsed_arguments(),
+                            risk_level="blocked",
+                            status="blocked",
+                            summary=f"收敛保护拦截 {tc.name}",
+                            output_preview=suppress_msg[:300],
+                        )
+                    )
+                    working_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": suppress_msg,
+                        }
+                    )
+                    suppressed_handle = ctx.start_trace_span(
+                        component=f"tool:{tc.name}",
+                        summary=f"收敛保护拦截 {tc.name}",
+                        output_preview=suppress_msg,
+                    )
+                    finish_trace_span(
+                        ctx.config,
+                        suppressed_handle,
+                        outcome="blocked",
+                        summary=f"收敛保护拦截 {tc.name}",
+                        output_preview=suppress_msg,
+                        pitfall_code="LOOP_REPEAT",
+                    )
+                    if sum(suppressed_violation_counts.values()) >= 4:
+                        logger.warning(
+                            "Loop breaker tripped after repeated calls to suppressed tools: %s",
+                            suppressed_violation_counts,
+                        )
+                        circuit_broken = True
+                        circuit_break_reason = "repeated_noop"
+                        stopped_reason = "circuit_breaker"
+                    continue
                 if (circuit_broken or steered_messages) and call_idx not in parallel_results:
                     skip_reason = (
                         "SKIPPED: 收到实时纠偏指令（Steer），跳过本轮后续工具调用。"
@@ -1099,7 +1356,16 @@ class ToolExecutor:
                         ],
                     )
                 )
-                if (
+                dup_ref = (
+                    self.observation_store.find_duplicate(tc.name, result.output)
+                    if (self.observation_store is not None and result.ok)
+                    else None
+                )
+                if dup_ref is not None:
+                    tool_output = self.observation_store.format_duplicate_ref(
+                        dup_ref, tc.name
+                    )
+                elif (
                     self.observation_store is not None
                     and result.ok
                     and self.observation_store.should_externalize(tc.name, result.output)
@@ -1110,11 +1376,22 @@ class ToolExecutor:
                         summary=result.summary,
                     )
                     tool_output = self.observation_store.format_stub(obs_ref, result.output)
+                elif (
+                    self.observation_store is not None
+                    and result.ok
+                    and self.observation_store.should_archive_inline_reference(tc.name, result.output)
+                ):
+                    obs_ref = self.observation_store.store(
+                        tc.name,
+                        result.output,
+                        summary=result.summary,
+                    )
+                    tool_output = self.observation_store.format_inline_with_ref(obs_ref, result.output)
                 else:
                     tool_output = truncate_head_tail(
                         result.output,
-                        max_chars=6000,
-                        notice="工具输出已按单次 8K token 预算截断",
+                        max_chars=24000,
+                        notice="单次工具输出超过 24K 字符安全上限已做保护性省略",
                     )
                 repeat_ok_count = 0
                 if (
@@ -1148,14 +1425,38 @@ class ToolExecutor:
                     circuit_break_reason = "repeated_error"
                     stopped_reason = "circuit_breaker"
                 elif repeat_ok_count >= 3:
-                    logger.warning(
-                        "Loop breaker tripped for tool=%s after %d identical no-progress calls",
-                        tc.name,
-                        repeat_ok_count,
-                    )
-                    circuit_broken = True
-                    circuit_break_reason = "repeated_noop"
-                    stopped_reason = "circuit_breaker"
+                    if (
+                        ctx.worker_mandate is not None
+                        and getattr(tool, "concurrency_safe", False)
+                        and not collect_result_files(trace_steps)
+                    ):
+                        logger.warning(
+                            "Loop breaker suppressed read-only tool=%s after %d identical calls; forcing deliverable write phase",
+                            tc.name,
+                            repeat_ok_count,
+                        )
+                        suppressed_tools.add(tc.name)
+                        working_messages.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "<system-reminder>\n"
+                                    f"【只读止损】只读工具 `{tc.name}` 已连续 {repeat_ok_count} 次返回相同结果，"
+                                    "本任务已自动锁定该工具。请立即停止重复读取/检索，"
+                                    "直接调用文件写入工具（如 doc_generate / shell_exec）把已收集的研究成果与全部目标文件落盘！\n"
+                                    "</system-reminder>"
+                                ),
+                            }
+                        )
+                    else:
+                        logger.warning(
+                            "Loop breaker tripped for tool=%s after %d identical no-progress calls",
+                            tc.name,
+                            repeat_ok_count,
+                        )
+                        circuit_broken = True
+                        circuit_break_reason = "repeated_noop"
+                        stopped_reason = "circuit_breaker"
                 if not circuit_broken and ctx.pop_steer_messages is not None:
                     incoming_steers = [str(s).strip() for s in (ctx.pop_steer_messages() or []) if str(s).strip()]
                     if incoming_steers:
@@ -1163,6 +1464,7 @@ class ToolExecutor:
 
             if tools_schema is None and any(tc.name == "tool_expand" for tc in res.tool_calls):
                 schema = _resolve_active_schema()
+                base_tools_tokens = estimate_tools_tokens(schema)
             if steered_messages:
                 working_messages.append(
                     {
@@ -1208,8 +1510,9 @@ class ToolExecutor:
             )
             guard_note += "\n\n" + describe_deliverable_disk_state(trace_steps)
             wrap_messages = working_messages + [{"role": "system", "content": guard_note}]
-            if max_context_tokens is not None:
-                if self._message_tokens(wrap_messages) > max_context_tokens:
+            if hard_compact_limit is not None:
+                wrap_est = token_tracker.estimate(wrap_messages, tools_tokens=0)
+                if wrap_est.tokens > hard_compact_limit:
                     overflow_handle = ctx.start_trace_span(
                         component="context_fold", summary="收尾上下文折叠或截断",
                         pitfall_code="CONTEXT_OVERFLOW",
@@ -1217,16 +1520,24 @@ class ToolExecutor:
                     finish_trace_span(
                         ctx.config, overflow_handle, outcome="wasted",
                         summary="收尾上下文折叠或截断", pitfall_code="CONTEXT_OVERFLOW",
-                        metrics={"max_tokens": max_context_tokens},
+                        metrics={
+                            "max_tokens": hard_compact_limit,
+                            "estimated_tokens": wrap_est.tokens,
+                            "estimate_source": wrap_est.source,
+                            "calibration_scale": token_tracker.calibration_scale,
+                        },
                     )
                 wrap_messages = self._fold_old_tool_outputs(
                     wrap_messages,
-                    max_tokens=max_context_tokens,
+                    max_tokens=hard_compact_limit,
                     keep_last=2,
+                    calibration_scale=token_tracker.calibration_scale,
+                    tools_tokens=0,
                 )
                 wrap_messages = self._truncate_tool_outputs_to_fit(
                     wrap_messages,
-                    max_tokens=max_context_tokens,
+                    max_tokens=hard_compact_limit,
+                    calibration_scale=token_tracker.calibration_scale,
                 )
             spoken_parts.clear()
             wrap_kwargs: Dict[str, Any] = {
@@ -1294,6 +1605,7 @@ class ToolExecutor:
             stopped_reason=stopped_reason,
             called_tools=called_tools,
             sources=final_sources,
+            final_messages=[dict(m) for m in working_messages],
         )
 
     def _is_parallel_eligible(
@@ -1568,18 +1880,20 @@ class ToolExecutor:
 
     @staticmethod
     def _message_tokens(messages: List[Dict[str, Any]]) -> int:
-        return sum(estimate_tokens(str(m.get("content", ""))) + 4 for m in messages)
+        return estimate_messages_tokens(messages)
 
     def _truncate_tool_outputs_to_fit(
         self,
         messages: List[Dict[str, Any]],
         *,
         max_tokens: int,
+        calibration_scale: float = 1.0,
     ) -> List[Dict[str, Any]]:
         """Hard-fit the wrap-up request by head/tail truncating residual tool outputs."""
         if max_tokens <= 0:
             return messages
-        total = self._message_tokens(messages)
+        scale = max(0.5, min(2.5, float(calibration_scale or 1.0)))
+        total = int(round(self._message_tokens(messages) * scale))
         while total > max_tokens:
             candidates = [
                 (len(str(m.get("content", ""))), idx)
@@ -1604,7 +1918,7 @@ class ToolExecutor:
                     notice="工具输出为适配收尾请求已头尾截断",
                 ),
             }
-            total = self._message_tokens(messages)
+            total = int(round(self._message_tokens(messages) * scale))
         return messages
 
     @staticmethod
@@ -1655,6 +1969,8 @@ class ToolExecutor:
         *,
         max_tokens: int,
         keep_last: int = 2,
+        calibration_scale: float = 1.0,
+        tools_tokens: int = 0,
     ) -> List[Dict[str, Any]]:
         """Replace older long tool observations with a one-line marker.
 
@@ -1663,7 +1979,9 @@ class ToolExecutor:
         """
         if max_tokens <= 0:
             return messages
-        total = sum(estimate_tokens(str(m.get("content", ""))) + 4 for m in messages)
+        scale = max(0.5, min(2.5, float(calibration_scale or 1.0)))
+        extra_tools = max(0, int(tools_tokens))
+        total = int(round((self._message_tokens(messages) + extra_tools) * scale))
         if total <= max_tokens:
             return messages
 
@@ -1686,11 +2004,31 @@ class ToolExecutor:
             tool_name, args_json = call_lookup.get(call_id, ("tool", ""))
             brief = self._brief_tool_args(args_json)
             call_text = f"{tool_name}({brief})" if brief else tool_name
-            message["content"] = (
-                f"[第 {order} 步 {call_text} 输出已折叠，共 {len(content)} 字符；"
-                "如需原文可查 work_history 或按相同参数重调]"
-            )
-            total = sum(estimate_tokens(str(m.get("content", ""))) + 4 for m in messages)
+            if self.observation_store is not None:
+                ref_match = re.search(r"\b(obs_\d{3,})\b", content[:240])
+                ref = None
+                if ref_match:
+                    try:
+                        ref = self.observation_store.get_ref(ref_match.group(1))
+                    except KeyError:
+                        ref = None
+                if ref is None:
+                    ref = self.observation_store.store(
+                        tool_name,
+                        content,
+                        summary=f"第 {order} 步 {call_text}",
+                    )
+                message["content"] = (
+                    f"[第 {order} 步 {call_text} 输出已按引用折叠为 {ref.obs_id}，"
+                    f"共 {ref.total_chars} 字符 / {ref.total_lines} 行；"
+                    f"请勿重复调用原工具，如需原文请用 observation_read(obs_id=\"{ref.obs_id}\", query=\"关键词\") 精确回查]"
+                )
+            else:
+                message["content"] = (
+                    f"[第 {order} 步 {call_text} 输出已折叠，共 {len(content)} 字符；"
+                    "如需原文可查 work_history]"
+                )
+            total = int(round((self._message_tokens(messages) + extra_tools) * scale))
             if total <= max_tokens:
                 break
         return messages

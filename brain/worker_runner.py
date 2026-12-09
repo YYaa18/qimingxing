@@ -71,6 +71,7 @@ from brain.worker_stages import (
     compute_step_complete_state,
     compute_worker_progress_pct,
     create_worker_plan,
+    fallback_summary_from_deliverables,
     has_side_effect_step,
     is_recoverable_worker_llm_error,
     mark_mcp_tools_deferred,
@@ -1149,22 +1150,27 @@ class WorkerRunMixin:
                         last_heartbeat_at=time.time(),
                     )
 
-                ctx_window = 0
+                from brain.context_budget import resolve_worker_context_budget
+
+                exec_profile = None
                 try:
                     exec_profile = self.llm_router.get_profile(profile_name)
-                    ctx_window = int(getattr(exec_profile, "context_window", 0) or 0)
                 except Exception:
-                    ctx_window = 0
-                if ctx_window <= 0:
-                    ctx_window = int(
-                        getattr(
-                            getattr(self.config, "context", None),
-                            "fallback_context_window",
-                            64000,
-                        )
-                        or 64000
-                    )
-                worker_max_context_tokens = max(8000, min(ctx_window // 2, 28000))
+                    exec_profile = None
+                worker_ctx_budget = resolve_worker_context_budget(
+                    profile=exec_profile,
+                    config=self.config,
+                )
+                worker_soft_fold_tokens = worker_ctx_budget.soft_fold_tokens
+                worker_max_context_tokens = worker_ctx_budget.hard_compact_tokens
+                logger.info(
+                    "Worker context budget resolved: window=%d effective=%d soft_fold=%d hard_compact=%d source=%s",
+                    worker_ctx_budget.window,
+                    worker_ctx_budget.effective_limit,
+                    worker_soft_fold_tokens,
+                    worker_max_context_tokens,
+                    worker_ctx_budget.source,
+                )
 
                 exec_deadline = time.monotonic() + float(timeout_sec)
                 max_recoveries = max(
@@ -1190,6 +1196,7 @@ class WorkerRunMixin:
                                 profile_name=profile_name,
                                 max_steps=max_steps,
                                 max_context_tokens=worker_max_context_tokens,
+                                soft_compact_tokens=worker_soft_fold_tokens,
                                 profile_name_resolver=_profile_for_step,
                                 thinking_effort=(
                                     worker_spec.model.thinking_effort
@@ -1335,6 +1342,9 @@ class WorkerRunMixin:
                     verify_delivery_fn=verify_delivery,
                     verify_semantic_fn=verify_semantic,
                     max_context_tokens=worker_max_context_tokens,
+                    soft_compact_tokens=worker_soft_fold_tokens,
+                    warm_messages=loop_res.final_messages or None,
+                    exec_profile_name=profile_name,
                 )
                 summary_text = verify_stage.summary_text
                 verify_ok = verify_stage.verify_ok
@@ -1346,6 +1356,10 @@ class WorkerRunMixin:
                 exec_usage_slot = verify_stage.exec_usage_slot
                 checkpoint = verify_stage.checkpoint
                 summary_text = clean_result_narration(summary_text)
+                if verify_ok:
+                    summary_text = fallback_summary_from_deliverables(
+                        summary_text, artifact_paths
+                    )
                 summary_text = with_doc_key_facts(summary_text, trace_steps)
                 artifact_path = write_report_artifact(
                     self.artifact_dir, record, summary_text

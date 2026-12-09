@@ -68,7 +68,12 @@ def resolve_stream_timeout_policy(
     has_fallback: bool = False,
 ) -> StreamTimeoutPolicy:
     """Compute TTFT and per-chunk idle timeouts without prematurely cutting live streams."""
-    base = max(0.5, float(adapter_timeout or 30.0))
+    raw_base = max(0.5, float(adapter_timeout or 30.0))
+    slow_model = is_slow_model_name(getattr(profile, "model", ""))
+    # Slow router/reasoning models regularly need 40-75s TTFT on large multi-tool
+    # contexts; honor short unit-test timeouts (<20s) while preventing spurious
+    # 30s circuit-breaker trips in production long tasks.
+    base = max(raw_base, 75.0) if (slow_model and raw_base >= 20.0) else raw_base
     connect = min(10.0, base)
 
     configured_ttft = float(getattr(routing, "ttft_timeout_sec", 0.0) or 0.0)
@@ -78,15 +83,18 @@ def resolve_stream_timeout_policy(
         ttft = min(base, configured_ttft)
     elif has_fallback:
         # When a healthy fallback candidate exists, cap TTFT wait so a hung
-        # upstream fails over cleanly instead of stalling 120s.
-        ttft = min(base, 45.0)
+        # upstream fails over cleanly instead of stalling 120s, while still
+        # giving slow router/reasoning models enough headroom for large prompts.
+        ttft_cap = 65.0 if slow_model else 45.0
+        ttft = min(base, ttft_cap)
     else:
         ttft = base
 
     if configured_idle > 0:
         idle = min(base, configured_idle)
     else:
-        idle = min(base, 35.0)
+        idle_cap = 50.0 if slow_model else 35.0
+        idle = min(base, idle_cap)
 
     return StreamTimeoutPolicy(
         connect_timeout=connect,

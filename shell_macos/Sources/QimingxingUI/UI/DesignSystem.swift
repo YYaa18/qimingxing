@@ -241,6 +241,7 @@ enum QMXTheme {
 
 /// Shared SwiftUI type roles. Product-specific views should not invent new font sizes.
 enum QMXTypography {
+    static let documentTitle = Font.system(size: 24, weight: .bold)
     static let pageTitle = Font.system(size: 19, weight: .semibold)
     static let sectionTitle = Font.system(size: 16, weight: .semibold)
     static let rowTitle = Font.system(size: 14, weight: .semibold)

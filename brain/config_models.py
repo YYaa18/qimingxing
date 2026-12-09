@@ -294,9 +294,13 @@ class ContextBudgetConfig:
 @dataclass
 class WebSearchToolConfig:
     enabled: bool = True
-    provider: str = "deepseek"
+    provider: str = "deepseek"  # deepseek | tavily | auto
     base_url: str = "https://api.deepseek.com/v1"
     api_key: str = ""
+    tavily_base_url: str = "https://api.tavily.com"
+    tavily_api_key: str = ""
+    fallback_order: List[str] = field(default_factory=list)
+    browser_fallback: bool = True
     timeout_seconds: float = 15.0
     max_results: int = 5
     max_fetch_chars: int = 6000
@@ -865,6 +869,8 @@ class AppConfig:
             secrets.append(self.memory.embedding.api_key)
         if self.tools.web_search.api_key:
             secrets.append(self.tools.web_search.api_key)
+        if self.tools.web_search.tavily_api_key:
+            secrets.append(self.tools.web_search.tavily_api_key)
         if self.tools.image_search.api_key:
             secrets.append(self.tools.image_search.api_key)
         if self.audio.asr.api_key:

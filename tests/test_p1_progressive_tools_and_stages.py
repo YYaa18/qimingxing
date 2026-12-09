@@ -191,7 +191,9 @@ def test_temporal_anchor_injected_into_planner_worker_and_context_builder() -> N
         now=fixed_now,
     )
     assert worker_msgs[-1] == {"role": "user", "content": "查一下今天北京的雪什么时候会停"}
-    assert "【当前本地时间】2026-12-06 18:40" in str(worker_msgs[0]["content"])
+    # Message 0 stays strictly static (no minute timestamp) for cross-task KV-cache sharing.
+    assert "【当前本地时间】" not in str(worker_msgs[0]["content"])
+    assert any("【当前本地时间】2026-12-06 18:40" in str(m["content"]) for m in worker_msgs)
     assert any(stale_context in str(m["content"]) for m in worker_msgs)
 
     # Foreground ContextBuilder keeps static prefix unchanged while injecting time into L3 tail.

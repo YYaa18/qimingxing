@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qimingxing"
-version = "2.3.0"
+version = "2.4.0"
 description = "启明星（Qimingxing）macOS 原生桌面 AI 助手 — Live Document + AI Smart Table 工作台"
 requires-python = ">=3.11"
 dependencies = [

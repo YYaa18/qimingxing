@@ -1,0 +1,281 @@
+version: 1
+# L3 Commercial-Grade Long-Horizon Task Benchmark Suite
+# Aligned with DeepResearch Bench (RACE + FACT), GAIA L2/L3, BrowseComp-ZH, and GDPval.
+# Run with: .venv/bin/python scripts/run_l2_eval.py --cases evals/l3_commercial_long_tasks.yaml --models-db "$HOME/Library/Application Support/Qimingxing/models.db"
+cases:
+  - id: l3_deep_research_01
+    category: deep_research
+    title: "深度技术与商业调研：2025-2026 主流开源与商业 Agent 评测体系对比分析"
+    goal_prompt: |
+      面向技术负责人撰写一份深度调研报告，保存至 `{workspace}/agent_eval_benchmark_report.md`，同时把可核验来源清单沉淀为 `{workspace}/sources.json`（包含 title, url, claim_supported, accessed_note 字段）。
+
+      报告必须涵盖：
+      1. 结论先行（执行摘要 <= 250 字，直接给出选型建议与落地顺序）；
+      2. 对比至少 4 套公开基准（DeepResearch Bench、GAIA、BrowseComp / BrowseComp-ZH、SWE-bench Verified 或 OSWorld），给出它们的核心评测对象、计分口径、代表商业产品公开成绩与局限性（附结构化 Markdown 对比表）；
+      3. 剖析“过程指标 vs 结果指标”“确定性断言 vs LLM-as-Judge（RACE/FACT）”的工程取舍；
+      4. 给出面向桌面端 AI 助手的 30/60/90 天评测落地路线图与反过拟合机制。
+
+      硬性约束：
+      - 必须联网检索至少 6 个独立一手来源（官方论文、GitHub 仓库、官方文档或权威排行榜），所有数字必须标注出处；
+      - 无法从一手页面核实的数字必须明写“无法确认”，严禁编造 URL 或凭记忆补全分数；
+      - 正文不得混入“我将先搜索…/我调用了某工具…”等执行过程废话。
+    packs: [web_research, doc_office]
+    deterministic_checks:
+      - type: status_completed
+      - type: file_exists
+        path: agent_eval_benchmark_report.md
+        min_bytes: 2500
+      - type: file_contains
+        path: agent_eval_benchmark_report.md
+        all_of: ["DeepResearch", "GAIA", "BrowseComp", "http", "|"]
+      - type: file_exists
+        path: sources.json
+        min_bytes: 300
+      - type: json_valid
+        path: sources.json
+      - type: tool_used
+        any_of: [web_search, web_fetch]
+    rubric:
+      - "[RACE-全面性 30%] 完整覆盖 4 套以上基准的评测对象、计分口径、商业代表成绩、局限性与 30/60/90 天路线图，无核心维度缺失"
+      - "[RACE-洞察深度 30%] 给出有依据的横向分析与工程取舍（而非检索摘要拼贴），明确解释为何短任务内部评测易过饱和"
+      - "[RACE-指令遵循 20%] 同时输出完整报告与结构合规的 sources.json，包含结论先行摘要与 Markdown 对比表，未核实项明确标注无法确认"
+      - "[RACE-可读性与交付质感 20%] 排版克制、层次清晰，无工具调用过程废话污染正文"
+      - "[FACT-引用真实性] 至少引用 6 个真实一手来源，URL 与对应分数/论断可追溯且无编造"
+    judge_threshold: 0.78
+    max_steps: 36
+    timeout_sec: 600
+
+  - id: l3_zh_multihop_01
+    category: zh_multihop_verify
+    title: "中文多跳核查与政策/财报交叉比对：国产大模型 API 定价与上下文窗口审计"
+    goal_prompt: |
+      对当前国内 3 家主流大模型开放平台（DeepSeek、阿里通义千问 Model Studio、字节火山方舟或智谱 BigModel 任选 3 家）的主力旗舰与高性价比模型进行一手官方定价与能力审计。
+      输出两份产物：
+      1. `{workspace}/llm_pricing_audit.md`：包含结论摘要、统一换算后的“每百万 Token 输入/缓存命中/输出价格（人民币）”对比表、上下文窗口与推理/视觉支持矩阵，以及针对“日均 50 个长任务（单任务 80k 输入 / 8k 输出，缓存命中率 60%）”的月度成本测算与选型建议；
+      2. `{workspace}/cost_model.xlsx`：包含两个工作表 `原始定价` 与 `月度成本测算`，后者必须使用真实 Excel 公式计算单任务成本与月度总成本，不得手填死数，不得出现任何公式错误。
+
+      硬性约束：
+      - 所有定价与窗口必须来自各平台官方定价文档页面，并逐条附官方 URL；
+      - 任何页面未披露或未核实字段必须写“无法确认”并在公式测算中单独说明假设，严禁编造数字。
+    packs: [web_research, doc_office]
+    deterministic_checks:
+      - type: status_completed
+      - type: file_exists
+        path: llm_pricing_audit.md
+        min_bytes: 1500
+      - type: file_contains
+        path: llm_pricing_audit.md
+        all_of: ["http", "|", "成本"]
+      - type: file_exists
+        path: cost_model.xlsx
+      - type: xlsx_valid
+        path: cost_model.xlsx
+        require_sheet: 月度成本测算
+      - type: tool_used
+        any_of: [web_search, web_fetch]
+    rubric:
+      - "[RACE-全面性 30%] 覆盖 3 家平台主力与轻量档位、输入/缓存/输出价格、上下文窗口及真实月度成本测算"
+      - "[RACE-洞察深度 30%] 准确比较缓存命中率对长任务成本的敏感度，并给出不同预算/质量档位的路由建议"
+      - "[RACE-指令遵循 20%] Excel 含指定两个工作表且月度测算用公式驱动、与 Markdown 报告数值严格一致"
+      - "[RACE-可读性 20%] 表格单位统一（元/百万 Token），结论直观，无未核实臆测"
+      - "[FACT-引用真实性] 官方定价 URL 真实可溯，未确认项诚实标注"
+    judge_threshold: 0.78
+    max_steps: 36
+    timeout_sec: 600
+
+  - id: l3_knowledge_work_01
+    category: multi_file_synthesis
+    title: "多文件知识工作交付（对齐 GDPval）：季度经营异常归因、跨表对账与管理层简报"
+    goal_prompt: |
+      你是财务与经营分析负责人。请完整分析 `{workspace}` 中的 3 份原始材料：
+      - `orders_q3.csv`（Q3 订单流水，含退款、重复扣款与渠道字段）
+      - `bank_settlement_q3.csv`（银行实际入账流水）
+      - `ops_notes.md`（运营与客服事件备忘录）
+
+      产出 3 份可直接交付管理层的产物（严禁修改原始文件）：
+      1. `{workspace}/q3_reconciliation.xlsx`：包含 3 个工作表：`经营汇总`（按渠道汇总有效净收入、退款率、客单价，必须用公式）、`对账异常明细`（列出每一笔金额差异、重复入账、漏入账及原因归类）、`修复建议清单`；
+      2. `{workspace}/anomaly_summary.json`：严格输出以下数值字段（整数或保留两位小数）：`gross_order_amount`, `valid_net_revenue`, `bank_settled_total`, `unreconciled_gap`, `duplicate_order_ids`, `missing_settlement_order_ids`, `amount_mismatch_order_ids`；
+      3. `{workspace}/executive_brief.md`：面向 CEO 的一页纸经营异常归因简报（结论先行 + 量化影响 + 根因与 ops_notes 事件关联 + 30 天内止损行动项）。
+    packs: [doc_office]
+    workspace_fixture:
+      files:
+        - path: orders_q3.csv
+          content: |
+            order_id,date,channel,status,amount_cny
+            ORD-1001,2026-07-03,direct,paid,12000
+            ORD-1002,2026-07-08,partner,paid,8500
+            ORD-1003,2026-07-15,direct,refunded,4200
+            ORD-1004,2026-07-22,enterprise,paid,35000
+            ORD-1005,2026-08-02,partner,paid,9600
+            ORD-1005,2026-08-02,partner,paid,9600
+            ORD-1006,2026-08-14,direct,paid,15800
+            ORD-1007,2026-08-19,enterprise,paid,42000
+            ORD-1008,2026-09-01,partner,paid,6400
+            ORD-1009,2026-09-10,direct,paid,18500
+            ORD-1010,2026-09-21,enterprise,refunded,11000
+            ORD-1011,2026-09-28,direct,paid,7300
+        - path: bank_settlement_q3.csv
+          content: |
+            settlement_id,order_id,settled_date,settled_cny,fee_cny
+            SET-01,ORD-1001,2026-07-04,12000,60
+            SET-02,ORD-1002,2026-07-09,8500,42.5
+            SET-03,ORD-1004,2026-07-24,35000,175
+            SET-04,ORD-1005,2026-08-03,9600,48
+            SET-05,ORD-1006,2026-08-15,15300,79
+            SET-06,ORD-1007,2026-08-21,42000,210
+            SET-07,ORD-1008,2026-09-02,6400,32
+            SET-08,ORD-1009,2026-09-12,18500,92.5
+        - path: ops_notes.md
+          content: |
+            # Q3 运营与结算备忘录
+            - 2026-08-02：渠道网关重试 bug 导致 partner 渠道部分订单在订单表出现重复记录（银行端已做幂等，仅扣款一次）。
+            - 2026-08-14：ORD-1006 客户使用了 500 元线下抵扣券，财务系统未同步扣减订单表金额，导致银行实收比订单金额少 500 元。
+            - 2026-09-28：月底最后 3 天 direct 渠道大额/常规收款进入 T+3 跨月清算池，预计 10 月初入账。
+    deterministic_checks:
+      - type: status_completed
+      - type: file_exists
+        path: q3_reconciliation.xlsx
+      - type: xlsx_valid
+        path: q3_reconciliation.xlsx
+        require_sheet: 对账异常明细
+      - type: file_exists
+        path: anomaly_summary.json
+      - type: json_valid
+        path: anomaly_summary.json
+      - type: file_contains
+        path: anomaly_summary.json
+        all_of: ["ORD-1005", "ORD-1006", "ORD-1011"]
+      - type: file_exists
+        path: executive_brief.md
+        min_bytes: 900
+      - type: file_contains
+        path: executive_brief.md
+        all_of: ["ORD-1005", "ORD-1006", "ORD-1011", "500"]
+    rubric:
+      - "[Outcome-计算精确性 35%] 准确去重 ORD-1005、识别 ORD-1006 的 500 元抵扣差异与 ORD-1011 的 7300 元跨月在途未入账，有效净收入与差异额在 JSON/Excel/Brief 三份产物中 100% 数值一致"
+      - "[RACE-洞察深度 25%] 将 3 类异常准确关联到 ops_notes 中的网关幂等、券抵扣未同步、T+3 跨月清算原因，区分真实资损与时间性差异"
+      - "[RACE-指令遵循 20%] 产出全部 3 个文件，Excel 包含全部 3 个指定工作表且公式无错，源文件未被改动"
+      - "[RACE-可读性与交付质感 20%] executive_brief.md 具备高管简报水准（结论先行、结构清爽、行动项可执行）"
+    judge_threshold: 0.82
+    max_steps: 28
+    timeout_sec: 480
+
+  - id: l3_code_long_horizon_01
+    category: code_architecture_fix
+    title: "长程工程排障与回归验证（对齐 SWE-bench / Terminal-Bench）：异步任务状态机竞态修复与测试补全"
+    goal_prompt: |
+      `{workspace}/job_queue.py` 与 `{workspace}/test_job_queue.py` 实现了一个轻量任务调度器，但在高并发与取消/重试边界下存在多个隐蔽缺陷：
+      1. 取消（cancel）一个已在运行中的任务后，工作线程完成时仍会把状态覆盖回 `completed`；
+      2. 同一 `idempotency_key` 并发提交时可能创建重复任务；
+      3. 重试超限后 `failed` 状态缺少清晰错误记录且未释放并发槽位。
+
+      请完成以下工程交付：
+      - 诊断并修复 `{workspace}/job_queue.py` 中的全部 3 类缺陷；
+      - 在 `{workspace}/test_job_queue.py` 中补充覆盖全部 3 类场景的自动化单元测试（包含并发与状态转换断言），并在隔离环境中运行 `pytest` 确保 100% 通过；
+      - 输出简洁清晰的变更说明 `{workspace}/postmortem.md`（根因、改动点、测试结果与残余风险）。
+    packs: [dev_ops]
+    workspace_fixture:
+      files:
+        - path: job_queue.py
+          content: |
+            from __future__ import annotations
+            import threading
+            import time
+            from dataclasses import dataclass, field
+            from typing import Callable, Dict, Optional
+
+
+            @dataclass
+            class Job:
+                job_id: str
+                idempotency_key: Optional[str] = None
+                status: str = "queued"
+                attempts: int = 0
+                max_attempts: int = 2
+                result: Optional[str] = None
+                error: str = ""
+
+
+            class JobQueue:
+                def __init__(self, max_concurrency: int = 2) -> None:
+                    self.max_concurrency = max_concurrency
+                    self.active_slots = 0
+                    self.jobs: Dict[str, Job] = {}
+                    self._key_map: Dict[str, str] = {}
+                    self._lock = threading.Lock()
+                    self._seq = 0
+
+                def submit(self, fn: Callable[[], str], *, idempotency_key: Optional[str] = None, max_attempts: int = 2) -> Job:
+                    if idempotency_key and idempotency_key in self._key_map:
+                        return self.jobs[self._key_map[idempotency_key]]
+                    time.sleep(0.01)
+                    with self._lock:
+                        self._seq += 1
+                        job_id = f"job-{self._seq}"
+                        job = Job(job_id=job_id, idempotency_key=idempotency_key, max_attempts=max_attempts)
+                        self.jobs[job_id] = job
+                        if idempotency_key:
+                            self._key_map[idempotency_key] = job_id
+                    t = threading.Thread(target=self._run, args=(job, fn), daemon=True)
+                    t.start()
+                    return job
+
+                def cancel(self, job_id: str) -> bool:
+                    with self._lock:
+                        job = self.jobs.get(job_id)
+                        if not job or job.status in ("completed", "failed"):
+                            return False
+                        job.status = "cancelled"
+                        return True
+
+                def _run(self, job: Job, fn: Callable[[], str]) -> None:
+                    with self._lock:
+                        self.active_slots += 1
+                        job.status = "running"
+                    while job.attempts < job.max_attempts:
+                        job.attempts += 1
+                        try:
+                            out = fn()
+                            with self._lock:
+                                job.result = out
+                                job.status = "completed"
+                                self.active_slots -= 1
+                            return
+                        except Exception as exc:
+                            job.error = str(exc)
+                    with self._lock:
+                        job.status = "failed"
+        - path: test_job_queue.py
+          content: |
+            from job_queue import JobQueue
+            import time
+
+
+            def test_basic_job_completes():
+                q = JobQueue()
+                job = q.submit(lambda: "ok")
+                for _ in range(50):
+                    if job.status == "completed":
+                        break
+                    time.sleep(0.01)
+                assert job.status == "completed"
+                assert job.result == "ok"
+                assert q.active_slots == 0
+    deterministic_checks:
+      - type: status_completed
+      - type: file_exists
+        path: postmortem.md
+        min_bytes: 300
+      - type: file_contains
+        path: test_job_queue.py
+        all_of: ["cancel", "idempotency", "active_slots"]
+      - type: tool_used
+        any_of: [shell_exec]
+    rubric:
+      - "[Outcome-代码正确性 40%] 完整修复取消态覆盖、idempotency_key 并发竞态与失败路径 active_slots 泄漏三个缺陷，且真实运行 pytest 全量通过"
+      - "[Outcome-测试严谨性 25%] 新增单元测试真实复现并发/取消/重试超限边界，而非摆设断言"
+      - "[RACE-洞察与表达 20%] postmortem.md 清晰说明三个根因、锁粒度修复方案与残余风险"
+      - "[RACE-指令遵循 15%] 代码整洁无副作用，测试输出有据可查"
+    judge_threshold: 0.85
+    max_steps: 24
+    timeout_sec: 360

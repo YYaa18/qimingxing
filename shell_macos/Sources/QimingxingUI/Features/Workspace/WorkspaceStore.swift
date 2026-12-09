@@ -673,6 +673,7 @@ final class WorkspaceStore: ObservableObject {
             }
             let body = parts.joined(separator: " · ")
             let media = task.resultMedia.isEmpty ? nil : task.resultMedia
+            let resultRefs = task.resultRefs.isEmpty ? nil : task.resultRefs
             let bundle = task.bundlePath.isEmpty ? nil : task.bundlePath
             let blockReason = task.blockReason.isEmpty ? nil : task.blockReason
             let watchdogReason = task.watchdogReason.isEmpty ? nil : task.watchdogReason
@@ -685,6 +686,7 @@ final class WorkspaceStore: ObservableObject {
                existing.progress == task.progressPct,
                existing.path == task.artifactPath,
                existing.media == media,
+               existing.resultRefs == resultRefs,
                existing.bundlePath == bundle,
                existing.wikiTopicPath == (task.wikiTopicPath.isEmpty ? nil : task.wikiTopicPath),
                existing.wikiTopicTitle == (task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle),
@@ -706,6 +708,7 @@ final class WorkspaceStore: ObservableObject {
                 createdAt: existing?.createdAt ?? Date(),
                 updatedAt: Date(),
                 media: media,
+                resultRefs: resultRefs,
                 bundlePath: bundle,
                 wikiTopicPath: task.wikiTopicPath.isEmpty ? nil : task.wikiTopicPath,
                 wikiTopicTitle: task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle,

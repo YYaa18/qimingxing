@@ -147,3 +147,104 @@ def resolve_context_budget(
             else profile.capability_source
         ),
     )
+
+
+@dataclass(frozen=True)
+class WorkerContextBudget:
+    """Three-layer effective context budget for long-horizon Worker loops.
+
+    Follows the industry pattern (Claude Code / Codex CLI / Manus):
+    1. Reserve output headroom + compaction safety buffer from true model window.
+    2. Cap effective working context at ``quality_cap`` to prevent Context Rot
+       and prefill latency spikes on 1M-window models.
+    3. Split triggers into Stage-0 soft lossless folding (72%), Stage-1 semantic
+       compaction (88%), and emergency folding (96%).
+    """
+
+    window: int
+    output_reserve: int
+    compaction_buffer: int
+    effective_limit: int
+    soft_fold_tokens: int
+    hard_compact_tokens: int
+    emergency_tokens: int
+    source: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def resolve_worker_context_budget(
+    *,
+    profile: Optional[ProfileConfig],
+    config: AppConfig,
+    quality_cap: Optional[int] = None,
+) -> WorkerContextBudget:
+    """Resolve model-aware Worker compaction thresholds from profile + catalog.
+
+    Slow router/reasoning models (e.g. ``step-router-v1``, ``deepseek-v4-pro``)
+    use a latency-safe ``64K`` effective cap so per-turn prefill stays inside
+    TTFT limits and avoids timeout failovers that wipe KV-cache. Fast
+    large-context models keep the ``160K`` anti-context-rot cap.
+    """
+    from brain.llm.gateway import is_slow_model_name
+
+    cfg: ContextBudgetConfig = getattr(config, "context_budget", None) or ContextBudgetConfig()
+    fallback_window = max(8_192, int(getattr(cfg, "fallback_context_window", 64_000) or 64_000))
+    request_max = max(1_024, int(getattr(cfg, "request_max_tokens", 8_192) or 8_192))
+
+    model_name = ""
+    if profile is not None:
+        provider_id = str(
+            getattr(profile, "provider_id", "") or getattr(profile, "provider", "") or ""
+        )
+        model_name = str(getattr(profile, "model", "") or "")
+        caps = resolve_model_capabilities(
+            provider_id,
+            model_name,
+            fallback_context_window=fallback_window,
+            fallback_max_output=request_max,
+        )
+        profile_window = int(getattr(profile, "context_window", 0) or 0)
+        window = int(profile_window or caps.context_window or fallback_window)
+        max_output = int(
+            getattr(profile, "max_output_tokens", 0)
+            or caps.max_output_tokens
+            or getattr(profile, "request_max_tokens", 0)
+            or request_max
+        )
+        if profile_window > 0:
+            source = str(getattr(profile, "capability_source", "") or "profile")
+        else:
+            source = caps.source
+    else:
+        window = fallback_window
+        max_output = request_max
+        source = "fallback"
+
+    resolved_quality_cap = (
+        int(quality_cap)
+        if quality_cap is not None
+        else (64_000 if is_slow_model_name(model_name) else 160_000)
+    )
+
+    window = max(8_192, window)
+    output_reserve = min(max(4_096, min(max_output, 32_000)), max(2_048, window // 4))
+    compaction_buffer = min(24_000, max(4_096, int(window * 0.08)))
+    raw_effective = max(8_000, window - output_reserve - compaction_buffer)
+    effective_limit = min(raw_effective, max(16_000, resolved_quality_cap))
+
+    soft_fold_tokens = max(4_096, int(effective_limit * 0.72))
+    hard_compact_tokens = max(soft_fold_tokens + 1_024, int(effective_limit * 0.88))
+    emergency_tokens = max(hard_compact_tokens + 1_024, int(effective_limit * 0.96))
+
+    return WorkerContextBudget(
+        window=window,
+        output_reserve=output_reserve,
+        compaction_buffer=compaction_buffer,
+        effective_limit=effective_limit,
+        soft_fold_tokens=soft_fold_tokens,
+        hard_compact_tokens=hard_compact_tokens,
+        emergency_tokens=emergency_tokens,
+        source=source,
+    )

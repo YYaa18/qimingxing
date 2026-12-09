@@ -80,7 +80,12 @@ class ClipboardTool(Tool):
         if not cleaned:
             return ToolResult(ok=True, output="（当前剪贴板为空或不含纯文本内容）", summary="剪贴板为空")
 
-        trimmed = truncate_head_tail(cleaned, 4000, notice="超长剪贴板文本已截断")
+        clip_cap = 60_000 if getattr(ctx, "worker_mandate", None) is not None else 4000
+        trimmed = (
+            truncate_head_tail(cleaned, clip_cap, notice="超长剪贴板文本已截断")
+            if len(cleaned) > clip_cap
+            else cleaned
+        )
         return ToolResult(
             ok=True,
             output=f"【剪贴板内容（按需读取并已脱敏）】\n{trimmed}",

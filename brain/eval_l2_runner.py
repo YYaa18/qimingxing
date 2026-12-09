@@ -476,11 +476,13 @@ def _check_xlsx(check: Dict[str, Any], path: Path) -> List[str]:
     from openpyxl import load_workbook
 
     issues: List[str] = []
-    workbook = None
+    wb_values = None
+    wb_formulas = None
     try:
-        workbook = load_workbook(path, data_only=True)
+        wb_values = load_workbook(path, data_only=True)
+        wb_formulas = load_workbook(path, data_only=False)
         non_empty = False
-        for sheet in workbook.worksheets:
+        for sheet in wb_values.worksheets:
             for row in sheet.iter_rows(values_only=True):
                 for value in row:
                     if value is None:
@@ -490,20 +492,29 @@ def _check_xlsx(check: Dict[str, Any], path: Path) -> List[str]:
                     if text in _ERROR_CELL_VALUES:
                         issues.append(f"公式错误 {text} @ {sheet.title}")
         if not non_empty:
+            for sheet in wb_formulas.worksheets:
+                for row in sheet.iter_rows(values_only=True):
+                    if any(cell is not None for cell in row):
+                        non_empty = True
+                        break
+                if non_empty:
+                    break
+        if not non_empty:
             issues.append("XLSX 所有工作表为空")
         if check.get("require_sheet"):
             required = str(check["require_sheet"])
-            if required not in workbook.sheetnames:
+            if required not in wb_values.sheetnames:
                 issues.append(f"缺少工作表：{required}")
         return issues
     except Exception as exc:
         return [f"XLSX 无法解析：{type(exc).__name__}: {exc}"]
     finally:
-        if workbook is not None:
-            try:
-                workbook.close()
-            except Exception:
-                pass
+        for wb in (wb_values, wb_formulas):
+            if wb is not None:
+                try:
+                    wb.close()
+                except Exception:
+                    pass
 
 
 def _check_csv(check: Dict[str, Any], path: Path) -> List[str]:
@@ -769,28 +780,55 @@ def _artifact_preview(
         preview = ""
         try:
             if suffix in (".xlsx", ".xlsm"):
+                from itertools import zip_longest
                 from openpyxl import load_workbook
 
-                workbook = load_workbook(path, data_only=True)
+                wb_values = load_workbook(path, data_only=True)
+                wb_formulas = load_workbook(path, data_only=False)
                 try:
                     lines = []
-                    for sheet in workbook.worksheets[:2]:
-                        rows = list(sheet.iter_rows(values_only=True))[:8]
+                    for idx_s, sheet in enumerate(wb_values.worksheets[:3]):
+                        f_sheet = (
+                            wb_formulas.worksheets[idx_s]
+                            if idx_s < len(wb_formulas.worksheets)
+                            else None
+                        )
+                        val_rows = list(sheet.iter_rows(values_only=True))[:12]
+                        all_f_rows = (
+                            list(f_sheet.iter_rows(values_only=True))
+                            if f_sheet is not None
+                            else []
+                        )
+                        formula_count = sum(
+                            1
+                            for r in all_f_rows
+                            for c in r
+                            if isinstance(c, str) and c.startswith("=")
+                        )
+                        rendered_rows: List[str] = []
+                        for vr, fr in zip_longest(val_rows, all_f_rows[:12], fillvalue=()):
+                            cells = []
+                            for v, f in zip_longest(vr or (), fr or (), fillvalue=None):
+                                if isinstance(f, str) and f.startswith("="):
+                                    cells.append(f"{v} ({f})" if v is not None else f)
+                                elif v is not None:
+                                    cells.append(str(v))
+                                elif f is not None:
+                                    cells.append(str(f))
+                            if cells:
+                                rendered_rows.append(" | ".join(cells))
+                        tag = f", 公式数={formula_count}" if formula_count > 0 else ""
                         lines.append(
-                            f"[sheet {sheet.title}] "
-                            + " | ".join(
-                                str(cell)
-                                for row in rows
-                                for cell in row
-                                if cell is not None
-                            )[:400]
+                            f"[sheet {sheet.title}{tag}] "
+                            + " / ".join(rendered_rows)[:1200]
                         )
                     preview = "\n".join(lines)
                 finally:
-                    try:
-                        workbook.close()
-                    except Exception:
-                        pass
+                    for wb in (wb_values, wb_formulas):
+                        try:
+                            wb.close()
+                        except Exception:
+                            pass
             elif suffix == ".pdf":
                 from pypdf import PdfReader
 

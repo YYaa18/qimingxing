@@ -192,13 +192,23 @@ class ContextBuilder:
         # Session-pinned L1 profile snapshots: prevents background MemoryExtractor
         # fact churn from silently invalidating KV / Prefix Cache mid-session.
         self._l1_snapshots: Dict[tuple[str, int], str] = {}
+        # Hysteresis watermark start anchors for recent_messages: prevents
+        # per-turn 1-message sliding-window shifts from busting prefix KV-cache.
+        self._recent_anchors: Dict[str, str] = {}
+
+    @staticmethod
+    def _msg_fingerprint(msg: Dict[str, Any]) -> str:
+        raw = f"{msg.get('role', '')}:{str(msg.get('content', ''))[:240]}"
+        return hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()[:16]
 
     def invalidate_l1_snapshot(self, session_id: Optional[str] = None) -> None:
         if not session_id:
             self._l1_snapshots.clear()
+            self._recent_anchors.clear()
             return
         for key in [k for k in self._l1_snapshots if k[0] == session_id]:
             self._l1_snapshots.pop(key, None)
+        self._recent_anchors.pop(session_id, None)
 
     def observe_prompt_usage(
         self,
@@ -450,15 +460,72 @@ class ContextBuilder:
             recent_budget = self.budget.l2_recent_tokens
         stats.recent_budget = recent_budget
 
+        # Hysteresis Watermark Batch Eviction for recent_messages:
+        # Once pinned, keep the exact start boundary append-only until hitting
+        # recent_budget (high watermark); then batch-evict down to ~60% low
+        # watermark so the next ~6-10 turns achieve 100% prefix KV-cache hits
+        # instead of shifting left by 1 turn every step.
+        anchor_key = session_id.strip() if session_id else ""
+        if not anchor_key and messages:
+            anchor_key = "anon:" + hashlib.sha1(
+                "\n".join(str(m.get("content", ""))[:160] for m in messages[:user_index]).encode(
+                    "utf-8", errors="ignore"
+                )
+            ).hexdigest()[:16]
+
         kept_recent: List[Dict[str, str]] = []
         recent_used = 0
-        for msg in reversed(recent_messages):
-            cost = self.meter.count_message(msg)
-            if kept_recent and recent_used + cost > recent_budget:
-                break
-            kept_recent.append({"role": msg["role"], "content": msg["content"]})
-            recent_used += cost
-        kept_recent.reverse()
+        pinned_fp = self._recent_anchors.get(anchor_key) if anchor_key else None
+        anchor_idx: Optional[int] = None
+        if pinned_fp and recent_messages:
+            for idx, msg in enumerate(recent_messages):
+                if self._msg_fingerprint(msg) == pinned_fp:
+                    anchor_idx = idx
+                    break
+
+        if anchor_idx is not None:
+            candidate = [
+                {"role": m["role"], "content": m["content"]}
+                for m in recent_messages[anchor_idx:]
+            ]
+            candidate_cost = sum(self.meter.count_message(m) for m in candidate)
+            if candidate_cost <= recent_budget:
+                kept_recent = candidate
+                recent_used = candidate_cost
+            else:
+                # High watermark reached -> batch evict to ~60% low watermark
+                # aligned to a user-turn start when possible.
+                low_watermark = max(
+                    min(recent_budget, 512),
+                    int(recent_budget * 0.60),
+                )
+                for msg in reversed(recent_messages):
+                    cost = self.meter.count_message(msg)
+                    if kept_recent and recent_used + cost > low_watermark:
+                        break
+                    kept_recent.append({"role": msg["role"], "content": msg["content"]})
+                    recent_used += cost
+                kept_recent.reverse()
+                while len(kept_recent) > 1 and kept_recent[0]["role"] == "assistant":
+                    dropped_head = kept_recent.pop(0)
+                    recent_used -= self.meter.count_message(dropped_head)
+        else:
+            for msg in reversed(recent_messages):
+                cost = self.meter.count_message(msg)
+                if kept_recent and recent_used + cost > recent_budget:
+                    break
+                kept_recent.append({"role": msg["role"], "content": msg["content"]})
+                recent_used += cost
+            kept_recent.reverse()
+            while len(kept_recent) > 1 and kept_recent[0]["role"] == "assistant":
+                dropped_head = kept_recent.pop(0)
+                recent_used -= self.meter.count_message(dropped_head)
+
+        if anchor_key and kept_recent:
+            if len(self._recent_anchors) >= 128 and anchor_key not in self._recent_anchors:
+                self._recent_anchors.pop(next(iter(self._recent_anchors)))
+            self._recent_anchors[anchor_key] = self._msg_fingerprint(kept_recent[0])
+
         # Insert recent messages after system/summary, before the current user.
         messages[user_index:user_index] = kept_recent
         stats.l2_recent_tokens = recent_used

@@ -292,6 +292,16 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     is_key = _expand_env_vars(str(is_raw.get("api_key", "") or "")) or os.environ.get(
         "TAVILY_API_KEY", ""
     )
+    ws_tavily_key = (
+        _expand_env_vars(str(ws_raw.get("tavily_api_key", "") or ""))
+        or is_key
+        or os.environ.get("TAVILY_API_KEY", "")
+    )
+    ws_fallback_order = [
+        str(item).strip().lower()
+        for item in (ws_raw.get("fallback_order") or [])
+        if str(item).strip().lower() in ("deepseek", "tavily")
+    ]
     ig_raw = tools_raw.get("image_gen") or {}
     shell_raw = tools_raw.get("shell") or {}
     telemetry_raw = tools_raw.get("telemetry") or {}
@@ -321,9 +331,17 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         approval_timeout_sec=int(tools_raw.get("approval_timeout_sec", 60)),
         web_search=WebSearchToolConfig(
             enabled=bool(ws_raw.get("enabled", True)),
-            provider=str(ws_raw.get("provider", "deepseek")),
+            provider=str(ws_raw.get("provider", "deepseek") or "deepseek").strip().lower(),
             base_url=str(ws_raw.get("base_url", "https://api.deepseek.com/v1") or "").rstrip("/"),
             api_key=ws_key,
+            tavily_base_url=str(
+                ws_raw.get("tavily_base_url")
+                or is_raw.get("base_url")
+                or "https://api.tavily.com"
+            ).rstrip("/"),
+            tavily_api_key=ws_tavily_key,
+            fallback_order=ws_fallback_order,
+            browser_fallback=bool(ws_raw.get("browser_fallback", True)),
             timeout_seconds=float(ws_raw.get("timeout_seconds", 15.0)),
             max_results=int(ws_raw.get("max_results", 5)),
             max_fetch_chars=int(ws_raw.get("max_fetch_chars", 6000)),
@@ -1024,6 +1042,11 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "base_url": cfg.tools.web_search.base_url,
             "has_key": bool(cfg.tools.web_search.api_key),
             "key_masked": mask_secret(cfg.tools.web_search.api_key),
+            "tavily_base_url": cfg.tools.web_search.tavily_base_url,
+            "tavily_has_key": bool(cfg.tools.web_search.tavily_api_key),
+            "tavily_key_masked": mask_secret(cfg.tools.web_search.tavily_api_key),
+            "fallback_order": list(cfg.tools.web_search.fallback_order),
+            "browser_fallback": bool(cfg.tools.web_search.browser_fallback),
         },
         "image_search": {
             "enabled": cfg.tools.image_search.enabled,
@@ -1930,6 +1953,36 @@ def save_settings_to_yaml(
             new_key = str(img_up.get("api_key") or "").strip()
             if new_key and not _is_masked_placeholder(new_key):
                 img_sec["api_key"] = new_key
+
+    # 6f. Web search multi-backend provider (deepseek | tavily | auto)
+    ws_up = updates.get("web_search")
+    if isinstance(ws_up, dict):
+        ws_sec = raw.setdefault("tools", {}).setdefault("web_search", {})
+        if isinstance(ws_sec, dict):
+            if "enabled" in ws_up:
+                ws_sec["enabled"] = bool(ws_up["enabled"])
+            if "provider" in ws_up:
+                provider = str(ws_up["provider"] or "deepseek").strip().lower()
+                if provider in ("auto", "deepseek", "tavily"):
+                    ws_sec["provider"] = provider
+            if "base_url" in ws_up and ws_up["base_url"]:
+                ws_sec["base_url"] = str(ws_up["base_url"]).strip().rstrip("/")
+            if "tavily_base_url" in ws_up and ws_up["tavily_base_url"]:
+                ws_sec["tavily_base_url"] = str(ws_up["tavily_base_url"]).strip().rstrip("/")
+            if "browser_fallback" in ws_up:
+                ws_sec["browser_fallback"] = bool(ws_up["browser_fallback"])
+            if "fallback_order" in ws_up and isinstance(ws_up["fallback_order"], list):
+                ws_sec["fallback_order"] = [
+                    str(item).strip().lower()
+                    for item in ws_up["fallback_order"]
+                    if str(item).strip().lower() in ("deepseek", "tavily")
+                ]
+            new_ws_key = str(ws_up.get("api_key") or "").strip()
+            if new_ws_key and not _is_masked_placeholder(new_ws_key):
+                ws_sec["api_key"] = new_ws_key
+            new_tavily_key = str(ws_up.get("tavily_api_key") or "").strip()
+            if new_tavily_key and not _is_masked_placeholder(new_tavily_key):
+                ws_sec["tavily_api_key"] = new_tavily_key
 
     # 7. Providers pool & 5-slot model routing (preserving masked placeholders & 0600 secrets)
     prov_updates = updates.get("providers")

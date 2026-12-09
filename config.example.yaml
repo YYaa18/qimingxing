@@ -164,9 +164,13 @@ tools:
     retention_days: 30
   web_search:
     enabled: true
-    provider: "deepseek"  # 复用 DEEPSEEK_API_KEY
+    provider: "auto"  # deepseek | tavily | auto（auto 优先使用已配 Key 的 Tavily，自动回退 DeepSeek）
     base_url: "https://api.deepseek.com/v1"
     api_key: "${DEEPSEEK_API_KEY}"
+    tavily_base_url: "https://api.tavily.com"
+    tavily_api_key: "${TAVILY_API_KEY}"  # 未填时自动复用 image_search.api_key 或环境变量 TAVILY_API_KEY
+    fallback_order: ["tavily", "deepseek"]
+    browser_fallback: true  # 静态抓取遇到 SPA 空壳或 403 时自动尝试本地无头浏览器渲染
     timeout_seconds: 15
     max_results: 5
     max_fetch_chars: 6000

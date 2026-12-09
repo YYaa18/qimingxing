@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -222,6 +223,17 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        # Official OpenAI API supports `prompt_cache_key` for sticky shard routing
+        # across multi-turn agent loops without affecting third-party proxies.
+        if "api.openai.com" in (profile.base_url or "").lower() and messages:
+            key_seed = "|".join(
+                str(m.get("content", ""))[:240]
+                for m in messages[:2]
+                if isinstance(m, dict)
+            )
+            if key_seed:
+                digest = hashlib.sha256(key_seed.encode("utf-8", errors="ignore")).hexdigest()[:24]
+                body["prompt_cache_key"] = f"qmx-{digest}"
         return ProviderRequest(
             url=f"{profile.base_url}/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -343,14 +355,38 @@ class AnthropicAdapter(ProviderAdapter):
         base_url = (profile.base_url or "https://api.anthropic.com").rstrip("/")
         system_parts: List[str] = []
         chat_messages: List[Dict[str, Any]] = []
+        seen_non_system = False
 
         for msg in messages:
             role = msg.get("role")
             if role == "system":
                 text = str(msg.get("content", "")).strip()
-                if text:
+                if not text:
+                    continue
+                if not seen_non_system:
                     system_parts.append(text)
+                else:
+                    # Mid-loop system nudges / steer messages MUST stay at the
+                    # tail as a user <system-reminder> block instead of being
+                    # hoisted into Token-0 `system`, which would invalidate 100%
+                    # of the Anthropic prefix KV-cache.
+                    reminder_block = {
+                        "type": "text",
+                        "text": f"<system-reminder>\n{text}\n</system-reminder>",
+                    }
+                    if chat_messages and chat_messages[-1].get("role") == "user":
+                        prev_content = chat_messages[-1].get("content")
+                        if isinstance(prev_content, list):
+                            prev_content.append(reminder_block)
+                        else:
+                            chat_messages[-1]["content"] = [
+                                {"type": "text", "text": str(prev_content or "")},
+                                reminder_block,
+                            ]
+                    else:
+                        chat_messages.append({"role": "user", "content": [reminder_block]})
                 continue
+            seen_non_system = True
 
             if role == "tool":
                 tool_result_block = {
@@ -425,17 +461,32 @@ class AnthropicAdapter(ProviderAdapter):
         anthropic_tools = self._convert_tools(tools)
         joined_system = "\n\n".join(system_parts)
         use_cache_blocks = bool(anthropic_tools) or len(joined_system) >= 1024
-        system_payload: Any = (
-            [
+        if use_cache_blocks and len(system_parts) >= 2:
+            # Two-tier system cache breakpoints:
+            # 1) Block 0: globally static L0 system prompt (reused across all tasks)
+            # 2) Block 1: task/session-specific system blocks (reused across all turns of this task)
+            system_payload: Any = [
+                {
+                    "type": "text",
+                    "text": system_parts[0],
+                    "cache_control": {"type": "ephemeral"},
+                },
+                {
+                    "type": "text",
+                    "text": "\n\n".join(system_parts[1:]),
+                    "cache_control": {"type": "ephemeral"},
+                },
+            ]
+        elif use_cache_blocks and joined_system:
+            system_payload = [
                 {
                     "type": "text",
                     "text": joined_system,
                     "cache_control": {"type": "ephemeral"},
                 }
             ]
-            if (use_cache_blocks and joined_system)
-            else joined_system
-        )
+        else:
+            system_payload = joined_system
 
         # Mark the penultimate message as a prompt-cache breakpoint on multi-turn loops.
         if use_cache_blocks and len(chat_messages) >= 3:
