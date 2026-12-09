@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+private enum TaskResultSectionTab: Hashable {
+    case brief
+    case deliverables
+    case trajectory
+}
+
+private struct TaskDeliverableRowItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let path: String
+    let formatLabel: String
+    let sizeLabel: String
+    let isPrimary: Bool
+    let isDirectory: Bool
+}
+
 extension WorkspaceRootView {
     func itemDetail(_ item: WorkspaceItem) -> some View {
         let dirTarget = (item.bundlePath?.isEmpty == false) ? (item.bundlePath ?? "") : item.path
@@ -8,6 +24,9 @@ extension WorkspaceRootView {
             QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
                 HStack(spacing: QMXSpacing.sm) {
                     focusModeToggleButton
+                    if item.kind == .task {
+                        StatusDot(color: taskStatusColor(item.status), size: 7)
+                    }
                     Text("\(item.kind == .task ? "后台任务" : item.kind.label) · \(dateLabel(item.updatedAt))")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
@@ -19,6 +38,9 @@ extension WorkspaceRootView {
                             .fixedSize()
                     }
                     Spacer(minLength: QMXSpacing.sm)
+                    if item.kind == .task, !item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        TaskCopyConclusionButton(text: item.body, compact: widthClass == .compact)
+                    }
                     if (item.kind == .task || item.kind == .artifact), !dirTarget.isEmpty {
                         if widthClass == .compact {
                             Button {
@@ -30,21 +52,10 @@ extension WorkspaceRootView {
                             .help("打开产物目录")
                             .accessibilityLabel("打开产物目录")
                         } else {
-                            Button {
+                            Button("打开产物目录") {
                                 _ = DesktopActions().revealPath(dirTarget)
-                            } label: {
-                                HStack(spacing: QMXSpacing.xs) {
-                                    Image(systemName: "folder")
-                                        .font(QMXTypography.caption)
-                                    Text("打开产物目录")
-                                        .font(QMXTypography.label)
-                                }
-                                .foregroundStyle(QMXTheme.textPrimary)
-                                .padding(.horizontal, QMXSpacing.ms)
-                                .qmxGlassCapsule(height: 30)
-                                .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.qmxProminent)
                         }
                     }
                 }
@@ -54,24 +65,46 @@ extension WorkspaceRootView {
 
             Divider().opacity(0.6)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(item.title)
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if item.kind == .task {
+                TaskResultEditorialView(
+                    item: item,
+                    statusLabel: statusLabel(item.status),
+                    statusColor: taskStatusColor(item.status),
+                    interceptionReason: taskInterceptionReason(item),
+                    brainClient: brainClient,
+                    onOpenTable: { table in
+                        store.openCardTable(
+                            table,
+                            media: item.media,
+                            contextTitle: "任务产物"
+                        )
+                    },
+                    onOpenWikiTopic: { wikiPath in
+                        navigate(to: .topics, selecting: wikiPath)
+                        Task { await store.openWikiPage(wikiPath) }
+                    }
+                )
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+                        Text(item.title)
+                            .font(QMXTypography.documentTitle)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    itemBody(item)
+                        itemBody(item)
+                    }
+                    .padding(.horizontal, QMXSpacing.xl)
+                    .padding(.top, QMXSpacing.lg)
+                    .padding(.bottom, QMXSpacing.xl)
+                    .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .padding(.horizontal, 36)
-                .padding(.top, 28)
-                .padding(.bottom, 48)
-                .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .scrollIndicators(.hidden)
+                .clipped()
             }
-            .scrollIndicators(.hidden)
-            .clipped()
         }
+        .background(QMXTheme.surface)
     }
 
     @ViewBuilder
@@ -116,116 +149,7 @@ extension WorkspaceRootView {
             }
 
         case .task:
-            // Stitch Screen 04: Option B Dawn Indigo 3-Segment Micro-Track (zero pill soup)
-            taskPhaseTrajectory(item)
-
-            TaskTraceXRayView(
-                taskId: item.id,
-                taskStatus: item.status,
-                brainClient: brainClient
-            )
-
-            TaskWorktreeControlView(
-                taskId: item.id,
-                taskStatus: item.status,
-                brainClient: brainClient
-            )
-
-            // Understated Knowledge Promotion Margin Note (Option B)
-            if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Text("知识沉淀")
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        Text("/")
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.borderSubtle)
-                        Text("已自动并入主题「\(item.wikiTopicTitle ?? wikiPath)」")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Button("查看文档 →") {
-                        navigate(to: .topics, selecting: wikiPath)
-                        Task { await store.openWikiPage(wikiPath) }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(QMXTheme.accent)
-                }
-                .padding(.leading, 14)
-                .padding(.vertical, 3)
-                .overlay(alignment: .leading) {
-                    Rectangle()
-                        .fill(QMXTheme.accent.opacity(0.55))
-                        .frame(width: 2)
-                }
-            }
-
-            if let reason = taskInterceptionReason(item) {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.status == "failed" ? "任务已安全中止" : "已拦截 · 等待你的下一步")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(QMXTheme.warning)
-                        Text(reason)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    HStack(spacing: 8) {
-                        Button("在快速入口补充并重试") {
-                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
-                        }
-                        .buttonStyle(.qmxProminent)
-
-                        if item.status != "failed" && item.status != "cancelled" {
-                            Button("终止任务") {
-                                Task { await brainClient.cancelBackgroundTask(taskId: item.id) }
-                            }
-                            .buttonStyle(.qmxSecondary)
-                        }
-                    }
-                }
-                .padding(.leading, 14)
-                .padding(.vertical, 6)
-                .overlay(alignment: .leading) {
-                    Rectangle()
-                        .fill(QMXTheme.warning.opacity(0.75))
-                        .frame(width: 2)
-                }
-            }
-
-            if !item.body.isEmpty {
-                let isIntercepted = taskInterceptionReason(item) != nil
-                let isStaleInProgressBody = isIntercepted && item.body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("正在")
-                if !isStaleInProgressBody {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(isIntercepted ? "中止前进展" : "执行结论")
-                            .font(.system(size: 18.5, weight: .semibold))
-                            .foregroundStyle(QMXTheme.textPrimary)
-                        MarkdownMessageView(
-                            text: item.body,
-                            inlineMaxColumns: 4,
-                            fontSize: 15,
-                            onOpenTable: { table in
-                                store.openCardTable(
-                                    table,
-                                    media: item.media,
-                                    contextTitle: "任务产物"
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-            if let media = item.media, !media.isEmpty {
-                MediaStripView(media: media, mode: .expanded, contextTitle: "任务产物")
-            }
-            artifactActions(item)
+            EmptyView()
 
         case .artifact:
             artifactActions(item)
@@ -234,112 +158,17 @@ extension WorkspaceRootView {
 
     @ViewBuilder
     func artifactActions(_ item: WorkspaceItem) -> some View {
-        let bundlePath = item.bundlePath ?? ""
-        if !item.path.isEmpty || !bundlePath.isEmpty {
-            let fileURL = URL(fileURLWithPath: item.path.isEmpty ? bundlePath : item.path)
-            let fileName = fileURL.lastPathComponent
-            let extLabel = fileURL.pathExtension.isEmpty ? "目录" : fileURL.pathExtension.uppercased()
-
-            // Stitch Screen 04: Native macOS Deliverables Hairline Table (Option B)
-            VStack(alignment: .leading, spacing: 10) {
+        let deliverables = TaskDeliverablesResolver.resolve(for: item)
+        if !deliverables.isEmpty {
+            VStack(alignment: .leading, spacing: QMXSpacing.ms) {
                 Text("交付产物")
-                    .font(.system(size: 18.5, weight: .semibold))
+                    .font(QMXTypography.sectionTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
 
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        Text("文件名称")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        Spacer()
-                        Text("格式")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .frame(width: 40, alignment: .leading)
-                        Text("操作")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(QMXTheme.textTertiary)
-                            .frame(width: 148, alignment: .trailing)
-                    }
-                    .padding(.vertical, 8)
-                    Divider().opacity(0.7)
-
-                    HStack(alignment: .center, spacing: 8) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: item.path.isEmpty ? "folder" : "doc.text")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(QMXTheme.textTertiary)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(fileName)
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .foregroundStyle(QMXTheme.textPrimary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                if !item.path.isEmpty {
-                                    Text(item.path)
-                                        .font(.system(size: 12, design: .monospaced))
-                                        .foregroundStyle(QMXTheme.textTertiary)
-                                        .textSelection(.enabled)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .layoutPriority(1)
-                        Text(extLabel)
-                            .font(.system(size: 12))
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .frame(width: 40, alignment: .leading)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: QMXSpacing.sm) {
-                                if !item.path.isEmpty {
-                                    Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
-                                        .buttonStyle(.plain)
-                                        .font(QMXTypography.label)
-                                        .foregroundStyle(QMXTheme.accent)
-                                    Button("复制") { _ = DesktopActions().copyFile(item.path) }
-                                        .buttonStyle(.plain)
-                                        .font(QMXTypography.caption)
-                                        .foregroundStyle(QMXTheme.textSecondary)
-                                }
-                                Button("在访达中显示") {
-                                    _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
-                                }
-                                .buttonStyle(.plain)
-                                .font(QMXTypography.caption)
-                                .foregroundStyle(QMXTheme.textSecondary)
-                            }
-                            .fixedSize()
-
-                            Menu {
-                                if !item.path.isEmpty {
-                                    Button("快速预览") { _ = DesktopActions().quickLook(item.path) }
-                                    Button("复制文件") { _ = DesktopActions().copyFile(item.path) }
-                                }
-                                Button("在访达中显示") {
-                                    _ = DesktopActions().revealPath(item.path.isEmpty ? bundlePath : item.path)
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(QMXTypography.label)
-                                    .foregroundStyle(QMXTheme.textSecondary)
-                                    .frame(width: 28, height: 28)
-                                    .contentShape(Rectangle())
-                            }
-                            .menuStyle(.borderlessButton)
-                            .menuIndicator(.hidden)
-                            .frame(width: 28, height: 28)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    Divider().opacity(0.55)
-                }
+                TaskDeliverablesListView(deliverables: deliverables, showFullPath: true)
             }
         }
     }
-
 
     func taskStatusColor(_ status: String) -> Color {
         switch status {
@@ -362,67 +191,6 @@ extension WorkspaceRootView {
         }
     }
 
-    func taskPhaseTrajectory(_ item: WorkspaceItem) -> some View {
-        let current = taskPhaseIndex(item)
-        let isCompleted = item.status == "completed"
-        let rework = item.reworkCount ?? 0
-        let hasInterceptionNotice = taskInterceptionReason(item) != nil
-        var metaParts: [String] = []
-        if !hasInterceptionNotice {
-            metaParts.append(statusLabel(item.status))
-        }
-        metaParts.append("\(item.progress)%")
-        if item.sandboxUsed == true {
-            metaParts.append("安全隔离")
-        }
-
-        return VStack(alignment: .leading, spacing: 8) {
-            // Stitch Screen 04 Option B: 3-Segment Dawn Indigo Micro-Track
-            HStack(spacing: 6) {
-                Capsule()
-                    .fill(current >= 0 ? QMXTheme.accent.opacity(isCompleted ? 0.35 : (current > 0 ? 0.35 : 0.85)) : QMXTheme.surfaceMuted)
-                    .frame(height: 2)
-                Capsule()
-                    .fill(current >= 1 ? QMXTheme.accent.opacity(isCompleted ? 0.60 : (current > 1 ? 0.60 : 0.90)) : QMXTheme.surfaceMuted)
-                    .frame(height: 2)
-                Capsule()
-                    .fill(current >= 2 ? QMXTheme.accent : QMXTheme.surfaceMuted)
-                    .frame(height: 2)
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text("01 规划")
-                        .font(.system(size: 12, weight: current == 0 ? .medium : .regular))
-                        .foregroundStyle(current == 0 ? QMXTheme.accent : QMXTheme.textSecondary)
-                        .fixedSize()
-                    Text("02 执行")
-                        .font(.system(size: 12, weight: current == 1 ? .medium : .regular))
-                        .foregroundStyle(current == 1 ? QMXTheme.accent : (current > 1 ? QMXTheme.textSecondary : QMXTheme.textTertiary))
-                        .fixedSize()
-                    HStack(spacing: 5) {
-                        Text(isCompleted ? "03 验收完成" : "03 验收")
-                            .font(.system(size: 12, weight: current >= 2 ? .medium : .regular))
-                            .foregroundStyle(current >= 2 ? QMXTheme.accent : QMXTheme.textTertiary)
-                            .fixedSize()
-                        if rework > 0 {
-                            Text("自动修正 ×\(rework)")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(QMXTheme.warning)
-                                .fixedSize()
-                        }
-                    }
-                }
-                Spacer(minLength: 8)
-                Text(metaParts.joined(separator: " · "))
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(QMXTheme.textTertiary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-        }
-    }
-
     func taskInterceptionReason(_ item: WorkspaceItem) -> String? {
         guard ["waiting_input", "waiting_approval", "failed", "stalled", "cancelled"]
             .contains(item.status) else { return nil }
@@ -442,7 +210,7 @@ extension WorkspaceRootView {
         case "waiting_input": return "已拦截 · 待处理"
         case "verifying": return "验收中"
         case "completed": return "已完成"
-        case "failed": return "失败"
+        case "failed": return "已中止"
         case "cancelled": return "已取消"
         case "interrupted": return "已中断"
         case "stalled": return "已停滞"
@@ -451,5 +219,573 @@ extension WorkspaceRootView {
         case "ready": return "已就绪"
         default: return status
         }
+    }
+}
+
+// MARK: - Copy Action
+
+private struct TaskCopyConclusionButton: View {
+    let text: String
+    let compact: Bool
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                copied = false
+            }
+        } label: {
+            if compact {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(QMXTypography.label)
+            } else {
+                Text(copied ? "已复制" : "复制结论")
+                    .font(QMXTypography.label)
+                    .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textSecondary)
+                    .padding(.horizontal, QMXSpacing.sm)
+                    .frame(height: 28)
+            }
+        }
+        .buttonStyle(.plain)
+        .help("复制任务结论正文")
+        .accessibilityLabel(copied ? "已复制任务结论" : "复制结论")
+    }
+}
+
+// MARK: - Deliverable-First Editorial Task Detail
+
+private struct TaskResultEditorialView: View {
+    let item: WorkspaceItem
+    let statusLabel: String
+    let statusColor: Color
+    let interceptionReason: String?
+    @ObservedObject var brainClient: BrainClient
+    let onOpenTable: (QMXMarkdownTable) -> Void
+    let onOpenWikiTopic: (String) -> Void
+
+    @State private var compactSection: TaskResultSectionTab = .brief
+
+    private var isActiveTask: Bool {
+        ["queued", "planning", "running", "verifying"].contains(item.status)
+    }
+
+    private var deliverables: [TaskDeliverableRowItem] {
+        TaskDeliverablesResolver.resolve(for: item)
+    }
+
+    /// Keep visual media (images/audio/video) inline while avoiding duplicating
+    /// ordinary file attachments already surfaced in the deliverables list.
+    private var inlineVisualMedia: [MediaItem] {
+        let deliverablePaths = Set(deliverables.map(\.path))
+        return (item.media ?? []).filter { media in
+            if media.kind == "image" || media.kind == "audio" || media.kind == "video" {
+                return true
+            }
+            if media.isMarkdownTable {
+                return false
+            }
+            let path = media.localPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !path.isEmpty && !deliverablePaths.contains(path)
+        }
+    }
+
+    private var metaSummaryParts: [String] {
+        var parts: [String] = []
+        if isActiveTask {
+            parts.append("进度 \(item.progress)%")
+        }
+        if !deliverables.isEmpty {
+            parts.append("\(deliverables.count) 份交付文件")
+        }
+        if let rework = item.reworkCount, rework > 0 {
+            parts.append("自动修正 ×\(rework)")
+        }
+        if item.sandboxUsed == true {
+            parts.append("安全隔离")
+        }
+        return parts
+    }
+
+    private var showsBodyContent: Bool {
+        let trimmed = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if interceptionReason != nil && trimmed.hasPrefix("正在") {
+            return false
+        }
+        return true
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let isWide = geo.size.width >= 820
+            Group {
+                if isWide {
+                    HStack(spacing: 0) {
+                        ScrollView {
+                            briefColumn(includeCompactTabs: false)
+                                .padding(.horizontal, QMXSpacing.xl)
+                                .padding(.top, QMXSpacing.lg)
+                                .padding(.bottom, QMXSpacing.xl)
+                                .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .scrollIndicators(.hidden)
+                        .clipped()
+
+                        Divider().opacity(0.6)
+
+                        ScrollView {
+                            inspectorRailContent
+                                .padding(.horizontal, QMXSpacing.md)
+                                .padding(.vertical, QMXSpacing.lg)
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(width: 292)
+                        .background(QMXTheme.listSurface)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+                            briefHeaderBlock
+
+                            compactTabBar
+
+                            switch compactSection {
+                            case .brief:
+                                briefReportBlocks
+                            case .deliverables:
+                                deliverablesAndGitSection(showFullPath: false)
+                            case .trajectory:
+                                trajectorySection
+                            }
+                        }
+                        .padding(.horizontal, geo.size.width < 560 ? QMXSpacing.md : QMXSpacing.lg)
+                        .padding(.top, QMXSpacing.lg)
+                        .padding(.bottom, QMXSpacing.xl)
+                        .frame(maxWidth: QMXTheme.readingMaxWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .scrollIndicators(.hidden)
+                    .clipped()
+                }
+            }
+        }
+        .onChange(of: item.id) { _ in
+            compactSection = .brief
+        }
+    }
+
+    // MARK: - Main Editorial Brief
+
+    @ViewBuilder
+    private func briefColumn(includeCompactTabs: Bool) -> some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+            briefHeaderBlock
+            if includeCompactTabs {
+                compactTabBar
+            }
+            briefReportBlocks
+        }
+    }
+
+    private var briefHeaderBlock: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+            Text(item.title)
+                .font(QMXTypography.documentTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            QMXFlowLayout(spacing: QMXSpacing.ms, lineSpacing: QMXSpacing.xs) {
+                HStack(spacing: QMXSpacing.xs) {
+                    StatusDot(color: statusColor, size: 7)
+                    Text(statusLabel)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                }
+
+                ForEach(metaSummaryParts, id: \.self) { part in
+                    Text(part)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .monospacedDigit()
+                }
+            }
+
+            if isActiveTask {
+                liveProgressBlock
+            }
+
+            Divider().opacity(0.6)
+        }
+    }
+
+    private var liveProgressBlock: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+            GeometryReader { barGeo in
+                let ratio = CGFloat(max(0, min(100, item.progress))) / 100.0
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(QMXTheme.surfaceMuted)
+                        .frame(height: 3)
+                    Capsule()
+                        .fill(QMXTheme.accent)
+                        .frame(width: max(6, barGeo.size.width * ratio), height: 3)
+                }
+            }
+            .frame(height: 3)
+
+            TaskWorktreeControlView(
+                taskId: item.id,
+                taskStatus: item.status,
+                brainClient: brainClient,
+                displayMode: .steerOnly
+            )
+        }
+        .padding(.top, QMXSpacing.xs)
+    }
+
+    private var compactTabBar: some View {
+        let filesTitle = deliverables.isEmpty ? "交付文件" : "交付文件 (\(deliverables.count))"
+        return QMXSegmentedControl(
+            options: [
+                (.brief, "结论报告"),
+                (.deliverables, filesTitle),
+                (.trajectory, "执行过程"),
+            ],
+            selection: $compactSection
+        )
+    }
+
+    @ViewBuilder
+    private var briefReportBlocks: some View {
+        if let reason = interceptionReason {
+            interceptionCallout(reason)
+        }
+
+        if showsBodyContent {
+            VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+                if interceptionReason != nil {
+                    Text("中止前进展")
+                        .font(QMXTypography.sectionTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                } else if isActiveTask {
+                    Text("当前进展")
+                        .font(QMXTypography.sectionTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                }
+
+                MarkdownMessageView(
+                    text: item.body,
+                    inlineMaxColumns: 4,
+                    fontSize: 15,
+                    onOpenTable: onOpenTable
+                )
+            }
+        } else if interceptionReason == nil {
+            Text(isActiveTask ? "任务正在后台推进，阶段性结果将实时更新。" : "任务已完成，暂无正文摘要，请在交付文件中查看详细产物。")
+                .font(QMXTypography.body)
+                .foregroundStyle(QMXTheme.textSecondary)
+        }
+
+        if !inlineVisualMedia.isEmpty {
+            MediaStripView(media: inlineVisualMedia, mode: .expanded, contextTitle: "任务产物")
+        }
+
+        if let wikiPath = item.wikiTopicPath, !wikiPath.isEmpty {
+            VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+                Divider().opacity(0.6)
+                HStack(alignment: .firstTextBaseline, spacing: QMXSpacing.sm) {
+                    Text("已自动沉淀至知识主题「\(item.wikiTopicTitle ?? wikiPath)」")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(2)
+                    Spacer(minLength: QMXSpacing.sm)
+                    Button("查看文档 →") {
+                        onOpenWikiTopic(wikiPath)
+                    }
+                    .buttonStyle(.plain)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(QMXTheme.accent)
+                    .fixedSize()
+                }
+            }
+            .padding(.top, QMXSpacing.sm)
+        }
+    }
+
+    private func interceptionCallout(_ reason: String) -> some View {
+        let isFailed = item.status == "failed" || item.status == "cancelled" || item.status == "stalled"
+        let ruleColor = isFailed ? QMXTheme.danger : QMXTheme.warning
+        return VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+            VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                Text(isFailed ? "任务已安全中止" : "已拦截，等待你的下一步确认")
+                    .font(QMXTypography.rowTitle)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                Text(reason)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: QMXSpacing.sm) {
+                Button("在快速入口补充并重试") {
+                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                }
+                .buttonStyle(.qmxProminent)
+
+                if !isFailed {
+                    Button("终止任务") {
+                        Task { await brainClient.cancelBackgroundTask(taskId: item.id) }
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+            }
+        }
+        .padding(.leading, QMXSpacing.md)
+        .padding(.vertical, QMXSpacing.xs)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(ruleColor)
+                .frame(width: 2)
+        }
+    }
+
+    // MARK: - Quiet Right Inspector Rail
+
+    private var inspectorRailContent: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+            deliverablesAndGitSection(showFullPath: false)
+            trajectorySection
+        }
+    }
+
+    @ViewBuilder
+    private func deliverablesAndGitSection(showFullPath: Bool) -> some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+            VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("交付文件")
+                        .font(QMXTypography.sectionTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Spacer()
+                    Text("\(deliverables.count) 项")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .monospacedDigit()
+                }
+
+                if deliverables.isEmpty {
+                    Text(isActiveTask ? "文件生成后会汇总在这里。" : "本次任务未产生独立落盘文件。")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.vertical, QMXSpacing.xs)
+                } else {
+                    TaskDeliverablesListView(deliverables: deliverables, showFullPath: showFullPath)
+                }
+            }
+
+            TaskWorktreeControlView(
+                taskId: item.id,
+                taskStatus: item.status,
+                brainClient: brainClient,
+                displayMode: .gitOnly
+            )
+        }
+    }
+
+    private var trajectorySection: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            Text("执行过程")
+                .font(QMXTypography.sectionTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+
+            TaskTraceXRayView(
+                taskId: item.id,
+                taskStatus: item.status,
+                brainClient: brainClient
+            )
+        }
+    }
+}
+
+// MARK: - Unified Deliverables Resolver & Hairline List
+
+private enum TaskDeliverablesResolver {
+    static func resolve(for item: WorkspaceItem) -> [TaskDeliverableRowItem] {
+        var rows: [TaskDeliverableRowItem] = []
+        var seen: Set<String> = []
+
+        func appendPath(_ raw: String, isPrimary: Bool = false) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+            let key = url.path
+            guard !seen.contains(key) else { return }
+
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") || name.hasPrefix("_") {
+                return
+            }
+
+            var isDir: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: key, isDirectory: &isDir)
+            if isDir.boolValue {
+                return
+            }
+
+            seen.insert(key)
+            let ext = url.pathExtension.isEmpty ? "文件" : url.pathExtension.uppercased()
+            let sizeText = exists ? formattedFileSize(at: url) : ""
+            rows.append(
+                TaskDeliverableRowItem(
+                    id: key,
+                    name: name,
+                    path: key,
+                    formatLabel: ext,
+                    sizeLabel: sizeText,
+                    isPrimary: isPrimary,
+                    isDirectory: false
+                )
+            )
+        }
+
+        if !item.path.isEmpty {
+            appendPath(item.path, isPrimary: true)
+        }
+
+        for ref in item.resultRefs ?? [] {
+            appendPath(ref)
+        }
+
+        for media in item.media ?? [] {
+            if !media.isMarkdownTable, !media.localPath.isEmpty {
+                appendPath(media.localPath)
+            }
+        }
+
+        if let bundle = item.bundlePath, !bundle.isEmpty {
+            let bundleURL = URL(fileURLWithPath: bundle).standardizedFileURL
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: bundleURL.path, isDirectory: &isDir), isDir.boolValue {
+                if let entries = try? FileManager.default.contentsOfDirectory(
+                    at: bundleURL,
+                    includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                ) {
+                    for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                        appendPath(entry.path)
+                    }
+                }
+            }
+        }
+
+        if rows.isEmpty, let bundle = item.bundlePath, !bundle.isEmpty {
+            let url = URL(fileURLWithPath: bundle).standardizedFileURL
+            rows.append(
+                TaskDeliverableRowItem(
+                    id: url.path,
+                    name: url.lastPathComponent,
+                    path: url.path,
+                    formatLabel: "目录",
+                    sizeLabel: "",
+                    isPrimary: true,
+                    isDirectory: true
+                )
+            )
+        }
+
+        return rows
+    }
+
+    private static func formattedFileSize(at url: URL) -> String {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let bytes = values.fileSize,
+              bytes > 0 else {
+            return ""
+        }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
+
+private struct TaskDeliverablesListView: View {
+    let deliverables: [TaskDeliverableRowItem]
+    let showFullPath: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider().opacity(0.6)
+            ForEach(deliverables) { file in
+                deliverableRow(file)
+                Divider().opacity(0.55)
+            }
+        }
+    }
+
+    private func deliverableRow(_ file: TaskDeliverableRowItem) -> some View {
+        var metaParts: [String] = [file.formatLabel]
+        if !file.sizeLabel.isEmpty {
+            metaParts.append(file.sizeLabel)
+        }
+        if file.isPrimary && !file.isDirectory {
+            metaParts.append("主报告")
+        }
+
+        return HStack(alignment: .center, spacing: QMXSpacing.sm) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name)
+                    .font(QMXTypography.monoLabel)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(metaParts.joined(separator: " · "))
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                if showFullPath {
+                    Text(file.path)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: QMXSpacing.xs) {
+                if !file.isDirectory {
+                    Button("预览") {
+                        _ = DesktopActions().quickLook(file.path)
+                    }
+                    .buttonStyle(.plain)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(QMXTheme.accent)
+                }
+
+                Menu {
+                    if !file.isDirectory {
+                        Button("快速预览") { _ = DesktopActions().quickLook(file.path) }
+                        Button("复制文件") { _ = DesktopActions().copyFile(file.path) }
+                    }
+                    Button("在访达中显示") { _ = DesktopActions().revealPath(file.path) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
+                .accessibilityLabel("更多文件操作")
+            }
+        }
+        .padding(.vertical, QMXSpacing.sm)
     }
 }

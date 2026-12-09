@@ -330,7 +330,14 @@ class ShellTool(Tool):
 
         text = (exec_res.stdout or b"").decode("utf-8", errors="replace").strip()
         text = ctx.config.redact_secrets(text)
-        trimmed = truncate_head_tail(text, self.config.max_output_chars)
+        # Inside background workers, let ObservationStore + context compaction manage
+        # large stdout losslessly by reference instead of chopping at 4K chars.
+        out_cap = (
+            max(80_000, int(self.config.max_output_chars or 4000))
+            if getattr(ctx, "worker_mandate", None) is not None
+            else int(self.config.max_output_chars or 4000)
+        )
+        trimmed = truncate_head_tail(text, out_cap) if len(text) > out_cap else text
         code = exec_res.exit_code
         ok = code == 0
         body = f"[exit_code={code} | cwd={cwd}]\n{trimmed if trimmed else '（无输出）'}"

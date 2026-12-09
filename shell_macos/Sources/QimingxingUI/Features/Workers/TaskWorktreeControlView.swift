@@ -2,9 +2,16 @@ import SwiftUI
 
 /// Live mid-flight Steer bar + Git Worktree Diff / Merge / Revert controls for a background task.
 struct TaskWorktreeControlView: View {
+    enum DisplayMode {
+        case all
+        case steerOnly
+        case gitOnly
+    }
+
     let taskId: String
     let taskStatus: String
     @ObservedObject var brainClient: BrainClient
+    var displayMode: DisplayMode = .all
 
     @State private var steerText = ""
     @State private var isSteering = false
@@ -20,47 +27,68 @@ struct TaskWorktreeControlView: View {
             .contains(taskStatus)
     }
 
+    private var showsSteer: Bool {
+        displayMode != .gitOnly && isActiveTask
+    }
+
+    private var showsGit: Bool {
+        displayMode != .steerOnly
+    }
+
     private var apiTaskID: String {
         TraceTaskID.normalize(taskId)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if isActiveTask {
-                steerBar
-            }
+        let hasGitContent = showsGit && (
+            (diffSummary?.hasChanges == true)
+            || gitState.canRevert
+            || !gitState.revertedCommit.isEmpty
+        )
+        if showsSteer || hasGitContent || !feedbackMessage.isEmpty {
+            VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+                if showsSteer {
+                    steerBar
+                }
 
-            if let diff = diffSummary, diff.hasChanges {
-                gitDiffCard(diff)
-            } else if gitState.canRevert {
-                mergedRevertCard
-            } else if !gitState.revertedCommit.isEmpty {
-                revertedCard
-            }
+                if showsGit {
+                    if let diff = diffSummary, diff.hasChanges {
+                        gitDiffCard(diff)
+                    } else if gitState.canRevert {
+                        mergedRevertCard
+                    } else if !gitState.revertedCommit.isEmpty {
+                        revertedCard
+                    }
+                }
 
-            if !feedbackMessage.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(feedbackIsError ? QMXTheme.warning : QMXTheme.success)
-                    Text(feedbackMessage)
-                        .font(.system(size: 12))
-                        .foregroundStyle(QMXTheme.textSecondary)
-                    Spacer()
+                if !feedbackMessage.isEmpty {
+                    HStack(spacing: QMXSpacing.xs) {
+                        Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(feedbackIsError ? QMXTheme.warning : QMXTheme.success)
+                        Text(feedbackMessage)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                        Spacer()
+                    }
                 }
             }
-        }
-        .task(id: "\(taskId):\(taskStatus)") {
-            await loadDiff()
+            .task(id: "\(taskId):\(taskStatus):\(displayMode == .steerOnly)") {
+                guard showsGit else { return }
+                await loadDiff()
+            }
+        } else if showsGit {
+            Color.clear
+                .frame(height: 0)
+                .task(id: "\(taskId):\(taskStatus)") {
+                    await loadDiff()
+                }
         }
     }
 
     private var steerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
-                .font(.system(size: 12.5))
-                .foregroundStyle(QMXTheme.accent)
-            TextField("中途补充要求：随时调整正在执行的任务…", text: $steerText)
+        HStack(spacing: QMXSpacing.sm) {
+            TextField("中途补充要求，调整后续执行方向…", text: $steerText)
                 .textFieldStyle(.plain)
                 .font(QMXTypography.body)
                 .onSubmit { sendSteer() }
@@ -70,67 +98,67 @@ struct TaskWorktreeControlView: View {
             .buttonStyle(.qmxProminent)
             .disabled(isSteering || steerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, QMXSpacing.ms)
+        .padding(.vertical, QMXSpacing.sm)
         .background(
             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                 .fill(QMXTheme.listSurface)
         )
         .overlay(
             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                .strokeBorder(QMXTheme.accent.opacity(0.35), lineWidth: 0.75)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.75)
         )
     }
 
     private func gitDiffCard(_ diff: WorkerGitDiffSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(QMXTheme.accent)
-                Text("待确认的文件改动（\(diff.files.count) 个文件）")
-                    .font(QMXTypography.cardTitle)
+        VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: QMXSpacing.sm) {
+                Text("文件改动")
+                    .font(QMXTypography.sectionTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("+\(diff.totalInsertions) / -\(diff.totalDeletions)")
+                Spacer()
+                Text("\(diff.files.count) 个 · +\(diff.totalInsertions) / -\(diff.totalDeletions)")
                     .font(QMXTypography.monoLabel)
                     .foregroundStyle(QMXTheme.textTertiary)
-                Spacer()
-                Button(isMutatingGit ? "处理中…" : (taskStatus == "completed" ? "应用到正式文件" : "任务完成后可应用")) {
-                    Task { await performMerge() }
-                }
-                .buttonStyle(.qmxProminent)
-                .disabled(isMutatingGit || taskStatus != "completed")
+                    .monospacedDigit()
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            Divider().opacity(0.6)
+
+            VStack(alignment: .leading, spacing: QMXSpacing.xs) {
                 ForEach(diff.files.prefix(8)) { file in
-                    HStack(spacing: 8) {
+                    HStack(spacing: QMXSpacing.sm) {
                         Text(file.status)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(QMXTypography.monoValue)
                             .foregroundStyle(file.status == "A" ? QMXTheme.success : QMXTheme.accent)
                             .frame(width: 14, alignment: .leading)
                         Text(file.path)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(QMXTypography.monoLabel)
                             .foregroundStyle(QMXTheme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Spacer()
-                        Text("+\(file.insertions) -\(file.deletions)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(QMXTheme.textTertiary)
+                        Spacer(minLength: QMXSpacing.xs)
+                        HStack(spacing: QMXSpacing.xs) {
+                            Text("+\(file.insertions)")
+                                .foregroundStyle(QMXTheme.success)
+                            Text("-\(file.deletions)")
+                                .foregroundStyle(QMXTheme.danger)
+                        }
+                        .font(QMXTypography.monoLabel)
+                        .monospacedDigit()
                     }
+                    .padding(.vertical, 2)
                 }
             }
+
+            Divider().opacity(0.6)
+
+            Button(isMutatingGit ? "处理中…" : (taskStatus == "completed" ? "应用到正式文件" : "任务完成后可应用")) {
+                Task { await performMerge() }
+            }
+            .buttonStyle(.qmxProminent)
+            .disabled(isMutatingGit || taskStatus != "completed")
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(QMXTheme.listSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
-        )
     }
 
     private var mergedRevertCard: some View {

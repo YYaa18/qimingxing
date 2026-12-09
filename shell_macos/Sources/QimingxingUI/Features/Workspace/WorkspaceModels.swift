@@ -43,6 +43,7 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var sources: [SourceItem]? = nil
     var media: [MediaItem]? = nil
     var cards: [OutputCardItem]? = nil
+    var resultRefs: [String]? = nil
     var bundlePath: String? = nil
     var wikiTopicPath: String? = nil
     var wikiTopicTitle: String? = nil

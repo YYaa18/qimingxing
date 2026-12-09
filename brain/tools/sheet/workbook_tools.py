@@ -55,10 +55,16 @@ class WorkbookInspectLayoutTool(Tool):
             layout = inspect_workbook_layout(doc)
         except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
             return sheet_error("分析自由表格版式失败", exc)
-        rendered = truncate_head_tail(
-            json.dumps(layout, ensure_ascii=False, indent=2),
-            MAX_RENDER_CHARS,
-            notice="自由表格版式摘要已按预算截断",
+        raw_json = json.dumps(layout, ensure_ascii=False, indent=2)
+        render_cap = (
+            max(60_000, MAX_RENDER_CHARS)
+            if getattr(ctx, "worker_mandate", None) is not None
+            else MAX_RENDER_CHARS
+        )
+        rendered = (
+            truncate_head_tail(raw_json, render_cap, notice="自由表格版式摘要已按预算截断")
+            if len(raw_json) > render_cap
+            else raw_json
         )
         return ToolResult(
             ok=True,
@@ -101,10 +107,16 @@ class WorkbookReadRangeTool(Tool):
             result = read_workbook_range(doc, range_expr, sheet_ref=sheet_ref)
         except (SheetPathError, SheetNotFoundError, SheetStoreError) as exc:
             return sheet_error("读取自由表格区域失败", exc)
-        rendered = truncate_head_tail(
-            json.dumps(result, ensure_ascii=False, indent=2),
-            MAX_RENDER_CHARS,
-            notice="区域内容已按预算截断",
+        raw_json = json.dumps(result, ensure_ascii=False, indent=2)
+        render_cap = (
+            max(60_000, MAX_RENDER_CHARS)
+            if getattr(ctx, "worker_mandate", None) is not None
+            else MAX_RENDER_CHARS
+        )
+        rendered = (
+            truncate_head_tail(raw_json, render_cap, notice="区域内容已按预算截断")
+            if len(raw_json) > render_cap
+            else raw_json
         )
         return ToolResult(
             ok=True,

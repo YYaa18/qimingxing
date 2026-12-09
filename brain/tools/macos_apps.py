@@ -12,6 +12,12 @@ from brain.platform.adapters import (
 )
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult
 from brain.utils import truncate_head_tail
+
+
+def _bounded_macos_output(ctx: ToolExecutionContext, raw: str) -> str:
+    redacted = ctx.config.redact_secrets(raw)
+    cap = 60_000 if getattr(ctx, "worker_mandate", None) is not None else 4000
+    return truncate_head_tail(redacted, cap) if len(redacted) > cap else redacted
 from protocol.models import RiskLevel
 
 logger = logging.getLogger("qimingxing.tools.macos_apps")
@@ -181,7 +187,7 @@ class MacOSNotesSearchTool(_MacOSCapabilityToolBase):
         lines = []
         for idx, it in enumerate(items, 1):
             lines.append(f"{idx}. **{it.get('name', '无标题')}**\n{it.get('body', '')}")
-        text = truncate_head_tail(ctx.config.redact_secrets("\n\n".join(lines)), 4000)
+        text = _bounded_macos_output(ctx, "\n\n".join(lines))
         return ToolResult(
             ok=True,
             output=text,

@@ -1528,11 +1528,16 @@ class TurnStreamMixin:
                     "on_server_tool_event": _on_server_tool_event,
                     "thinking_effort": thinking_effort,
                 }
+                exec_params: Dict[str, Any] = {}
+                try:
+                    exec_params = dict(inspect.signature(self.tool_executor.run).parameters)
+                except (TypeError, ValueError):
+                    exec_params = {}
+                if "soft_compact_tokens" in exec_params:
+                    run_kwargs["soft_compact_tokens"] = (
+                        built.stats.total_tokens + resolved_budget.compaction_trigger_tokens
+                    )
                 if self.task_runner is not None and turn_mode == "default":
-                    try:
-                        exec_params = inspect.signature(self.tool_executor.run).parameters
-                    except (TypeError, ValueError):
-                        exec_params = {}
                     if "escalate_after_steps" in exec_params:
                         run_kwargs["escalate_after_steps"] = 2
                 loop_res = await self.tool_executor.run(**run_kwargs)

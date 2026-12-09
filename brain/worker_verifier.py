@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import inspect
 import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from brain.llm.gateway import is_slow_model_name
 from brain.llm_router import LLMRouter, LLMUsage
 from brain.prompts import current_local_time_anchor
 from brain.tools.base import finish_trace_span, start_trace_span, trace_metrics
@@ -48,14 +50,34 @@ def _dedupe_paths(paths: Iterable[str]) -> List[Path]:
     return out
 
 
+def _format_xlsx_cell(value: Any, formula: Any) -> Optional[str]:
+    is_formula = isinstance(formula, str) and formula.startswith("=")
+    if is_formula:
+        if value is not None:
+            return f"{value} ({formula})"
+        return formula
+    if value is not None:
+        return str(value)
+    if formula is not None:
+        return str(formula)
+    return None
+
+
 def _check_xlsx(path: Path) -> List[str]:
     from openpyxl import load_workbook
 
     issues: List[str] = []
-    workbook = None
+    wb_values = None
+    wb_formulas = None
     try:
-        workbook = load_workbook(path, read_only=True, data_only=True)
-        for sheet in workbook.worksheets:
+        wb_values = load_workbook(path, read_only=True, data_only=True)
+        wb_formulas = load_workbook(path, read_only=True, data_only=False)
+        for sheet_idx, sheet in enumerate(wb_values.worksheets):
+            formula_sheet = (
+                wb_formulas.worksheets[sheet_idx]
+                if sheet_idx < len(wb_formulas.worksheets)
+                else None
+            )
             non_empty = False
             scanned = 0
             for row in sheet.iter_rows(values_only=True):
@@ -71,17 +93,28 @@ def _check_xlsx(path: Path) -> List[str]:
                         )
                 if scanned >= _MAX_SHEET_CELLS:
                     break
+            if not non_empty and formula_sheet is not None:
+                f_scanned = 0
+                for row in formula_sheet.iter_rows(values_only=True):
+                    for value in row:
+                        f_scanned += 1
+                        if value is not None:
+                            non_empty = True
+                            break
+                    if non_empty or f_scanned >= _MAX_SHEET_CELLS:
+                        break
             if not non_empty:
                 issues.append(f"工作表为空：{path.name}/{sheet.title}")
         return issues
     except Exception as exc:
         return [f"Excel 无法解析：{type(exc).__name__}: {exc}"]
     finally:
-        if workbook is not None:
-            try:
-                workbook.close()
-            except Exception:
-                pass
+        for wb in (wb_values, wb_formulas):
+            if wb is not None:
+                try:
+                    wb.close()
+                except Exception:
+                    pass
 
 
 def _check_csv(path: Path) -> List[str]:
@@ -159,30 +192,51 @@ def _preview_file(path: Path, limit: int = 4000) -> str:
     suffix = path.suffix.lower()
     try:
         if suffix in (".xlsx", ".xlsm"):
+            from itertools import zip_longest
             from openpyxl import load_workbook
 
-            workbook = load_workbook(path, read_only=True, data_only=True)
+            wb_values = load_workbook(path, read_only=True, data_only=True)
+            wb_formulas = load_workbook(path, read_only=True, data_only=False)
             try:
                 lines: List[str] = []
-                for sheet in workbook.worksheets[:2]:
-                    rows = []
-                    for index, row in enumerate(
-                        sheet.iter_rows(values_only=True)
-                    ):
-                        if index >= 6:
+                for idx_s, sheet in enumerate(wb_values.worksheets[:3]):
+                    f_sheet = (
+                        wb_formulas.worksheets[idx_s]
+                        if idx_s < len(wb_formulas.worksheets)
+                        else None
+                    )
+                    val_rows = []
+                    for i, r in enumerate(sheet.iter_rows(values_only=True)):
+                        if i >= 12:
                             break
-                        rows.append(
-                            " | ".join(
-                                str(cell) for cell in row if cell is not None
-                            )
-                        )
-                    lines.append(f"[{sheet.title}] " + " / ".join(rows))
+                        val_rows.append(r)
+                    f_rows = []
+                    formula_count = 0
+                    if f_sheet is not None:
+                        for i, r in enumerate(f_sheet.iter_rows(values_only=True)):
+                            if i < 12:
+                                f_rows.append(r)
+                            for cell in r:
+                                if isinstance(cell, str) and cell.startswith("="):
+                                    formula_count += 1
+                    rows: List[str] = []
+                    for vr, fr in zip_longest(val_rows, f_rows, fillvalue=()):
+                        cells = [
+                            rendered
+                            for v, f in zip_longest(vr or (), fr or (), fillvalue=None)
+                            if (rendered := _format_xlsx_cell(v, f)) is not None
+                        ]
+                        if cells:
+                            rows.append(" | ".join(cells))
+                    tag = f"（公式数={formula_count}）" if formula_count > 0 else ""
+                    lines.append(f"[{sheet.title}{tag}] " + " / ".join(rows))
                 return "\n".join(lines)[:limit]
             finally:
-                try:
-                    workbook.close()
-                except Exception:
-                    pass
+                for wb in (wb_values, wb_formulas):
+                    try:
+                        wb.close()
+                    except Exception:
+                        pass
         if suffix == ".pdf":
             from pypdf import PdfReader
 
@@ -360,13 +414,34 @@ async def verify_semantic(
         f"产物预览：\n{build_artifact_previews(artifact_paths)}"
     )
     try:
+        critic_kwargs: Dict[str, Any] = {"profile_name": profile_name}
+        try:
+            sig = inspect.signature(router.complete_with_tools)
+            if "thinking_effort" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            ):
+                critic_kwargs["thinking_effort"] = "off"
+        except (TypeError, ValueError):
+            pass
+        effective_timeout = float(timeout_sec)
+        try:
+            prof = router.get_profile(profile_name) if hasattr(router, "get_profile") else None
+        except Exception:
+            prof = None
+        if (
+            prof is not None
+            and is_slow_model_name(getattr(prof, "model", ""))
+            and effective_timeout >= 30.0
+        ):
+            effective_timeout = max(effective_timeout, 90.0)
         result = await asyncio.wait_for(
             router.complete_with_tools(
                 [{"role": "user", "content": prompt}],
                 [],
-                profile_name=profile_name,
+                **critic_kwargs,
             ),
-            timeout=timeout_sec,
+            timeout=effective_timeout,
         )
         parsed = _parse_verdict(result.content or "")
         issues = [str(item)[:300] for item in (parsed.get("issues") or []) if str(item).strip()]
@@ -377,10 +452,11 @@ async def verify_semantic(
             usage=result.usage,
         ))
     except Exception as exc:
-        logger.warning("Semantic Critic failed; delivery check degrades gracefully: %s", exc)
+        err_detail = f"{type(exc).__name__}: {exc}"
+        logger.warning("Semantic Critic failed; delivery check degrades gracefully: %s", err_detail)
         return _finish(SemanticVerdict(
             passed=True,
             issues=[],
             rework_hint="",
-            error=f"{type(exc).__name__}: {exc}",
+            error=err_detail,
         ), degraded=True)

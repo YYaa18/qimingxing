@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from brain.llm.gateway import is_slow_model_name
 from brain.llm_router import LLMUsage
 from brain.memory.models import BackgroundTaskRecord
 from brain.tools.base import ToolResult
@@ -57,13 +58,19 @@ async def create_worker_plan(
                 plan_kwargs["thinking_effort"] = "off"
         except (TypeError, ValueError):
             pass
+        plan_profile = llm_router.get_profile(profile_name)
+        plan_timeout = (
+            65.0
+            if (plan_profile is not None and is_slow_model_name(getattr(plan_profile, "model", "")))
+            else 30.0
+        )
         result = await asyncio.wait_for(
             plan_router.complete_with_tools(
                 build_plan_messages(record.goal_prompt, context_text),
                 [],
                 **plan_kwargs,
             ),
-            timeout=20.0,
+            timeout=plan_timeout,
         )
     except Exception:
         logger.warning("Worker planning call failed; continuing without a plan", exc_info=True)

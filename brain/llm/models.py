@@ -21,12 +21,122 @@ _DSML_PARAM_RE = re.compile(
 )
 _DSML_ANY_RE = re.compile(r"<[^>]*?DSML[^>]*?>")
 
+# StepFun / Qwen / OpenAI-compatible models can also leak XML <tool_call>
+# blocks into plain text when tool-call streaming is not converted upstream.
+_XML_TOOL_CALL_BLOCK_RE = re.compile(
+    r"<tool_call\b[^>]*>(.*?)</tool_call\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_FUNCTION_RE = re.compile(
+    r"<function\s*=\s*([A-Za-z0-9_.:-]+)\s*>(.*?)(?:</function\s*>|$)",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_PARAM_RE = re.compile(
+    r"<parameter\s*=\s*([A-Za-z0-9_.:-]+)\s*>(.*?)</parameter\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_TOOL_CALL_UNCLOSED_RE = re.compile(
+    r"<tool_call\b[^>]*>.*$",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _coerce_param_value(raw: str) -> Any:
+    stripped = raw.strip()
+    if not stripped:
+        return ""
+    if stripped[0] in "{[\"" or stripped in ("true", "false", "null"):
+        try:
+            return json.loads(stripped)
+        except (ValueError, TypeError):
+            return stripped
+    return stripped
+
+
+def _parse_xml_tool_calls(text: str) -> tuple[str, List["ToolCallRequest"]]:
+    if "<tool_call" not in text.lower():
+        return text, []
+    calls: List[ToolCallRequest] = []
+    spans: List[tuple[int, int]] = []
+    for match in _XML_TOOL_CALL_BLOCK_RE.finditer(text):
+        inner = match.group(1).strip()
+        if not inner:
+            spans.append((match.start(), match.end()))
+            continue
+        parsed_any = False
+        for fn_match in _XML_FUNCTION_RE.finditer(inner):
+            name = fn_match.group(1).strip()
+            body = fn_match.group(2)
+            if not name:
+                continue
+            args: Dict[str, Any] = {}
+            for param in _XML_PARAM_RE.finditer(body):
+                key = param.group(1).strip()
+                if key:
+                    args[key] = _coerce_param_value(param.group(2))
+            calls.append(
+                ToolCallRequest(
+                    id=f"xmltc_{len(calls) + 1}",
+                    name=name,
+                    arguments_json=json.dumps(args, ensure_ascii=False),
+                )
+            )
+            parsed_any = True
+        if not parsed_any and inner.startswith("{"):
+            try:
+                obj = json.loads(inner)
+            except (ValueError, TypeError):
+                obj = None
+            if isinstance(obj, dict) and str(obj.get("name") or "").strip():
+                raw_args = obj.get("arguments")
+                if isinstance(raw_args, str):
+                    try:
+                        raw_args = json.loads(raw_args)
+                    except (ValueError, TypeError):
+                        raw_args = {}
+                if not isinstance(raw_args, dict):
+                    raw_args = {}
+                calls.append(
+                    ToolCallRequest(
+                        id=f"xmltc_{len(calls) + 1}",
+                        name=str(obj["name"]).strip(),
+                        arguments_json=json.dumps(raw_args, ensure_ascii=False),
+                    )
+                )
+                parsed_any = True
+        if parsed_any:
+            spans.append((match.start(), match.end()))
+    if not calls:
+        return text, []
+    cleaned_parts: List[str] = []
+    cursor = 0
+    for start, end in spans:
+        cleaned_parts.append(text[cursor:start])
+        cursor = end
+    cleaned_parts.append(text[cursor:])
+    cleaned = _XML_TOOL_CALL_UNCLOSED_RE.sub("", "".join(cleaned_parts)).strip()
+    return cleaned, calls
+
+
+def strip_leaked_tool_call_markup(content: str) -> str:
+    """Remove complete or truncated <tool_call> / DSML blocks from user-facing prose."""
+    text = str(content or "")
+    if not text:
+        return ""
+    if "<tool_call" in text.lower():
+        text = _XML_TOOL_CALL_BLOCK_RE.sub("", text)
+        text = _XML_TOOL_CALL_UNCLOSED_RE.sub("", text)
+    if "DSML" in text:
+        text = re.sub(r"<[^>]*DSML[^>]*>.*?</[^>]*DSML[^>]*>", "", text, flags=re.DOTALL)
+        text = _DSML_ANY_RE.sub("", text)
+    return text.strip()
+
 
 def parse_dsml_tool_calls(content: str) -> tuple[str, List["ToolCallRequest"]]:
-    """Extract leaked DSML invokes from text; return cleaned text and calls."""
+    """Extract leaked DSML or XML <tool_call> invokes from text; return cleaned text and calls."""
     text = str(content or "")
     if "DSML" not in text or "invoke" not in text:
-        return text, []
+        return _parse_xml_tool_calls(text)
     calls: List[ToolCallRequest] = []
     invoke_spans: List[tuple[int, int]] = []
     for match in _DSML_INVOKE_RE.finditer(text):
@@ -58,7 +168,7 @@ def parse_dsml_tool_calls(content: str) -> tuple[str, List["ToolCallRequest"]]:
         )
         invoke_spans.append((match.start(), match.end()))
     if not calls:
-        return text, []
+        return _parse_xml_tool_calls(text)
     cleaned_parts: List[str] = []
     cursor = 0
     for start, end in invoke_spans:

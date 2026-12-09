@@ -121,6 +121,9 @@ _UPDATE_CLAIM_RE = re.compile(
     r"(?:已|成功|完成|重新)\s*(?:修正|更新|重写|覆盖|生成|写入|落盘|改写|修复)"
     r"|(?:修正|更新|重写|覆盖|生成|写入|落盘|改写|修复)(?:了|完成|完毕)"
 )
+_UNAPPLIED_AUDIT_RE = re.compile(
+    r"(?:存在以下需修正|以下需修正的问题|尚待修正|仍需修正|需要修正以下)"
+)
 
 
 def artifact_state(paths: List[str]) -> Dict[str, tuple[int, int]]:
@@ -141,8 +144,11 @@ def verify_rework_disk_change(
     post_paths: List[str],
     rework_text: str,
 ) -> tuple[bool, str]:
-    """Reject a rework turn that claims an update without touching disk."""
-    if not _UPDATE_CLAIM_RE.search(str(rework_text or "")):
+    """Reject a rework turn that claims an update (or only lists unfixed issues) without touching disk."""
+    text = str(rework_text or "")
+    claims_update = bool(_UPDATE_CLAIM_RE.search(text))
+    only_lists_problems = bool(_UNAPPLIED_AUDIT_RE.search(text))
+    if not claims_update and not only_lists_problems:
         return True, ""
     post_state = artifact_state(post_paths)
     changed = [
@@ -152,6 +158,12 @@ def verify_rework_disk_change(
     ]
     if changed:
         return True, ""
+    if only_lists_problems and not claims_update:
+        return (
+            False,
+            "返工轮仅列出了「需修正的问题」而未实际调用写入工具修改磁盘文件；"
+            "必须将修正直接写入目标文件后再交付。",
+        )
     return (
         False,
         "返工轮声称已修正/更新，但磁盘产物的 mtime 与大小均未变化；"

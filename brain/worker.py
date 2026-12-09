@@ -638,9 +638,69 @@ def validate_tool_allowed(
 
 
 _CLAIMED_PATH_RE = re.compile(
-    r"(?<![\w`:/])(?!//)(/[^\s`\"'<>|]+?\.(?:md|markdown|txt|json|csv|tsv|xlsx|xlsm|docx|pptx|png|jpe?g|webp|gif|pdf|mp3|wav|m4a|mp4|mov|html?))",
+    r"(?<![\w:/])(?!//)(/[^\s`\"'<>|]+?\.(?:md|markdown|txt|json|csv|tsv|xlsx|xlsm|docx|pptx|png|jpe?g|webp|gif|pdf|mp3|wav|m4a|mp4|mov|html?))",
     re.IGNORECASE,
 )
+_OUTPUT_INTENT_RE = re.compile(
+    r"(?:输出|保存|写入|生成|沉淀|产出|交付|落盘|创建|导出|write|save|output|create|generate|export)",
+    re.IGNORECASE,
+)
+_INPUT_INTENT_RE = re.compile(
+    r"(?:读取|读入|对比|核对|分析|源(?:文件|表|码)?|原始|不要修改|严禁修改|input|read|source)",
+    re.IGNORECASE,
+)
+
+
+def extract_required_output_paths(
+    goal_prompt: str,
+    writable_paths: Sequence[str],
+) -> List[str]:
+    """Extract explicit absolute deliverable paths requested in goal_prompt inside writable roots."""
+    text = str(goal_prompt or "")
+    roots = [
+        Path(str(r)).expanduser().resolve()
+        for r in (writable_paths or [])
+        if str(r or "").strip()
+    ]
+    if not text or not roots:
+        return []
+
+    required: List[str] = []
+    seen: set[str] = set()
+    for match in _CLAIMED_PATH_RE.finditer(text):
+        raw = match.group(1).strip().rstrip(".,;:，。；：")
+        if not raw or raw in seen:
+            continue
+        try:
+            resolved = Path(raw).expanduser().resolve()
+        except OSError:
+            continue
+        if not any(
+            resolved == root or root in resolved.parents
+            for root in roots
+        ):
+            continue
+        # Check local line/window around the path to distinguish requested outputs
+        # from existing read-only input fixtures.
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        if line_end < 0:
+            line_end = len(text)
+        line = text[line_start:line_end]
+        before = text[max(0, match.start() - 48) : match.start()]
+        has_output_cue = bool(_OUTPUT_INTENT_RE.search(before) or _OUTPUT_INTENT_RE.search(line))
+        has_input_cue = bool(_INPUT_INTENT_RE.search(before)) and not has_output_cue
+        if has_input_cue:
+            continue
+        # If neither line nor nearby text explicitly says output, check preceding 2 lines
+        # (handles numbered lists like "输出两份产物：\n1. `/ws/a.md`\n2. `/ws/b.xlsx`").
+        if not has_output_cue:
+            ctx_before = text[max(0, line_start - 120) : line_start]
+            if not _OUTPUT_INTENT_RE.search(ctx_before):
+                continue
+        seen.add(raw)
+        required.append(str(resolved))
+    return required
 
 
 def verify_delivery(
@@ -648,16 +708,22 @@ def verify_delivery(
     summary: str,
     artifact_paths: Iterable[str],
     mandate: Optional[WorkerMandate] = None,
+    goal_prompt: str = "",
 ) -> tuple[bool, List[str]]:
-    """Deterministic pre-delivery check for files the Worker claims to have made.
+    """Deterministic pre-delivery check for files claimed or explicitly required.
 
-    Delegates to `worker_verifier` so both claimed paths and structured
-    artifacts get the same Layer-1 treatment (existence + suffix deep checks).
-    Mandate roots are enforced at write time, not at verify time.
+    Delegates to `worker_verifier` so claimed paths, explicitly requested
+    output paths inside writable roots, and structured artifacts all receive
+    Layer-1 existence + suffix deep checks.
     """
     from brain.worker_verifier import verify_file_paths
 
-    claimed = list(artifact_paths) + _CLAIMED_PATH_RE.findall(summary or "")
+    required_from_goal = (
+        extract_required_output_paths(goal_prompt, mandate.writable_paths)
+        if goal_prompt and mandate is not None and mandate.writable_paths
+        else []
+    )
+    claimed = list(artifact_paths) + _CLAIMED_PATH_RE.findall(summary or "") + required_from_goal
     return verify_file_paths(claimed)
 
 

@@ -191,10 +191,19 @@ class MCPToolAdapter(Tool):
         is_err = bool(getattr(raw_res, "isError", False))
         text = _extract_mcp_result_text(raw_res) or ("MCP 工具执行失败" if is_err else "（执行成功，无文本输出）")
         text = ctx.config.redact_secrets(text)
-        trimmed = truncate_head_tail(
-            text,
-            MCP_MAX_OUTPUT_CHARS,
-            notice="MCP 返回内容已按 4,000 字符预算截断",
+        mcp_cap = (
+            max(80_000, MCP_MAX_OUTPUT_CHARS)
+            if getattr(ctx, "worker_mandate", None) is not None
+            else MCP_MAX_OUTPUT_CHARS
+        )
+        trimmed = (
+            truncate_head_tail(
+                text,
+                mcp_cap,
+                notice=f"MCP 返回内容已按 {mcp_cap:,} 字符预算截断",
+            )
+            if len(text) > mcp_cap
+            else text
         )
         return ToolResult(
             ok=not is_err,
