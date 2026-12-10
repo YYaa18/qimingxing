@@ -433,6 +433,90 @@
           "default": "",
           "title": "Prompt",
           "type": "string"
+        },
+        "handler": {
+          "anyOf": [
+            {
+              "const": "plugin_action",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handler"
+        },
+        "card_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Card Id"
+        },
+        "thread_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thread Id"
+        },
+        "plugin_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plugin Id"
+        },
+        "action_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action Id"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unix timestamp in milliseconds",
+          "title": "Expires At"
+        },
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
         }
       },
       "required": [
@@ -1550,6 +1634,68 @@
       "title": "PermissionStatus",
       "type": "object"
     },
+    "PluginInstallScanPayload": {
+      "description": "Server-issued binding for a one-time plugin installation approval.",
+      "properties": {
+        "plugin_id": {
+          "minLength": 1,
+          "title": "Plugin Id",
+          "type": "string"
+        },
+        "staging_id": {
+          "minLength": 1,
+          "title": "Staging Id",
+          "type": "string"
+        },
+        "pkg_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Pkg Sha256",
+          "type": "string"
+        },
+        "trust_tier": {
+          "enum": [
+            "declarative",
+            "sandboxed",
+            "in_process_trusted"
+          ],
+          "title": "Trust Tier",
+          "type": "string"
+        },
+        "permissions": {
+          "additionalProperties": true,
+          "title": "Permissions",
+          "type": "object"
+        },
+        "host_version": {
+          "minLength": 1,
+          "title": "Host Version",
+          "type": "string"
+        },
+        "challenge": {
+          "minLength": 1,
+          "title": "Challenge",
+          "type": "string"
+        },
+        "expires_at": {
+          "description": "Unix timestamp in milliseconds",
+          "exclusiveMinimum": 0,
+          "title": "Expires At",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "plugin_id",
+        "staging_id",
+        "pkg_sha256",
+        "trust_tier",
+        "permissions",
+        "host_version",
+        "challenge",
+        "expires_at"
+      ],
+      "title": "PluginInstallScanPayload",
+      "type": "object"
+    },
     "ProfileInfo": {
       "description": "Public profile metadata exposed to clients (strictly excludes api_key).",
       "properties": {
@@ -2562,6 +2708,17 @@
           "default": 60,
           "title": "Timeout Sec",
           "type": "integer"
+        },
+        "plugin_install_scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginInstallScanPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

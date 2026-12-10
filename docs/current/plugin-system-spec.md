@@ -335,9 +335,9 @@ class ToolResult:
 > 详细提交边界与风险说明见 [实施计划（二次交叉 Review 定稿版）](plugin-system-implementation-plan.md)。未实测通过前不得勾选。
 
 ### Phase 0：事务、安全与契约基座
-- [ ] 建立 `feat/plugin-system` 分支、记录全量测试基线、新增 `ADR-0007 (status: proposed)` 及父子 Issue。
-- [ ] 实现 `brain/plugins/{package,generations,staging,secrets,effects}.py` 与协议增量 Schema。
-- [ ] 通过故障注入升级/回滚、`staging/challenge` 防重放、`.zip` 炸弹/symlink/SVG 净化拦截、Fail-Closed 钥匙串 + `config_epoch` 非阻塞缓存及 `ToolEffect` 路径交集单测。
+- [x] 建立 `feat/plugin-system` 分支、记录全量测试基线、新增 `ADR-0007 (status: proposed)` 及父子 Issue。
+- [x] 实现 `brain/plugins/{package,generations,staging,secrets,effects}.py` 与协议增量 Schema。
+- [x] 通过故障注入升级/回滚、`staging/challenge` 防重放、`.zip` 炸弹/symlink/SVG 净化拦截、Fail-Closed 钥匙串 + `config_epoch` 非阻塞缓存及 `ToolEffect` 路径交集单测。
 
 ### Phase 1：Tier-0 宿主、REST 与 0-Token 命令快车道
 - [ ] 实现 `brain/plugins/{manifest,fiber,kernel,patch_store,command_registry}.py`、`LegacyExtSkillPluginAdapter` 与 `brain/app/routes/plugins.py`。

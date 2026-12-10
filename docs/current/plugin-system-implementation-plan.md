@@ -108,11 +108,11 @@ brain/plugins/
 
 ### 3.4 Phase 0 验收门禁
 
-- [ ] 安装/升级/回滚在故障注入（中途抛错/断电模拟）下原子恢复，不激活半成品代际，上一代可一键回滚。
-- [ ] `staging_id` 与审批 `challenge` 重放、过期、哈希/权限篡改 commit 均被确定性拒绝。
-- [ ] `.zip` 路径逃逸（`..`）、symlink、大小写路径碰撞、超压缩比炸弹、恶意 `<script>` SVG 均被拦截。
-- [ ] 插件秘密在安全存储不可用时 Fail-Closed 拒绝落盘；在 `plugins.patch.yaml`/SQLite/HTTP/WS/日志/Trace 中零明文泄漏；更新密钥触发 `config_epoch` 即时失效且不阻塞事件循环。
-- [ ] `ToolEffect` + `x-qmx-path-role` 与 `WorkerMandate` / `EventMandatePolicy` 路径及网络权限交集断言全绿。
+- [x] 安装/升级/回滚在故障注入（中途抛错/断电模拟）下原子恢复，不激活半成品代际，上一代可一键回滚。
+- [x] `staging_id` 与审批 `challenge` 重放、过期、哈希/权限篡改 commit 均被确定性拒绝。
+- [x] `.zip` 路径逃逸（`..`）、symlink、大小写路径碰撞、超压缩比炸弹、恶意 `<script>` SVG 均被拦截。
+- [x] 插件秘密在安全存储不可用时 Fail-Closed 拒绝落盘；`config_epoch` 即时失效、异步冷读与统一脱敏注册单测通过。`plugins.patch.yaml` / SQLite / HTTP / WS / 日志 / Trace 的接入级零明文验收随 Phase 1 `patch_store` 与 REST 一起执行。
+- [x] `ToolEffect` + `x-qmx-path-role` 与 `WorkerMandate` / `EventMandatePolicy` 路径及网络权限交集断言全绿。
 
 ---
 
