@@ -83,6 +83,10 @@ def apply_worker_spec_tool_policy(
                 registry.register(tool)
     for name in spec.tools.disable_tools:
         registry.unregister(name)
+    for plugin_id in spec.tools.disable_plugins:
+        for tool in list(registry.list_tools()):
+            if getattr(tool, "plugin_id", None) == plugin_id or tool.name.startswith(f"{plugin_id}__"):
+                registry.unregister(tool.name)
     if spec.mandate.shell_policy == "deny":
         registry.unregister("shell_exec")
 
@@ -93,6 +97,8 @@ def build_spec_tool_registry(
 ) -> ToolRegistry:
     """Build a strictly narrowed ToolRegistry from a WorkerSpec."""
     packs = list(spec.tools.allowed_packs) + [
+        f"plugin:{plugin_id}" for plugin_id in spec.tools.plugins
+    ] + [
         f"mcp:{srv}" for srv in spec.tools.mcp_servers
     ]
     sub = build_worker_registry(full_registry, packs)

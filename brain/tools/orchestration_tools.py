@@ -530,11 +530,19 @@ def build_readonly_subagent_registry(
         name = tool.name
         if name in blocked_names:
             continue
+        is_plugin_tool = bool(getattr(tool, "plugin_id", None)) or (
+            "__" in name and not name.startswith("mcp__")
+        )
         if (
             name.startswith("mcp__")
             or "mcp" in name.lower()
             or bool(getattr(tool, "dynamic", False))
             or bool(getattr(tool, "is_dynamic", False))
+        ) and not is_plugin_tool:
+            continue
+        if is_plugin_tool and not (
+            getattr(tool, "default_risk", "confirm") == "safe"
+            and bool(getattr(tool, "read_only", False))
         ):
             continue
         if name == "shell_exec" and getattr(mandate, "shell_policy", "deny") == "deny":
@@ -747,6 +755,8 @@ class SubagentExploreTool(Tool):
                     injected_skill_ids=list(ctx.injected_skill_ids),
                     parent_span_id=sub_span_id,
                     subagent_depth=int(getattr(ctx, "subagent_depth", 0)) + 1,
+                    plugin_scope=getattr(ctx, "plugin_scope", None),
+                    plugin_hook_bus=getattr(ctx, "plugin_hook_bus", None),
                 )
                 sub_messages = [
                     {"role": "system", "content": _SUBAGENT_SYSTEM_PROMPT},

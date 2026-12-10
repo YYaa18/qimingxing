@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +49,31 @@ class ObservationStore:
         self._seq = 0
         self._refs: Dict[str, ObservationRef] = {}
         self._content_hashes: Dict[str, str] = {}
+        self.root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(self.root_dir, 0o700)
+        self._scan_existing()
+
+    def _scan_existing(self) -> None:
+        """Recover the durable sequence so resumed workers never overwrite evidence."""
+        try:
+            entries = list(self.root_dir.iterdir())
+        except OSError:
+            return
+        for path in entries:
+            match = re.match(r"^obs_(\d+)_", path.name)
+            if match and path.is_file() and not path.is_symlink():
+                self._seq = max(self._seq, int(match.group(1)))
+
+    @property
+    def next_seq(self) -> int:
+        with self._lock:
+            return self._seq + 1
+
+    def restore_seq(self, value: int) -> None:
+        """Advance the durable sequence from a checkpoint without reusing IDs."""
+        with self._lock:
+            self._seq = max(self._seq, int(value or 0))
+            self._scan_existing()
 
     @staticmethod
     def _content_digest(output: str) -> str:
@@ -119,11 +146,29 @@ class ObservationStore:
         text = str(output or "")
         safe_tool = _SAFE_NAME_RE.sub("_", str(tool_name or "tool")).strip("_")[:40] or "tool"
         with self._lock:
-            self._seq += 1
-            obs_id = f"obs_{self._seq:03d}"
-            self.root_dir.mkdir(parents=True, exist_ok=True)
-            file_path = self.root_dir / f"{obs_id}_{safe_tool}.txt"
-            file_path.write_text(text, encoding="utf-8")
+            while True:
+                self._seq += 1
+                obs_id = f"obs_{self._seq:03d}"
+                file_path = self.root_dir / f"{obs_id}_{safe_tool}.txt"
+                if not file_path.exists():
+                    break
+            fd, temporary_name = tempfile.mkstemp(prefix=f".{obs_id}-", dir=self.root_dir)
+            temporary = Path(temporary_name)
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as stream:
+                    stream.write(text)
+                    stream.flush()
+                    os.fsync(fd)
+                os.close(fd)
+                os.replace(temporary, file_path)
+            except BaseException:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                temporary.unlink(missing_ok=True)
+                raise
             total_lines = text.count("\n") + (1 if text else 0)
             ref = ObservationRef(
                 obs_id=obs_id,
@@ -188,8 +233,38 @@ class ObservationStore:
         with self._lock:
             ref = self._refs.get(key)
         if ref is None:
+            ref = self._load_ref_from_disk(key)
+            if ref is not None:
+                with self._lock:
+                    self._refs[key] = ref
+        if ref is None:
             raise KeyError(f"Unknown observation id: {obs_id!r}")
         return ref
+
+    def _load_ref_from_disk(self, obs_id: str) -> Optional[ObservationRef]:
+        match = re.fullmatch(r"obs_(\d+)", obs_id)
+        if not match:
+            return None
+        try:
+            candidates = sorted(self.root_dir.glob(f"{obs_id}_*.txt"))
+        except OSError:
+            return None
+        for path in candidates:
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            tool_name = path.name[len(obs_id) + 1 : -4]
+            return ObservationRef(
+                obs_id=obs_id,
+                tool_name=tool_name,
+                file_path=path,
+                total_chars=len(text),
+                total_lines=text.count("\n") + (1 if text else 0),
+            )
+        return None
 
     def list_refs(self) -> List[ObservationRef]:
         with self._lock:

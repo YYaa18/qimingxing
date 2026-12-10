@@ -70,6 +70,7 @@ class _Runtime:
     error: str = ""
     legacy: bool = False
     card_assets: dict[str, str] = field(default_factory=dict)
+    bridge: Any = None
 
     @property
     def active(self) -> bool:
@@ -78,6 +79,78 @@ class _Runtime:
 
 async def _value(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
+
+
+class SandboxedPluginTool:
+    """ToolRegistry adapter that forwards one Tier-1 tool through its bridge."""
+
+    def __init__(self, runtime: "_Runtime", spec: Any, bridge: Any, *, path_variables: dict[str, str] | None = None) -> None:
+        from brain.tools.base import Tool
+
+        self._tool_base = Tool
+        self.name = f"{runtime.plugin_id}__{spec.name}"
+        self.description = spec.description
+        self.parameters_schema = spec.parameters_schema
+        self.default_risk = spec.default_risk
+        self.read_only = bool(spec.read_only)
+        self.concurrency_safe = bool(spec.concurrency_safe)
+        self.plugin_id = runtime.plugin_id
+        self.generation_hash = runtime.generation.digest
+        self.config_epoch = runtime.config_epoch
+        self.plugin_effect = spec.effect
+        self.plugin_permissions = dict(runtime.permissions)
+        self.plugin_path_variables = dict(path_variables or {})
+        self.output_schema = spec.output_schema
+        self.card_template = spec.card_template
+        self._runtime = runtime
+        self._spec = spec
+        self._bridge = bridge
+
+    def classify_risk(self, arguments: dict[str, Any]) -> str:
+        return self.default_risk
+
+    def is_concurrency_safe(self, arguments: dict[str, Any]) -> bool:
+        return self.concurrency_safe
+
+    def to_openai_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters_schema,
+            },
+        }
+
+    async def execute(self, arguments: dict[str, Any], ctx: Any) -> Any:
+        import json
+
+        from brain.tools.base import ToolResult
+
+        self._spec.validate_input(arguments)
+        raw = await self._bridge.call_tool(self._spec.name, arguments)
+        if isinstance(raw, ToolResult):
+            result = raw
+        elif isinstance(raw, dict):
+            output = raw.get("output") or raw.get("text")
+            if output is None:
+                output = json.dumps(raw.get("structured_value", raw), ensure_ascii=False, default=str)
+            result = ToolResult(
+                ok=bool(raw.get("ok", True)),
+                output=str(output),
+                summary=str(raw.get("summary") or ""),
+                status=str(raw.get("status") or ("ok" if raw.get("ok", True) else "error")),
+                metadata=dict(raw.get("metadata") or {}),
+                structured_value=raw.get("structured_value"),
+                card_intent=raw.get("card_intent") if isinstance(raw.get("card_intent"), dict) else None,
+            )
+        else:
+            result = ToolResult(ok=True, output=str(raw))
+        if result.structured_value is not None:
+            result.structured_value = self._spec.validate_structured_output(result.structured_value)
+        result.output = ctx.config.redact_secrets(result.output)
+        result.summary = ctx.config.redact_secrets(result.summary)
+        return result
 
 
 class PluginKernel:
@@ -101,6 +174,9 @@ class PluginKernel:
         host_version: str = "",
         manifest_loader: Callable[..., QmxPluginManifest] | None = None,
         generation_factory: Callable[..., GenerationStore] | None = None,
+        hook_bus: Any = None,
+        workspace_root: Path | str | None = None,
+        plugin_data_root: Path | str | None = None,
     ) -> None:
         from brain.utils import get_app_version
 
@@ -118,12 +194,20 @@ class PluginKernel:
         self.card_registry = card_registry
         self.skill_registry = skill_registry
         self.commands = commands or PluginCommandRegistry()
+        if hook_bus is None:
+            from brain.plugins.hook_bus import PluginHookBus
+
+            hook_bus = PluginHookBus()
+        self.hook_bus = hook_bus
+        self.workspace_root = Path(workspace_root).expanduser() if workspace_root is not None else None
+        self.plugin_data_root = Path(plugin_data_root).expanduser() if plugin_data_root is not None else self.plugins_root / ".data"
         self.host_version = host_version or get_app_version()
         self._manifest_loader = manifest_loader or load_manifest
         self.legacy_roots = list(legacy_roots or [])
         self._legacy: LegacyExtSkillPluginAdapter | None = None
         self._runtimes: dict[str, _Runtime] = {}
         self._generation_stores: dict[str, GenerationStore] = {}
+        self._catalog_revision = 0
         self._skill_dirs: dict[str, list[str]] = {}
         self._lock = asyncio.Lock()
         self._started = False
@@ -179,6 +263,128 @@ class PluginKernel:
             active.update(self._legacy.active_plugin_ids())
         return active
 
+    def _runtime_scope(self, runtime: _Runtime) -> Any:
+        if not runtime.active or runtime.manifest is None:
+            return None
+        from brain.plugins.scope import ScopedPluginView
+
+        tools = [
+            {
+                "name": f"{runtime.plugin_id}__{tool.name}",
+                "default_risk": tool.default_risk,
+                "read_only": tool.read_only,
+                "concurrency_safe": tool.concurrency_safe,
+                "effects": tool.effects,
+                "parameters_schema": tool.parameters_schema,
+            }
+            for tool in runtime.manifest.contributes.tools
+        ]
+        return ScopedPluginView.freeze(
+            plugin_id=runtime.plugin_id,
+            generation_hash=runtime.generation.digest,
+            config_epoch=runtime.config_epoch,
+            trust_tier=runtime.manifest.trust_tier,
+            permissions=runtime.permissions,
+            tools=tools,
+            hook_points=[hook.point for hook in runtime.manifest.contributes.hooks],
+            enabled=runtime.enabled,
+            status=runtime.status,
+        )
+
+    def resolve_session_scope(self, session_id: str = "") -> tuple[Any, ...]:
+        """Freeze every active plugin scope for a foreground session."""
+        return tuple(
+            scope
+            for plugin_id in sorted(self._runtimes)
+            if (scope := self._runtime_scope(self._runtimes[plugin_id])) is not None
+        )
+
+    def resolve_worker_scope(
+        self,
+        *,
+        worker_slug: str = "general",
+        mandate: Any = None,
+        worker_spec: Any = None,
+    ) -> tuple[Any, ...]:
+        """Freeze narrow-only plugin scopes for a Worker mandate/spec."""
+        from brain.plugins.scope import PluginScopeOverlay
+
+        selected: set[str] = set()
+        for pack in getattr(mandate, "allowed_packs", ()) or ():
+            if str(pack).startswith("plugin:"):
+                selected.add(str(pack)[7:])
+        for plugin_id in getattr(getattr(worker_spec, "tools", None), "plugins", ()) or ():
+            selected.add(str(plugin_id))
+        disabled = set(getattr(getattr(worker_spec, "tools", None), "disable_plugins", ()) or ())
+        allowed_plugins = set(getattr(mandate, "allowed_plugins", ()) or ())
+        origin = str(getattr(mandate, "origin", "") or "")
+        scopes: list[Any] = []
+        for plugin_id in sorted(self._runtimes):
+            scope = self._runtime_scope(self._runtimes[plugin_id])
+            if scope is None:
+                continue
+            narrowed = scope.for_context(
+                PluginScopeOverlay(
+                    plugins=tuple(sorted(selected)) if selected else (),
+                    disable_plugins=tuple(sorted(disabled)),
+                    allowed_plugins=tuple(sorted(allowed_plugins)) if origin.startswith("event_trigger") else None,
+                ),
+                origin=origin,
+            )
+            if narrowed is not None:
+                scopes.append(narrowed)
+        return tuple(scopes)
+
+    @property
+    def catalog_revision(self) -> int:
+        return self._catalog_revision
+
+    def _bump_catalog(self) -> None:
+        self._catalog_revision += 1
+
+    def router_tool_names(self, scope: Any = None) -> set[str]:
+        allowed_plugins = None
+        if scope:
+            views = (scope,) if hasattr(scope, "plugin_id") else tuple(scope)
+            allowed_plugins = {view.plugin_id for view in views}
+        names: set[str] = set()
+        for plugin_id, runtime in self._runtimes.items():
+            if not runtime.active or runtime.manifest is None:
+                continue
+            if allowed_plugins is not None and plugin_id not in allowed_plugins:
+                continue
+            for tool in runtime.manifest.contributes.tools:
+                if tool.expose_in_router:
+                    names.add(f"{plugin_id}__{tool.name}")
+        return names
+
+    def router_catalog_prompt(self, scope: Any = None) -> str:
+        from brain.context_builder import estimate_tokens
+
+        allowed_plugins = None
+        if scope:
+            views = (scope,) if hasattr(scope, "plugin_id") else tuple(scope)
+            allowed_plugins = {view.plugin_id for view in views}
+        lines = ["【插件工具目录（按需调用 tool_expand）】"]
+        for plugin_id in sorted(self._runtimes):
+            runtime = self._runtimes[plugin_id]
+            if not runtime.active or runtime.manifest is None:
+                continue
+            if allowed_plugins is not None and plugin_id not in allowed_plugins:
+                continue
+            for tool in runtime.manifest.contributes.tools:
+                if not tool.expose_in_router:
+                    continue
+                description = " ".join(tool.description.split())[:60]
+                lines.append(f"- {plugin_id}__{tool.name}: {description}")
+        if len(lines) == 1:
+            return ""
+        prompt = "\n".join(lines)
+        while len(lines) > 1 and estimate_tokens(prompt) > 240:
+            lines.pop()
+            prompt = "\n".join(lines)
+        return prompt
+
     def register_core_command(self, name: str, handler: CommandHandler) -> Any:
         return self.commands.register_core_command(name, handler)
 
@@ -215,22 +421,37 @@ class PluginKernel:
         return result
 
     def _validate_tier_zero(self, manifest: QmxPluginManifest, path: Path) -> None:
-        if manifest.trust_tier != "declarative":
-            raise PluginValidationError("Phase 1 only mounts declarative (Tier-0) plugins")
+        if manifest.trust_tier not in {"declarative", "sandboxed"}:
+            raise PluginValidationError("Phase 2 mounts declarative and sandboxed plugins only")
         try:
             manifest.check_compatibility(host_version=self.host_version)
         except Exception as exc:
             raise PluginValidationError(str(exc)) from exc
+        if manifest.permissions.allow_network and not manifest.permissions.allowed_domains:
+            raise PluginValidationError("Network access requires an explicit domain allowlist")
+        has_runtime_tools = bool(manifest.contributes.tools or manifest.contributes.hooks)
+        if manifest.trust_tier == "sandboxed" and has_runtime_tools and not (path / "runtime" / "stdio_host.py").is_file():
+            raise PluginValidationError("Sandboxed tools/hooks require runtime/stdio_host.py")
         for candidate in path.rglob("*"):
             relative = candidate.relative_to(path)
             if candidate.is_symlink():
                 raise PluginValidationError("plugin package contains a symlink")
-            if candidate.is_file() and (
-                candidate.suffix.lower() in {".py", ".pyc", ".so", ".dylib", ".dll", ".exe"}
-                or relative.parts[0] == "runtime"
-                or relative.name == "hooks.json"
-            ):
-                raise PluginValidationError("Tier-0 plugins cannot contain executable payloads")
+            if not candidate.is_file():
+                continue
+            if manifest.trust_tier == "declarative":
+                if (
+                    candidate.suffix.lower() in {".py", ".pyc", ".so", ".dylib", ".dll", ".exe"}
+                    or relative.parts[0] == "runtime"
+                    or relative.name == "hooks.json"
+                ):
+                    raise PluginValidationError("Tier-0 plugins cannot contain executable payloads")
+            else:
+                if candidate.suffix.lower() in {".pyc", ".so", ".dylib", ".dll", ".exe"}:
+                    raise PluginValidationError("Sandboxed plugins cannot contain native binaries")
+                if relative.name == "inproc_entry.py":
+                    raise PluginValidationError("Tier-1 cannot declare an in-process runtime entry")
+                if candidate.suffix.lower() == ".py" and relative.as_posix() != "runtime/stdio_host.py":
+                    raise PluginValidationError("Tier-1 Python code is limited to runtime/stdio_host.py")
         for relative in manifest.contributes.connectors:
             connector_path = path / relative
             try:
@@ -445,6 +666,7 @@ class PluginKernel:
                     logger.warning("Plugin '%s' cleanup failed", plugin_id, exc_info=True)
                 runtime.status = "inactive"
             self._skill_dirs.clear()
+            self._bump_catalog()
             self._started = False
 
     async def prepare(self, source: Path | str, owner: str, permissions: Mapping[str, Any] | None = None) -> Any:
@@ -527,6 +749,116 @@ class PluginKernel:
 
         return handler
 
+    def _resolved_writable_paths(self, runtime: _Runtime) -> tuple[str, ...]:
+        roots = {
+            "PLUGIN_DIR": runtime.generation.path,
+            "PLUGIN_DATA": self.plugin_data_root / runtime.plugin_id,
+            "WORKSPACE": self.workspace_root,
+        }
+        result: list[str] = []
+        for raw in runtime.permissions.get("writable_paths") or ():
+            for macro, path in roots.items():
+                if raw == macro or raw.startswith(macro + "/"):
+                    if path is None:
+                        raise PluginValidationError(f"Cannot resolve {macro} without a host path")
+                    raw = str(path) + raw[len(macro):]
+                    break
+            result.append(raw)
+        return tuple(result)
+
+    def _sandbox_secret_env(self, runtime: _Runtime) -> dict[str, str]:
+        if runtime.manifest is None:
+            return {}
+        values: dict[str, str] = {}
+        for dotted in runtime.manifest.secret_fields:
+            node: Any = runtime.config
+            for part in dotted.split("."):
+                if not isinstance(node, dict) or part not in node:
+                    break
+                node = node[part]
+            else:
+                if isinstance(node, str) and node:
+                    values[dotted.replace(".", "_")] = node
+        return values
+
+    @staticmethod
+    def _thaw(value: Any) -> Any:
+        from collections.abc import Mapping
+        from dataclasses import asdict, is_dataclass
+
+        if isinstance(value, Mapping):
+            return {str(key): PluginKernel._thaw(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [PluginKernel._thaw(item) for item in value]
+        if is_dataclass(value) and not isinstance(value, type):
+            return PluginKernel._thaw(asdict(value))
+        return value
+
+    def _sandbox_hook_handler(self, bridge: Any, point: str) -> Any:
+        from brain.plugins.hook_bus import (
+            ErrorRecoveryHint,
+            GuardDenial,
+            PostToolAccept,
+            PostToolBlock,
+            PreStepEnter,
+            PreStepReject,
+            PreToolAllow,
+            PreToolAsk,
+            PreToolCancel,
+            PreToolDeny,
+            SteerRequest,
+        )
+
+        argument_names = {
+            "turn/pre_step": ("step_ctx", "user_text", "active_surfaces"),
+            "tools/pre_execute": ("tool_name", "arguments", "risk_level", "exec_meta"),
+            "tools/guard": ("tool_name", "arguments", "exec_meta"),
+            "tools/post_execute": ("tool_name", "arguments", "tool_result", "exec_meta"),
+            "turn/stopping": ("stop_ctx", "final_text_preview"),
+            "llm/request_error": ("error_info", "attempt", "slot_name"),
+        }
+
+        async def handler(*args: Any) -> Any:
+            payload = {
+                name: self._thaw(value)
+                for name, value in zip(argument_names[point], args)
+            }
+            raw = await bridge.call_hook(point, payload)
+            if raw is None:
+                raw = {}
+            if not isinstance(raw, dict):
+                raise PluginValidationError("sandbox hook returned a non-object result")
+            if point == "turn/pre_step":
+                if raw.get("decision") == "reject" or raw.get("reject"):
+                    return PreStepReject(str(raw.get("notice") or raw.get("reason") or "Plugin rejected step"))
+                return PreStepEnter(tuple(raw.get("extra_l3_blocks") or ()))
+            if point == "tools/pre_execute":
+                decision = str(raw.get("decision") or raw.get("action") or "allow").lower()
+                if decision == "ask":
+                    return PreToolAsk(str(raw.get("reason") or "Plugin requires approval"))
+                if decision == "deny":
+                    return PreToolDeny(str(raw.get("reason") or "Plugin denied tool"), str(raw.get("pitfall_code") or "plugin_policy"))
+                if decision == "cancel":
+                    return PreToolCancel()
+                return PreToolAllow()
+            if point == "tools/guard":
+                if raw.get("deny") or raw.get("decision") == "deny":
+                    return GuardDenial(str(raw.get("reason") or "Plugin guard denied tool"), str(raw.get("pitfall_code") or "plugin_policy"))
+                return None
+            if point == "tools/post_execute":
+                if raw.get("block") or raw.get("decision") == "block":
+                    return PostToolBlock(str(raw.get("feedback") or raw.get("reason") or "Plugin blocked result"), str(raw.get("pitfall_code") or "plugin_output"))
+                return PostToolAccept(tuple(raw.get("additional_contexts") or ()))
+            if point == "turn/stopping":
+                prompt = str(raw.get("prompt") or "")
+                return SteerRequest(prompt) if prompt else None
+            if point == "llm/request_error":
+                hint = str(raw.get("hint") or "")
+                return ErrorRecoveryHint(hint, int(raw.get("retry_after_ms") or 0)) if hint else None
+            return None
+
+        return handler
+
     async def _mount(self, runtime: _Runtime) -> None:
         assert runtime.manifest is not None
         fiber = runtime.fiber
@@ -556,6 +888,30 @@ class PluginKernel:
         assert runtime.manifest is not None
         fiber = runtime.fiber
         contributions = runtime.manifest.contributes
+        bridge = None
+        if runtime.manifest.trust_tier == "sandboxed" and (contributions.tools or contributions.hooks):
+            from brain.plugins.http_fetch import SafePluginHttpFetcher
+            from brain.plugins.sandbox_bridge import SandboxedPluginBridge
+
+            permissions = runtime.permissions
+            fetcher = SafePluginHttpFetcher(
+                allowed_domains=permissions.get("allowed_domains") or (),
+                allow_network=bool(permissions.get("allow_network", False)),
+            )
+            bridge = SandboxedPluginBridge(
+                runtime.generation.path,
+                runtime.manifest,
+                http_fetcher=fetcher,
+            )
+            await bridge.start(
+                runtime.manifest,
+                workspace=self.workspace_root,
+                plugin_data=self.plugin_data_root / runtime.plugin_id,
+                writable_paths=self._resolved_writable_paths(runtime),
+                secrets=self._sandbox_secret_env(runtime),
+            )
+            runtime.bridge = bridge
+            fiber.add_disposer(bridge.close)
         skill_dirs: list[str] = []
         for relative in contributions.skills:
             path = self._contribution_path(runtime, relative, directory=True)
@@ -601,6 +957,57 @@ class PluginKernel:
                     if callable(unregister):
                         fiber.add_disposer(lambda r=relative: unregister(r))
 
+        if bridge is not None:
+            for spec in contributions.tools:
+                path_variables = {
+                    "PLUGIN_DIR": str(runtime.generation.path),
+                    "PLUGIN_DATA": str(self.plugin_data_root / runtime.plugin_id),
+                }
+                if self.workspace_root is not None:
+                    path_variables["WORKSPACE"] = str(self.workspace_root)
+                tool = SandboxedPluginTool(runtime, spec, bridge, path_variables=path_variables)
+                if self.tool_registry is not None:
+                    self.tool_registry.register(tool, deferred=bool(spec.expose_in_router))
+                    fiber.add_disposer(
+                        lambda name=tool.name, expected=tool: (
+                            self.tool_registry.unregister(name)
+                            if self.tool_registry.get(name) is expected
+                            else None
+                        )
+                    )
+            from brain.plugins.scope import ScopedPluginView
+
+            hook_scope = ScopedPluginView.freeze(
+                plugin_id=runtime.plugin_id,
+                generation_hash=runtime.generation.digest,
+                config_epoch=runtime.config_epoch,
+                trust_tier=runtime.manifest.trust_tier,
+                permissions=runtime.permissions,
+                tools=[
+                    {
+                        "name": f"{runtime.plugin_id}__{tool.name}",
+                        "default_risk": tool.default_risk,
+                        "read_only": tool.read_only,
+                        "concurrency_safe": tool.concurrency_safe,
+                        "effects": tool.effects,
+                        "parameters_schema": tool.parameters_schema,
+                    }
+                    for tool in contributions.tools
+                ],
+                hook_points=[hook.point for hook in contributions.hooks],
+                status="active",
+            )
+            for index, hook in enumerate(contributions.hooks):
+                dispose = self.hook_bus.register(
+                    hook_scope,
+                    hook.point,
+                    self._sandbox_hook_handler(bridge, hook.point),
+                    priority=100 + index,
+                    timeout_ms=hook.timeout_ms,
+                    filter_tools=hook.filter_tools,
+                )
+                fiber.add_disposer(dispose)
+
         for command in contributions.commands:
             spec = SlashCommandSpec(
                 name=command.name, description=command.description,
@@ -626,6 +1033,7 @@ class PluginKernel:
             )
         runtime.status = "active"
         runtime.error = ""
+        self._bump_catalog()
 
     def _public_view(self, runtime: _Runtime) -> dict[str, Any]:
         manifest = runtime.manifest
@@ -791,6 +1199,7 @@ class PluginKernel:
                 raise PluginValidationError(str(exc)) from exc
             self._runtimes[manifest.id] = runtime
             await asyncio.to_thread(store.repair_orphans)
+            self._bump_catalog()
             return self._public_view(runtime)
 
     async def patch_plugin(
@@ -830,6 +1239,7 @@ class PluginKernel:
                     runtime.error = str(exc)
                     raise PluginValidationError(str(exc)) from exc
                 runtime.status = "disabled"
+            self._bump_catalog()
             return self._public_view(runtime)
 
     async def _reload_runtime(self, runtime: _Runtime) -> None:
@@ -867,6 +1277,7 @@ class PluginKernel:
             self._check_revision(runtime, expected_revision)
             runtime.config_epoch += 1
             await self._reload_runtime(runtime)
+            self._bump_catalog()
             return self._public_view(runtime)
 
     async def rollback_plugin(self, plugin_id: str, expected_revision: int | None = None) -> dict[str, Any]:
@@ -940,6 +1351,7 @@ class PluginKernel:
                     raise PluginValidationError(str(restore_exc)) from restore_exc
                 raise
             await asyncio.to_thread(store.repair_orphans)
+            self._bump_catalog()
             return self._public_view(runtime)
 
     async def uninstall_plugin(self, plugin_id: str, expected_revision: int | None = None) -> dict[str, Any]:
@@ -965,6 +1377,7 @@ class PluginKernel:
             self._runtimes.pop(plugin_id, None)
             self._generation_stores.pop(plugin_id, None)
             self._skill_dirs.pop(plugin_id, None)
+            self._bump_catalog()
             return {"plugin_id": plugin_id, "uninstalled": True}
 
     def resolve_command(self, text: str) -> Any:

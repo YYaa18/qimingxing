@@ -313,6 +313,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         run_mode: str = "prod",
         trace_emitter: Any = None,
         parent_span_id: str = "",
+        plugin_scope: Optional[Dict[str, Any]] = None,
     ) -> BackgroundTaskRecord:
         task_id = new_bg_task_id()
         inherited = current_tool_trace()
@@ -375,6 +376,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             "origin_turn_id": origin_turn_id,
             "run_mode": run_mode,
             "parent_span_id": parent_span_id,
+            "plugin_scope": dict(plugin_scope or {}),
             "harness_policy": resolve_harness_policy(
                 self.config,
                 mandate_obj,

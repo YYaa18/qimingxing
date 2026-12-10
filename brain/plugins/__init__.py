@@ -24,6 +24,9 @@ from brain.plugins.generations import (
     GenerationStore,
     RepairReport,
 )
+from brain.plugins.compat_hooks_bridge import CompatHooksBridge
+from brain.plugins.hook_bus import PluginHookBus
+from brain.plugins.http_fetch import SafePluginHttpFetcher
 from brain.plugins.kernel import (
     PluginConflictError,
     PluginError,
@@ -58,6 +61,12 @@ from brain.plugins.patch_store import (
     PluginPatchUpdate,
 )
 from brain.plugins.secrets import PLUGIN_SECRET_SERVICE, PluginSecretError, PluginSecrets
+from brain.plugins.scope import (
+    PluginScopeOverlay,
+    ScopedPluginView,
+    deserialize_scope_set,
+    serialize_scope_set,
+)
 from brain.plugins.staging import (
     StagingError,
     StagingPreparation,
@@ -69,6 +78,7 @@ __all__ = [
     "CORE_COMMAND_NAMES",
     "CommandParseError",
     "CommandRegistrationError",
+    "CompatHooksBridge",
     "CurrentGeneration",
     "EffectPolicyError",
     "Generation",
@@ -83,6 +93,7 @@ __all__ = [
     "PluginConflictError",
     "PluginError",
     "PluginKernel",
+    "PluginHookBus",
     "PluginManifestError",
     "PluginNotFoundError",
     "PluginPatch",
@@ -92,6 +103,7 @@ __all__ = [
     "PluginPatchStore",
     "PluginPatchUpdate",
     "PluginPermissions",
+    "PluginScopeOverlay",
     "PluginSecretError",
     "PluginSecrets",
     "PluginTool",
@@ -99,6 +111,8 @@ __all__ = [
     "QmxPluginManifest",
     "RepairReport",
     "ResolvedCommand",
+    "SafePluginHttpFetcher",
+    "ScopedPluginView",
     "SlashCommandSpec",
     "StagingError",
     "StagingPreparation",
@@ -107,6 +121,7 @@ __all__ = [
     "ToolEffect",
     "ToolEffectDecision",
     "authorize_tool_effect",
+    "deserialize_scope_set",
     "extract_declared_paths",
     "import_package",
     "inspect_package",
@@ -115,5 +130,6 @@ __all__ = [
     "parse_tool_effect",
     "sanitize_html",
     "sanitize_svg",
+    "serialize_scope_set",
     "validate_schema",
 ]

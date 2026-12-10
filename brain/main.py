@@ -326,6 +326,7 @@ def create_app(
         redact=cfg.redact_secrets,
     )
     from brain.plugins import PluginSecrets
+    from brain.plugins.hook_bus import PluginHookBus
     from brain.plugins.kernel import PluginKernel
     from brain.platform.paths import get_app_data_dir
 
@@ -348,6 +349,8 @@ def create_app(
         skill_registry=external_skill_store,
         legacy_roots=legacy_plugin_roots,
         host_version=SERVER_VERSION,
+        hook_bus=PluginHookBus(redactor=cfg.redact_secrets),
+        workspace_root=Path(str(cfg.wiki.root_dir)).expanduser(),
     )
     hub.plugin_kernel = plugin_kernel
     task_runner.plugin_kernel = plugin_kernel

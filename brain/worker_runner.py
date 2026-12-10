@@ -84,6 +84,7 @@ from brain.worker_stages import (
     run_verify_and_rework_stage,
     with_doc_key_facts,
 )
+from brain.plugins.scope import serialize_scope_set
 
 
 class WorkerRunMixin:
@@ -566,6 +567,41 @@ class WorkerRunMixin:
                     context_bundle.injected_external_skill_ids
                 )
                 context_checkpoint = dict(record.checkpoint or {})
+                plugin_scope = None
+                raw_plugin_scope = context_checkpoint.get("plugin_scope")
+                if raw_plugin_scope:
+                    try:
+                        from brain.plugins.scope import deserialize_scope_set
+
+                        plugin_scope = deserialize_scope_set(raw_plugin_scope)
+                    except Exception:
+                        plugin_scope = None
+                if plugin_scope is None and getattr(self, "plugin_kernel", None) is not None:
+                    resolver = getattr(self.plugin_kernel, "resolve_worker_scope", None)
+                    if callable(resolver):
+                        plugin_scope = resolver(
+                            worker_slug=str(
+                                (record.checkpoint or {}).get("worker_slug")
+                                or (worker_spec.slug if worker_spec is not None else "general")
+                            ),
+                            mandate=mandate,
+                            worker_spec=worker_spec,
+                        )
+                if str(getattr(mandate, "origin", "") or "").startswith("event_trigger") and plugin_scope is not None:
+                    scopes = (plugin_scope,) if hasattr(plugin_scope, "for_context") else tuple(plugin_scope)
+                    restricted: list[Any] = []
+                    for scope in scopes:
+                        from brain.plugins.scope import PluginScopeOverlay
+
+                        narrowed = scope.for_context(
+                            PluginScopeOverlay(
+                                allowed_plugins=tuple(sorted(getattr(mandate, "allowed_plugins", ()) or ()))
+                            ),
+                            origin=str(getattr(mandate, "origin", "") or "event_trigger"),
+                        )
+                        if narrowed is not None:
+                            restricted.append(narrowed)
+                    plugin_scope = tuple(restricted)
                 if profile_projection is not None:
                     context_checkpoint["worker_profile"] = (
                         profile_projection.to_checkpoint()
@@ -675,7 +711,10 @@ class WorkerRunMixin:
                     sub_registry=self._build_sub_registry(
                         record,
                         mandate=mandate,
-                        strict_packs=profile_projection is not None,
+                        strict_packs=(
+                            profile_projection is not None
+                            or str(getattr(mandate, "origin", "") or "").startswith("event_trigger")
+                        ),
                     ),
                     full_registry=self.tool_registry,
                     mandate=mandate,
@@ -1093,6 +1132,8 @@ class WorkerRunMixin:
                     selected_skill_ids=selected_skill_ids,
                     client_skill_catalog=getattr(self, "client_skill_catalog", None),
                     parent_span_id=worker_span_id,
+                    plugin_scope=plugin_scope,
+                    plugin_hook_bus=getattr(getattr(self, "plugin_kernel", None), "hook_bus", None),
                 )
 
                 exec_input = prepare_execution_messages(
@@ -1112,6 +1153,30 @@ class WorkerRunMixin:
                 )
                 messages = exec_input.messages
                 start_step = exec_input.start_step
+                restored_plugin_state = restore_durable_checkpoint(context_checkpoint)
+                if restored_plugin_state is not None:
+                    if observation_store is not None:
+                        observation_store.restore_seq(restored_plugin_state.observation_next_seq - 1)
+                    ctx.expanded_tool_names = list(restored_plugin_state.expanded_tools)
+                    ctx.ptc_remaining = restored_plugin_state.ptc_remaining
+                    ctx.in_flight_side_effect = dict(restored_plugin_state.in_flight_side_effect)
+                    if restored_plugin_state.plugin_scope:
+                        try:
+                            from brain.plugins.scope import deserialize_scope_set
+
+                            ctx.plugin_scope = deserialize_scope_set(restored_plugin_state.plugin_scope)
+                        except Exception:
+                            ctx.plugin_scope = restored_plugin_state.plugin_scope
+                    if restored_plugin_state.expanded_tools:
+                        sub_registry.expand_tools(restored_plugin_state.expanded_tools)
+                    if restored_plugin_state.in_flight_side_effect:
+                        messages.append({
+                            "role": "system",
+                            "content": (
+                                "[副作用恢复保护] 上次执行在工具副作用确认前中断。"
+                                "禁止自动重放该操作；请先用只读工具核实状态或询问用户。"
+                            ),
+                        })
                 if exec_input.resumed_from_checkpoint:
                     if exec_input.restored_usages:
                         usages.extend(exec_input.restored_usages)
@@ -1144,6 +1209,19 @@ class WorkerRunMixin:
                             if worktree_handle is not None
                             else str(context_checkpoint.get("worktree_path") or "")
                         ),
+                        plugin_scope=(
+                            serialize_scope_set(ctx.plugin_scope)
+                            if getattr(ctx, "plugin_scope", None) is not None
+                            else []
+                        ),
+                        expanded_tools=list(getattr(ctx, "expanded_tool_names", ()) or ()),
+                        ptc_remaining=getattr(ctx, "ptc_remaining", None),
+                        observation_next_seq=(
+                            observation_store.next_seq
+                            if observation_store is not None
+                            else int(context_checkpoint.get("observation_next_seq") or 1)
+                        ),
+                        in_flight_side_effect=dict(getattr(ctx, "in_flight_side_effect", {}) or {}),
                     )
                     updated_cp = await _checkpoint_with({"durable_state": snapshot})
                     await self.backend.update_background_task(

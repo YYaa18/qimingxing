@@ -9,6 +9,8 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field, replace
+from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.context_budget import estimate_tools_tokens
@@ -162,6 +164,42 @@ class ToolLoopResult:
     final_messages: List[Dict[str, Any]] = field(default_factory=list)
 
 
+@dataclass
+class _CallPlan:
+    tc: Any
+    tool: Any
+    arguments: Dict[str, Any]
+    handle: Any
+    digest: str
+    plugin_id: str = ""
+    generation_hash: str = ""
+    config_epoch: Any = 0
+    scope: Any = None
+    exec_meta: Dict[str, Any] = field(default_factory=dict)
+    risk: RiskLevel = "safe"
+    frozen_args: Any = None
+    pending_result: Optional[ToolResult] = None
+    pitfall: Optional[str] = None
+    approval_scope: Optional[str] = None
+    needs_approval: bool = False
+    ask_user: bool = False
+    pre_done: bool = False
+    pre_decision: Any = None
+
+    @property
+    def tool_name(self) -> str:
+        return str(self.tc.name)
+
+
+@dataclass
+class _CallOutcome:
+    plan: _CallPlan
+    result: ToolResult
+    trace_step: ToolTraceStep
+    error_key: str
+    elapsed_ms: int
+
+
 class ToolExecutor:
     """Multi-step native Function Calling orchestrator with risk guards and turn cancellation."""
 
@@ -171,10 +209,12 @@ class ToolExecutor:
         *,
         result_cache: Optional[Any] = None,
         observation_store: Optional[Any] = None,
+        hook_bus: Optional[Any] = None,
     ) -> None:
         self.llm_router = llm_router
         self.result_cache = result_cache
         self.observation_store = observation_store
+        self.hook_bus = hook_bus
 
     @staticmethod
     def _wiki_root_for(ctx: ToolExecutionContext) -> Optional[Path]:
@@ -359,8 +399,28 @@ class ToolExecutor:
             )
             started = time.perf_counter()
             model_span_id = trace_span_id(model_handle)
+            hook_bus = self._hook_bus_for(ctx)
+            router = _router_for_call(kwargs.get("profile_name"))
+            supports_error_hook = False
             try:
-                completion = await _router_for_call(kwargs.get("profile_name")).complete_with_tools(
+                parameters = inspect.signature(router.complete_with_tools).parameters
+                supports_error_hook = "on_request_error" in parameters or any(
+                    item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
+                )
+            except (TypeError, ValueError):
+                supports_error_hook = False
+            if hook_bus is not None and supports_error_hook:
+                async def _on_request_error(error_info: Dict[str, Any], attempt: int, slot_name: str) -> Any:
+                    return await hook_bus.request_error(
+                        error_info,
+                        attempt,
+                        slot_name,
+                        scope=getattr(ctx, "plugin_scope", None),
+                    )
+
+                kwargs["on_request_error"] = _on_request_error
+            try:
+                completion = await router.complete_with_tools(
                     call_messages, call_schema, **kwargs
                 )
             except BaseException as exc:
@@ -408,6 +468,49 @@ class ToolExecutor:
             ctx.parent_span_id = base_parent_span_id
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
+
+            plugin_kernel = getattr(ctx, "plugin_kernel", None)
+            if plugin_kernel is not None and hasattr(plugin_kernel, "catalog_revision"):
+                current_catalog_revision = int(plugin_kernel.catalog_revision)
+                previous_catalog_revision = getattr(ctx, "_plugin_catalog_revision", None)
+                if previous_catalog_revision is None:
+                    ctx._plugin_catalog_revision = current_catalog_revision
+                elif previous_catalog_revision != current_catalog_revision:
+                    working_messages.append({
+                        "role": "system",
+                        "content": (
+                            "<system-reminder>\n插件状态已变更；新工具将在下一轮"
+                            "按最新作用域加载，本轮保持原有工具快照。\n</system-reminder>"
+                        ),
+                    })
+                    ctx._plugin_catalog_revision = current_catalog_revision
+
+            hook_bus = self._hook_bus_for(ctx)
+            pre_step_fn = getattr(hook_bus, "pre_step", None)
+            if callable(pre_step_fn):
+                user_preview = next(
+                    (str(message.get("content") or "") for message in messages if message.get("role") == "user"),
+                    "",
+                )
+                pre_step = await pre_step_fn(
+                    {"step": step_idx, "turn_id": ctx.turn_id, "session_id": ctx.session_id},
+                    user_preview,
+                    (),
+                    scope=getattr(ctx, "plugin_scope", None),
+                )
+                if pre_step.__class__.__name__ == "PreStepReject" or getattr(pre_step, "decision", None) == "reject":
+                    notice = str(getattr(pre_step, "notice", "") or "插件已拒绝本轮执行。")
+                    return ToolLoopResult(
+                        final_text=notice,
+                        trace_steps=trace_steps,
+                        usages=usages,
+                        stopped_reason="plugin_rejected",
+                        called_tools=called_tools,
+                        sources=final_sources,
+                        final_messages=[dict(m) for m in working_messages],
+                    )
+                for block in getattr(pre_step, "extra_l3_blocks", ()) or ():
+                    working_messages.append({"role": "system", "content": str(block)})
 
             history_mutated_before_turn = False
             if hard_compact_limit is not None:
@@ -683,8 +786,29 @@ class ToolExecutor:
                         "模型返回了未解析的工具调用标记（DSML），请重试。",
                     )
                 else:
+                    final_text = res.content or "".join(spoken_parts)
+                    hook_bus = self._hook_bus_for(ctx)
+                    stopping_fn = getattr(hook_bus, "stopping", None)
+                    steer = None
+                    if callable(stopping_fn) and int(getattr(ctx, "_plugin_steer_count", 0) or 0) < 1:
+                        steer = await stopping_fn(
+                            {"step": step_idx, "turn_id": ctx.turn_id, "session_id": ctx.session_id},
+                            final_text,
+                            turn_id=ctx.turn_id,
+                            stage="turn",
+                            scope=getattr(ctx, "plugin_scope", None),
+                        )
+                    if steer is not None and str(getattr(steer, "prompt", "") or "").strip():
+                        working_messages.append({"role": "assistant", "content": final_text})
+                        working_messages.append({
+                            "role": "system",
+                            "content": "[实时纠偏指令/steer] " + str(steer.prompt),
+                        })
+                        ctx._plugin_steer_count = int(getattr(ctx, "_plugin_steer_count", 0) or 0) + 1
+                        step_idx += 1
+                        continue
                     return ToolLoopResult(
-                        final_text=(res.content or "".join(spoken_parts)),
+                        final_text=final_text,
                         trace_steps=trace_steps,
                         usages=usages,
                         stopped_reason="completed",
@@ -851,455 +975,27 @@ class ToolExecutor:
                     )
                     continue
 
-                tool_handle = None if call_idx in parallel_call_indices else ctx.start_trace_span(
-                    component=f"tool:{tc.name}",
-                    summary=f"工具调用 {tc.name}",
-                    input_preview=tc.arguments_json,
-                )
                 called_tools.append(tc.name)
-                args = tc.parsed_arguments()
-                try:
-                    parsed_args = json.loads(tc.arguments_json) if str(tc.arguments_json or "").strip() else {}
-                except (TypeError, ValueError):
-                    parsed_args = None
-                if not isinstance(parsed_args, dict):
-                    err_msg = f"Error: invalid JSON arguments for tool '{tc.name}'."
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx, tool_name=tc.name, arguments={}, risk_level="blocked",
-                            status="error", summary="工具参数不是合法 JSON 对象", output_preview=err_msg,
-                        )
-                    )
-                    error_key = _raw_error_key(tc.name, tc.arguments_json)
-                    _record_error(error_key)
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
-                    )
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=err_msg, summary="工具参数 JSON 非法", status="error"),
-                        pitfall_code="TOOL_SCHEMA_ERROR",
-                    )
-                    if _error_count(error_key) >= 2:
-                        circuit_broken = True
-                        stopped_reason = "circuit_breaker"
-                    continue
-                args = parsed_args
-                tool = registry.get(tc.name)
-                if tool is None:
-                    err_msg = f"Error: tool '{tc.name}' is not registered."
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="error",
-                            summary="未注册工具",
-                            output_preview=err_msg,
-                        )
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=err_msg, summary="未注册工具", status="error"),
-                        pitfall_code="TOOL_SCHEMA_ERROR",
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": err_msg}
-                    )
-                    if _error_count(error_key) >= 2:
-                        circuit_broken = True
-                        stopped_reason = "circuit_breaker"
-                    continue
-
-                mandate_reason = None
-                if ctx.allowed_tools is not None or ctx.worker_mandate is not None:
-                    from brain.worker import validate_tool_allowed
-
-                    mandate_reason = validate_tool_allowed(
-                        tool_name=tc.name,
-                        arguments=args,
-                        mandate=ctx.worker_mandate,
-                        allowed_tools=ctx.allowed_tools,
-                        tool=tool,
-                    ) if ctx.worker_mandate is not None else None
-                if mandate_reason:
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="blocked",
-                            summary="超出 Worker mandate",
-                            output_preview=mandate_reason,
-                        )
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {mandate_reason}"}
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=mandate_reason, summary="超出 Worker mandate", status="blocked"),
-                        pitfall_code="PATH_MANDATE_VIOLATION",
-                    )
-                    continue
-
-                narrowing_reason = None
-                if ctx.tool_argument_narrowing:
-                    from brain.skills.profile_merge import check_argument_narrowing
-
-                    narrowing_reason = check_argument_narrowing(
-                        tc.name, args, ctx.tool_argument_narrowing
-                    )
-                if narrowing_reason:
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="blocked",
-                            summary="超出 WorkerProfile 参数收窄",
-                            output_preview=narrowing_reason,
-                        )
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": f"BLOCKED: {narrowing_reason}"}
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=narrowing_reason, summary="超出 WorkerProfile 参数收窄", status="blocked"),
-                        pitfall_code="PATH_MANDATE_VIOLATION",
-                    )
-                    continue
-
-                risk = tool.classify_risk(args)
-                if risk == "blocked":
-                    logger.warning("Blocked dangerous tool call: tool=%s turn=%s", tc.name, ctx.turn_id)
-                    await ctx.emit_status(
-                        "error",
-                        tc.name,
-                        f"已拦截高危操作：{tc.name}",
-                        step_idx,
-                        limit,
-                    )
-                    blocked_out = (
-                        "BLOCKED: 该命令或操作命中系统安全红线，已被硬拦截拒绝执行。"
-                        "请向用户说明安全风险，切勿尝试绕过安全限制。"
-                    )
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="blocked",
-                            summary="命中安全红线已拦截",
-                            output_preview=blocked_out,
-                        )
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=blocked_out, summary="命中安全红线已拦截", status="blocked"),
-                        pitfall_code="SAFETY_BLOCKED",
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
-                    )
-                    if _error_count(error_key) >= 2:
-                        circuit_broken = True
-                        stopped_reason = "circuit_breaker"
-                    continue
-
-                if (
-                    tc.name == "shell_exec"
-                    and ctx.worker_mandate is not None
-                    and ctx.worker_mandate.shell_policy == "safe_only"
-                    and risk != "safe"
-                ):
-                    blocked_out = (
-                        "BLOCKED: shell_policy=safe_only 仅允许免确认的只读安全命令，"
-                        "写入、执行和确认级命令已被硬阻断。"
-                    )
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="blocked",
-                            summary="shell safe_only 硬门控",
-                            output_preview=blocked_out,
-                        )
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=blocked_out, summary="shell safe_only 硬门控", status="blocked"),
-                        pitfall_code="SAFETY_BLOCKED",
-                    )
-                    continue
-
-                is_internal_artifact_doc = (
-                    tc.name == "doc_generate"
-                    and ctx.worker_mandate is not None
-                    and ctx.worker_mandate.surface_write_policy == "direct"
-                    and not str(ctx.worker_mandate.origin or "").startswith("event_trigger")
-                    and not str(args.get("output_path") or "").strip()
-                )
-                if risk == "confirm" and (
-                    (
-                        ctx.worker_mandate is not None
-                        and ctx.worker_mandate.origin == "explicit_user"
-                        and tc.name in _MANDATE_COVERED_WRITE_TOOLS
-                        and ctx.worker_mandate.writable_paths
-                    )
-                    or is_internal_artifact_doc
-                ):
-                    risk = "safe"
-
-                permission_decision = ctx.tool_permission(tc.name, risk)
-                if permission_decision == "block":
-                    blocked_out = (
-                        "BLOCKED: 当前 Agent 权限模式不允许执行该操作。"
-                        "请切换到变更前确认、自主模式或完全访问后重试。"
-                    )
-                    trace_steps.append(
-                        ToolTraceStep(
-                            step=step_idx,
-                            tool_name=tc.name,
-                            arguments=args,
-                            risk_level="blocked",
-                            status="blocked",
-                            summary="Agent 权限模式阻断",
-                            output_preview=blocked_out,
-                        )
-                    )
-                    working_messages.append(
-                        {"role": "tool", "tool_call_id": tc.id, "content": blocked_out}
-                    )
-                    error_key = _error_key(tc.name, args)
-                    _record_error(error_key)
-                    _finish_tool(
-                        tool_handle,
-                        ToolResult(ok=False, output=blocked_out, summary="Agent 权限模式阻断", status="blocked"),
-                        pitfall_code="SAFETY_BLOCKED",
-                    )
-                    continue
-
                 if call_idx in parallel_groups:
-                    # First member of a contiguous read-only run: fan out the
-                    # whole run now. Later members reuse the cached results.
                     parallel_results.update(
                         await self._run_parallel_group(
-                            group=parallel_groups[call_idx],
-                            calls=res.tool_calls,
-                            registry=registry,
-                            ctx=ctx,
-                            step_idx=step_idx,
-                            limit=limit,
-                            parent_span_id=model_span_id,
+                            group=parallel_groups[call_idx], calls=res.tool_calls,
+                            registry=registry, ctx=ctx, step_idx=step_idx,
+                            limit=limit, parent_span_id=model_span_id,
                         )
                     )
-
-                is_event_trigger = bool(
-                    ctx.worker_mandate is not None
-                    and str(ctx.worker_mandate.origin or "").startswith("event_trigger")
-                )
-                scope_key = None if is_event_trigger else tool.approval_scope_key(args)
-                if risk == "confirm" and permission_decision == "confirm" and not (
-                    scope_key is not None and ctx.is_session_approved(scope_key)
-                ):
-                    max_approvals = (
-                        int(getattr(ctx.worker_mandate, "max_approval_requests", 10))
-                        if ctx.worker_mandate is not None
-                        else 10
+                outcome = parallel_results.pop(call_idx, None)
+                if outcome is None:
+                    outcome = await self._execute_call(
+                        tc, registry=registry, ctx=ctx, step_idx=step_idx,
+                        limit=limit, parent_span_id=model_span_id, observe=False,
                     )
-                    if is_event_trigger and approval_request_count >= max_approvals:
-                        denied_out = (
-                            "DENIED: 事件触发任务已达单次审批请求上限，已自动中止后续高危动作。"
-                        )
-                        trace_steps.append(
-                            ToolTraceStep(
-                                step=step_idx,
-                                tool_name=tc.name,
-                                arguments=args,
-                                risk_level=risk,
-                                status="denied",
-                                summary="超出事件审批请求上限",
-                                output_preview=denied_out,
-                            )
-                        )
-                        working_messages.append(
-                            {"role": "tool", "tool_call_id": tc.id, "content": denied_out}
-                        )
-                        _finish_tool(
-                            tool_handle,
-                            ToolResult(ok=False, output=denied_out, summary="超出事件审批请求上限", status="denied"),
-                            pitfall_code="APPROVAL_DENIED",
-                        )
-                        continue
-                    approval_request_count += 1
-                    summary = tool.format_approval_summary(args)
-                    details = tool.format_approval_details(args)
-                    await ctx.emit_status(
-                        "running",
-                        tc.name,
-                        f"等待确认：{summary}",
-                        step_idx,
-                        limit,
-                    )
-                    approved, remember = await ctx.request_approval(
-                        tool_name=tc.name,
-                        risk_level=risk,
-                        summary=summary,
-                        details=details,
-                    )
-                    if is_event_trigger:
-                        remember = False
-                    if ctx.is_cancelled():
-                        raise asyncio.CancelledError("Turn cancelled during approval wait")
-                    if approved and remember and scope_key is not None:
-                        ctx.mark_session_approved(scope_key)
-                    if not approved:
-                        await ctx.emit_status(
-                            "error",
-                            tc.name,
-                            f"已拒绝/超时：{tc.name}",
-                            step_idx,
-                            limit,
-                        )
-                        denied_out = (
-                            "DENIED: 用户拒绝或审批超时，未执行该操作。"
-                            "请尊重用户决定并直接汇报情况，不要重复请求同一操作。"
-                        )
-                        trace_steps.append(
-                            ToolTraceStep(
-                                step=step_idx,
-                                tool_name=tc.name,
-                                arguments=args,
-                                risk_level=risk,
-                                status="denied",
-                                summary="用户拒绝或超时",
-                                output_preview=denied_out,
-                            )
-                        )
-                        working_messages.append(
-                            {"role": "tool", "tool_call_id": tc.id, "content": denied_out}
-                        )
-                        _finish_tool(
-                            tool_handle,
-                            ToolResult(ok=False, output=denied_out, summary="用户拒绝或超时", status="denied"),
-                            pitfall_code="APPROVAL_DENIED",
-                        )
-                        continue
-
-                batched = parallel_results.pop(call_idx, None)
-                if batched is not None:
-                    # The read-only group already executed (and emitted its
-                    # ordered "running" events) before this iteration.
-                    result, elapsed_ms = batched
-                else:
-                    await ctx.emit_status(
-                        "running",
-                        tc.name,
-                        tool.format_status_label(args),
-                        step_idx,
-                        limit,
-                    )
-                    t0 = time.perf_counter()
-                    app_lock = None
-                    app_lock_blocked = False
-                    app_key = _ROUTER_APP_LOCKS.get(tc.name)
-                    if (
-                        app_key
-                        and ctx.worker_mandate is None
-                        and ctx.memory_backend is not None
-                        and hasattr(ctx.memory_backend, "acquire_resource_lock")
-                    ):
-                        owner = f"router:{ctx.turn_id}"
-                        acquired = False
-                        for attempt in range(5):
-                            acquired = await ctx.memory_backend.acquire_resource_lock(
-                                app_key, owner, mode="exclusive", lease_seconds=60.0
-                            )
-                            if acquired:
-                                break
-                            if attempt < 4:
-                                await asyncio.sleep(0.4)
-                        if acquired:
-                            app_lock = (ctx.memory_backend, app_key, owner)
-                        else:
-                            app_lock_blocked = True
-                            result = ToolResult(
-                                ok=False,
-                                output=(
-                                    "SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，"
-                                    "请稍后重试，或使用 task_inspect 查看后台任务进展。"
-                                ),
-                                summary="应用忙，稍后重试",
-                                status="error",
-                            )
-                    if not app_lock_blocked:
-                        cache_hit_result = None
-                        wiki_root = self._wiki_root_for(ctx)
-                        if (
-                            self.result_cache is not None
-                            and getattr(tool, "concurrency_safe", False)
-                            and self.result_cache.is_cacheable(tc.name)
-                        ):
-                            cache_hit_result = self.result_cache.get(
-                                tc.name, args, wiki_root=wiki_root
-                            )
-                        if cache_hit_result is not None:
-                            result = cache_hit_result
-                        else:
-                            try:
-                                with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
-                                    result = await tool.execute(args, ctx)
-                            except asyncio.CancelledError:
-                                raise
-                            except Exception as exc:
-                                logger.exception("Tool execution failed unexpectedly: tool=%s", tc.name)
-                                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-                                result = ToolResult(
-                                    ok=False,
-                                    output=f"工具执行发生异常: {safe_err}",
-                                    summary=f"异常: {type(exc).__name__}",
-                                    status="error",
-                                )
-                            finally:
-                                if app_lock is not None:
-                                    backend, key, owner = app_lock
-                                    try:
-                                        await backend.release_resource_lock(key, owner)
-                                    except Exception:
-                                        logger.debug("Failed releasing router app lock %s", key)
-                            if self.result_cache is not None and result.ok:
-                                if (
-                                    getattr(tool, "concurrency_safe", False)
-                                    and self.result_cache.is_cacheable(tc.name)
-                                ):
-                                    self.result_cache.put(
-                                        tc.name, args, result, wiki_root=wiki_root
-                                    )
-                                elif not getattr(tool, "concurrency_safe", False):
-                                    self.result_cache.invalidate_for_write(tc.name)
-                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-
+                result = outcome.result
+                args = outcome.plan.arguments
+                tool = outcome.plan.tool
+                risk = outcome.plan.risk
+                error_key = outcome.error_key
+                elapsed_ms = outcome.elapsed_ms
                 # Tools may run their own budgeted Critic/Decision calls. Fold
                 # those newly recorded usages into this loop's result so the
                 # Worker usage ledger persists them as well as enforcing budget.
@@ -1313,13 +1009,6 @@ class ToolExecutor:
                     _reset_tool_errors(tc.name)
                 else:
                     _record_error(error_key)
-                if tool_handle is not None:
-                    _finish_tool(
-                        tool_handle, result, elapsed_ms=elapsed_ms,
-                        pitfall_code=(
-                            "LOOP_REPEAT" if _error_count(error_key) >= 2 else None
-                        ),
-                    )
 
                 await ctx.emit_status(
                     "completed" if result.ok else "error",
@@ -1329,33 +1018,11 @@ class ToolExecutor:
                     limit,
                 )
                 result_meta = result.metadata if isinstance(result.metadata, dict) else {}
-                trace_steps.append(
-                    ToolTraceStep(
-                        step=step_idx,
-                        tool_name=tc.name,
-                        arguments=args,
-                        risk_level=risk,
-                        status=result.status if not result.ok else "ok",
-                        summary=result.summary,
-                        output_preview=result.output[:300],
-                        elapsed_ms=elapsed_ms,
-                        media_paths=[
-                            str(item)
-                            for item in (result_meta.get("media_paths") or [])
-                            if str(item).strip()
-                        ],
-                        media_items=[
-                            dict(item)
-                            for item in (result_meta.get("media_items") or [])
-                            if isinstance(item, dict)
-                        ],
-                        sources=[
-                            dict(item)
-                            for item in (result_meta.get("sources") or [])
-                            if isinstance(item, dict)
-                        ],
-                    )
-                )
+                self._finish_tool(ctx, outcome.plan.handle, result, elapsed_ms=elapsed_ms,
+                                  pitfall=outcome.plan.pitfall or (
+                                      "LOOP_REPEAT" if not result.ok and _error_count(error_key) >= 2 else None))
+                outcome.trace_step.elapsed_ms = elapsed_ms
+                trace_steps.append(outcome.trace_step)
                 dup_ref = (
                     self.observation_store.find_duplicate(tc.name, result.output)
                     if (self.observation_store is not None and result.ok)
@@ -1416,6 +1083,15 @@ class ToolExecutor:
                 )
                 if ctx.on_step_complete is not None:
                     await ctx.on_step_complete(step_idx, trace_steps[-1])
+                await self._observe_result(ctx, outcome.plan, result, outcome.trace_step)
+                drain = getattr(self._hook_bus_for(ctx), "drain_result_observations", None)
+                if callable(drain):
+                    try:
+                        drained = drain(max_items=None)
+                        if inspect.isawaitable(drained):
+                            await drained
+                    except Exception:
+                        logger.debug("Could not drain result observations", exc_info=True)
                 if _error_count(error_key) >= 2:
                     logger.warning(
                         "Circuit breaker tripped for tool=%s after 2 repeated failed calls",
@@ -1462,8 +1138,25 @@ class ToolExecutor:
                     if incoming_steers:
                         steered_messages.extend(incoming_steers)
 
-            if tools_schema is None and any(tc.name == "tool_expand" for tc in res.tool_calls):
-                schema = _resolve_active_schema()
+            if any(tc.name == "tool_expand" for tc in res.tool_calls):
+                fresh_schema = registry.to_openai_tools()
+                if tools_schema is None:
+                    schema = fresh_schema
+                else:
+                    existing_names = {
+                        str((item.get("function") or {}).get("name") or "")
+                        for item in schema
+                    }
+                    schema = [
+                        *schema,
+                        *[
+                            item for item in fresh_schema
+                            if str((item.get("function") or {}).get("name") or "") not in existing_names
+                        ],
+                    ]
+                ctx.expanded_tool_names = [
+                    tool.name for tool in registry.list_active_tools()
+                ]
                 base_tools_tokens = estimate_tools_tokens(schema)
             if steered_messages:
                 working_messages.append(
@@ -1608,6 +1301,491 @@ class ToolExecutor:
             final_messages=[dict(m) for m in working_messages],
         )
 
+    @staticmethod
+    def _freeze(value: Any) -> Any:
+        if isinstance(value, dict):
+            return MappingProxyType({str(k): ToolExecutor._freeze(v) for k, v in value.items()})
+        if isinstance(value, list):
+            return tuple(ToolExecutor._freeze(v) for v in value)
+        if isinstance(value, set):
+            return frozenset(ToolExecutor._freeze(v) for v in value)
+        return value
+
+    @staticmethod
+    def _thaw(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: ToolExecutor._thaw(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [ToolExecutor._thaw(v) for v in value]
+        return value
+
+    @staticmethod
+    def _digest(tool_name: str, arguments: Dict[str, Any]) -> str:
+        raw = json.dumps({"tool": tool_name, "arguments": arguments}, ensure_ascii=False,
+                         sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _error_key(tool_name: str, arguments: Dict[str, Any]) -> str:
+        return ToolExecutor._digest(tool_name, arguments)
+
+    def _hook_bus_for(self, ctx: ToolExecutionContext) -> Any:
+        return (getattr(ctx, "plugin_hook_bus", None)
+                or getattr(getattr(ctx, "plugin_kernel", None), "hook_bus", None)
+                or self.hook_bus)
+
+    @staticmethod
+    def _plugin_identity(tool: Any) -> tuple[str, str, Any]:
+        attrs = ("plugin_effect", "plugin_permissions", "plugin_id", "generation_hash", "config_epoch")
+        if not any(hasattr(tool, attr) for attr in attrs):
+            return "", "", 0
+        return (str(getattr(tool, "plugin_id", "") or ""),
+                str(getattr(tool, "generation_hash", "") or ""),
+                getattr(tool, "config_epoch", 0))
+
+    @staticmethod
+    def _hook_value(result: Any, name: str, default: Any = None) -> Any:
+        if isinstance(result, dict):
+            return result.get(name, default)
+        return getattr(result, name, default)
+
+    async def _hook(self, bus: Any, point: str, *args: Any, scope: Any = None, **kwargs: Any) -> Any:
+        if bus is None:
+            return None
+        fn = getattr(bus, point, None)
+        if not callable(fn):
+            return None
+        try:
+            value = fn(*args, scope=scope, **kwargs)
+            if inspect.isawaitable(value):
+                value = await value
+            return value
+        except TypeError:
+            # Older/test buses may not accept scope. Do not retry arbitrary
+            # handler TypeErrors: only adapt the bus call signature.
+            try:
+                sig = inspect.signature(fn)
+            except (TypeError, ValueError):
+                raise
+            if "scope" not in sig.parameters and not any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                value = fn(*args, **kwargs)
+                return await value if inspect.isawaitable(value) else value
+            raise
+
+    async def _preflight_call(
+        self, tc: Any, registry: ToolRegistry, ctx: ToolExecutionContext,
+        step_idx: int, limit: int, parent_span_id: str = "", run_pre_hook: bool = False,
+    ) -> "_CallPlan":
+        name = str(tc.name)
+        try:
+            parsed = json.loads(tc.arguments_json) if str(tc.arguments_json or "").strip() else {}
+        except (TypeError, ValueError):
+            parsed = None
+        arguments = parsed if isinstance(parsed, dict) else {}
+        tool = registry.get(name)
+        handle = ctx.start_trace_span(
+            component=f"tool:{name}", parent_span_id=parent_span_id or ctx.parent_span_id,
+            summary=f"工具调用 {name}", input_preview=tc.arguments_json,
+        )
+        plan = _CallPlan(tc=tc, tool=tool, arguments=arguments, handle=handle,
+                         digest=self._digest(name, arguments), plugin_id="",
+                         generation_hash="", config_epoch=0, scope=None,
+                         exec_meta={"tool_call_id": tc.id, "argument_digest": self._digest(name, arguments),
+                                    "step": step_idx})
+        if not isinstance(parsed, dict):
+            return self._block_plan(plan, "Error: invalid JSON arguments for tool '%s'." % name,
+                                    "工具参数不是合法 JSON 对象", "TOOL_SCHEMA_ERROR", "error")
+        if tool is None:
+            return self._block_plan(plan, f"Error: tool '{name}' is not registered.",
+                                    "未注册工具", "TOOL_SCHEMA_ERROR", "error")
+        # Validate against the exact schema exposed to the model. Native schemas
+        # remain backwards-compatible; plugins use strict fail-closed validation.
+        try:
+            from jsonschema import Draft202012Validator
+            Draft202012Validator(tool.parameters_schema).validate(arguments)
+        except ImportError:
+            if plan.plugin_id:
+                return self._block_plan(plan, "BLOCKED: JSON Schema validator unavailable.",
+                                        "Schema 校验不可用", "TOOL_SCHEMA_ERROR", "blocked")
+        except Exception as exc:
+            return self._block_plan(plan, f"Error: invalid arguments for tool '{name}': {exc}",
+                                    "工具参数未通过 JSON Schema 校验", "TOOL_SCHEMA_ERROR", "error")
+
+        if ctx.allowed_tools is not None and name not in ctx.allowed_tools:
+            return self._block_plan(plan, f"BLOCKED: 工具 `{name}` 不在当前 allowed_tools 白名单内。",
+                                    "超出 allowed_tools 白名单", "PATH_MANDATE_VIOLATION", "blocked")
+        if ctx.worker_mandate is not None:
+            from brain.worker import validate_tool_allowed
+            reason = validate_tool_allowed(tool_name=name, arguments=arguments,
+                                           mandate=ctx.worker_mandate,
+                                           allowed_tools=ctx.allowed_tools, tool=tool)
+            if reason:
+                return self._block_plan(plan, f"BLOCKED: {reason}", "超出 Worker mandate",
+                                        "PATH_MANDATE_VIOLATION", "blocked")
+
+        plan.plugin_id, plan.generation_hash, plan.config_epoch = self._plugin_identity(tool)
+        if plan.plugin_id or hasattr(tool, "plugin_effect"):
+            from brain.plugins.effects import authorize_tool_effect
+            policies = [p for p in (ctx.worker_mandate, getattr(ctx, "event_mandate_policy", None),
+                                    getattr(ctx, "session_policy", None)) if p is not None]
+            if not policies:
+                # An absent mandate is not an implicit grant for plugin effects.
+                policies = [getattr(ctx, "worker_mandate", None)]
+            decision = authorize_tool_effect(
+                getattr(tool, "plugin_effect", {}),
+                parameters_schema=tool.parameters_schema, arguments=arguments,
+                policies=[p for p in policies if p is not None],
+                permissions=getattr(tool, "plugin_permissions", None),
+                path_variables=getattr(tool, "plugin_path_variables", None),
+            )
+            if not decision.allowed:
+                return self._block_plan(plan, "BLOCKED: " + "; ".join(decision.reasons),
+                                        "插件 ToolEffect 权限交集拒绝", "PATH_MANDATE_VIOLATION", "blocked")
+            plan.exec_meta["effect_decision"] = decision
+
+        if ctx.tool_argument_narrowing:
+            from brain.skills.profile_merge import check_argument_narrowing
+            reason = check_argument_narrowing(name, arguments, ctx.tool_argument_narrowing)
+            if reason:
+                return self._block_plan(plan, f"BLOCKED: {reason}", "超出 WorkerProfile 参数收窄",
+                                        "PATH_MANDATE_VIOLATION", "blocked")
+        try:
+            risk = tool.classify_risk(arguments)
+        except Exception as exc:
+            return self._block_plan(plan, f"BLOCKED: risk classification failed: {exc}",
+                                    "风险分类失败", "SAFETY_BLOCKED", "blocked")
+        plan.risk = risk
+        plan.frozen_args = self._freeze(arguments)
+        plan.exec_meta.update({"risk_level": risk, "plugin_id": plan.plugin_id,
+                               "generation_hash": plan.generation_hash,
+                               "config_epoch": plan.config_epoch})
+        plan.scope = getattr(ctx, "plugin_scope", None) or getattr(ctx, "scoped_plugin_view", None)
+        if plan.scope is not None and plan.plugin_id:
+            plan.exec_meta["plugin_scope"] = plan.scope
+        if risk == "blocked":
+            return self._block_plan(plan, "BLOCKED: 该命令或操作命中系统安全红线，已被硬拦截拒绝执行。",
+                                    "命中安全红线已拦截", "SAFETY_BLOCKED", "blocked")
+        if (name == "shell_exec" and ctx.worker_mandate is not None
+                and ctx.worker_mandate.shell_policy == "safe_only" and risk != "safe"):
+            return self._block_plan(plan, "BLOCKED: shell_policy=safe_only 仅允许免确认的只读安全命令。",
+                                    "shell safe_only 硬门控", "SAFETY_BLOCKED", "blocked")
+        internal_doc = (name == "doc_generate" and ctx.worker_mandate is not None
+                        and ctx.worker_mandate.surface_write_policy == "direct"
+                        and not str(ctx.worker_mandate.origin or "").startswith("event_trigger")
+                        and not str(arguments.get("output_path") or "").strip())
+        if risk == "confirm" and (
+            (ctx.worker_mandate is not None and ctx.worker_mandate.origin == "explicit_user"
+             and name in _MANDATE_COVERED_WRITE_TOOLS and ctx.worker_mandate.writable_paths)
+            or internal_doc
+        ):
+            plan.risk = "safe"
+        permission = ctx.tool_permission(name, plan.risk)
+        plan.exec_meta["permission_decision"] = permission
+        if permission == "block":
+            return self._block_plan(plan, "BLOCKED: 当前 Agent 权限模式不允许执行该操作。",
+                                    "Agent 权限模式阻断", "SAFETY_BLOCKED", "blocked")
+        is_event = bool(ctx.worker_mandate is not None
+                        and str(ctx.worker_mandate.origin or "").startswith("event_trigger"))
+        plan.approval_scope = None if is_event else tool.approval_scope_key(arguments)
+        plan.needs_approval = bool(plan.risk == "confirm" and permission == "confirm"
+                                   and not (plan.approval_scope and ctx.is_session_approved(plan.approval_scope)))
+        plan.ask_user = name == "ask_user" and getattr(ctx, "_on_ask_user", None) is not None
+        if run_pre_hook and not plan.pending_result:
+            plan.pre_decision = await self._hook(self._hook_bus_for(ctx), "pre_execute",
+                                                 name, plan.frozen_args, plan.risk,
+                                                 plan.exec_meta, scope=plan.scope)
+            plan.pre_done = True
+            action = str(self._hook_value(plan.pre_decision, "decision", self._hook_value(plan.pre_decision, "kind", self._hook_value(plan.pre_decision, "action", ""))) or "").lower()
+            pre_type = type(plan.pre_decision).__name__.lower()
+            if "ask" in pre_type:
+                action = "ask"
+            elif "deny" in pre_type:
+                action = "deny"
+            elif "cancel" in pre_type:
+                action = "cancel"
+            if action in ("pretoolask", "ask", "pre_tool_ask"):
+                plan.needs_approval = True
+            elif action in ("deny", "pretooldeny", "pre_tool_deny", "block", "cancel"):
+                reason = str(self._hook_value(plan.pre_decision, "reason", "插件拒绝执行"))
+                plan.pending_result = ToolResult(ok=False, output=f"BLOCKED: {reason}",
+                                                 summary="pre_execute 拒绝", status="blocked")
+                plan.pitfall = "PLUGIN_PRE_EXECUTE_DENIED"
+            elif plan.pre_decision is not None and not action:
+                plan.pending_result = ToolResult(ok=False, output="BLOCKED: pre_execute 返回了无效决策。",
+                                                 summary="pre_execute 决策无效", status="blocked")
+                plan.pitfall = "PLUGIN_PRE_EXECUTE_DENIED"
+        return plan
+
+    def _block_plan(self, plan: "_CallPlan", output: str, summary: str,
+                    pitfall: str, status: str) -> "_CallPlan":
+        plan.pending_result = ToolResult(ok=False, output=output, summary=summary, status=status)
+        plan.pitfall = pitfall
+        return plan
+
+    async def _execute_call(
+        self, tc: Any, *, registry: ToolRegistry, ctx: ToolExecutionContext,
+        step_idx: int, limit: int, parent_span_id: str = "", observe: bool = True,
+    ) -> "_CallOutcome":
+        plan = await self._preflight_call(tc, registry=registry, ctx=ctx, step_idx=step_idx,
+                                         limit=limit, parent_span_id=parent_span_id)
+        return await self._execute_plan(plan, registry=registry, ctx=ctx,
+                                        step_idx=step_idx, limit=limit, observe=observe)
+
+    async def execute_tool_call(
+        self, tc: Any, *, registry: ToolRegistry, ctx: ToolExecutionContext,
+        step_idx: int = 1, limit: int = 1, parent_span_id: str = "",
+    ) -> ToolResult:
+        """Public single-call entry point for subagent, batch and PTC callers.
+
+        Model-loop policy (fan-out, circuit breaking, escalation and checkpoint
+        budgeting) deliberately remains in ``run``; this primitive owns exactly
+        one tool call and its common finalizer.
+        """
+        outcome = await self._execute_call(
+            tc, registry=registry, ctx=ctx, step_idx=step_idx, limit=limit,
+            parent_span_id=parent_span_id, observe=True,
+        )
+        drain = getattr(self._hook_bus_for(ctx), "drain_result_observations", None)
+        if callable(drain):
+            try:
+                drained = drain(max_items=None)
+                if inspect.isawaitable(drained):
+                    await drained
+            except Exception:
+                logger.debug("Could not drain result observations", exc_info=True)
+        return outcome.result
+
+    async def _execute_plan(
+        self, plan: "_CallPlan", *, registry: ToolRegistry, ctx: ToolExecutionContext,
+        step_idx: int, limit: int, observe: bool = False,
+    ) -> "_CallOutcome":
+        tool = plan.tool
+        name = plan.tool_name
+        result = plan.pending_result
+        started = time.perf_counter()
+        cached = False
+        cacheable = False
+        cache_kwargs: Dict[str, Any] = {}
+        try:
+            if ctx.is_cancelled():
+                raise asyncio.CancelledError("Turn cancelled before tool execution")
+            if result is None:
+                bus = self._hook_bus_for(ctx)
+                pre = plan.pre_decision if plan.pre_done else await self._hook(bus, "pre_execute", name, plan.frozen_args,
+                                       plan.risk, plan.exec_meta, scope=plan.scope)
+                action = str(self._hook_value(pre, "decision", self._hook_value(pre, "kind", self._hook_value(pre, "action", ""))) or "").lower()
+                pre_type = type(pre).__name__.lower()
+                if "ask" in pre_type:
+                    action = "ask"
+                elif "deny" in pre_type:
+                    action = "deny"
+                elif "cancel" in pre_type:
+                    action = "cancel"
+                if action in ("pretoolask", "ask", "pre_tool_ask"):
+                    plan.needs_approval = True
+                elif action in ("deny", "pretooldeny", "pre_tool_deny", "block", "cancel"):
+                    result = ToolResult(ok=False, output="BLOCKED: " + str(self._hook_value(pre, "reason", "插件拒绝执行")),
+                                        summary="pre_execute 拒绝", status="blocked")
+                    plan.pitfall = str(self._hook_value(pre, "pitfall_code", "PLUGIN_PRE_EXECUTE_DENIED") or "PLUGIN_PRE_EXECUTE_DENIED")
+                elif pre is not None and not action:
+                    # Malformed safety-hook results fail closed.
+                    result = ToolResult(ok=False, output="BLOCKED: pre_execute 返回了无效决策。",
+                                        summary="pre_execute 决策无效", status="blocked")
+                    plan.pitfall = "PLUGIN_PRE_EXECUTE_DENIED"
+
+                if result is None and plan.needs_approval:
+                    is_event = bool(ctx.worker_mandate is not None
+                                    and str(ctx.worker_mandate.origin or "").startswith("event_trigger"))
+                    max_approvals = int(getattr(ctx.worker_mandate, "max_approval_requests", 10)) if ctx.worker_mandate else 10
+                    if is_event and getattr(ctx, "_phase2_approval_count", 0) >= max_approvals:
+                        result = ToolResult(ok=False, output="DENIED: 事件触发任务已达审批上限。",
+                                            summary="超出事件审批请求上限", status="denied")
+                        plan.pitfall = "APPROVAL_DENIED"
+                    else:
+                        if not hasattr(ctx, "_phase2_approval_count"):
+                            ctx._phase2_approval_count = 0
+                        ctx._phase2_approval_count += 1
+                        summary = tool.format_approval_summary(plan.arguments)
+                        await ctx.emit_status("running", name, f"等待确认：{summary}", step_idx, limit)
+                        approved, remember = await ctx.request_approval(
+                            tool_name=name, risk_level=plan.risk, summary=summary,
+                            details={**tool.format_approval_details(plan.arguments),
+                                     "argument_digest": plan.digest},
+                        )
+                        if is_event:
+                            remember = False
+                        if ctx.is_cancelled():
+                            raise asyncio.CancelledError("Turn cancelled during approval wait")
+                        if approved and remember and plan.approval_scope:
+                            ctx.mark_session_approved(plan.approval_scope)
+                        if not approved:
+                            result = ToolResult(ok=False, output="DENIED: 用户拒绝或审批超时，未执行该操作。",
+                                                summary="用户拒绝或超时", status="denied")
+                            plan.pitfall = "APPROVAL_DENIED"
+
+                if result is None:
+                    denial = await self._hook(bus, "guard", name, plan.frozen_args,
+                                              plan.exec_meta, scope=plan.scope)
+                    if denial is not None:
+                        result = ToolResult(ok=False, output="BLOCKED: " + str(self._hook_value(denial, "reason", "guard 拒绝")),
+                                            summary="guard 拒绝", status="blocked")
+                        plan.pitfall = str(self._hook_value(denial, "pitfall_code", "PLUGIN_GUARD_DENIED") or "PLUGIN_GUARD_DENIED")
+
+                if result is None:
+                    cache_kwargs = {"wiki_root": self._wiki_root_for(ctx)}
+                    if plan.plugin_id:
+                        cache_kwargs.update(plugin_id=plan.plugin_id, generation_hash=plan.generation_hash,
+                                            config_epoch=plan.config_epoch)
+                    cacheable = (self.result_cache is not None
+                                 and (not plan.plugin_id or (bool(getattr(tool, "read_only", False))
+                                                              and plan.risk == "safe"))
+                                 and bool(getattr(tool, "is_concurrency_safe", lambda a: getattr(tool, "concurrency_safe", False))(plan.arguments))
+                                 and self.result_cache.is_cacheable(name, **({"plugin_id": plan.plugin_id} if plan.plugin_id else {})))
+                    if cacheable:
+                        cached_result = self.result_cache.get(name, plan.arguments, **cache_kwargs)
+                    else:
+                        cached_result = None
+                    if cached_result is not None:
+                        result = cached_result
+                        cached = True
+                    else:
+                        await ctx.emit_status("running", name, tool.format_status_label(plan.arguments), step_idx, limit)
+                        app_lock = None
+                        app_key = _ROUTER_APP_LOCKS.get(name)
+                        app_busy = False
+                        if (app_key and ctx.worker_mandate is None and ctx.memory_backend is not None
+                                and hasattr(ctx.memory_backend, "acquire_resource_lock")):
+                            owner = f"router:{ctx.turn_id}"
+                            acquired = False
+                            for attempt in range(5):
+                                acquired = await ctx.memory_backend.acquire_resource_lock(
+                                    app_key, owner, mode="exclusive", lease_seconds=60.0)
+                                if acquired:
+                                    break
+                                if attempt < 4:
+                                    await asyncio.sleep(0.4)
+                            if acquired:
+                                app_lock = (ctx.memory_backend, app_key, owner)
+                            else:
+                                app_busy = True
+                                result = ToolResult(ok=False, output="SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，请稍后重试。",
+                                                    summary="应用忙，稍后重试", status="error")
+                        if not app_busy:
+                            try:
+                                with tool_trace_context(ctx, parent_span_id=trace_span_id(plan.handle)):
+                                    result = await tool.execute(self._thaw(plan.arguments), ctx)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:
+                                logger.exception("Tool execution failed unexpectedly: tool=%s", name)
+                                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                                result = ToolResult(ok=False, output=f"工具执行发生异常: {safe_err}",
+                                                    summary=f"异常: {type(exc).__name__}", status="error")
+                            finally:
+                                if app_lock is not None:
+                                    backend, key, owner = app_lock
+                                    try:
+                                        await backend.release_resource_lock(key, owner)
+                                    except Exception:
+                                        logger.debug("Failed releasing router app lock %s", key)
+                        if self.result_cache is not None and not getattr(tool, "concurrency_safe", False):
+                            self.result_cache.invalidate_for_write(name)
+
+                has_result = result is not None
+                if result is None:
+                    result = ToolResult(ok=False, output="工具未返回有效结果。", summary="空工具结果", status="error")
+                if has_result:
+                    try:
+                        post = await self._hook(bus, "post_execute", name, plan.frozen_args,
+                                                result, plan.exec_meta, scope=plan.scope)
+                    except Exception:
+                        logger.warning("Non-security post_execute failed; preserving result", exc_info=True)
+                        post = None
+                    post_action = str(self._hook_value(post, "kind", self._hook_value(post, "action", "")) or "").lower()
+                    if "block" in type(post).__name__.lower():
+                        post_action = "block"
+                    elif post is not None and not post_action:
+                        post_action = "allow"
+                    if post_action in ("posttoolblock", "block", "deny"):
+                        result = ToolResult(ok=False, output=str(self._hook_value(post, "feedback", "post_execute 拒绝结果")),
+                                            summary="post_execute 拒绝", status="blocked")
+                        plan.pitfall = str(self._hook_value(post, "pitfall_code", "PLUGIN_POST_EXECUTE_BLOCKED") or "PLUGIN_POST_EXECUTE_BLOCKED")
+                    elif post is not None and not post_action:
+                        logger.warning("Ignoring malformed non-security post_execute result for %s", name)
+                    contexts = self._hook_value(post, "additional_contexts", ()) or ()
+                    if result.ok and isinstance(contexts, (tuple, list)):
+                        extra = [str(item) for item in contexts if str(item).strip()]
+                        if extra:
+                            result.output += "\n\n" + "\n".join(extra)
+                    # Cache publication is strictly after post_execute accepts.
+                    result.output = ctx.config.redact_secrets(result.output)
+                    if cacheable and result.ok and not cached:
+                        self.result_cache.put(name, plan.arguments, result, **cache_kwargs)
+        except asyncio.CancelledError:
+            result = ToolResult(ok=False, output="CANCELLED: 工具调用已取消。", summary="工具调用已取消", status="cancelled")
+            elapsed = int((time.perf_counter() - started) * 1000)
+            step = self._trace_step(plan, result, step_idx, elapsed)
+            self._finish_tool(ctx, plan.handle, result, elapsed_ms=elapsed, pitfall="CANCELLED")
+            await self._observe_result(ctx, plan, result, step)
+            raise
+        except Exception as exc:
+            # Hook infrastructure failures in the pre/guard security path deny;
+            # unexpected errors are converted into observable tool errors.
+            logger.exception("Single-call pipeline failed: tool=%s", name)
+            safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+            result = ToolResult(ok=False, output=f"BLOCKED: 工具管线安全失败: {safe_err}",
+                                summary="工具管线失败", status="blocked")
+            plan.pitfall = "PLUGIN_PIPELINE_FAILED"
+        elapsed = int((time.perf_counter() - started) * 1000)
+        step = self._trace_step(plan, result, step_idx, elapsed, cached=cached)
+        if observe:
+            self._finish_tool(ctx, plan.handle, result, elapsed_ms=elapsed, pitfall=plan.pitfall)
+        await ctx.emit_status("completed" if result.ok else "error", name,
+                              result.summary or f"{name} 完成", step_idx, limit)
+        if observe:
+            await self._observe_result(ctx, plan, result, step)
+        return _CallOutcome(plan, result, step, self._error_key(name, plan.arguments), elapsed)
+
+    @staticmethod
+    def _trace_step(plan: "_CallPlan", result: ToolResult, step_idx: int,
+                    elapsed_ms: int = 0, *, cached: bool = False) -> ToolTraceStep:
+        meta = result.metadata if isinstance(result.metadata, dict) else {}
+        return ToolTraceStep(
+            step=step_idx, tool_name=plan.tool_name, arguments=plan.arguments,
+            risk_level=plan.risk or "blocked", status=result.status if not result.ok else "ok",
+            summary=result.summary, output_preview=result.output[:300], elapsed_ms=elapsed_ms,
+            media_paths=[str(i) for i in (meta.get("media_paths") or []) if str(i).strip()],
+            media_items=[dict(i) for i in (meta.get("media_items") or []) if isinstance(i, dict)],
+            sources=[dict(i) for i in (meta.get("sources") or []) if isinstance(i, dict)],
+        )
+
+    def _finish_tool(self, ctx: ToolExecutionContext, handle: Any, result: ToolResult,
+                     *, elapsed_ms: int, pitfall: Optional[str] = None) -> None:
+        outcome = ("ok" if result.ok else result.status if result.status in
+                   ("blocked", "denied", "wasted", "retried") else "error")
+        finish_trace_span(ctx.config, handle, outcome=outcome, pitfall_code=pitfall,
+                          summary=result.summary, output_preview=result.output,
+                          metrics={"duration_ms": elapsed_ms})
+
+    async def _observe_result(self, ctx: ToolExecutionContext, plan: "_CallPlan",
+                        result: ToolResult, step: ToolTraceStep) -> None:
+        bus = self._hook_bus_for(ctx)
+        if bus is None:
+            return
+        try:
+            fn = getattr(bus, "observe_result", None)
+            if not callable(fn):
+                return
+            value = fn(self._freeze(step), self._freeze(result), scope=plan.scope)
+            if inspect.isawaitable(value):
+                # PluginHookBus.observe_result only enqueues; handlers are drained
+                # separately under their synchronous observer budget.
+                await value
+        except Exception:
+            logger.debug("tools/result observer failed", exc_info=True)
+
     def _is_parallel_eligible(
         self,
         tc: Any,
@@ -1628,6 +1806,8 @@ class ToolExecutor:
         except (TypeError, ValueError):
             return False
         if not isinstance(raw_args, dict):
+            return False
+        if ctx.allowed_tools is not None and tc.name not in ctx.allowed_tools:
             return False
         if ctx.worker_mandate is not None:
             from brain.worker import validate_tool_allowed
@@ -1702,149 +1882,62 @@ class ToolExecutor:
         step_idx: int,
         limit: int,
         parent_span_id: str = "",
-    ) -> Dict[int, tuple[ToolResult, int]]:
-        """Execute one read-only group concurrently, preserving per-call timing.
-
-        Status events are emitted in model order *before* the fan-out; the
-        caller writes messages/traces back in model order afterwards. This
-        keeps UI ordering, tool_call_id pairing and trace semantics identical
-        to the serial path.
-        """
-        if ctx.is_cancelled():
-            raise asyncio.CancelledError("Turn cancelled before parallel tool batch")
+    ) -> Dict[int, "_CallOutcome"]:
+        """Preflight every member, then use the single-call pipeline concurrently."""
+        plans = [await self._preflight_call(
+            calls[i], registry=registry, ctx=ctx, step_idx=step_idx, limit=limit,
+            parent_span_id=parent_span_id or ctx.parent_span_id,
+            run_pre_hook=True,
+        ) for i in group]
+        # Approval and Ask are serial barriers. Early errors are finalized here;
+        # an approval/Ask member falls back to the normal serial caller.
+        if any(p.needs_approval or p.ask_user for p in plans):
+            early: Dict[int, "_CallOutcome"] = {}
+            for index, plan in zip(group, plans):
+                if plan.pending_result is not None and not plan.needs_approval and not plan.ask_user:
+                    result = plan.pending_result
+                    step = self._trace_step(plan, result, step_idx)
+                    self._finish_tool(ctx, plan.handle, result, elapsed_ms=0, pitfall=plan.pitfall)
+                    early[index] = _CallOutcome(plan, result, step,
+                                                self._error_key(plan.tool_name, plan.arguments), 0)
+            return early
         parallel_handle = ctx.start_trace_span(
             component="tool_batch",
             parent_span_id=parent_span_id or ctx.parent_span_id,
             summary=f"并行只读工具批次（{len(group)} 个）",
             metrics={"tool_calls": len(group)},
         )
-        parallel_started = time.perf_counter()
-        for idx in group:
-            tc = calls[idx]
-            tool = registry.get(tc.name)
-            if tool is None:
-                continue
-            await ctx.emit_status(
-                "running",
-                tc.name,
-                tool.format_status_label(tc.parsed_arguments()),
-                step_idx,
-                limit,
-            )
-
+        started = time.perf_counter()
         semaphore = asyncio.Semaphore(_READONLY_PARALLEL_LIMIT)
 
-        async def _execute_one(index: int) -> tuple[ToolResult, int]:
-            tc = calls[index]
-            tool = registry.get(tc.name)
-            args = tc.parsed_arguments()
-            tool_handle = ctx.start_trace_span(
-                component=f"tool:{tc.name}",
-                parent_span_id=parent_span_id or ctx.parent_span_id,
-                summary=f"并行工具调用 {tc.name}",
-                input_preview=tc.arguments_json,
-            )
-            if tool is None:
-                result = ToolResult(
-                    ok=False,
-                    output=f"Error: tool '{tc.name}' is not registered.",
-                    summary="未注册工具",
-                    status="error",
-                )
-                finish_trace_span(
-                    ctx.config, tool_handle, outcome="error", summary=result.summary,
-                    output_preview=result.output, pitfall_code="TOOL_SCHEMA_ERROR",
-                )
-                return result, 0
+        async def _one(plan: "_CallPlan") -> "_CallOutcome":
             async with semaphore:
                 if ctx.is_cancelled():
-                    raise asyncio.CancelledError(
-                        "Turn cancelled during parallel tool batch"
-                    )
-                t0 = time.perf_counter()
-                wiki_root = self._wiki_root_for(ctx)
-                cached = (
-                    self.result_cache.get(tc.name, args, wiki_root=wiki_root)
-                    if (
-                        self.result_cache is not None
-                        and getattr(tool, "concurrency_safe", False)
-                        and self.result_cache.is_cacheable(tc.name)
-                    )
-                    else None
-                )
-                if cached is not None:
-                    result = cached
-                else:
-                    try:
-                        with tool_trace_context(ctx, parent_span_id=trace_span_id(tool_handle)):
-                            result = await tool.execute(args, ctx)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        logger.exception(
-                            "Parallel tool execution failed unexpectedly: tool=%s",
-                            tc.name,
-                        )
-                        safe_err = ctx.config.redact_secrets(
-                            f"{type(exc).__name__}: {exc}"
-                        )
-                        result = ToolResult(
-                            ok=False,
-                            output=f"工具执行发生异常: {safe_err}",
-                            summary=f"异常: {type(exc).__name__}",
-                            status="error",
-                        )
-                    if (
-                        self.result_cache is not None
-                        and result.ok
-                        and getattr(tool, "concurrency_safe", False)
-                        and self.result_cache.is_cacheable(tc.name)
-                    ):
-                        self.result_cache.put(tc.name, args, result, wiki_root=wiki_root)
-                elapsed_ms = int((time.perf_counter() - t0) * 1000)
-                finish_trace_span(
-                    ctx.config, tool_handle,
-                    outcome="ok" if result.ok else "error",
-                    summary=result.summary, output_preview=result.output,
-                    metrics={
-                        "duration_ms": elapsed_ms,
-                        **({"cache_hit": True} if cached is not None else {}),
-                    },
-                )
-                return result, elapsed_ms
+                    raise asyncio.CancelledError("Turn cancelled during parallel tool batch")
+                return await self._execute_plan(plan, registry=registry, ctx=ctx,
+                                                 step_idx=step_idx, limit=limit)
 
-        gathered = await asyncio.gather(
-            *(_execute_one(index) for index in group),
-            return_exceptions=True,
-        )
-        results: Dict[int, tuple[ToolResult, int]] = {}
+        gathered = await asyncio.gather(*(_one(p) for p in plans), return_exceptions=True)
+        results: Dict[int, "_CallOutcome"] = {}
         for index, item in zip(group, gathered):
-            if isinstance(item, BaseException):
-                if isinstance(item, asyncio.CancelledError):
-                    raise item
-                tc = calls[index]
-                safe_err = ctx.config.redact_secrets(
-                    f"{type(item).__name__}: {item}"
-                )
-                results[index] = (
-                    ToolResult(
-                        ok=False,
-                        output=f"工具执行发生异常: {safe_err}",
-                        summary=f"异常: {type(item).__name__}",
-                        status="error",
-                    ),
-                    0,
-                )
-            else:
+            if isinstance(item, asyncio.CancelledError):
+                raise item
+            if not isinstance(item, BaseException):
                 results[index] = item
+                continue
+            plan = plans[group.index(index)]
+            safe_err = ctx.config.redact_secrets(f"{type(item).__name__}: {item}")
+            result = ToolResult(ok=False, output=f"工具执行发生异常: {safe_err}",
+                                summary=f"异常: {type(item).__name__}", status="error")
+            step = self._trace_step(plan, result, step_idx)
+            self._finish_tool(ctx, plan.handle, result, elapsed_ms=0)
+            results[index] = _CallOutcome(plan, result, step, self._error_key(plan.tool_name, plan.arguments), 0)
         finish_trace_span(
             ctx.config, parallel_handle,
-            outcome="ok" if all(result.ok for result, _ in results.values()) else "error",
+            outcome="ok" if all(o.result.ok for o in results.values()) else "error",
             summary=f"并行只读工具批次完成（{len(results)} 个）",
-            metrics={
-                "duration_ms": int((time.perf_counter() - parallel_started) * 1000),
-                "tool_calls": len(results),
-            },
+            metrics={"duration_ms": int((time.perf_counter() - started) * 1000),
+                     "tool_calls": len(results)},
         )
         return results
 

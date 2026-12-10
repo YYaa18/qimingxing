@@ -23,6 +23,7 @@ _MANDATE_EXEMPT = {
     "trust_tier",  # provenance/security ceiling, never profile-selectable
     "disallow_tools",  # hard deny ceiling; profiles may only add restrictions
     "max_approval_requests",  # frozen approval budget, not a profile capability
+    "allowed_plugins",  # event-trigger code-plugin allowlist, never profile-selectable
 }
 
 # Router surface is a static KV prefix contract. Adding a tool here is a
@@ -61,6 +62,7 @@ _EXPECTED_ROUTER_TOOLS = {
     "task_dispatch",
     "task_followup",
     "task_inspect",
+    "tool_expand",
     "trace_inspect",
     "trigger_manage",
     "web_image_search",

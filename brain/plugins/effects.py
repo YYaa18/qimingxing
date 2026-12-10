@@ -361,8 +361,6 @@ def authorize_tool_effect(
         reasons.append("Write path supplied without write_fs")
 
     if effect.network:
-        if not policy_list:
-            reasons.append("Network requires an execution policy")
         if not network:
             reasons.append("Network denied by policy")
         if not domains:

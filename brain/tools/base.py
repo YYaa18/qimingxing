@@ -178,6 +178,9 @@ class ToolResult:
     summary: str = ""
     status: str = "ok"  # "ok" | "blocked" | "denied" | "error" | "cancelled"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Optional plugin extensions must remain last for positional compatibility.
+    structured_value: Optional[Any] = None
+    card_intent: Optional[Dict[str, Any]] = None
 
 
 ScreenUnderstandInvoker = Callable[[str], Awaitable[ToolResult]]
@@ -244,6 +247,10 @@ class ToolExecutionContext:
         client_skill_catalog: Optional[Any] = None,
         parent_span_id: str = "",
         subagent_depth: int = 0,
+        plugin_hook_bus: Any = None,
+        plugin_kernel: Any = None,
+        plugin_scope: Any = None,
+        scoped_plugin_view: Any = None,
     ) -> None:
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
@@ -288,6 +295,10 @@ class ToolExecutionContext:
         self.client_skill_catalog = client_skill_catalog
         self.parent_span_id = parent_span_id
         self.subagent_depth = max(0, int(subagent_depth))
+        self.plugin_hook_bus = plugin_hook_bus
+        self.plugin_kernel = plugin_kernel
+        self.plugin_scope = plugin_scope if plugin_scope is not None else scoped_plugin_view
+        self.scoped_plugin_view = scoped_plugin_view if scoped_plugin_view is not None else plugin_scope
 
     def start_trace_span(self, *, component: str, phase: str = "execute", parent_span_id: Optional[str] = None, **kwargs: Any) -> Any:
         try:
@@ -447,6 +458,9 @@ class Tool(ABC):
     # read-only batch. Shared-state tools (browser page, app locks), writes and
     # interactive tools must keep the default serial barrier.
     concurrency_safe: bool = False
+    # Explicit read-only declaration for plugin/subagent admission. Native tools
+    # retain their existing concurrency-based behavior unless they opt in.
+    read_only: bool = False
 
     def classify_risk(self, arguments: Dict[str, Any]) -> RiskLevel:
         return self.default_risk

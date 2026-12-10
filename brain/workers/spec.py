@@ -72,6 +72,8 @@ class WorkerToolsSpec(BaseModel):
     disable_tools: List[str] = Field(default_factory=list)
     pinned_skills: List[str] = Field(default_factory=list)
     mcp_servers: List[str] = Field(default_factory=list)
+    plugins: List[str] = Field(default_factory=list)
+    disable_plugins: List[str] = Field(default_factory=list)
 
     def resolved_tool_names(self, *, shell_policy: ShellPolicy = "deny") -> List[str]:
         """Return a deterministic, sorted tool list (KV/Prefix Cache safe)."""
@@ -131,14 +133,24 @@ class WorkerSpec(BaseModel):
         for pack in self.tools.allowed_packs:
             if pack.startswith("mcp:"):
                 continue
+            if pack.startswith("plugin:") and SLUG_RE.fullmatch(pack[7:]):
+                continue
             if pack not in WORKER_PACK_TOOLS:
                 raise ValueError(f"未知 Worker 能力包: {pack}")
+        for plugin_id in self.tools.plugins:
+            if not SLUG_RE.fullmatch(plugin_id):
+                raise ValueError(f"无效插件 ID: {plugin_id}")
+        for plugin_id in self.tools.disable_plugins:
+            if not SLUG_RE.fullmatch(plugin_id):
+                raise ValueError(f"无效禁用插件 ID: {plugin_id}")
         known_tools: Set[str] = {
             t for pack_tools in WORKER_PACK_TOOLS.values() for t in pack_tools
         }
         known_tools.update({"ask_user", "plan_update"})
         for name in [*self.tools.enable_tools, *self.tools.disable_tools]:
             if name.startswith("mcp__"):
+                continue
+            if "__" in name and SLUG_RE.fullmatch(name.split("__", 1)[0]) and SLUG_RE.fullmatch(name.split("__", 1)[1]):
                 continue
             if name not in known_tools:
                 raise ValueError(f"未知工具名称: {name}")
@@ -154,6 +166,10 @@ class WorkerSpec(BaseModel):
         from brain.worker import WorkerMandate
 
         packs = list(self.tools.allowed_packs)
+        for plugin_id in self.tools.plugins:
+            tag = f"plugin:{plugin_id}"
+            if tag not in packs:
+                packs.append(tag)
         for server in self.tools.mcp_servers:
             tag = f"mcp:{server}"
             if tag not in packs:

@@ -25,6 +25,7 @@ from brain.worker_stages.formatting import build_worker_initial_messages
 from brain.worker_stages.mandate import (
     mark_legacy_bulk_tools_deferred,
     mark_mcp_tools_deferred,
+    mark_plugin_tools_deferred,
 )
 from brain.workers.dry_run import apply_worker_spec_tool_policy
 from brain.workers.spec import WorkerSpec
@@ -58,6 +59,7 @@ def assemble_worker_registry(
             ShellTool(replace(config.tools.shell, default_cwd=str(worktree_path)))
         )
     mark_mcp_tools_deferred(sub_registry)
+    mark_plugin_tools_deferred(sub_registry)
     if not mandate.allowed_packs:
         mark_legacy_bulk_tools_deferred(sub_registry)
     subagent_disabled = bool(

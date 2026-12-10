@@ -182,6 +182,7 @@ class EventMandatePolicy:
     max_cost_cny: float = 0.50
     max_approval_requests: int = 2
     egress_policy: str = "deny"
+    allowed_plugins: Tuple[str, ...] = ()
 
     @classmethod
     def for_trust_tier(
@@ -189,8 +190,10 @@ class EventMandatePolicy:
         trust_tier: TrustTier,
         *,
         allowed_domains: Optional[Iterable[str]] = None,
+        allowed_plugins: Optional[Iterable[str]] = None,
     ) -> "EventMandatePolicy":
         tier = str(trust_tier or "untrusted_external").strip().lower()
+        plugin_allowlist = tuple(sorted({str(item).strip() for item in (allowed_plugins or ()) if str(item).strip()}))
         if tier == "local_event":
             return cls(
                 trust_tier="local_event",
@@ -203,6 +206,7 @@ class EventMandatePolicy:
                 max_cost_cny=1.0,
                 max_approval_requests=2,
                 egress_policy="deny",
+                allowed_plugins=plugin_allowlist,
             )
         if tier == "verified_webhook":
             has_domains = bool([d for d in (allowed_domains or ()) if str(d).strip()])
@@ -217,6 +221,7 @@ class EventMandatePolicy:
                 max_cost_cny=0.80,
                 max_approval_requests=2,
                 egress_policy="allowlist_only" if has_domains else "deny",
+                allowed_plugins=plugin_allowlist,
             )
         return cls(
             trust_tier="untrusted_external",
@@ -251,6 +256,13 @@ class EventMandatePolicy:
             packs = [
                 p for p in packs if p not in {"dev_ops", "browser_auto", "external_skills"}
             ]
+        if self.allowed_plugins:
+            packs = [
+                p for p in packs
+                if not p.startswith("plugin:") or p[7:] in self.allowed_plugins
+            ]
+        else:
+            packs = [p for p in packs if not p.startswith("plugin:")]
         merged_disallow = sorted(set(src.disallow_tools) | set(self.disallow_tools))
         # Surface write policy can only get stricter: direct -> propose_diff -> read_only
         write_rank = {"read_only": 0, "propose_diff": 1, "direct": 2}
@@ -299,6 +311,7 @@ class EventMandatePolicy:
             max_approval_requests=min(
                 src.max_approval_requests, self.max_approval_requests
             ),
+            allowed_plugins=list(self.allowed_plugins),
         )
 
 

@@ -188,13 +188,13 @@ brain/plugins/
 
 ### 5.4 Phase 2 验收门禁
 
-- [ ] 串行、并行批次与子代理 Hook 执行顺序一致；审批摘要与实际执行参数 digest 100% 一致。
-- [ ] `guard` 单调拒绝不可被覆写，缓存命中路径同样经过 `guard`；安全 Hook 超时/抛错严格拒绝执行。
-- [ ] 事件触发任务在空 `allowed_packs` 下绝不回退全工具面。
-- [ ] 插件安装、启停、重载前后，5 个 `ROUTER_TOOL_BUCKETS` 的 canonical Schema 字节零变化。
-- [ ] macOS 真机 Seatbelt 验证：Tier-1 插件读取 `~/.ssh`、写未授权目录、直接 `socket/urllib` 连公网或连 `127.0.0.1:18790` Brain API 全部被内核阻断；仅声明内的 `allowed_domains` 可经宿主 `host.http_fetch` 访问，且重定向到 `127.0.0.1`/私网 IP 被宿主拦截。
-- [ ] Windows / 无硬沙箱模拟环境下 Tier-1 与 `hooks.json` 严格 Fail-Closed。
-- [ ] Checkpoint 崩溃恢复不扩权、不自动重放未确认副作用工具、不覆盖既有 `obs_xxx` 证据文件。
+- [x] 串行、并行批次与子代理 Hook 执行顺序一致；审批摘要与实际执行参数 digest 100% 一致。
+- [x] `guard` 单调拒绝不可被覆写，缓存命中路径同样经过 `guard`；安全 Hook 超时/抛错严格拒绝执行。
+- [x] 事件触发任务在空 `allowed_packs` 下绝不回退全工具面。
+- [x] 插件安装、启停、重载前后，5 个 `ROUTER_TOOL_BUCKETS` 的 canonical Schema 字节零变化。
+- [x] macOS 真机 Seatbelt 验证：Tier-1 插件读取 `~/.ssh`、写未授权目录、直接 `socket/urllib` 连公网或连 `127.0.0.1:18790` Brain API 全部被内核阻断；仅声明内的 `allowed_domains` 可经宿主 `host.http_fetch` 访问，且重定向到 `127.0.0.1`/私网 IP 被宿主拦截。
+- [x] Windows / 无硬沙箱模拟环境下 Tier-1 与 `hooks.json` 严格 Fail-Closed。
+- [x] Checkpoint 崩溃恢复不扩权、不自动重放未确认副作用工具、不覆盖既有 `obs_xxx` 证据文件。
 
 ---
 

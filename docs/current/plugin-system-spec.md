@@ -345,10 +345,10 @@ class ToolResult:
 - [x] 通过 `prepare → commit → command → reload → upgrade → rollback → uninstall` 全链路、LIFO 零残留与 0-LLM 调用验收。
 
 ### Phase 2：唯一调用管线、Hook 总线、Scope 与 Tier-1 硬沙箱
-- [ ] 收口 `ToolExecutor` 唯一单次调用管线（串行/并行/子代理/batch-map 共用），追加 `ToolResult(structured_value, card_intent)` 并完成结果缓存 epoch 版本化。
-- [ ] 实现 `PluginHookBus`（安全 Hook Fail-Closed）、双执行链 `ScopedPluginView` 对称传递、事件任务强制 `strict_packs=True` 及 Checkpoint v2（含 `ObservationStore.next_seq` 与副作用防重放标记）。
-- [ ] 实现 `SandboxedPluginBridge`（macOS Seatbelt `strict_exec` 全局 `(deny network*)` + `stdio` RPC `host.http_fetch` 域名/防 SSRF 代理；Windows Fail-Closed）与沙箱化 `compat_hooks_bridge`。
-- [ ] 通过 `ROUTER_TOOL_BUCKETS` 字节零变化、审批/执行参数 digest 一致性、`guard` 单调性及真机 Seatbelt 文件/回环网络阻断验收。
+- [x] 收口 `ToolExecutor` 唯一单次调用管线（串行/并行/子代理/batch-map 共用），追加 `ToolResult(structured_value, card_intent)` 并完成结果缓存 epoch 版本化。
+- [x] 实现 `PluginHookBus`（安全 Hook Fail-Closed）、双执行链 `ScopedPluginView` 对称传递、事件任务强制 `strict_packs=True` 及 Checkpoint v2（含 `ObservationStore.next_seq` 与副作用防重放标记）。
+- [x] 实现 `SandboxedPluginBridge`（macOS Seatbelt `strict_exec` 全局 `(deny network*)` + `stdio` RPC `host.http_fetch` 域名/防 SSRF 代理；Windows Fail-Closed）与沙箱化 `compat_hooks_bridge`。
+- [x] 通过 `ROUTER_TOOL_BUCKETS` 字节零变化、审批/执行参数 digest 一致性、`guard` 单调性及真机 Seatbelt 文件/回环网络阻断验收。
 
 ### Phase 3：原生 SwiftUI 管理面、分级审批与确定性卡片动作
 - [ ] 实现 `PluginsSettingsPane`、`PluginConfigFormView`、`pluginInstallScanCard` 长按审批、Composer 指令分组、Worker Studio `plugin:<id>` 选择及确定性卡片动作路由。

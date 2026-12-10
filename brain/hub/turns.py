@@ -871,6 +871,13 @@ class TurnStreamMixin:
         if hasattr(conn, "active_thread_id"):
             conn.active_thread_id = active_session_id or None
         finalizer.bind_thread(active_session_id)
+        from brain.plugins.scope import serialize_scope_set
+
+        plugin_scope = None
+        if self.plugin_kernel is not None:
+            resolve_scope = getattr(self.plugin_kernel, "resolve_session_scope", None)
+            if callable(resolve_scope):
+                plugin_scope = resolve_scope(active_session_id)
 
         trace_id = f"trc_{turn_id}"
         trace_emitter = resolve_trace_emitter(self)
@@ -1076,6 +1083,7 @@ class TurnStreamMixin:
                         origin_turn_id=turn_id,
                         parent_span_id=root_span_id,
                         trace_emitter=trace_emitter,
+                        plugin_scope=serialize_scope_set(plugin_scope),
                     )
                     await self._emit_direct_guidance(
                         conn,
@@ -1358,6 +1366,8 @@ class TurnStreamMixin:
                 context_refs=context_refs or (),
             )
             turn_extra_tools = set(self.router_extra_tool_names)
+            if self.plugin_kernel is not None:
+                turn_extra_tools.update(self.plugin_kernel.router_tool_names(plugin_scope))
             if effective_selected_skill_ids:
                 turn_extra_tools.update({"skill_load", "skill_discover"})
             self.router_tool_registry = build_router_registry(
@@ -1396,6 +1406,10 @@ class TurnStreamMixin:
                 client_skill_catalog=self.client_skill_catalog,
                 max_tokens=max(0, int(getattr(resolved_budget, "skills_cap", 0) or 0)),
             )
+            if self.plugin_kernel is not None:
+                plugin_catalog = self.plugin_kernel.router_catalog_prompt(plugin_scope)
+                if plugin_catalog:
+                    extra_l3_sections.append(plugin_catalog)
             built = self.context_builder.build(
                 user_text=user_text,
                 user_content=user_content,
@@ -1682,6 +1696,8 @@ class TurnStreamMixin:
                     parent_span_id=root_span_id,
                     selected_skill_ids=effective_selected_skill_ids,
                     client_skill_catalog=self.client_skill_catalog,
+                    plugin_scope=plugin_scope,
+                    plugin_hook_bus=getattr(self.plugin_kernel, "hook_bus", None),
                 )
                 run_kwargs: Dict[str, Any] = {
                     "messages": messages,
@@ -1735,6 +1751,7 @@ class TurnStreamMixin:
                         "origin_turn_id": turn_id,
                         "parent_span_id": root_span_id,
                         "trace_emitter": trace_emitter,
+                        "plugin_scope": serialize_scope_set(plugin_scope),
                     }
                     if effective_selected_skill_ids:
                         esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
@@ -1751,26 +1768,43 @@ class TurnStreamMixin:
                         has_images=built.stats.has_image_input,
                     )
             else:
-                stream_kwargs: Dict[str, Any] = {"profile_name": profile.name}
-                try:
-                    stream_params = inspect.signature(self.llm_router.stream_chat).parameters
-                except (TypeError, ValueError):
-                    stream_params = {}
-                if "thinking_effort" in stream_params:
-                    stream_kwargs["thinking_effort"] = thinking_effort
-                if "on_reasoning_delta" in stream_params:
-                    stream_kwargs["on_reasoning_delta"] = _queue_reasoning_delta
-                async for chunk in self.llm_router.stream_chat(messages, **stream_kwargs):
-                    await _finish_reasoning_stream()
-                    events = parser.feed(chunk)
-                    await self._emit_parser_events(
-                        conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
-                        collected_cards=collected_cards,
-                        collected_card_payloads=collected_card_payloads,
-                        on_text_delta=_queue_text_delta,
-                        flush_pending_text=_drain_text_delta_buffer,
-                        finalizer=finalizer,
+                hook_bus = getattr(self.plugin_kernel, "hook_bus", None)
+                plugin_pre_reject = ""
+                if hook_bus is not None:
+                    pre_step = await hook_bus.pre_step(
+                        {"step": 1, "turn_id": turn_id, "session_id": active_session_id},
+                        user_text,
+                        (),
+                        scope=plugin_scope,
                     )
+                    if pre_step.__class__.__name__ == "PreStepReject" or getattr(pre_step, "decision", None) == "reject":
+                        plugin_pre_reject = str(getattr(pre_step, "notice", "") or "插件已拒绝本轮执行。")
+                    else:
+                        for block in getattr(pre_step, "extra_l3_blocks", ()) or ():
+                            messages.append({"role": "system", "content": str(block)})
+                if plugin_pre_reject:
+                    await _on_text_delta(plugin_pre_reject)
+                else:
+                    stream_kwargs: Dict[str, Any] = {"profile_name": profile.name}
+                    try:
+                        stream_params = inspect.signature(self.llm_router.stream_chat).parameters
+                    except (TypeError, ValueError):
+                        stream_params = {}
+                    if "thinking_effort" in stream_params:
+                        stream_kwargs["thinking_effort"] = thinking_effort
+                    if "on_reasoning_delta" in stream_params:
+                        stream_kwargs["on_reasoning_delta"] = _queue_reasoning_delta
+                    async for chunk in self.llm_router.stream_chat(messages, **stream_kwargs):
+                        await _finish_reasoning_stream()
+                        events = parser.feed(chunk)
+                        await self._emit_parser_events(
+                            conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
+                            collected_cards=collected_cards,
+                            collected_card_payloads=collected_card_payloads,
+                            on_text_delta=_queue_text_delta,
+                            flush_pending_text=_drain_text_delta_buffer,
+                            finalizer=finalizer,
+                        )
                 if self.llm_router.last_usage is not None:
                     turn_usages.append(self.llm_router.last_usage)
                     self.context_builder.observe_prompt_usage(
@@ -1836,6 +1870,52 @@ class TurnStreamMixin:
                             pass
 
             raw_assistant_reply = "".join(collected_spoken).strip()
+            hook_bus = getattr(self.plugin_kernel, "hook_bus", None)
+            stopping_fn = getattr(hook_bus, "stopping", None)
+            if (
+                not use_tools
+                and not plugin_pre_reject
+                and callable(stopping_fn)
+            ):
+                steer = await stopping_fn(
+                    {"turn_id": turn_id, "session_id": active_session_id},
+                    raw_assistant_reply,
+                    turn_id=turn_id,
+                    stage="turn",
+                    scope=plugin_scope,
+                )
+                if steer is not None and str(getattr(steer, "prompt", "") or "").strip():
+                    messages.append({"role": "assistant", "content": raw_assistant_reply})
+                    messages.append({
+                        "role": "system",
+                        "content": "[实时纠偏指令/steer] " + str(steer.prompt),
+                    })
+                    parser = StreamParser()
+                    async for chunk in self.llm_router.stream_chat(messages, **stream_kwargs):
+                        await _finish_reasoning_stream()
+                        events = parser.feed(chunk)
+                        await self._emit_parser_events(
+                            conn, turn_id, events, seq, collected_spoken,
+                            on_spoken_delta=_enqueue_tts_delta,
+                            collected_cards=collected_cards,
+                            collected_card_payloads=collected_card_payloads,
+                            on_text_delta=_queue_text_delta,
+                            flush_pending_text=_drain_text_delta_buffer,
+                            finalizer=finalizer,
+                        )
+                    tail_events = parser.finish()
+                    await self._emit_parser_events(
+                        conn, turn_id, tail_events, seq, collected_spoken,
+                        on_spoken_delta=_enqueue_tts_delta,
+                        collected_cards=collected_cards,
+                        collected_card_payloads=collected_card_payloads,
+                        on_text_delta=_queue_text_delta,
+                        flush_pending_text=_drain_text_delta_buffer,
+                        finalizer=finalizer,
+                    )
+                    raw_assistant_reply = "".join(collected_spoken).strip()
+                    if self.llm_router.last_usage is not None:
+                        turn_usages.append(self.llm_router.last_usage)
             card_markdown = "\n\n".join(
                 str(item.get("content_markdown") or "").strip()
                 for item in collected_card_payloads
