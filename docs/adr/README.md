@@ -11,5 +11,6 @@
 | [0005 Connector Catalog & Event Triggers](0005-connector-catalog-and-event-driven-triggers.md) | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 | proposed |
 | [0006 Unified Conversation Kernel](0006-unified-conversation-kernel.md) | 统一对话内核（`thread_id == session_id`）、双表面投影与 `/api/threads` 契约 | accepted |
 | [0008 Plugin Host & Sandboxed Trust Tiers](0008-plugin-host-and-sandboxed-trust-tiers.md) | 可逆插件宿主、三级信任分层、不可变代际与单调安全执行契约 | accepted |
+| [0009 DSH-Compatible Plugin Store](0009-dsh-compatible-plugin-store.md) | 独立 Public 商店仓库、官方目录、安全下载与复用本地审批 | accepted |
 
 当前接口契约见 [docs/current/protocol-*.md](../current)。

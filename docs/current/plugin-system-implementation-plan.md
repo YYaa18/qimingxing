@@ -2,14 +2,14 @@
 kind: plan
 status: current
 applies_to: v2.4.0+
-baseline: 2e7b6d5
+baseline: 4d83eb9
 last_verified: 2026-12-10
 ---
 
 # 插件系统实施计划（二次交叉 Review 定稿版）
 
-> **实施完成｜Phase 0–4 已按本计划提交并通过验收；性能数字为受控微基准，Windows 仅验证 Fail-Closed 契约。**
-> 适用基线：`v2.4.0+ + feat/plugin-system@2e7b6d5`｜最后核对：`2026-12-10`
+> **实施完成｜Phase 0–5 已按本计划提交并通过验收；性能数字为受控微基准，Windows 仅验证 Fail-Closed 契约。**
+> 适用基线：`v2.4.0+ + feat/plugin-store@4d83eb9`｜最后核对：`2026-12-10`
 > 关联规格：[插件系统架构与改造规格清单](plugin-system-spec.md)、[脉络级可观测框架草案](meridian-observability-framework-spec.md)、[ADR-0001 Host Capability](../adr/0001-host-capability-bridge.md)、[ADR-0005 连接器与事件触发器](../adr/0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](../adr/0006-unified-conversation-kernel.md)、[安全模型](../../SECURITY.md)、[编码红线](../../CODING_STANDARDS.md)
 
 ## 1. 目标与边界
@@ -257,6 +257,13 @@ brain/plugins/
 - [x] 插件连续超时自动 `degraded` 与重载后 `recovered` 状态流转准确、告警去重不刷屏。
 
 Phase 4 性能证据（`tests/test_plugin_phase4_performance.py`）：24 次结构化调用累计上下文 `87,211 → 6,921 tokens`（减少 `92.06%`）；真实 TraceEmitter 准入 `p95 ≈ 0.015–0.017ms`；以固定 `5ms` 模拟 Provider 延迟、五轮中位任务总量计算，增量约 `0.28%`。该证据不冒充外部真实 LLM E2E。
+
+### Phase 5：DSH 兼容插件商店与在线分发
+
+- [x] 独立 Public `qmx-plugin-store` 仓库提供目录 Schema、确定性 ZIP 构建、CI 与首个 DSH 兼容包。
+- [x] 启明星后端安全拉取官方目录、流式下载 Release Asset、校验 ZIP/tree digest，并复用现有 prepare/commit 审批链路。
+- [x] 原生设置页提供「已安装 / 在线商店」视图，支持安装、更新、离线缓存与错误状态。
+- [x] 从公开商店完成真实在线安装、Worker 任务、更新与回滚验收；主应用每日契约工作流通过。
 
 ---
 

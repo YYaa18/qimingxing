@@ -2,14 +2,14 @@
 kind: spec
 status: current
 applies_to: v2.4.0+
-baseline: 2e7b6d5
+baseline: 4d83eb9
 last_verified: 2026-12-10
 ---
 
 # 启明星插件系统架构与改造规格清单（DSH 机制引入方案）
 
 > **当前参考｜Phase 0–4 已实现并通过本仓库回归与 macOS 真机沙箱验收；Windows 仅验证 Fail-Closed 契约。**
-> 适用基线：`v2.4.0+ + feat/plugin-system@2e7b6d5`｜最后核对：`2026-12-10`
+> 适用基线：`v2.4.0+ + feat/plugin-store@4d83eb9`｜最后核对：`2026-12-10`
 > 关联规范：[当前架构](architecture.md)、[安全模型](../../SECURITY.md)、[编码红线](../../CODING_STANDARDS.md)、[ADR-0001 Host Capability](../adr/0001-host-capability-bridge.md)、[ADR-0002 Surface 协议](../adr/0002-live-doc-workbench-and-surface-protocol.md)、[ADR-0005 连接器与事件触发器](../adr/0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](../adr/0006-unified-conversation-kernel.md)、[脉络级可观测框架草案](meridian-observability-framework-spec.md)、[实施计划（二次交叉 Review 定稿版）](plugin-system-implementation-plan.md)、[UI Catalog 规范](../agents/ui-catalog.md)
 
 ---
@@ -328,6 +328,17 @@ class ToolResult:
    - `QMXChatComposer` 置顶 `/快捷指令` 分组，`WorkersCenterView` 支持勾选 `plugin:<id>`；
    - **WebKit 验收保真度**：`--dump-ui` headless 仅覆盖原生 SwiftUI 布局；`QMXInteractiveHTMLView` 插件卡片必须通过安装版真机真实 WebKit 交互验收。
 
+### 6.4 DSH 兼容插件商店与在线分发
+
+1. **独立商店仓库**：`YYaa18/qmx-plugin-store` 保存经审核的 DSH 兼容包源码、`catalog.json`、Schema、确定性构建工具与 CI；不引入自建服务端。
+2. **固定官方来源**：Brain 只从官方 `raw.githubusercontent.com` 目录地址拉取元数据，并只接受该仓库 GitHub Releases 的插件下载路径；目录中的任意 URL 不能直接成为下载目标。
+3. **双重完整性校验**：下载前校验 ZIP 大小与 SHA-256，下载后由 `inspect_package()` 计算 normalized tree digest，并与目录中的 `tree_sha256` 比较。为兼容透明代理 fake-IP DNS，仅官方商店的固定 GitHub 域名允许 `198.18.0.0/15` 地址段，TLS 主机名校验与其他限制不变。
+4. **复用本地安装链路**：在线安装只负责下载与 `prepare`，仍必须经过现有一次性 challenge、权限审批、Tier 1/2 长按确认和 `commit`；不支持自动安装或静默更新。
+5. **兼容标签**：目录明确标注 DSH 上游包名、版本、固定 commit、许可和兼容等级；商店分发的是 QMX 兼容包，不声称可直接运行 DSH 原版插件。
+6. **离线与缓存**：目录缓存写入私有 `0700`/`0600` 路径，带获取时间；网络失败时展示缓存与离线状态，安装仍要求显式操作。
+
+详见 [ADR-0009 DSH 兼容插件商店与在线分发](../adr/0009-dsh-compatible-plugin-store.md)。
+
 ---
 
 ## 7. 分阶段实施 Checklist（Phase 0 – Phase 4）
@@ -357,3 +368,10 @@ class ToolResult:
 ### Phase 4：统一 Spill、Python 沙箱 PTC 与最小脉络探针
 - [x] 落地前后台统一 `4000-token` 脱敏 Spill、`PythonSandboxTool` 单任务 Unix Socket PTC（`qmx_runtime.call_tool` 走唯一调用管线 + 子 `TraceSpan` + 防递归）及最小 `ComponentRegistry` / `health_probe` 降级恢复闭环。
 - [x] 通过 20+ 次 PTC 批处理省流对比、审批/递归拦截、socket 清理及 Trace 热路径性能门禁（单工具 Span `p95 < 1ms`，长任务延迟增量 `< 1%`）。性能证据为受控微基准：24 次调用上下文累计减少 `92.06%`，Trace 准入 `p95 ≈ 0.015–0.017ms`，确定性模拟长任务延迟增量约 `0.28%`；不代表外部真实 LLM E2E。
+
+### Phase 5：DSH 兼容插件商店与在线分发
+
+- [x] 独立 Public `qmx-plugin-store` 仓库、目录 Schema、确定性 ZIP、CI 与 DSH 上游来源/许可记录。
+- [x] 官方目录缓存、安全流式下载、ZIP/tree 双 digest 校验、离线回退与现有 prepare/commit 审批复用。
+- [x] 原生「已安装 / 在线商店」视图、安装/更新状态、UI Catalog 与 Swift 回归。
+- [x] 真实在线安装 `dsh_fs_search`、Worker 搜索任务、`0.1.0 → 0.1.1` 更新与回滚验收；Trace 中两个插件工具 Span 均为 `ok`。
