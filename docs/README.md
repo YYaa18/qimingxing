@@ -48,6 +48,16 @@
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
 
+## 规划与设计草案（尚未实施）
+
+> 以下文档处于 `status: draft` 设计冻结阶段，尚未进入生产代码；AI 与开发者不得将其误读为当前已上线行为。
+
+| 文档 | 类型 | 状态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| [插件系统架构与改造规格](current/plugin-system-spec.md) | Spec | draft | 类 Cordis 可逆插件宿主、三级沙箱信任分层、Hook 总线、Python PTC 与原生管理面契约 |
+| [插件系统实施计划（二次交叉 Review 定稿版）](current/plugin-system-implementation-plan.md) | Plan | draft | Phase 0–4 实施顺序、两轮源码交叉 Review 修正项与验收门禁 |
+| [脉络级可观测性与自查框架规范](current/meridian-observability-framework-spec.md) | Spec | draft | `ComponentManifest`、`health_probe()` 与任务级脉络自查草案 |
+
 ## 历史与档案
 
 - [设计演化史](design-history/README.md)：产品论点、交互哲学、视觉与工作区演化。
