@@ -2927,6 +2927,206 @@
         "尚无独立截图；reference 仅表示源码可查阅，不代表视觉验收。"
       ],
       "verifiedAt": "2026-12-08"
+    },
+    {
+      "id": "swift.turn-status-lane",
+      "title": "统一对话轮次状态轨道",
+      "category": "workspace",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnStatusLane.swift",
+        "symbol": "TurnStatusLane"
+      },
+      "usage": {
+        "when": "在 QuickEntry 浮条或 Workspace 对话详情中呈现单轮对话的排队、思考（含可折叠推理链）、工具调用、流式输出、完成摘要或取消/错误状态。",
+        "notWhen": "页面级 loading/empty/error 状态（用 QMXPageStateView）或后台长任务执行透视时间线（用 TaskTraceXRayView）。",
+        "example": "TurnStatusLane(phase: phase, toolStatusText: toolStatus, reasoningText: reasoning, reasoningElapsedSec: elapsed, compact: true)"
+      },
+      "tokens": [
+        "semantic.light.surface.list",
+        "semantic.dark.surface.list",
+        "semantic.light.border.hairline",
+        "semantic.dark.border.hairline",
+        "semantic.light.accent.default",
+        "semantic.dark.accent.default",
+        "semantic.light.status.success",
+        "semantic.dark.status.success",
+        "semantic.light.status.warning",
+        "semantic.dark.status.warning",
+        "primitive.radius.control",
+        "primitive.space.sm"
+      ],
+      "variants": [
+        "compact",
+        "full"
+      ],
+      "states": [
+        "queued",
+        "thinking",
+        "tooling",
+        "streaming",
+        "completed-summary",
+        "reasoning-expanded",
+        "cancelled",
+        "error"
+      ],
+      "dependencies": [
+        "ConversationTurnPhase",
+        "QMXRingSpinner",
+        "QMXTheme",
+        "QMXTypography",
+        "QMXSpacing"
+      ],
+      "accessibility": [
+        "每个阶段同时使用图标与文字状态说明，不只依赖旋转指示器",
+        "思考过程折叠按钮暴露明确展开/收起符号并保留全文可选中"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnStatusLane.swift",
+          "label": "组件源码参考；尚无独立截图",
+          "appearance": "both",
+          "fidelity": "reference"
+        }
+      ],
+      "related": [
+        "swift.turn-action-bar",
+        "swift.turn-renderer",
+        "swift.design-system"
+      ],
+      "notes": [
+        "ADR-0006 统一对话内核共享状态原语，保证 QuickEntry 与 Workspace 状态反馈一致。",
+        "尚无独立截图；reference 仅表示源码可查阅。"
+      ],
+      "verifiedAt": "2026-12-10"
+    },
+    {
+      "id": "swift.turn-action-bar",
+      "title": "统一对话轮次操作栏",
+      "category": "workspace",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnActionBar.swift",
+        "symbol": "TurnActionBar"
+      },
+      "usage": {
+        "when": "在 QuickEntry 底部栏或 Workspace 回答下方提供统一的复制、沉淀为文档/表格、赞踩反馈、时间戳与打开工作区操作。",
+        "notWhen": "页面顶栏导航动作或卡片协议内自定义动作按钮（卡片动作使用 QMXOutputCardView）。",
+        "example": "TurnActionBar(isCopied: copied, promoteLabel: \"沉淀\", onCopy: copy, onPromote: promote, onRate: rate)"
+      },
+      "tokens": [
+        "semantic.light.text.secondary",
+        "semantic.dark.text.secondary",
+        "semantic.light.accent.default",
+        "semantic.dark.accent.default",
+        "semantic.light.status.success",
+        "semantic.dark.status.success",
+        "primitive.space.ms"
+      ],
+      "variants": [
+        "quick-entry-footer",
+        "workspace-turn-footer"
+      ],
+      "states": [
+        "default",
+        "disabled",
+        "copied",
+        "promoting",
+        "promoted",
+        "rated-up",
+        "rated-down"
+      ],
+      "dependencies": [
+        "QMXTheme",
+        "QMXTypography",
+        "QMXSpacing"
+      ],
+      "accessibility": [
+        "所有操作提供清晰文字或 help 提示",
+        "复制与沉淀完成状态同时变更图标与文案"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnActionBar.swift",
+          "label": "组件源码参考；尚无独立截图",
+          "appearance": "both",
+          "fidelity": "reference"
+        }
+      ],
+      "related": [
+        "swift.turn-status-lane",
+        "swift.turn-renderer",
+        "swift.design-system"
+      ],
+      "notes": [
+        "ADR-0006 统一对话内核共享操作原语，避免 QuickEntry 与 Workspace 各自维护复制/沉淀/反馈按钮。",
+        "尚无独立截图；reference 仅表示源码可查阅。"
+      ],
+      "verifiedAt": "2026-12-10"
+    },
+    {
+      "id": "swift.turn-renderer",
+      "title": "统一对话回答渲染器",
+      "category": "rich-content",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnRenderer.swift",
+        "symbol": "TurnRenderer"
+      },
+      "usage": {
+        "when": "在 QuickEntry（含展开历史）与 Workspace 对话流中以同一管线渲染 Markdown、代码围栏、图表/Mermaid 与行内表格。",
+        "notWhen": "可编辑文档（用 LiveDocEditorView）或非对话纯文本展示。",
+        "example": "TurnRenderer(text: turn.body, turnID: turn.id, isStreaming: isLive, settledOnly: !isLive, density: .full)"
+      },
+      "tokens": [
+        "semantic.light.text.primary",
+        "semantic.dark.text.primary",
+        "semantic.light.border.hairline",
+        "semantic.dark.border.hairline"
+      ],
+      "variants": [
+        "compact",
+        "full",
+        "live-streaming",
+        "settled-only"
+      ],
+      "states": [
+        "streaming",
+        "settled"
+      ],
+      "dependencies": [
+        "StreamingAnswerContentView",
+        "QMXMarkdownTable",
+        "MediaItem"
+      ],
+      "accessibility": [
+        "已落定内容保持全文可选中",
+        "代码围栏与表格沿用 StreamingAnswerContentView 的复制与放大入口"
+      ],
+      "previews": [
+        {
+          "path": "shell_macos/Sources/QimingxingUI/Features/Conversation/TurnRenderer.swift",
+          "label": "组件源码参考；尚无独立截图",
+          "appearance": "both",
+          "fidelity": "reference"
+        }
+      ],
+      "related": [
+        "swift.smart-answer-scroll",
+        "swift.rich-code-fence",
+        "swift.markdown-table"
+      ],
+      "notes": [
+        "ADR-0006 统一封装 StreamingAnswerContentView，已落定轮次通过 settledOnly 跳过流式揭示器开销。",
+        "尚无独立截图；reference 仅表示源码可查阅。"
+      ],
+      "verifiedAt": "2026-12-10"
     }
   ]
 }

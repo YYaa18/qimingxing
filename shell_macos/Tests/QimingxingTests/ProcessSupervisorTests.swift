@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import QimingxingUI
 
 final class ProcessSupervisorTests: XCTestCase {
@@ -23,7 +24,11 @@ final class ProcessSupervisorTests: XCTestCase {
         XCTAssertEqual(env["QIMINGXING_HTTP_BASE"], "http://127.0.0.1:18790")
         XCTAssertEqual(env["QIMINGXING_WS_URL"], "ws://127.0.0.1:18790/ws")
         XCTAssertEqual(env["QIMINGXING_APP_VERSION"], "1.9.0")
-        XCTAssertEqual(env["PATH"], "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        let pathEntries = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        XCTAssertTrue(pathEntries.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(pathEntries.contains("/usr/local/bin"))
+        XCTAssertTrue(pathEntries.contains("\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin"))
+        XCTAssertEqual(pathEntries.suffix(2), ["/usr/bin", "/bin"])
 
         // Explicit QIMINGXING_CONFIG in parent environment is preserved
         let customEnv = ProcessSupervisor.resolveBaseEnvironment(
@@ -97,8 +102,16 @@ final class ProcessSupervisorTests: XCTestCase {
     }
 
     @MainActor
-    func testSupervisorDefaultEndpointsAndIdempotentTerminate() {
-        let supervisor = ProcessSupervisor()
+    func testSupervisorDefaultEndpointsAndIdempotentTerminate() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qmx_supervisor_default_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let supervisor = ProcessSupervisor(
+            ownershipStore: BackendProcessOwnershipStore(
+                fileURL: tmp.appendingPathComponent("backend-processes.json")
+            )
+        )
         XCTAssertEqual(supervisor.httpBase, "http://\(supervisor.host):\(supervisor.port)")
         XCTAssertEqual(supervisor.wsURL, "ws://\(supervisor.host):\(supervisor.port)/ws")
         XCTAssertFalse(supervisor.brainRunning)
@@ -106,5 +119,121 @@ final class ProcessSupervisorTests: XCTestCase {
         supervisor.terminateAll()
         XCTAssertFalse(supervisor.brainRunning)
         XCTAssertFalse(supervisor.sensesRunning)
+    }
+
+    func testBackendOwnershipRecordRoundTripAndServiceIsolation() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qmx_ownership_test_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = BackendProcessOwnershipStore(fileURL: tmp.appendingPathComponent("backend-processes.json"))
+        let record = BackendProcessRecord(
+            service: .brain,
+            pid: 1234,
+            pgid: 1234,
+            nonce: UUID(),
+            startedAt: Date(timeIntervalSince1970: 100)
+        )
+
+        store.update(record)
+        XCTAssertEqual(store.load().brain, record)
+        XCTAssertNil(store.load().senses)
+
+        store.remove(service: .brain)
+        XCTAssertNil(store.load().brain)
+    }
+
+    func testBackendProcessInspectorRequiresMatchingIdentity() {
+        let record = BackendProcessRecord(
+            service: .brain,
+            pid: 1234,
+            pgid: 1234,
+            nonce: UUID(uuidString: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA")!,
+            startedAt: Date(timeIntervalSince1970: 100)
+        )
+        let matchingNonce = record.nonce.uuidString
+        let matchingInspector = BackendProcessInspector(
+            command: { _ in "/python -m brain.main" },
+            environment: { _ in "QIMINGXING_PROCESS_NONCE=\(matchingNonce)" },
+            groupID: { _ in 1234 }
+        )
+        XCTAssertTrue(matchingInspector.owns(record))
+
+        let mismatchedInspector = BackendProcessInspector(
+            command: { _ in "/python -m brain.main" },
+            environment: { _ in "QIMINGXING_PROCESS_NONCE=BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB" },
+            groupID: { _ in 1234 }
+        )
+        XCTAssertFalse(mismatchedInspector.owns(record))
+    }
+
+    func testStartupDecisionRejectsHealthyUnownedBrain() {
+        XCTAssertEqual(ProcessSupervisor.startupDecision(healthy: true, owned: false), .failUnowned)
+        XCTAssertEqual(ProcessSupervisor.startupDecision(healthy: true, owned: true), .adoptOwned)
+        XCTAssertEqual(ProcessSupervisor.startupDecision(healthy: false, owned: false), .launch)
+    }
+
+    func testProcessGroupTerminatorEscalatesWhenGroupSurvives() {
+        let state = ProcessTerminatorTestState()
+        let terminator = BackendProcessTerminator(
+            signalGroup: { _, signal in
+                state.append(signal)
+                return true
+            },
+            groupExists: { _ in state.groupExists },
+            sleep: { _ in }
+        )
+        let record = BackendProcessRecord(
+            service: .brain,
+            pid: 1234,
+            pgid: 1234,
+            nonce: UUID(),
+            startedAt: Date()
+        )
+
+        terminator.terminate(record, gracePeriod: 0)
+        XCTAssertEqual(state.signals, [SIGTERM, SIGKILL])
+
+        state.groupExists = false
+        state.clearSignals()
+        terminator.terminate(record, gracePeriod: 0)
+        XCTAssertEqual(state.signals, [SIGTERM])
+    }
+}
+
+private final class ProcessTerminatorTestState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedSignals: [Int32] = []
+    private var storedGroupExists = true
+
+    var signals: [Int32] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSignals
+    }
+
+    var groupExists: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedGroupExists
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            storedGroupExists = newValue
+        }
+    }
+
+    func append(_ signal: Int32) {
+        lock.lock()
+        defer { lock.unlock() }
+        storedSignals.append(signal)
+    }
+
+    func clearSignals() {
+        lock.lock()
+        defer { lock.unlock() }
+        storedSignals.removeAll()
     }
 }

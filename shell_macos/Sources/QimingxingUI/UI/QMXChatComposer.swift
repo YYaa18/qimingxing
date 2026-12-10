@@ -22,6 +22,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     var contextHint: String? = nil
     var submitIcon: String = "arrow.up"
     var submitHelp: String = "发送 (↵)"
+    var accessibilityIDPrefix: String = "qmx.chatComposer"
     var onSubmit: () -> Void
     var onCancel: (() -> Void)? = nil
     @ViewBuilder var leadingAccessory: () -> LeadingAccessory
@@ -36,6 +37,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     @State private var isUploadingAttachment = false
     @State private var editorHeight: CGFloat = QMXChatComposerMetrics.minInputHeight
     @State private var isInputFocused = false
+    @State private var focusRequestToken = UUID()
     @State private var showSkillPopover = false
     @State private var skillQuery = ""
     @State private var skillCandidates: [DiscoverableSkill] = []
@@ -242,7 +244,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     text: $text,
                     measuredHeight: $editorHeight,
                     isFocused: $isInputFocused,
+                    focusToken: focusRequestToken,
                     placeholder: placeholder,
+                    accessibilityLabel: "输入消息",
+                    accessibilityIdentifier: "\(accessibilityIDPrefix).input",
                     fontSize: 14,
                     minHeight: QMXChatComposerMetrics.minInputHeight,
                     maxHeight: QMXChatComposerMetrics.maxInputHeight,
@@ -305,6 +310,15 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             .padding(.top, -2)
         }
         .frame(maxWidth: .infinity)
+        .onAppear {
+            focusRequestToken = UUID()
+        }
+        .onChange(of: showRefPopover) { presented in
+            if !presented { focusRequestToken = UUID() }
+        }
+        .onChange(of: showSkillPopover) { presented in
+            if !presented { focusRequestToken = UUID() }
+        }
     }
 
     private func composerKeyHint(keys: String, label: String) -> some View {
@@ -366,6 +380,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 withAnimation(.easeOut(duration: 0.14)) { isAttachHovered = inside }
             }
             .help("附带本地文件（也支持直接粘贴截图）")
+            .accessibilityLabel("添加附件")
+            .accessibilityIdentifier("\(accessibilityIDPrefix).attach")
 
             Button {
                 Task { await openRefPopover() }
@@ -429,6 +445,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 refPopoverContent
             }
             .help("引用工作区脉络、智能表、文档或主题（输入 @ 也可呼出）")
+            .accessibilityLabel("引用工作区内容")
+            .accessibilityIdentifier("\(accessibilityIDPrefix).references")
 
             Button {
                 Task { await openSkillPopover() }
@@ -492,6 +510,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 skillPopoverContent
             }
             .help("选择可用技能（输入 / 也可呼出）")
+            .accessibilityLabel("选择技能")
+            .accessibilityIdentifier("\(accessibilityIDPrefix).skills")
 
             leadingAccessory()
 
@@ -517,7 +537,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     customFill: Color.clear,
                     showBorder: false,
                     useCapsule: true,
-                    hoverFill: QMXTheme.sidebarHoverRow
+                    hoverFill: QMXTheme.sidebarHoverRow,
+                    onDismiss: {
+                        focusRequestToken = UUID()
+                    }
                 ) {
                     Text(activeModelName)
                         .font(isCompact ? QMXTypography.caption : QMXTypography.label)
@@ -526,6 +549,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 }
                 .fixedSize(horizontal: !isMinimal, vertical: true)
                 .accessibilityLabel("选择模型：\(activeModelName)")
+                .accessibilityIdentifier("\(accessibilityIDPrefix).model")
             } else if isCompact {
                 Image(systemName: "cpu")
                     .font(QMXTypography.label)
@@ -556,6 +580,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     withAnimation(.easeOut(duration: 0.14)) { isMicHovered = inside }
                 }
                 .help("语音输入")
+                .accessibilityLabel("语音输入")
+                .accessibilityIdentifier("\(accessibilityIDPrefix).voice")
             }
 
             if isBusy, let onCancel {
@@ -575,6 +601,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 }
                 .buttonStyle(.plain)
                 .help("停止生成")
+                .accessibilityLabel("停止生成")
+                .accessibilityIdentifier("\(accessibilityIDPrefix).stop")
             } else {
                 Button(action: onSubmit) {
                     Image(systemName: submitIcon)
@@ -589,6 +617,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 .buttonStyle(.plain)
                 .disabled(!canSend)
                 .help("\(submitHelp) · ⇧↵ 换行")
+                .accessibilityLabel(submitHelp)
+                .accessibilityIdentifier("\(accessibilityIDPrefix).send")
             }
         }
     }
@@ -1500,6 +1530,7 @@ extension QMXChatComposer where LeadingAccessory == EmptyView {
         contextHint: String? = nil,
         submitIcon: String = "arrow.up",
         submitHelp: String = "发送 (↵)",
+        accessibilityIDPrefix: String = "qmx.chatComposer",
         onSubmit: @escaping () -> Void,
         onCancel: (() -> Void)? = nil
     ) {
@@ -1514,6 +1545,7 @@ extension QMXChatComposer where LeadingAccessory == EmptyView {
         self.contextHint = contextHint
         self.submitIcon = submitIcon
         self.submitHelp = submitHelp
+        self.accessibilityIDPrefix = accessibilityIDPrefix
         self.onSubmit = onSubmit
         self.onCancel = onCancel
         self.leadingAccessory = { EmptyView() }
@@ -1572,7 +1604,10 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
     @Binding var isFocused: Bool
+    let focusToken: UUID
     let placeholder: String
+    var accessibilityLabel: String = "输入消息"
+    var accessibilityIdentifier: String = "qmx.chatComposer.input"
     var fontSize: CGFloat = 14
     var minHeight: CGFloat = QMXChatComposerMetrics.minInputHeight
     var maxHeight: CGFloat = QMXChatComposerMetrics.maxInputHeight
@@ -1585,7 +1620,7 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = QMXComposerScrollView()
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = false
@@ -1620,6 +1655,10 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
             height: CGFloat.greatestFiniteMagnitude
         )
         tv.placeholderText = placeholder
+        tv.setAccessibilityRole(.textArea)
+        tv.setAccessibilityLabel(accessibilityLabel)
+        tv.setAccessibilityIdentifier(accessibilityIdentifier)
+        tv.setAccessibilityPlaceholderValue(placeholder)
         tv.onSubmit = onSubmit
         tv.onKeyCommand = onKeyCommand
         tv.onPasteImage = onPasteImage
@@ -1632,6 +1671,9 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
         tv.string = text
 
         scroll.documentView = tv
+        scroll.onDidMoveToWindow = { [weak coordinator = context.coordinator] in
+            coordinator?.consumeFocusTokenIfNeeded(focusToken)
+        }
         context.coordinator.scrollView = scroll
         context.coordinator.textView = tv
         context.coordinator.scheduleRecalculation()
@@ -1648,6 +1690,9 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
         if tv.placeholderText != placeholder {
             tv.placeholderText = placeholder
         }
+        tv.setAccessibilityLabel(accessibilityLabel)
+        tv.setAccessibilityIdentifier(accessibilityIdentifier)
+        tv.setAccessibilityPlaceholderValue(placeholder)
         tv.onSubmit = onSubmit
         tv.onKeyCommand = onKeyCommand
         tv.onPasteImage = onPasteImage
@@ -1666,6 +1711,7 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
             )
         }
         context.coordinator.scheduleRecalculation()
+        context.coordinator.consumeFocusTokenIfNeeded(focusToken)
     }
 
     @MainActor
@@ -1676,9 +1722,21 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
         private var lastReportedHeight: CGFloat = 0
         private var lastMeasurementSignature: QMXComposerMeasurementSignature?
         private var recalculationScheduled = false
+        private var lastFocusToken: UUID?
 
         init(_ parent: QMXAutoGrowingComposerInput) {
             self.parent = parent
+        }
+
+        func consumeFocusTokenIfNeeded(_ token: UUID) {
+            guard token != lastFocusToken else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      let textView = self.textView,
+                      let window = textView.window else { return }
+                window.makeFirstResponder(textView)
+                self.lastFocusToken = token
+            }
         }
 
         func textDidChange(_ notification: Notification) {
@@ -1770,6 +1828,15 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+final class QMXComposerScrollView: NSScrollView {
+    var onDidMoveToWindow: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onDidMoveToWindow?()
     }
 }
 

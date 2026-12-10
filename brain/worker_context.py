@@ -747,7 +747,7 @@ async def build_worker_context(
         explicit_result = await resolve_explicit_skills(
             [*selected_skill_ids, *(pinned_skill_ids or [])],
             backend=backend,
-            external_skill_store=external_store_for_context,
+            external_skill_store=external_skill_store,
             client_skill_catalog=client_skill_catalog,
             max_tokens=explicit_cap,
         )

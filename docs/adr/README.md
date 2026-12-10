@@ -9,5 +9,6 @@
 | [0003 Smart Table Workbench](0003-live-sheet-workbench-and-quickentry-context.md) | Smart Table、持久化配方与 QuickEntry 跨工作区上下文 | accepted |
 | [0004 Provider-Agnostic Voice](0004-provider-agnostic-voice.md) | 公共语音会话分层、Google Live 适配边界与语音体验增强 | accepted |
 | [0005 Connector Catalog & Event Triggers](0005-connector-catalog-and-event-driven-triggers.md) | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 | proposed |
+| [0006 Unified Conversation Kernel](0006-unified-conversation-kernel.md) | 统一对话内核（`thread_id == session_id`）、双表面投影与 `/api/threads` 契约 | accepted |
 
 当前接口契约见 [docs/current/protocol-*.md](../current)。

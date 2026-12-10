@@ -274,6 +274,7 @@ extension WorkspaceRootView {
                     .buttonStyle(.plain)
                     .keyboardShortcut("j", modifiers: .command)
                     .help("打开 / 收起智能表 AI 协同栏 (⌘J)")
+                    .accessibilityIdentifier("qmx.sheetAI.toggle")
 
                     QMXDropdownButton(
                         variant: .icon,
@@ -721,6 +722,7 @@ extension WorkspaceRootView {
                 busyStatusText: brainClient.toolStatusText.isEmpty
                     ? "启明星正在处理智能表请求…"
                     : brainClient.toolStatusText,
+                accessibilityIDPrefix: "qmx.sheetAI",
                 onSubmit: {
                     submitSheetAIChat(sheetPath: sheetPath, sheetRevision: sheetRevision)
                 },
@@ -865,11 +867,16 @@ extension WorkspaceRootView {
         sheetAIAttachments.removeAll()
         sheetAISelectedSkillIDs = []
 
+        let sheetThreadId = ConversationThreadID.surfaceThreadID(
+            surface: "sheet",
+            scopeID: sheetPath.isEmpty ? "default" : sheetPath
+        )
         if let turnId = brainClient.sendText(
             trimmed,
             attachments: stagedAttachments,
             contextRefs: refsPayload,
-            skillIDs: stagedSkills
+            skillIDs: stagedSkills,
+            threadId: sheetThreadId
         ) {
             sheetAITurnIDs.append(turnId)
             sheetAIPendingRefreshTurnID = turnId

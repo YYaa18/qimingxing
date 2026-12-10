@@ -16,6 +16,7 @@ from brain.memory.models import (
 )
 
 def _row_to_session(row: Any) -> SessionRecord:
+    keys = set(row.keys())
     return SessionRecord(
         session_id=str(row["session_id"]),
         started_at=float(row["started_at"]),
@@ -23,6 +24,7 @@ def _row_to_session(row: Any) -> SessionRecord:
         rolling_summary=str(row["rolling_summary"] or ""),
         last_summarized_msg_id=int(row["last_summarized_msg_id"] or 0),
         status=row["status"],  # type: ignore[arg-type]
+        title=str(row["title"] or "") if "title" in keys else "",
     )
 
 

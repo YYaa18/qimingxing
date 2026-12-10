@@ -348,6 +348,7 @@ struct ChatEntry: Identifiable, Equatable, Sendable {
     var sources: [SourceItem] = []
     var media: [MediaItem] = []
     var cards: [OutputCardItem] = []
+    var threadId: String? = nil
 }
 
 struct CardActionItem: Codable, Identifiable, Equatable, Sendable {

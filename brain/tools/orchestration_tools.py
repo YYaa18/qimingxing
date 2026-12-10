@@ -177,7 +177,7 @@ class TaskDispatchTool(Tool):
             packs = ["web_research"]
         accepted = {
             "web_research", "dev_ops", "macos_office", "media_studio",
-            "doc_office", "knowledge_wiki", "browser_auto",
+            "doc_office", "knowledge_wiki", "browser_auto", "external_skills",
         }
         clean_packs = [
             str(p).strip() for p in packs
@@ -185,6 +185,14 @@ class TaskDispatchTool(Tool):
         ]
         if not clean_packs:
             clean_packs = ["web_research"]
+        inherited_skills = [
+            str(item).strip()
+            for item in (getattr(ctx, "selected_skill_ids", None) or [])
+            if str(item).strip()
+        ]
+        if inherited_skills and "external_skills" not in clean_packs:
+            if any(sid.startswith(("compat:", "ext_")) for sid in inherited_skills):
+                clean_packs.append("external_skills")
         writable = arguments.get("writable_paths")
         if not isinstance(writable, list):
             writable = []
@@ -218,15 +226,18 @@ class TaskDispatchTool(Tool):
             "profile_id": str(arguments.get("profile_id") or "").strip()[:80],
         }
         worker_slug = str(arguments.get("worker_slug") or "").strip().lower() or "general"
-        record = await runner.submit(
-            title=title,
-            goal_prompt=goal,
-            source_session_id=ctx.session_id,
-            packs=clean_packs,
-            mandate=mandate,
-            origin="explicit_user",
-            worker_slug=worker_slug,
-        )
+        submit_kwargs: Dict[str, Any] = {
+            "title": title,
+            "goal_prompt": goal,
+            "source_session_id": ctx.session_id,
+            "packs": clean_packs,
+            "mandate": mandate,
+            "origin": "explicit_user",
+            "worker_slug": worker_slug,
+        }
+        if inherited_skills:
+            submit_kwargs["selected_skill_ids"] = inherited_skills
+        record = await runner.submit(**submit_kwargs)
         return ToolResult(
             ok=True,
             output=(

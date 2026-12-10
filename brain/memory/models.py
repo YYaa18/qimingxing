@@ -41,6 +41,25 @@ def new_session_id() -> str:
     return f"sess_{uuid.uuid4().hex[:12]}"
 
 
+def new_thread_id() -> str:
+    return f"th_{uuid.uuid4().hex[:12]}"
+
+
+def normalize_thread_id(raw: Optional[str]) -> Optional[str]:
+    """Normalize an optional thread_id (= session_id).
+
+    Empty strings and the legacy sentinel ``"default"`` map to ``None`` so
+    callers fall back to the active default session.
+    """
+    if not raw:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned or cleaned.lower() == "default":
+        return None
+    safe = re.sub(r"[^A-Za-z0-9_.:-]+", "_", cleaned)[:64].strip("_")
+    return safe or None
+
+
 def new_fact_id() -> str:
     return f"fact_{uuid.uuid4().hex[:12]}"
 
@@ -154,6 +173,7 @@ class SessionRecord:
     rolling_summary: str = ""
     last_summarized_msg_id: int = 0
     status: SessionStatus = "active"
+    title: str = ""
 
 
 @dataclass

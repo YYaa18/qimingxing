@@ -74,6 +74,9 @@ struct QuickEntryRootView: View {
     @State private var turnStartedAt: Date?
     @State private var lastToolLabel: String = ""
     @State private var foldedStatusSummary: String?
+    @State private var showEarlierTurnsDrawer = false
+    @State private var copiedEarlierTurnID: String? = nil
+    @State private var isSyncingQuickEntryDraft = false
     @StateObject private var scrollController = SmartAutoScrollController()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -199,7 +202,12 @@ struct QuickEntryRootView: View {
                     )
                 ]
             }
-            cachedLatestTurn = Self.makeLatestTurn(from: brainClient.messages)
+            cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                from: brainClient.messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
+            syncDraftFromKernel()
             if reduceMotion {
                 appeared = true
             } else {
@@ -213,7 +221,11 @@ struct QuickEntryRootView: View {
             onDesiredHeightChange(chatHeight, false)
         }
         .onReceive(brainClient.$messages) { messages in
-            cachedLatestTurn = Self.makeLatestTurn(from: messages)
+            cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                from: messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
             if hasAnswer && foldedStatusSummary == nil, let started = turnStartedAt {
                 let elapsed = max(0.1, Date().timeIntervalSince(started))
                 let summary = Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
@@ -225,6 +237,33 @@ struct QuickEntryRootView: View {
                     }
                 }
             }
+        }
+        .onChange(of: workspaceStore.activeBrainThreadID) { _ in
+            showEarlierTurnsDrawer = false
+            cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                from: brainClient.messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
+            syncDraftFromKernel()
+            onDesiredHeightChange(chatHeight, true)
+        }
+        .onReceive(brainClient.$currentThreadId) { _ in
+            cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                from: brainClient.messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
+        }
+        .onChange(of: workspaceStore.items) { _ in
+            cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                from: brainClient.messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
+        }
+        .onChange(of: workspaceStore.composerDrafts) { _ in
+            syncDraftFromKernel()
         }
         .onChange(of: brainClient.toolStatusText) { newStatus in
             let trimmed = newStatus.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -314,7 +353,17 @@ struct QuickEntryRootView: View {
                 inputState.text = trigger.textByRemoving(from: newValue)
                 openSkillDrawer(query: trigger.query)
             }
+            persistDraftToKernel()
             onDesiredHeightChange(chatHeight, false)
+        }
+        .onChange(of: inputState.stagedAttachments) { _ in
+            persistDraftToKernel()
+        }
+        .onChange(of: inputState.contextRefs) { _ in
+            persistDraftToKernel()
+        }
+        .onChange(of: inputState.selectedSkillIDs) { _ in
+            persistDraftToKernel()
         }
         .onChange(of: showFilesDrawer) { _ in
             onDesiredHeightChange(chatHeight, true)
@@ -1835,8 +1884,13 @@ struct QuickEntryRootView: View {
     // MARK: Live stage (Stitch 2B Editorial Prompt Anchor + 3B Quiet Sources/Media Strip + Single Scroll Flow)
 
     private var liveStage: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        let historyTurns = earlierTurnsInCurrentThread
+        return ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
+                if !historyTurns.isEmpty {
+                    earlierTurnsStrip(historyTurns)
+                }
+
                 if let turn = latestTurn, !turn.prompt.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(turn.prompt)
@@ -1847,16 +1901,13 @@ struct QuickEntryRootView: View {
                             .padding(.bottom, 6)
 
                         if let summary = foldedStatusSummary, !isThinking, !turn.answer.isEmpty {
-                            HStack(spacing: 5) {
-                                Image(systemName: "checkmark.circle")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(QMXTheme.success)
-                                Text(summary)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(QMXTheme.textTertiary)
-                                    .lineLimit(1)
-                            }
-                            .frame(height: 18, alignment: .leading)
+                            TurnStatusLane(
+                                phase: .completed,
+                                reasoningText: turn.reasoningText,
+                                reasoningElapsedSec: turn.reasoningElapsedSec,
+                                foldedSummary: summary,
+                                compact: true
+                            )
                             .transition(reduceMotion ? .identity : .opacity)
                         }
                     }
@@ -1864,20 +1915,36 @@ struct QuickEntryRootView: View {
 
                 if isThinking {
                     if let turn = latestTurn {
-                        reasoningStrip(turn, isLive: true)
+                        let livePhase = ConversationTurnPhase.resolve(
+                            status: turn.isStreaming ? "streaming" : "waiting",
+                            isLive: true,
+                            hasAnswer: !turn.answer.isEmpty,
+                            hasCards: !turn.cards.isEmpty,
+                            isReasoning: turn.isReasoningStreaming || !turn.reasoningText.isEmpty,
+                            toolStatusText: brainClient.toolStatusText
+                        )
+                        TurnStatusLane(
+                            phase: livePhase,
+                            toolStatusText: brainClient.toolStatusText,
+                            reasoningText: turn.reasoningText,
+                            reasoningElapsedSec: turn.reasoningElapsedSec,
+                            compact: true
+                        )
                     } else {
-                        HStack(spacing: 8) {
-                            GlobeSpinner(size: 16, color: QMXTheme.accent)
-                            Text("正在思考与调度…")
-                                .font(.system(size: 14, weight: .regular))
-                                .foregroundStyle(QMXTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        .frame(height: QuickEntryLayout.statusBarHeight, alignment: .leading)
+                        TurnStatusLane(
+                            phase: .thinking,
+                            toolStatusText: brainClient.toolStatusText,
+                            compact: true
+                        )
                     }
                 } else if let turn = latestTurn, !turn.answer.isEmpty {
-                    if !turn.reasoningText.isEmpty {
-                        reasoningStrip(turn, isLive: false)
+                    if foldedStatusSummary == nil && !turn.reasoningText.isEmpty {
+                        TurnStatusLane(
+                            phase: .completed,
+                            reasoningText: turn.reasoningText,
+                            reasoningElapsedSec: turn.reasoningElapsedSec,
+                            compact: true
+                        )
                     }
                     answerView(turn)
 
@@ -2758,80 +2825,29 @@ struct QuickEntryRootView: View {
                     .qmxTooltip(isInsert ? "插入到原应用光标处 (⌘↩)" : "覆盖写回原应用选区 (⌘↩)")
                 }
 
-                Button {
-                    copyResult(turn)
-                } label: {
-                    Text(copiedAnswer ? "已复制" : "复制")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(
-                            copiedAnswer
-                                ? QMXTheme.success
-                                : (actionsEnabled ? QMXTheme.textSecondary : QMXTheme.textTertiary)
-                        )
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(QMXReadablePlainButtonStyle())
-                .disabled(!actionsEnabled)
-
-                Button {
-                    openPromoteDrawer(turn)
-                } label: {
-                    Text(promotedAnswer ? "已沉淀" : "沉淀")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(
-                            promotedAnswer
-                                ? QMXTheme.success
-                                : (actionsEnabled ? QMXTheme.textSecondary : QMXTheme.textTertiary)
-                        )
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(QMXReadablePlainButtonStyle())
-                .disabled(!actionsEnabled)
-
-                if !turn.answer.isEmpty, actionsEnabled {
-                    HStack(spacing: 2) {
-                        feedbackButton(
-                            symbol: "hand.thumbsup",
-                            active: answerRating == "up",
-                            help: "有帮助",
-                            action: { rateAnswer("up", turn: turn) }
-                        )
-                        feedbackButton(
-                            symbol: "hand.thumbsdown",
-                            active: answerRating == "down",
-                            help: "没帮助",
-                            action: { rateAnswer("down", turn: turn) }
-                        )
-                    }
-                }
-
-                Button {
-                    NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
-                } label: {
-                    Text("工作区 →")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(QMXTheme.accent)
-                        .padding(.horizontal, 6)
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("在工作区查看完整对话与产物")
+                TurnActionBar(
+                    isCopied: copiedAnswer,
+                    isPromoted: promotedAnswer,
+                    rating: answerRating,
+                    promoteLabel: "沉淀",
+                    workspaceButtonLabel: "工作区 →",
+                    enabled: actionsEnabled,
+                    onCopy: { copyResult(turn) },
+                    onPromote: { openPromoteDrawer(turn) },
+                    onRate: !turn.answer.isEmpty ? { rating in rateAnswer(rating, turn: turn) } : nil,
+                    onOpenWorkspace: { openCurrentThreadInWorkspace(anchorTurnID: turn.id) }
+                )
             } else {
                 Button {
-                    NotificationCenter.default.post(name: .qmxOpenWorkspace, object: nil)
+                    openCurrentThreadInWorkspace(anchorTurnID: latestTurn?.id)
                 } label: {
                     Text("打开工作区 →")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.accent)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("打开主工作区")
+                .help("在主工作区打开当前对话")
             }
 
             Spacer(minLength: 8)
@@ -3101,19 +3117,6 @@ struct QuickEntryRootView: View {
 
     // MARK: Data
 
-    private struct LiveTurn {
-        let id: String
-        var prompt: String = ""
-        var answer: String = ""
-        var isStreaming: Bool = false
-        var reasoningText: String = ""
-        var isReasoningStreaming: Bool = false
-        var reasoningElapsedSec: Double = 0
-        var sources: [SourceItem] = []
-        var media: [MediaItem] = []
-        var cards: [OutputCardItem] = []
-    }
-
     private var answerLineHeight: CGFloat {
         ceil(CGFloat(answerFontSize) * 1.4) + 3
     }
@@ -3316,42 +3319,163 @@ struct QuickEntryRootView: View {
         return "\(completedPhrase) · \(sec)"
     }
 
-    /// Cached derived state: recomputed once per messages publish (and only for
-    /// the last turn) instead of on every body evaluation. The live panel is
-    /// 60Hz; recomputing this from the whole history per frame was the main
-    /// streaming jank source in long sessions.
+    /// Cached derived state: recomputed once per messages/thread publish instead of on every body evaluation.
     private var latestTurn: LiveTurn? {
         if let cachedLatestTurn {
             return cachedLatestTurn
         }
         // Headless snapshot hosts never run onReceive/onAppear; derive directly.
         if QMXTheme.isHeadlessDump {
-            return Self.makeLatestTurn(from: brainClient.messages)
+            return ConversationTurnProjection.latestTurn(
+                from: brainClient.messages,
+                workspaceStore: workspaceStore,
+                currentThreadId: brainClient.currentThreadId
+            )
         }
         return nil
     }
 
-    private static func makeLatestTurn(from messages: [ChatEntry]) -> LiveTurn? {
-        guard let last = messages.last else { return nil }
-        let turnId = last.turnId
-        var turn = LiveTurn(id: turnId)
-        // Do not assume a turn's entries are contiguous: mirrored or reordered
-        // messages can interleave. Scan by turnId, still only for the last turn.
-        for message in messages where message.turnId == turnId {
-            if message.isUser {
-                turn.prompt = message.text
-            } else {
-                turn.answer = qmxCleanAssistantText(message.text)
-                turn.isStreaming = message.isStreaming
-                turn.reasoningText = message.reasoningText
-                turn.isReasoningStreaming = message.isReasoningStreaming
-                turn.reasoningElapsedSec = message.reasoningElapsedSec
-                turn.sources = message.sources
-                turn.media = message.media
-                turn.cards = message.cards
+    private var activeQuickEntryThreadID: String? {
+        ConversationTurnProjection.activeThreadID(
+            workspaceStore: workspaceStore,
+            currentThreadId: brainClient.currentThreadId
+        )
+    }
+
+    /// Earlier turns of the currently projected conversation thread (H5), capped at 20 turns.
+    private var earlierTurnsInCurrentThread: [WorkspaceItem] {
+        ConversationTurnProjection.earlierTurns(
+            workspaceStore: workspaceStore,
+            currentThreadId: brainClient.currentThreadId,
+            latestTurnID: latestTurn?.id
+        )
+    }
+
+    @ViewBuilder
+    private func earlierTurnsStrip(_ turns: [WorkspaceItem]) -> some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            HStack(spacing: QMXSpacing.sm) {
+                Button {
+                    withAnimation(QMXMotion.animation(showEarlierTurnsDrawer ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion)) {
+                        showEarlierTurnsDrawer.toggle()
+                    }
+                } label: {
+                    HStack(spacing: QMXSpacing.xs) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text("查看本对话历史（前 \(turns.count) 轮）\(showEarlierTurnsDrawer ? "▴" : "▾")")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(showEarlierTurnsDrawer ? QMXTheme.accent : QMXTheme.textSecondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: QMXSpacing.sm)
+
+                Button {
+                    openCurrentThreadInWorkspace(anchorTurnID: turns.first?.id)
+                } label: {
+                    Text("在工作区查看全部 →")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.accent)
+                }
+                .buttonStyle(.plain)
             }
+
+            if showEarlierTurnsDrawer {
+                VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+                    ForEach(turns) { item in
+                        VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                            if !item.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(item.prompt)
+                                    .font(QMXTypography.cardTitle)
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .lineLimit(3)
+                            }
+                            if !item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                TurnRenderer(
+                                    text: item.body,
+                                    turnID: item.id,
+                                    isStreaming: false,
+                                    settledOnly: true,
+                                    density: .compact,
+                                    fontSize: 13.5,
+                                    tableMedia: (item.media ?? []).filter(\.isMarkdownTable)
+                                )
+                            }
+                            HStack(spacing: QMXSpacing.sm) {
+                                Button {
+                                    copyText(QMXCardMarkers.strip(item.body))
+                                    copiedEarlierTurnID = item.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                        if copiedEarlierTurnID == item.id { copiedEarlierTurnID = nil }
+                                    }
+                                } label: {
+                                    Text(copiedEarlierTurnID == item.id ? "已复制" : "复制")
+                                        .font(QMXTypography.caption)
+                                        .foregroundStyle(copiedEarlierTurnID == item.id ? QMXTheme.success : QMXTheme.textTertiary)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    openCurrentThreadInWorkspace(anchorTurnID: item.id)
+                                } label: {
+                                    Text("定位到此轮 →")
+                                        .font(QMXTypography.caption)
+                                        .foregroundStyle(QMXTheme.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(QMXSpacing.ms)
+                        .background(
+                            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                                .fill(QMXTheme.listSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                                .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                }
+                .transition(reduceMotion ? .identity : .opacity)
+            }
+            Divider().opacity(0.45)
         }
-        return turn
+    }
+
+    private func openCurrentThreadInWorkspace(anchorTurnID: String?) {
+        let tid = workspaceStore.ensureActiveBrainThreadID()
+        let handoff = WorkspaceHandoff(
+            threadID: tid,
+            anchorTurnID: anchorTurnID,
+            source: "quick_entry"
+        )
+        NotificationCenter.default.post(name: .qmxOpenWorkspace, object: handoff)
+    }
+
+    private func syncDraftFromKernel() {
+        guard let tid = activeQuickEntryThreadID else { return }
+        let draft = workspaceStore.draft(for: tid)
+        isSyncingQuickEntryDraft = true
+        if inputState.text != draft.text { inputState.text = draft.text }
+        if inputState.stagedAttachments != draft.attachments { inputState.stagedAttachments = draft.attachments }
+        if inputState.contextRefs != draft.contextRefs { inputState.contextRefs = draft.contextRefs }
+        if inputState.selectedSkillIDs != draft.selectedSkillIDs { inputState.selectedSkillIDs = draft.selectedSkillIDs }
+        isSyncingQuickEntryDraft = false
+    }
+
+    private func persistDraftToKernel() {
+        guard !isSyncingQuickEntryDraft else { return }
+        guard let tid = activeQuickEntryThreadID else { return }
+        workspaceStore.updateDraft(for: tid) { draft in
+            draft.text = inputState.text
+            draft.attachments = inputState.stagedAttachments
+            draft.contextRefs = inputState.contextRefs
+            draft.selectedSkillIDs = inputState.selectedSkillIDs
+        }
     }
 
     private var hasAnswer: Bool {
@@ -3423,12 +3547,15 @@ struct QuickEntryRootView: View {
         turnStartedAt = nil
         lastToolLabel = ""
         foldedStatusSummary = nil
+        showEarlierTurnsDrawer = false
         answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
         caughtUpAnswerCount = -1
         copiedAnswer = false
         answerRating = nil
         inputState.forceExpanded = false
+        isSyncingQuickEntryDraft = true
         inputState.resetForNewMessage()
+        isSyncingQuickEntryDraft = false
         inputState.uploadingNames = []
         inputState.ghostWriteTurnId = nil
         inputState.activeTurnMode = nil
@@ -3438,7 +3565,9 @@ struct QuickEntryRootView: View {
         showContextPicker = false
         showPromoteDrawer = false
         contextPickerQuery = ""
-        brainClient.clearHistory()
+        // H4: Create a fresh conversation thread via `thread_new` instead of wiping global history.
+        _ = workspaceStore.startNewBrainThread()
+        cachedLatestTurn = nil
         scrollController.resetForNewTurn()
         inputState.focusRequestToken = UUID()
         onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
@@ -3520,9 +3649,13 @@ struct QuickEntryRootView: View {
             outgoingPrompt = text
         }
         inputState.forceExpanded = true
+        isSyncingQuickEntryDraft = true
         inputState.resetForNewMessage()
+        isSyncingQuickEntryDraft = false
         closeSkillDrawer()
         showContextPicker = false
+        let activeThreadID = workspaceStore.ensureActiveBrainThreadID()
+        workspaceStore.clearDraft(for: activeThreadID)
         let workerSlug = inputState.targetWorkerSlug
         let isWorkerTest = inputState.isWorkerTest
         let allowWorkerMentionFallback = !inputState.suppressWorkerMentionFallback
@@ -3534,8 +3667,12 @@ struct QuickEntryRootView: View {
             contextRefs: contextRefsPayload,
             skillIDs: selectedSkillIDs,
             workerSlug: workerSlug,
-            allowWorkerMentionFallback: allowWorkerMentionFallback
+            allowWorkerMentionFallback: allowWorkerMentionFallback,
+            threadId: activeThreadID
         )
+        if let turnId {
+            workspaceStore.registerTurn(turnId, inThread: activeThreadID, displayPrompt: outgoingPrompt)
+        }
         if isWorkerTest {
             brainClient.armWorkerTestTurn(turnId)
         }

@@ -232,14 +232,32 @@ class ShellTool(Tool):
             allow_network = True
             strict = sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec")
 
-        env_overrides: tuple[tuple[str, str], ...] = ()
+        overrides_list: list[tuple[str, str]] = []
+        if sys.platform != "win32":
+            cur_path = os.environ.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
+            parts = [p for p in cur_path.split(":") if p]
+            home_dir = os.path.expanduser(os.environ.get("HOME") or "~")
+            preferred_bins = (
+                os.path.join(home_dir, ".local", "bin"),
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                os.path.join(home_dir, ".cargo", "bin"),
+                os.path.join(home_dir, ".bun", "bin"),
+                os.path.join(home_dir, "go", "bin"),
+            )
+            extra = [d for d in preferred_bins if d not in parts and os.path.isdir(d)]
+            if extra:
+                overrides_list.append(("PATH", ":".join([*extra, *parts])))
         if temp_dir and writable_paths:
             writable_paths = (*writable_paths, temp_dir)
-            env_overrides = (
-                ("TMPDIR", temp_dir),
-                ("TEMP", temp_dir),
-                ("TMP", temp_dir),
+            overrides_list.extend(
+                (
+                    ("TMPDIR", temp_dir),
+                    ("TEMP", temp_dir),
+                    ("TMP", temp_dir),
+                )
             )
+        env_overrides: tuple[tuple[str, str], ...] = tuple(overrides_list)
 
         return SandboxPolicy(
             cwd=cwd,

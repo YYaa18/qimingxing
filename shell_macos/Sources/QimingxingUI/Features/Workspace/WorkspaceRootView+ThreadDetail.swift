@@ -3,15 +3,75 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension WorkspaceRootView {
-    func scrollThreadToBottom(_ proxy: ScrollViewProxy) {
+    func scrollThreadToBottom(_ proxy: ScrollViewProxy, animated: Bool = false) {
         DispatchQueue.main.async {
-            proxy.scrollTo("workspace-thread-bottom", anchor: .bottom)
+            if animated && !reduceMotion {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo("workspace-thread-bottom", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("workspace-thread-bottom", anchor: .bottom)
+            }
         }
+    }
+
+    private func loadDraftIntoComposer(for threadID: String) {
+        let draft = store.draft(for: threadID)
+        isSyncingThreadDraft = true
+        if threadFollowUpText != draft.text { threadFollowUpText = draft.text }
+        if threadAttachments != draft.attachments { threadAttachments = draft.attachments }
+        if threadContextRefs != draft.contextRefs { threadContextRefs = draft.contextRefs }
+        if threadSelectedSkillIDs != draft.selectedSkillIDs { threadSelectedSkillIDs = draft.selectedSkillIDs }
+        isSyncingThreadDraft = false
+    }
+
+    private func persistComposerDraft(for threadID: String) {
+        guard !isSyncingThreadDraft else { return }
+        store.updateDraft(for: threadID) { draft in
+            draft.text = threadFollowUpText
+            draft.attachments = threadAttachments
+            draft.contextRefs = threadContextRefs
+            draft.selectedSkillIDs = threadSelectedSkillIDs
+        }
+    }
+
+    private func resolvedTurnItemID(_ rawAnchor: String, in thread: WorkspaceThread) -> String? {
+        if thread.turns.contains(where: { $0.id == rawAnchor }) {
+            return rawAnchor
+        }
+        let prefixed = rawAnchor.hasPrefix("turn_") ? rawAnchor : "turn_\(rawAnchor)"
+        if thread.turns.contains(where: { $0.id == prefixed }) {
+            return prefixed
+        }
+        return nil
+    }
+
+    private func applyPendingAnchorIfNeeded(_ thread: WorkspaceThread, proxy: ScrollViewProxy) -> Bool {
+        guard let anchor = pendingAnchorTurnID, !anchor.isEmpty else { return false }
+        pendingAnchorTurnID = nil
+        if let targetID = resolvedTurnItemID(anchor, in: thread) {
+            let isLatest = thread.turns.last?.id == targetID
+            if isLatest {
+                threadScrollState.forceAnchorToBottom()
+            } else {
+                threadScrollState.detachForAnchorJump()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    proxy.scrollTo(targetID, anchor: .top)
+                }
+            }
+            return true
+        }
+        return false
     }
 
     func threadDetail(_ thread: WorkspaceThread) -> some View {
         let isThreadActive = thread.isStreaming
-            || (brainClient.isGenerating && thread.turns.last?.status == "waiting" && !WorkspaceThread.isStaleWaiting(thread.turns.last!))
+            || (brainClient.isGenerating
+                && (brainClient.currentThreadId == nil || brainClient.currentThreadId == thread.id)
+                && thread.turns.last?.status == "waiting"
+                && !WorkspaceThread.isStaleWaiting(thread.turns.last!))
 
         return ScrollViewReader { proxy in
             VStack(spacing: 0) {
@@ -24,7 +84,7 @@ extension WorkspaceRootView {
                             QMXRingSpinner(size: 11, lineWidth: 1.75, color: QMXTheme.accent)
                         }
                         Text(thread.turns.isEmpty ? "新对话" : "\(dayLabel(thread.day)) · 共 \(thread.turnCount) 轮")
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(QMXTypography.monoLabel)
                             .foregroundStyle(QMXTheme.textTertiary)
                             .lineLimit(1)
                     }
@@ -41,6 +101,7 @@ extension WorkspaceRootView {
                                     title: "\(idx + 1). \(label)",
                                     subtitle: timeLabel(turn.createdAt)
                                 ) {
+                                    threadScrollState.detachForAnchorJump()
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                                         withAnimation(.easeOut(duration: 0.2)) {
                                             proxy.scrollTo(turn.id, anchor: .top)
@@ -71,7 +132,7 @@ extension WorkspaceRootView {
                             }
                         } label: {
                             Image(systemName: copiedThreadID == thread.id ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(QMXTypography.label)
                         }
                         .buttonStyle(.qmxIcon)
                         .help("复制整段对话")
@@ -85,57 +146,140 @@ extension WorkspaceRootView {
 
                 Divider().opacity(0.45)
 
-                // Traditional Chat Stream + Adaptive Floating Composer
+                // Traditional Chat Stream + Sticky-Bottom Scroll + Adaptive Floating Composer
                 GeometryReader { paneGeo in
                     let paneWidth = paneGeo.size.width
                     let lanePadding: CGFloat = paneWidth < 560 ? 14 : (paneWidth < 760 ? 22 : 32)
                     let laneMaxWidth: CGFloat = min(920, max(QMXTheme.readingMaxWidth, paneWidth - lanePadding * 2))
                     VStack(spacing: 0) {
-                        ScrollView {
-                            if thread.turns.isEmpty {
-                                newThreadEmptyWelcome(thread)
-                                    .padding(.horizontal, lanePadding)
-                                    .padding(.top, 72)
-                                    .frame(maxWidth: laneMaxWidth, alignment: .center)
-                                    .frame(maxWidth: .infinity, alignment: .center)
-                            } else {
-                                LazyVStack(alignment: .leading, spacing: 26) {
-                                    ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
-                                        let isLast = idx == thread.turns.count - 1
-                                        turnView(turn, isLatestTurn: isLast)
-                                            .id(turn.id)
-                                    }
+                        ZStack(alignment: .bottom) {
+                            GeometryReader { scrollViewportGeo in
+                                let viewportHeight = scrollViewportGeo.size.height
+                                ScrollView {
+                                    if thread.turns.isEmpty {
+                                        newThreadEmptyWelcome(thread)
+                                            .padding(.horizontal, lanePadding)
+                                            .padding(.top, 72)
+                                            .frame(maxWidth: laneMaxWidth, alignment: .center)
+                                            .frame(maxWidth: .infinity, alignment: .center)
+                                    } else {
+                                        LazyVStack(alignment: .leading, spacing: 26) {
+                                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                                                let isLast = idx == thread.turns.count - 1
+                                                turnView(turn, isLatestTurn: isLast)
+                                                    .id(turn.id)
+                                            }
 
-                                    Color.clear
-                                        .frame(height: 1)
-                                        .id("workspace-thread-bottom")
+                                            // Bottom sentinel measures distance from the scroll viewport bottom (<= 24pt threshold)
+                                            GeometryReader { bottomGeo in
+                                                let bottomY = bottomGeo.frame(in: .named("workspace-thread-scroll")).maxY
+                                                Color.clear.preference(
+                                                    key: ThreadBottomDistanceKey.self,
+                                                    value: max(0, bottomY - viewportHeight)
+                                                )
+                                            }
+                                            .frame(height: 1)
+                                            .id("workspace-thread-bottom")
+                                        }
+                                        .padding(.horizontal, lanePadding)
+                                        .padding(.top, 24)
+                                        .padding(.bottom, 20)
+                                        .frame(maxWidth: laneMaxWidth, alignment: .leading)
+                                        .frame(maxWidth: .infinity, alignment: .center)
+                                    }
                                 }
-                                .padding(.horizontal, lanePadding)
-                                .padding(.top, 24)
-                                .padding(.bottom, 20)
-                                .frame(maxWidth: laneMaxWidth, alignment: .leading)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                                .coordinateSpace(name: "workspace-thread-scroll")
+                                .onPreferenceChange(ThreadBottomDistanceKey.self) { distance in
+                                    threadScrollState.updateDistanceFromBottom(distance)
+                                }
+                            }
+                            .scrollIndicators(.hidden)
+                            .clipped()
+
+                            // P0 / F10 Floating "回到底部" pill when user scrolls up away from bottom
+                            if !thread.turns.isEmpty && !threadScrollState.isPinnedToBottom {
+                                Button {
+                                    threadScrollState.forceAnchorToBottom()
+                                    scrollThreadToBottom(proxy, animated: true)
+                                } label: {
+                                    HStack(spacing: QMXSpacing.xs) {
+                                        if threadScrollState.hasUnreadBelow {
+                                            Circle()
+                                                .fill(QMXTheme.accent)
+                                                .frame(width: 6, height: 6)
+                                        }
+                                        Image(systemName: "arrow.down")
+                                            .font(QMXTypography.label)
+                                        Text(threadScrollState.hasUnreadBelow ? "回到底部 · 有新回复" : "回到底部")
+                                            .font(QMXTypography.label)
+                                    }
+                                    .foregroundStyle(QMXTheme.textPrimary)
+                                    .padding(.horizontal, QMXSpacing.ms)
+                                    .frame(height: 30)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(QMXTheme.cardSurface)
+                                            .shadow(color: QMXTheme.cardShadow, radius: 6, y: 2)
+                                    )
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(QMXTheme.cardBorder, lineWidth: 0.75)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.bottom, QMXSpacing.ms)
+                                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                                .help("滚动至最新消息底部")
                             }
                         }
-                        .scrollIndicators(.hidden)
-                        .clipped()
                         .onAppear {
-                            scrollThreadToBottom(proxy)
+                            loadDraftIntoComposer(for: thread.id)
+                            store.activateBrainThread(thread.id)
+                            if !applyPendingAnchorIfNeeded(thread, proxy: proxy) {
+                                threadScrollState.forceAnchorToBottom()
+                                scrollThreadToBottom(proxy)
+                            }
                         }
-                        .onChange(of: thread.id) { _ in
-                            scrollThreadToBottom(proxy)
+                        .onChange(of: thread.id) { newThreadID in
+                            loadDraftIntoComposer(for: newThreadID)
+                            store.activateBrainThread(newThreadID)
+                            if !applyPendingAnchorIfNeeded(thread, proxy: proxy) {
+                                threadScrollState.forceAnchorToBottom()
+                                scrollThreadToBottom(proxy)
+                            }
+                        }
+                        .onChange(of: pendingAnchorTurnID) { _ in
+                            _ = applyPendingAnchorIfNeeded(thread, proxy: proxy)
+                        }
+                        .onChange(of: store.composerDrafts[thread.id]) { _ in
+                            loadDraftIntoComposer(for: thread.id)
+                        }
+                        .onChange(of: threadFollowUpText) { _ in
+                            persistComposerDraft(for: thread.id)
+                        }
+                        .onChange(of: threadAttachments) { _ in
+                            persistComposerDraft(for: thread.id)
+                        }
+                        .onChange(of: threadContextRefs) { _ in
+                            persistComposerDraft(for: thread.id)
+                        }
+                        .onChange(of: threadSelectedSkillIDs) { _ in
+                            persistComposerDraft(for: thread.id)
                         }
                         .onChange(of: thread.turns.count) { _ in
-                            scrollThreadToBottom(proxy)
+                            if threadScrollState.handleStreamGrowth() {
+                                scrollThreadToBottom(proxy)
+                            }
                         }
                         .onChange(of: thread.turns.last?.body) { _ in
-                            scrollThreadToBottom(proxy)
+                            if threadScrollState.handleStreamGrowth() {
+                                scrollThreadToBottom(proxy)
+                            }
                         }
                         .onChange(of: thread.turns.last?.media?.count) { _ in
-                            scrollThreadToBottom(proxy)
-                        }
-                        .onChange(of: thread.updatedAt) { _ in
-                            scrollThreadToBottom(proxy)
+                            if threadScrollState.handleStreamGrowth() {
+                                scrollThreadToBottom(proxy)
+                            }
                         }
 
                         // Floating Rounded Adaptive Chat Composer
@@ -213,6 +357,7 @@ extension WorkspaceRootView {
             isBusy: brainClient.isGenerating,
             busyStatusText: brainClient.toolStatusText.isEmpty ? "启明星正在思考与生成…" : brainClient.toolStatusText,
             contextHint: (!isTodayThread && !thread.turns.isEmpty) ? "延续 \(dayLabel(thread.day)) 上下文" : nil,
+            accessibilityIDPrefix: "qmx.threadComposer",
             onSubmit: {
                 submitThreadFollowUp(threadFollowUpText, from: thread)
             },
@@ -334,33 +479,26 @@ extension WorkspaceRootView {
             let parts = stagedRefs.map { "@\($0.displayLabel)" } + stagedSkills.map { "/\($0)" } + staged.map { "[附件:\($0.filename)]" }
             return parts.joined(separator: " ")
         }()
-        let needsHistoryContext = !thread.turns.isEmpty
-            && (!Calendar.current.isDateInToday(thread.day) || store.lastActiveBrainThreadID != thread.id)
+        // True multi-thread continuity: send the clean prompt + thread_id directly to Brain;
+        // Brain assembles authentic session history & rolling summary from SQLite (eliminates F4 text injection).
+        let outgoing = trimmed.isEmpty ? "请分析我引用的上下文与文件" : trimmed
 
-        let outgoing: String
-        if needsHistoryContext {
-            let recentContext = thread.turns.suffix(3).map { turn -> String in
-                let q = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                let a = String(QMXCardMarkers.strip(turn.body).trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
-                return "用户：\(q)\n助手：\(a)"
-            }.joined(separator: "\n---\n")
-            let question = trimmed.isEmpty ? "请分析我引用的上下文与文件" : trimmed
-            outgoing = "[延续 \(dayLabel(thread.day)) 历史对话上下文]\n\(recentContext)\n\n当前追问：\(question)"
-        } else {
-            outgoing = trimmed.isEmpty ? "请分析我引用的上下文与文件" : trimmed
-        }
-
+        isSyncingThreadDraft = true
         threadFollowUpText = ""
         threadAttachments = []
         threadContextRefs = []
         threadSelectedSkillIDs = []
+        isSyncingThreadDraft = false
+        store.clearDraft(for: thread.id)
         showThreadRefPopover = false
+        threadScrollState.forceAnchorToBottom()
 
         if let turnId = brainClient.sendText(
             outgoing,
             attachments: staged,
             contextRefs: stagedRefs.map(\.payload),
-            skillIDs: stagedSkills
+            skillIDs: stagedSkills,
+            threadId: thread.id
         ) {
             store.registerTurn(turnId, inThread: thread.id, displayPrompt: displayPrompt)
             selectedID = thread.id
@@ -369,6 +507,10 @@ extension WorkspaceRootView {
     }
 
     func threadDisplayTitle(_ thread: WorkspaceThread) -> String {
+        if let storedTitle = store.threadTitles[thread.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !storedTitle.isEmpty {
+            return storedTitle
+        }
         if let firstPrompt = thread.turns.first(where: { !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.prompt {
             let parsed = qmxExtractUserPromptMetadata(firstPrompt)
             let cleaned = (parsed.body.isEmpty ? firstPrompt : parsed.body)
@@ -454,41 +596,64 @@ extension WorkspaceRootView {
                 }
             }
 
-            // 2. Assistant Message: Left-aligned clean full-width prose
+            // 2. Assistant Message: Left-aligned clean full-width prose (shared TurnStatusLane + TurnRenderer + TurnActionBar)
+            let rawTurnID = turn.id.hasPrefix("turn_") ? String(turn.id.dropFirst("turn_".count)) : turn.id
+            let liveEntry = brainClient.messages.last(where: { !$0.isUser && $0.turnId == rawTurnID })
+            let turnPhase = ConversationTurnPhase.resolve(
+                status: turn.status,
+                isLive: isStreamingThisTurn,
+                hasAnswer: hasAnswer,
+                hasCards: !(turn.cards?.isEmpty ?? true),
+                isReasoning: liveEntry?.isReasoningStreaming ?? false,
+                toolStatusText: isStreamingThisTurn ? brainClient.toolStatusText : "",
+                isStale: WorkspaceThread.isStaleWaiting(turn)
+            )
             VStack(alignment: .leading, spacing: 12) {
-                if isStreamingThisTurn {
-                    HStack(spacing: 7) {
-                        QMXRingSpinner(size: 11.5, lineWidth: 1.75, color: QMXTheme.accent)
-                        Text(
-                            brainClient.toolStatusText.isEmpty
-                                ? (turn.body.isEmpty ? "正在思考…" : "正在生成回复…")
-                                : brainClient.toolStatusText
-                        )
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .lineLimit(1)
-                    }
+                if turnPhase.isActive || !(liveEntry?.reasoningText.isEmpty ?? true) || turnPhase == .cancelled || turnPhase == .error {
+                    TurnStatusLane(
+                        phase: turnPhase,
+                        toolStatusText: isStreamingThisTurn ? brainClient.toolStatusText : "",
+                        reasoningText: liveEntry?.reasoningText ?? "",
+                        reasoningElapsedSec: liveEntry?.reasoningElapsedSec ?? 0,
+                        compact: false
+                    )
                     .padding(.bottom, 2)
                 }
 
                 if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
-                    if !isStreamingThisTurn {
-                        Text(turn.status == "waiting" ? (WorkspaceThread.isStaleWaiting(turn) ? "未完成" : "等待回复…") : statusLabel(turn.status))
-                            .font(.system(size: 14))
+                    if !isStreamingThisTurn && turnPhase == .completed {
+                        Text(statusLabel(turn.status))
+                            .font(QMXTypography.body)
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
                 } else {
                     if !turn.body.isEmpty {
-                        MarkdownMessageView(
+                        let tableMedia = (turn.media ?? []).filter(\.isMarkdownTable)
+                        TurnRenderer(
                             text: turn.body,
-                            inlineMaxColumns: 4,
+                            turnID: turn.id,
+                            isStreaming: isStreamingThisTurn,
+                            settledOnly: !isStreamingThisTurn,
+                            density: .full,
                             fontSize: 15,
-                            onOpenTable: { table in
-                                store.openCardTable(
-                                    table,
-                                    media: turn.media,
-                                    contextTitle: "工作区"
-                                )
+                            tableMedia: tableMedia,
+                            onOpenTable: { index, parsedTable in
+                                if tableMedia.indices.contains(index) {
+                                    let mediaItem = tableMedia[index]
+                                    MediaViewerLauncher.open(
+                                        items: [mediaItem],
+                                        selectedID: mediaItem.mediaId,
+                                        title: mediaItem.title.isEmpty ? "表格" : mediaItem.title,
+                                        contextLabel: "工作区",
+                                        prefersLargeWindow: true
+                                    )
+                                } else if let parsedTable {
+                                    store.openCardTable(
+                                        parsedTable,
+                                        media: turn.media,
+                                        contextTitle: "工作区"
+                                    )
+                                }
                             }
                         )
                     }
@@ -521,55 +686,36 @@ extension WorkspaceRootView {
                         )
                     }
 
-                    // Quiet bottom action bar beneath assistant reply (Screenshot 2 style)
+                    // Unified TurnActionBar beneath assistant reply
                     if hasAnswer && !isStreamingThisTurn {
-                        HStack(spacing: 12) {
-                            Button {
+                        TurnActionBar(
+                            isCopied: isCopied,
+                            isPromoting: isPromoting,
+                            rating: turnRatings[turn.id],
+                            timestampText: timeLabel(turn.updatedAt),
+                            promoteLabel: "保存为文档",
+                            onCopy: {
                                 copyToPasteboard(QMXCardMarkers.strip(turn.body))
                                 copiedTurnID = turn.id
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                                     if copiedTurnID == turn.id { copiedTurnID = nil }
                                 }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                        .font(.system(size: 11.5, weight: .regular))
-                                    if isCopied {
-                                        Text("已复制")
-                                            .font(.system(size: 11.5))
-                                    }
-                                }
-                                .foregroundStyle(isCopied ? QMXTheme.success : QMXTheme.textTertiary)
-                                .frame(height: 22)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("复制本轮回答")
-
-                            Button {
+                            },
+                            onPromote: {
                                 Task { await promoteTurnToLiveDoc(turn) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "doc.badge.plus")
-                                        .font(.system(size: 11.5, weight: .regular))
-                                    Text(isPromoting ? "正在保存…" : "保存为文档")
-                                        .font(.system(size: 11.5, weight: .medium))
+                            },
+                            onRate: { rating in
+                                turnRatings[turn.id] = rating
+                                Task {
+                                    await brainClient.sendFeedback(
+                                        turnId: rawTurnID,
+                                        rating: rating,
+                                        prompt: turn.prompt,
+                                        answer: turn.body
+                                    )
                                 }
-                                .foregroundStyle(QMXTheme.textSecondary)
-                                .frame(height: 22)
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
-                            .disabled(isPromoting)
-                            .help("把这轮回答一键保存为可编辑的本地文档")
-
-                            Text(timeLabel(turn.updatedAt))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(QMXTheme.textTertiary.opacity(0.85))
-                                .monospacedDigit()
-
-                            Spacer()
-                        }
+                        )
                         .padding(.top, 2)
                     }
                 }
@@ -679,5 +825,13 @@ extension WorkspaceRootView {
             wikiSourceMode = false
             navigate(to: .docs, selecting: created.path)
         }
+    }
+}
+
+private struct ThreadBottomDistanceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
     started_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     rolling_summary TEXT NOT NULL DEFAULT '',

@@ -39,11 +39,17 @@ from brain.context_gate import decide_retrieval_policy
 from brain.doc_office import inspect_document, inspect_text_summary
 from brain.intent_resolver import build_capability_catalog, build_intent_hint
 from brain.llm_router import LLMError, LLMRouter, LLMUsage
-from brain.memory.models import MemoryFact, MemorySkill, WorkHistoryRecord, new_work_id
+from brain.memory.models import (
+    MemoryFact,
+    MemorySkill,
+    WorkHistoryRecord,
+    new_work_id,
+    normalize_thread_id,
+)
 from brain.media_cache import MediaCache
 from brain.prompts import build_turn_system_prompt
 from brain.providers import is_deepseek_profile
-from brain.skills.explicit import resolve_explicit_skills
+from brain.skills.explicit import extract_slash_skill_ids, resolve_explicit_skills
 from brain.rich_content import (
     clean_answer_and_sources,
     collect_media,
@@ -225,9 +231,11 @@ class TurnStreamMixin:
         source_text: str = "",
         thinking_mode: Optional[str] = None,
         permission_mode: str = "confirm",
+        thread_id: Optional[str] = None,
     ) -> None:
         await self._cancel_active_turn(conn, notify=True)
         conn.active_turn_id = turn_id
+        conn.active_thread_id = normalize_thread_id(thread_id)
         task = asyncio.create_task(
             self._run_turn(
                 conn,
@@ -242,6 +250,7 @@ class TurnStreamMixin:
                 source_text=source_text,
                 thinking_mode=thinking_mode,
                 permission_mode=permission_mode,
+                thread_id=thread_id,
             )
         )
 
@@ -636,6 +645,7 @@ class TurnStreamMixin:
         source_text: str = "",
         thinking_mode: Optional[str] = None,
         permission_mode: str = "confirm",
+        thread_id: Optional[str] = None,
     ) -> None:
         started = time.perf_counter()
         thinking_effort = resolve_turn_thinking_effort(turn_mode, thinking_mode, self.config)
@@ -803,12 +813,39 @@ class TurnStreamMixin:
             text_flush_task = None
             await _flush_text_delta_buffer()
 
+        requested_thread_id = normalize_thread_id(thread_id)
+        memory_store_key = (
+            f"{conn.client_id}:{requested_thread_id}"
+            if requested_thread_id
+            else conn.client_id
+        )
+        resolved_session = None
+        active_session_id = requested_thread_id or ""
+        rolling_summary = ""
+        if self.memory_backend is not None:
+            derived_title = ""
+            if turn_mode == "default" and not (requested_thread_id or "").startswith("surface_"):
+                first_line = (user_text or "").strip().splitlines()[0] if (user_text or "").strip() else ""
+                derived_title = first_line[:36]
+            if hasattr(self.memory_backend, "get_or_create_session"):
+                resolved_session = await self.memory_backend.get_or_create_session(
+                    requested_thread_id,
+                    title=derived_title,
+                    reactivate=True,
+                )
+            else:
+                resolved_session = await self.memory_backend.get_or_create_active_session()
+            active_session_id = resolved_session.session_id
+            rolling_summary = resolved_session.rolling_summary
+        if hasattr(conn, "active_thread_id"):
+            conn.active_thread_id = active_session_id or None
+
         trace_id = f"trc_{turn_id}"
         trace_emitter = resolve_trace_emitter(self)
         root_handle = start_trace_span(
             trace_emitter, self.config,
             trace_id=trace_id, parent_span_id="", ticket_id="", turn_id=turn_id,
-            origin_turn_id=turn_id, session_id=str(getattr(conn, "session_id", "") or ""),
+            origin_turn_id=turn_id, session_id=active_session_id or str(getattr(conn, "session_id", "") or ""),
             branch="main", run_mode="prod", phase="router", component="turn",
             summary=f"前台对话 {turn_mode}", input_preview=user_text,
         )
@@ -831,6 +868,7 @@ class TurnStreamMixin:
                         origin_client_id=conn.client_id,
                         origin_client_type=conn.client_type,
                         user_text=user_text,
+                        thread_id=active_session_id,
                     ),
                     turn_id=turn_id,
                 ),
@@ -880,6 +918,7 @@ class TurnStreamMixin:
                             turn_id,
                             f"已把你的补充要求直接转给正在处理该对象的后台任务「{owner_ticket.title}」（`{owner_ticket.ticket_id}`），主对话不受阻塞。",
                             emotion="happy",
+                            thread_id=active_session_id,
                         )
                         return
 
@@ -913,8 +952,8 @@ class TurnStreamMixin:
                     spec_mandate = matched_worker.to_worker_mandate(
                         origin="mention_worker"
                     )
-                    mention_session_id = ""
-                    if self.memory_backend is not None:
+                    mention_session_id = active_session_id
+                    if not mention_session_id and self.memory_backend is not None:
                         mention_session = await self.memory_backend.get_or_create_active_session()
                         mention_session_id = mention_session.session_id
                     bg_rec = await self.task_runner.submit(
@@ -938,6 +977,7 @@ class TurnStreamMixin:
                         turn_id,
                         f"已直接派发给专职代理「{matched_worker.identity.name}」（任务 `{bg_rec.task_id}`）后台执行，你可以继续做其他事。",
                         emotion="happy",
+                        thread_id=active_session_id,
                     )
                     return
 
@@ -1092,8 +1132,6 @@ class TurnStreamMixin:
                     return []
                 return await self.skill_manager.recall_skills(user_text)
 
-            active_session_id = ""
-            rolling_summary = ""
             core_facts: List[MemoryFact] = []
             recalled_memories = []
             recalled_skills: List[MemorySkill] = []
@@ -1101,13 +1139,18 @@ class TurnStreamMixin:
             categories_map: Dict[str, Any] = {}
 
             if self.memory_backend is not None:
-                session, context_refs_l3, live_tasks = await asyncio.gather(
-                    self.memory_backend.get_or_create_active_session(),
+                session = resolved_session
+                if session is None:
+                    if hasattr(self.memory_backend, "get_or_create_session"):
+                        session = await self.memory_backend.get_or_create_session(requested_thread_id)
+                    else:
+                        session = await self.memory_backend.get_or_create_active_session()
+                active_session_id = session.session_id
+                rolling_summary = session.rolling_summary
+                context_refs_l3, live_tasks = await asyncio.gather(
                     _build_context_refs(),
                     _fetch_live_tasks(),
                 )
-                active_session_id = session.session_id
-                rolling_summary = session.rolling_summary
                 raw_msgs, core_facts, raw_categories, recalled_skills = await asyncio.gather(
                     self.memory_backend.get_messages(
                         session.session_id,
@@ -1150,7 +1193,7 @@ class TurnStreamMixin:
                     _build_context_refs(),
                     _fetch_live_tasks(),
                 )
-                recent_messages = self.memory_store.get_messages(conn.client_id, limit=16)
+                recent_messages = self.memory_store.get_messages(memory_store_key, limit=16)
 
             if live_tasks:
                 live = [
@@ -1188,16 +1231,31 @@ class TurnStreamMixin:
             except Exception:
                 logger.debug("Passive vein recall skipped", exc_info=True)
 
+            effective_selected_skill_ids: List[str] = list(
+                dict.fromkeys(
+                    [
+                        *(str(item).strip() for item in (selected_skill_ids or []) if str(item).strip()),
+                        *extract_slash_skill_ids(
+                            user_text,
+                            client_skill_catalog=self.client_skill_catalog,
+                            external_skill_store=self.external_skill_store,
+                        ),
+                    ]
+                )
+            )
             tool_bucket = select_router_bucket(
                 user_text,
                 active_surfaces=active_surfaces,
                 attachments=attachment_names,
                 context_refs=context_refs or (),
             )
+            turn_extra_tools = set(self.router_extra_tool_names)
+            if effective_selected_skill_ids:
+                turn_extra_tools.update({"skill_load", "skill_discover"})
             self.router_tool_registry = build_router_registry(
                 self.tool_registry,
                 include_mcp=self.router_include_mcp,
-                extra_tool_names=self.router_extra_tool_names,
+                extra_tool_names=turn_extra_tools,
                 bucket=tool_bucket,
             )
             use_tools = bool(
@@ -1224,7 +1282,7 @@ class TurnStreamMixin:
                 has_summary=bool(rolling_summary.strip()),
             )
             explicit_skills = await resolve_explicit_skills(
-                selected_skill_ids,
+                effective_selected_skill_ids,
                 backend=self.memory_backend,
                 external_skill_store=self.external_skill_store,
                 client_skill_catalog=self.client_skill_catalog,
@@ -1513,6 +1571,8 @@ class TurnStreamMixin:
                     trace_id=trace_id,
                     origin_turn_id=turn_id,
                     parent_span_id=root_span_id,
+                    selected_skill_ids=effective_selected_skill_ids,
+                    client_skill_catalog=self.client_skill_catalog,
                 )
                 run_kwargs: Dict[str, Any] = {
                     "messages": messages,
@@ -1557,16 +1617,19 @@ class TurnStreamMixin:
                             f"{user_text}\n\n【前台已完成的前置观测】\n"
                             f"{loop_res.escalation_context}"
                         )
-                    bg_rec = await self.task_runner.submit(
-                        title=user_text.strip()[:48] or "后台任务",
-                        goal_prompt=esc_prompt,
-                        source_session_id=active_session_id,
-                        origin="router_escalated",
-                        trace_id=trace_id,
-                        origin_turn_id=turn_id,
-                        parent_span_id=root_span_id,
-                        trace_emitter=trace_emitter,
-                    )
+                    esc_submit_kwargs: Dict[str, Any] = {
+                        "title": user_text.strip()[:48] or "后台任务",
+                        "goal_prompt": esc_prompt,
+                        "source_session_id": active_session_id,
+                        "origin": "router_escalated",
+                        "trace_id": trace_id,
+                        "origin_turn_id": turn_id,
+                        "parent_span_id": root_span_id,
+                        "trace_emitter": trace_emitter,
+                    }
+                    if effective_selected_skill_ids:
+                        esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
+                    bg_rec = await self.task_runner.submit(**esc_submit_kwargs)
                     ack_text = (
                         f"这个问题需要多步深入处理，我已把前两步的进展转交后台任务「{bg_rec.title}」"
                         f"（`{bg_rec.task_id}`）继续推进，你可以继续问别的。"
@@ -1790,6 +1853,7 @@ class TurnStreamMixin:
                         elapsed_ms=elapsed_ms,
                         sources=turn_sources,
                         media=turn_media,
+                        thread_id=active_session_id,
                     ),
                     turn_id=turn_id,
                 ),
@@ -1913,11 +1977,11 @@ class TurnStreamMixin:
                             logger.warning("Wiki organize enqueue failed for turn %s", turn_id, exc_info=True)
                 else:
                     self.memory_store.append_turn(
-                        conn.client_id, "user", user_text, scene_summary=scene_summary
+                        memory_store_key, "user", user_text, scene_summary=scene_summary
                     )
                     if assistant_reply or card_markdown:
                         self.memory_store.append_turn(
-                            conn.client_id,
+                            memory_store_key,
                             "assistant",
                             assistant_reply or card_markdown,
                             scene_summary=scene_summary,
@@ -1960,7 +2024,11 @@ class TurnStreamMixin:
                 make_envelope(
                     "brain",
                     "output.turn_end",
-                    OutputTurnEndPayload(finish_reason="error", elapsed_ms=elapsed_ms),
+                    OutputTurnEndPayload(
+                        finish_reason="error",
+                        elapsed_ms=elapsed_ms,
+                        thread_id=active_session_id,
+                    ),
                     turn_id=turn_id,
                 )
             )
@@ -1999,7 +2067,11 @@ class TurnStreamMixin:
                 make_envelope(
                     "brain",
                     "output.turn_end",
-                    OutputTurnEndPayload(finish_reason="error", elapsed_ms=elapsed_ms),
+                    OutputTurnEndPayload(
+                        finish_reason="error",
+                        elapsed_ms=elapsed_ms,
+                        thread_id=active_session_id,
+                    ),
                     turn_id=turn_id,
                 )
             )
@@ -2054,4 +2126,6 @@ class TurnStreamMixin:
                 self.artifact_store.delete(aid)
             if conn.active_turn_id == turn_id:
                 conn.active_turn_id = None
+                if hasattr(conn, "active_thread_id"):
+                    conn.active_thread_id = None
                 conn.active_task = None

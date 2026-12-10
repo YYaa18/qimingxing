@@ -455,9 +455,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NotificationCenter.default.publisher(for: .qmxOpenWorkspace)
             .sink { [weak self] note in
-                let taskId = note.object as? String
+                let handoff = WorkspaceHandoff.fromNotification(note)
+                let taskId = handoff == nil ? (note.object as? String) : nil
                 Task { @MainActor [weak self] in
-                    if let taskId {
+                    if let handoff {
+                        self?.showWorkspaceWindow(handoff: handoff)
+                    } else if let taskId {
                         self?.showWorkspaceWindow(taskId: taskId)
                     } else {
                         self?.showWorkspaceWindow()
@@ -535,8 +538,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingController.show()
     }
 
-    private func showWorkspaceWindow(taskId: String? = nil) {
-        if let taskId {
+    private func showWorkspaceWindow(taskId: String? = nil, handoff: WorkspaceHandoff? = nil) {
+        if let handoff {
+            workspaceController.openHandoff(
+                handoff,
+                anchoredTo: quickEntryController.visiblePanelFrame,
+                movePanelBy: { [weak self] dx in
+                    self?.quickEntryController.shiftHorizontally(by: dx)
+                }
+            )
+        } else if let taskId {
             workspaceController.openTask(taskId)
         } else {
             workspaceController.show(

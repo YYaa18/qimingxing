@@ -20,6 +20,18 @@ def _store(ctx: ToolExecutionContext) -> ExternalSkillStore:
     return ExternalSkillStore(config, ctx.memory_backend)
 
 
+def _client_catalog(ctx: ToolExecutionContext) -> Optional[Any]:
+    catalog = getattr(ctx, "client_skill_catalog", None)
+    if catalog is not None:
+        return catalog
+    compat_cfg = getattr(getattr(ctx.config, "tools", None), "compat_skills", None)
+    if compat_cfg is None or not getattr(compat_cfg, "enabled", True):
+        return None
+    from brain.skills.client_catalog import ClientSkillCatalog
+
+    return ClientSkillCatalog(compat_cfg)
+
+
 def _overlay_lines(overlay: Dict[str, Any]) -> List[str]:
     labels = {
         "when_to_use": "适用边界",
@@ -54,50 +66,85 @@ class SkillDiscoverTool(Tool):
         arguments: Dict[str, Any],
         ctx: ToolExecutionContext,
     ) -> ToolResult:
-        mandate = ctx.worker_mandate
-        if mandate is not None and not mandate.allow_network:
-            return ToolResult(
-                ok=False,
-                output="BLOCKED: skill_discover 被 allow_network=false 硬阻断，未访问可信来源。",
-                summary="外部技能发现被网络策略阻断",
-                status="blocked",
-            )
         query = str(arguments.get("query") or "").strip()
         if not query:
             return ToolResult(
                 ok=False, output="query 不能为空", summary="缺少搜索词", status="error"
             )
-        try:
-            candidates = await discover_external_skills(
-                query,
-                config=ctx.config.tools.external_skills,
-                store=_store(ctx),
-                limit=max(1, min(20, int(arguments.get("limit") or 10))),
-            )
-        except Exception as exc:
+        limit = max(1, min(20, int(arguments.get("limit") or 10)))
+        mandate = ctx.worker_mandate
+        network_allowed = mandate is None or bool(getattr(mandate, "allow_network", True))
+        local_matches: List[Dict[str, Any]] = []
+        # Use injected catalog when available; avoid scanning host home when offline worker has no catalog injected.
+        catalog = ctx.client_skill_catalog if not network_allowed else _client_catalog(ctx)
+        if catalog is not None and hasattr(catalog, "search"):
+            try:
+                for skill in catalog.search(query, limit=limit):
+                    local_matches.append(
+                        {
+                            "skill_id": skill.skill_id,
+                            "name": skill.name,
+                            "tier": "local",
+                            "description": skill.description,
+                            "url": skill.path,
+                            "source": skill.source,
+                        }
+                    )
+            except Exception:
+                local_matches = []
+
+        remote_candidates: List[Dict[str, Any]] = []
+        if network_allowed:
+            try:
+                remote_candidates = await discover_external_skills(
+                    query,
+                    config=ctx.config.tools.external_skills,
+                    store=_store(ctx),
+                    limit=limit,
+                )
+            except Exception as exc:
+                if not local_matches:
+                    return ToolResult(
+                        ok=False,
+                        output=f"外部技能发现失败: {exc}",
+                        summary="发现失败",
+                        status="error",
+                    )
+        elif not local_matches:
             return ToolResult(
                 ok=False,
-                output=f"外部技能发现失败: {exc}",
-                summary="发现失败",
-                status="error",
+                output="BLOCKED: skill_discover 被 allow_network=false 硬阻断，且本机未找到匹配的已安装技能。",
+                summary="外部技能发现被网络策略阻断",
+                status="blocked",
             )
+
+        candidates = [*local_matches, *remote_candidates][:limit]
         if not candidates:
             return ToolResult(
                 ok=True,
-                output="未发现匹配的外部技能；可提供本地目录或可信来源索引。",
+                output="未发现匹配的本机或外部技能；可提供本地目录或可信来源索引。",
                 summary="无候选",
                 metadata={"items": []},
             )
-        lines = [f"发现 {len(candidates)} 个候选（安装前仍需双层安全扫描）："]
-        for item in candidates:
-            lines.append(
-                f"- {item['skill_id']} | {item['name']} | Tier {item['tier']} | "
-                f"{item['description'][:120]} | {item['url']}"
-            )
+        lines: List[str] = []
+        if local_matches:
+            lines.append(f"本机已安装技能（{len(local_matches)} 个，可直接用 skill_load 读取）：")
+            for item in local_matches:
+                lines.append(
+                    f"- {item['skill_id']} | {item['name']} | [本机 {item['source']}] | "
+                    f"{item['description'][:120]}"
+                )
+        if remote_candidates:
+            lines.append(f"远程/托管候选（{len(remote_candidates)} 个，安装前需双层安全扫描）：")
+            for item in remote_candidates:
+                lines.append(
+                    f"- {item['skill_id']} | {item['name']} | Tier {item['tier']} | "
+                    f"{item['description'][:120]} | {item['url']}"
+                )
         return ToolResult(
             ok=True,
             output="\n".join(lines),
-            summary=f"发现 {len(candidates)} 个外部技能",
+            summary=f"发现 {len(candidates)} 个技能",
             metadata={"items": candidates},
         )
 
@@ -134,13 +181,86 @@ class SkillLoadTool(Tool):
             return ToolResult(
                 ok=False, output="skill_id 不能为空", summary="缺少技能 ID", status="error"
             )
+        reference = str(arguments.get("reference") or "").strip()
+        script = str(arguments.get("script") or "").strip()
+
+        def _load_local_compat(ref_key: str) -> Optional[ToolResult]:
+            catalog = _client_catalog(ctx)
+            if catalog is None or not hasattr(catalog, "resolve_by_query"):
+                return None
+            skill = catalog.resolve_by_query(ref_key)
+            if skill is None:
+                return None
+            if getattr(skill, "security_blocked", False):
+                return ToolResult(
+                    ok=False,
+                    output=f"本机技能 `{skill.skill_id}` 被安全策略拦截：{skill.security_reason}",
+                    summary="技能被安全拦截",
+                    status="blocked",
+                )
+            from brain.skills.explicit import has_prompt_injection, has_sensitive_content
+
+            if has_sensitive_content(skill.body) or has_prompt_injection(skill.body):
+                return ToolResult(
+                    ok=False,
+                    output=f"本机技能 `{skill.skill_id}` 命中安全规则，已拒绝加载。",
+                    summary="技能被安全拦截",
+                    status="blocked",
+                )
+            parts = [
+                f'<untrusted_external_skill id="{skill.skill_id}" source="{skill.source}">',
+                f"# {skill.name}\n\n{skill.body}",
+            ]
+            resources = catalog.list_resources(skill.skill_id) if hasattr(catalog, "list_resources") else []
+            if resources:
+                parts.append(
+                    "## 可用参考文件（可用 skill_load(..., reference=...) 读取）\n"
+                    + "\n".join(f"- {rel}" for rel in resources[:20])
+                )
+            if reference:
+                ref_content = catalog.read_resource(skill.skill_id, reference)
+                if ref_content is None:
+                    return ToolResult(
+                        ok=False,
+                        output=f"本机技能 `{skill.skill_id}` 中未找到参考文件: {reference}",
+                        summary="参考文件不存在",
+                        status="error",
+                    )
+                parts.append(f"## Reference ({reference})\n{ref_content[:12000]}")
+            parts.append("</untrusted_external_skill>")
+            return ToolResult(
+                ok=True,
+                output="\n\n".join(parts),
+                summary=f"已加载本机技能 {skill.name}",
+                metadata={
+                    "skill_id": skill.skill_id,
+                    "source": skill.source,
+                    "path": skill.path,
+                    "resources": resources,
+                },
+            )
+
+        if skill_id.startswith("compat:"):
+            local_res = _load_local_compat(skill_id)
+            if local_res is not None:
+                return local_res
+            return ToolResult(
+                ok=False,
+                output=f"本机技能未找到或已禁用: {skill_id}",
+                summary="技能未找到",
+                status="error",
+            )
+
         try:
             loaded = await _store(ctx).load(
                 skill_id,
-                reference=str(arguments.get("reference") or "").strip(),
-                script=str(arguments.get("script") or "").strip(),
+                reference=reference,
+                script=script,
             )
         except Exception as exc:
+            local_res = _load_local_compat(skill_id)
+            if local_res is not None:
+                return local_res
             return ToolResult(
                 ok=False,
                 output=f"加载外部技能失败: {exc}",

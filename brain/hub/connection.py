@@ -25,6 +25,7 @@ class ClientConnection:
     ui_subscribed: bool = False
     capabilities: ClientCapabilities = field(default_factory=ClientCapabilities)
     active_turn_id: Optional[str] = None
+    active_thread_id: Optional[str] = None
     active_task: Optional[asyncio.Task[None]] = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     disconnected: bool = False

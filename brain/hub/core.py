@@ -38,7 +38,9 @@ from brain.memory.models import (
     MemorySkill,
     UsageLedgerRecord,
     WorkHistoryRecord,
+    new_thread_id,
     new_work_id,
+    normalize_thread_id,
 )
 from brain.memory.retrieval import MemoryRetriever
 from brain.memory.skills import SkillManager
@@ -716,6 +718,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 source_text=payload.source_text or "",
                 thinking_mode=payload.thinking_mode,
                 permission_mode=payload.permission_mode,
+                thread_id=payload.thread_id,
             )
             return
 
@@ -729,19 +732,96 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         env: Envelope,
         payload: InputActionPayload,
     ) -> None:
-        if payload.action == "clear_history":
-            self.memory_store.clear(conn.client_id)
+        if payload.action == "thread_new":
+            prev_thread_id = normalize_thread_id(payload.thread_id)
+            requested_new_id = normalize_thread_id(
+                str((payload.data or {}).get("new_thread_id") or "")
+            )
+            requested_title = str((payload.data or {}).get("title") or "").strip()[:120]
+            archive_previous = bool((payload.data or {}).get("archive_previous", False))
             self._approved_tools_by_client.pop(self._approval_scope_key(conn), None)
+            created_thread_id = requested_new_id or new_thread_id()
             if self.memory_backend is not None:
-                prev_session = await self.memory_backend.get_or_create_active_session()
-                self.context_builder.invalidate_l1_snapshot(prev_session.session_id)
-                await self.memory_backend.create_new_session(archive_previous=True)
-                if self.memory_extractor is not None:
-                    self.memory_extractor.schedule_session_archive(
-                        session_id=prev_session.session_id,
-                        context_store=self.context_store,
-                    )
-            logger.info("Cleared short-term memory & archived active session for client=%s", conn.client_id)
+                if prev_thread_id:
+                    self.context_builder.invalidate_l1_snapshot(prev_thread_id)
+                    if archive_previous:
+                        await self.memory_backend.archive_session(prev_thread_id, archived=True)
+                    if self.memory_extractor is not None:
+                        self.memory_extractor.schedule_session_archive(
+                            session_id=prev_thread_id,
+                            context_store=self.context_store,
+                        )
+                new_sess = await self.memory_backend.get_or_create_session(
+                    created_thread_id,
+                    title=requested_title,
+                    reactivate=True,
+                )
+                created_thread_id = new_sess.session_id
+            else:
+                self.memory_store.clear(f"{conn.client_id}:{created_thread_id}")
+            logger.info(
+                "Started new conversation thread=%s (prev=%s, archive_prev=%s) for client=%s",
+                created_thread_id,
+                prev_thread_id or "-",
+                archive_previous,
+                conn.client_id,
+            )
+            await conn.send_envelope(
+                make_envelope(
+                    "brain",
+                    "output.tool_status",
+                    OutputToolStatusPayload(
+                        status="completed",
+                        tool="thread",
+                        label="已开启新对话，原有对话仍保存在工作区",
+                    ),
+                )
+            )
+            return
+
+        if payload.action == "thread_resume":
+            target_tid = normalize_thread_id(
+                payload.thread_id or str((payload.data or {}).get("thread_id") or "")
+            )
+            if target_tid and self.memory_backend is not None:
+                await self.memory_backend.get_or_create_session(target_tid, reactivate=True)
+            logger.info(
+                "Resumed conversation thread=%s for client=%s",
+                target_tid or "default",
+                conn.client_id,
+            )
+            return
+
+        if payload.action == "clear_history":
+            target_tid = normalize_thread_id(payload.thread_id)
+            self._approved_tools_by_client.pop(self._approval_scope_key(conn), None)
+            if target_tid:
+                self.memory_store.clear(f"{conn.client_id}:{target_tid}")
+                if self.memory_backend is not None:
+                    self.context_builder.invalidate_l1_snapshot(target_tid)
+                    await self.memory_backend.archive_session(target_tid, archived=True)
+                    if self.memory_extractor is not None:
+                        self.memory_extractor.schedule_session_archive(
+                            session_id=target_tid,
+                            context_store=self.context_store,
+                        )
+                logger.info(
+                    "Cleared & archived thread=%s for client=%s",
+                    target_tid,
+                    conn.client_id,
+                )
+            else:
+                self.memory_store.clear(conn.client_id)
+                if self.memory_backend is not None:
+                    prev_session = await self.memory_backend.get_or_create_active_session()
+                    self.context_builder.invalidate_l1_snapshot(prev_session.session_id)
+                    await self.memory_backend.create_new_session(archive_previous=True)
+                    if self.memory_extractor is not None:
+                        self.memory_extractor.schedule_session_archive(
+                            session_id=prev_session.session_id,
+                            context_store=self.context_store,
+                        )
+                logger.info("Cleared short-term memory & archived active session for client=%s", conn.client_id)
             await conn.send_envelope(
                 make_envelope(
                     "brain",
@@ -816,6 +896,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             turn_mode=payload.turn_mode or "default",
             source_text=payload.source_text or "",
             thinking_mode=payload.thinking_mode,
+            thread_id=payload.thread_id,
         )
 
     async def _send_welcome(self, conn: ClientConnection) -> None:
@@ -902,9 +983,12 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
     ) -> None:
         task = conn.active_task
         old_turn_id = conn.active_turn_id
+        old_thread_id = getattr(conn, "active_thread_id", None) or ""
         if task is None or task.done():
             conn.active_task = None
             conn.active_turn_id = None
+            if hasattr(conn, "active_thread_id"):
+                conn.active_thread_id = None
             if target_turn_id or old_turn_id:
                 await self._cancel_tts_for_turn(target_turn_id or old_turn_id)
             return
@@ -932,13 +1016,15 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             if conn.active_task is task:
                 conn.active_task = None
                 conn.active_turn_id = None
+                if hasattr(conn, "active_thread_id"):
+                    conn.active_thread_id = None
 
         if notify and old_turn_id and not end_already_sent:
             await conn.send_envelope(
                 make_envelope(
                     "brain",
                     "output.turn_end",
-                    OutputTurnEndPayload(finish_reason="cancelled"),
+                    OutputTurnEndPayload(finish_reason="cancelled", thread_id=old_thread_id),
                     turn_id=old_turn_id,
                 )
             )
@@ -1699,6 +1785,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         message: str,
         *,
         emotion: str = "warning",
+        thread_id: str = "",
     ) -> None:
         await conn.send_envelope(
             make_envelope(
@@ -1728,7 +1815,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             make_envelope(
                 "brain",
                 "output.turn_end",
-                OutputTurnEndPayload(finish_reason="completed", elapsed_ms=10),
+                OutputTurnEndPayload(finish_reason="completed", elapsed_ms=10, thread_id=thread_id),
                 turn_id=turn_id,
             )
         )

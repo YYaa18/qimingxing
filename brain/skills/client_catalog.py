@@ -392,6 +392,80 @@ class ClientSkillCatalog:
             return skill
         return None
 
+    def resolve_by_query(self, skill_ref: str) -> Optional[ClientSkill]:
+        """Resolve a local client skill by full `compat:*` ID or bare slug/name."""
+        raw = str(skill_ref or "").strip()
+        if not raw or not self.config.enabled:
+            return None
+        if raw.startswith("compat:"):
+            return self.load(raw)
+        lowered = raw.lstrip("/").strip().lower()
+        if not lowered:
+            return None
+        disabled = self._disabled_ids()
+        for skill in self.discover():
+            if not skill.user_invocable or skill.skill_id in disabled or skill.security_blocked:
+                continue
+            slug = skill.skill_id.rsplit(":", 1)[-1].lower()
+            if slug == lowered or skill.name.strip().lower() == lowered:
+                return self.load(skill.skill_id)
+        return None
+
+    def search(self, query: str, *, limit: int = 10) -> List[ClientSkill]:
+        """Search locally installed client skills by name, ID, source, or description."""
+        if not self.config.enabled:
+            return []
+        terms = [tok for tok in re.split(r"[\s,，/]+", str(query or "").strip().lower()) if tok]
+        disabled = self._disabled_ids()
+        scored: List[tuple[int, ClientSkill]] = []
+        for skill in self.discover():
+            if not skill.user_invocable or skill.skill_id in disabled or skill.security_blocked:
+                continue
+            if not terms:
+                scored.append((1, skill))
+                continue
+            hay_name = f"{skill.name} {skill.skill_id}".lower()
+            hay_desc = f"{skill.description} {skill.source}".lower()
+            score = 0
+            for term in terms:
+                if term in hay_name:
+                    score += 3
+                elif term in hay_desc:
+                    score += 1
+            if score > 0:
+                scored.append((score, skill))
+        scored.sort(key=lambda pair: (-pair[0], pair[1].skill_id))
+        return [skill for _score, skill in scored[: max(1, int(limit or 10))]]
+
+    def list_resources(self, skill_id: str, *, limit: int = 20) -> List[str]:
+        """List readable relative reference/text files inside a client skill directory."""
+        skill = self.load(skill_id)
+        if skill is None:
+            return []
+        skill_dir = Path(skill.path).parent.resolve()
+        if not skill_dir.is_dir():
+            return []
+        allowed_exts = {".md", ".markdown", ".txt", ".json", ".yaml", ".yml"}
+        found: List[str] = []
+        for candidate in sorted(skill_dir.rglob("*")):
+            if len(found) >= limit:
+                break
+            try:
+                resolved = candidate.resolve()
+                if not resolved.is_file() or not _is_within(resolved, [skill_dir]):
+                    continue
+                if resolved == Path(skill.path).resolve():
+                    continue
+                if resolved.suffix.lower() not in allowed_exts:
+                    continue
+                rel = resolved.relative_to(skill_dir).as_posix()
+                if any(part.startswith(".") or part in ("node_modules", "__pycache__") for part in Path(rel).parts):
+                    continue
+                found.append(rel)
+            except (OSError, RuntimeError, ValueError):
+                continue
+        return found
+
     def read_resource(self, skill_id: str, resource: str) -> Optional[str]:
         skill = self.load(skill_id)
         if skill is None:

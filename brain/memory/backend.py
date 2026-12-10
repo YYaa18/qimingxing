@@ -65,6 +65,68 @@ class MemoryBackend(ABC):
     async def list_sessions(self, *, limit: int = 20) -> List[SessionRecord]:
         """List recent sessions ordered by updated_at descending."""
 
+    async def get_or_create_session(
+        self,
+        session_id: Optional[str] = None,
+        *,
+        title: str = "",
+        reactivate: bool = True,
+    ) -> SessionRecord:
+        """Fetch or create a specific thread session without archiving sibling threads."""
+        if not session_id:
+            return await self.get_or_create_active_session()
+        existing = await self.get_session(session_id)
+        if existing is not None:
+            return existing
+        return await self.create_new_session(archive_previous=False)
+
+    async def archive_session(
+        self,
+        session_id: str,
+        *,
+        archived: bool = True,
+    ) -> Optional[SessionRecord]:
+        """Archive or reactivate a single thread session without touching siblings."""
+        return await self.get_session(session_id)
+
+    async def update_session_title(
+        self,
+        session_id: str,
+        title: str,
+    ) -> Optional[SessionRecord]:
+        """Rename a thread session's display title."""
+        return await self.get_session(session_id)
+
+    async def list_session_summaries(
+        self,
+        *,
+        limit: int = 50,
+        include_archived: bool = False,
+        include_ephemeral: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """List threads with turn counts and preview text ordered by updated_at DESC."""
+        sessions = await self.list_sessions(limit=limit)
+        out: List[Dict[str, Any]] = []
+        for s in sessions:
+            if not include_archived and s.status != "active":
+                continue
+            if not include_ephemeral and s.session_id.startswith("surface_"):
+                continue
+            out.append(
+                {
+                    "thread_id": s.session_id,
+                    "title": s.title,
+                    "status": s.status,
+                    "started_at": s.started_at,
+                    "updated_at": s.updated_at,
+                    "rolling_summary": s.rolling_summary,
+                    "turn_count": 0,
+                    "message_count": 0,
+                    "preview": "",
+                }
+            )
+        return out
+
     @abstractmethod
     async def update_session_summary(
         self,

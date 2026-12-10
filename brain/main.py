@@ -26,6 +26,7 @@ from brain.app.routes.settings import build_settings_router
 from brain.app.routes.sheet import build_sheet_router
 from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
+from brain.app.routes.threads import build_threads_router
 from brain.app.routes.connectors import build_connectors_router
 from brain.app.routes.traces import build_traces_router
 from brain.app.routes.triggers import build_triggers_router
@@ -720,6 +721,8 @@ def create_app(
     app.include_router(build_browser_router(deps=deps))
 
     app.include_router(build_tasks_router(deps=deps))
+
+    app.include_router(build_threads_router(deps=deps))
 
     app.include_router(build_traces_router(deps=deps))
 

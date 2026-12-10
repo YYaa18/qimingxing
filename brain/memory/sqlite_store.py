@@ -250,6 +250,14 @@ class SQLiteMemoryStore(
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
             conn.executescript(_SCHEMA_SQL)
+            session_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "title" not in session_cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''"
+                )
             usage_cols = {
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(usage_ledger)").fetchall()
@@ -382,7 +390,11 @@ class SQLiteMemoryStore(
         async with self._lock:
             conn = self._ensure_conn()
             row = conn.execute(
-                "SELECT * FROM sessions WHERE status = 'active' ORDER BY updated_at DESC LIMIT 1"
+                """
+                SELECT * FROM sessions
+                WHERE status = 'active' AND session_id NOT LIKE 'surface_%'
+                ORDER BY updated_at DESC LIMIT 1
+                """
             ).fetchone()
             if row is not None:
                 return _row_to_session(row)
@@ -395,37 +407,242 @@ class SQLiteMemoryStore(
             )
             conn.execute(
                 """
-                INSERT INTO sessions (session_id, started_at, updated_at, rolling_summary, last_summarized_msg_id, status)
-                VALUES (?, ?, ?, '', 0, 'active')
+                INSERT INTO sessions (session_id, title, started_at, updated_at, rolling_summary, last_summarized_msg_id, status)
+                VALUES (?, '', ?, ?, '', 0, 'active')
                 """,
                 (rec.session_id, rec.started_at, rec.updated_at),
             )
             conn.commit()
             return rec
 
-    async def create_new_session(self, *, archive_previous: bool = True) -> SessionRecord:
+    async def create_new_session(
+        self,
+        *,
+        archive_previous: bool = True,
+        session_id: Optional[str] = None,
+        title: str = "",
+    ) -> SessionRecord:
         async with self._lock:
             conn = self._ensure_conn()
             now = time.time()
             if archive_previous:
                 conn.execute(
-                    "UPDATE sessions SET status = 'archived', updated_at = ? WHERE status = 'active'",
+                    """
+                    UPDATE sessions SET status = 'archived', updated_at = ?
+                    WHERE status = 'active' AND session_id NOT LIKE 'surface_%'
+                    """,
                     (now,),
                 )
+            sid = str(session_id or "").strip() or new_session_id()
+            clean_title = str(title or "").strip()[:120]
+            existing = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (sid,)
+            ).fetchone()
+            if existing is not None:
+                next_title = clean_title or str(existing["title"] or "")
+                conn.execute(
+                    "UPDATE sessions SET status = 'active', title = ?, updated_at = ? WHERE session_id = ?",
+                    (next_title, now, sid),
+                )
+                conn.commit()
+                updated = conn.execute(
+                    "SELECT * FROM sessions WHERE session_id = ?", (sid,)
+                ).fetchone()
+                return _row_to_session(updated)
             rec = SessionRecord(
-                session_id=new_session_id(),
+                session_id=sid,
                 started_at=now,
                 updated_at=now,
+                title=clean_title,
             )
             conn.execute(
                 """
-                INSERT INTO sessions (session_id, started_at, updated_at, rolling_summary, last_summarized_msg_id, status)
-                VALUES (?, ?, ?, '', 0, 'active')
+                INSERT INTO sessions (session_id, title, started_at, updated_at, rolling_summary, last_summarized_msg_id, status)
+                VALUES (?, ?, ?, ?, '', 0, 'active')
                 """,
-                (rec.session_id, rec.started_at, rec.updated_at),
+                (rec.session_id, rec.title, rec.started_at, rec.updated_at),
             )
             conn.commit()
             return rec
+
+    async def get_or_create_session(
+        self,
+        session_id: Optional[str] = None,
+        *,
+        title: str = "",
+        reactivate: bool = True,
+    ) -> SessionRecord:
+        cleaned = str(session_id or "").strip()
+        if not cleaned or cleaned.lower() == "default":
+            return await self.get_or_create_active_session()
+        async with self._lock:
+            conn = self._ensure_conn()
+            now = time.time()
+            clean_title = str(title or "").strip()[:120]
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (cleaned,)
+            ).fetchone()
+            if row is not None:
+                existing = _row_to_session(row)
+                needs_update = False
+                next_status = existing.status
+                next_title = existing.title
+                if reactivate and existing.status != "active":
+                    next_status = "active"
+                    needs_update = True
+                if clean_title and not existing.title:
+                    next_title = clean_title
+                    needs_update = True
+                if needs_update:
+                    conn.execute(
+                        "UPDATE sessions SET status = ?, title = ?, updated_at = ? WHERE session_id = ?",
+                        (next_status, next_title, now, cleaned),
+                    )
+                    conn.commit()
+                    existing.status = next_status  # type: ignore[assignment]
+                    existing.title = next_title
+                    existing.updated_at = now
+                return existing
+
+            rec = SessionRecord(
+                session_id=cleaned,
+                started_at=now,
+                updated_at=now,
+                title=clean_title,
+            )
+            conn.execute(
+                """
+                INSERT INTO sessions (session_id, title, started_at, updated_at, rolling_summary, last_summarized_msg_id, status)
+                VALUES (?, ?, ?, ?, '', 0, 'active')
+                """,
+                (rec.session_id, rec.title, rec.started_at, rec.updated_at),
+            )
+            conn.commit()
+            return rec
+
+    async def archive_session(
+        self,
+        session_id: str,
+        *,
+        archived: bool = True,
+    ) -> Optional[SessionRecord]:
+        cleaned = str(session_id or "").strip()
+        if not cleaned:
+            return None
+        async with self._lock:
+            conn = self._ensure_conn()
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (cleaned,)
+            ).fetchone()
+            if row is None:
+                return None
+            now = time.time()
+            next_status = "archived" if archived else "active"
+            conn.execute(
+                "UPDATE sessions SET status = ?, updated_at = ? WHERE session_id = ?",
+                (next_status, now, cleaned),
+            )
+            conn.commit()
+            updated = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (cleaned,)
+            ).fetchone()
+            return _row_to_session(updated) if updated else None
+
+    async def update_session_title(
+        self,
+        session_id: str,
+        title: str,
+    ) -> Optional[SessionRecord]:
+        cleaned = str(session_id or "").strip()
+        if not cleaned:
+            return None
+        clean_title = str(title or "").strip()[:120]
+        async with self._lock:
+            conn = self._ensure_conn()
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (cleaned,)
+            ).fetchone()
+            if row is None:
+                return None
+            now = time.time()
+            conn.execute(
+                "UPDATE sessions SET title = ?, updated_at = ? WHERE session_id = ?",
+                (clean_title, now, cleaned),
+            )
+            conn.commit()
+            updated = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (cleaned,)
+            ).fetchone()
+            return _row_to_session(updated) if updated else None
+
+    async def list_session_summaries(
+        self,
+        *,
+        limit: int = 50,
+        include_archived: bool = False,
+        include_ephemeral: bool = False,
+    ) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(200, int(limit)))
+        async with self._lock:
+            conn = self._ensure_conn()
+            conditions: List[str] = []
+            if not include_archived:
+                conditions.append("s.status = 'active'")
+            if not include_ephemeral:
+                conditions.append("s.session_id NOT LIKE 'surface_%'")
+            where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+            rows = conn.execute(
+                f"""
+                SELECT
+                    s.session_id,
+                    s.title,
+                    s.status,
+                    s.started_at,
+                    s.updated_at,
+                    s.rolling_summary,
+                    COUNT(m.msg_id) AS message_count,
+                    SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS turn_count,
+                    (
+                        SELECT content FROM messages m1
+                        WHERE m1.session_id = s.session_id AND m1.role = 'user'
+                        ORDER BY m1.msg_id ASC LIMIT 1
+                    ) AS first_user_content,
+                    (
+                        SELECT content FROM messages m2
+                        WHERE m2.session_id = s.session_id AND m2.role = 'assistant'
+                        ORDER BY m2.msg_id DESC LIMIT 1
+                    ) AS last_assistant_content
+                FROM sessions s
+                LEFT JOIN messages m ON m.session_id = s.session_id
+                {where_clause}
+                GROUP BY s.session_id
+                ORDER BY s.updated_at DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                first_prompt = str(r["first_user_content"] or "").strip()
+                last_answer = str(r["last_assistant_content"] or "").strip()
+                raw_title = str(r["title"] or "").strip()
+                derived_title = raw_title or (first_prompt.splitlines()[0][:36] if first_prompt else "新对话")
+                preview_source = last_answer or first_prompt
+                preview = " ".join(preview_source.split())[:140]
+                out.append(
+                    {
+                        "thread_id": str(r["session_id"]),
+                        "title": derived_title,
+                        "status": str(r["status"]),
+                        "started_at": float(r["started_at"]),
+                        "updated_at": float(r["updated_at"]),
+                        "rolling_summary": str(r["rolling_summary"] or ""),
+                        "turn_count": int(r["turn_count"] or 0),
+                        "message_count": int(r["message_count"] or 0),
+                        "preview": preview,
+                    }
+                )
+            return out
 
     async def get_session(self, session_id: str) -> Optional[SessionRecord]:
         async with self._lock:

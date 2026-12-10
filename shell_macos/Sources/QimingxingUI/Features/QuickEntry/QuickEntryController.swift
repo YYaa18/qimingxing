@@ -226,13 +226,20 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             inputState.$forceExpanded,
             brainClient.$isGenerating,
-            brainClient.$messages.map { !$0.isEmpty }
+            brainClient.$messages,
+            workspaceStore.$activeBrainThreadID
         )
-        .map { forceExpanded, isGenerating, hasMessages in
-            forceExpanded || isGenerating || hasMessages
+        .combineLatest(workspaceStore.$items)
+        .map { [weak self] combined, _ in
+            let (forceExpanded, isGenerating, messages, activeThreadID) = combined
+            if forceExpanded || isGenerating { return true }
+            if let self {
+                return self.hasProjectableTurn(messages: messages, activeThreadID: activeThreadID)
+            }
+            return !messages.isEmpty
         }
         .removeDuplicates()
         .sink { [weak self] expanded in
@@ -243,6 +250,20 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             }
         }
         .store(in: &cancellables)
+    }
+
+    private func hasProjectableTurn(messages: [ChatEntry], activeThreadID: String?) -> Bool {
+        if let activeID = ConversationThreadID.normalize(activeThreadID) {
+            if !workspaceStore.turns(for: activeID).isEmpty {
+                return true
+            }
+            let matchingMessages = messages.filter {
+                $0.threadId == activeID
+                    || ($0.threadId == nil && brainClient.currentThreadId == activeID)
+            }
+            return !matchingMessages.isEmpty
+        }
+        return !messages.isEmpty
     }
 
     private var idleContentHeight: CGFloat {
@@ -260,7 +281,10 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     private func refreshExpansion() {
         let expanded = inputState.forceExpanded
             || brainClient.isGenerating
-            || !brainClient.messages.isEmpty
+            || hasProjectableTurn(
+                messages: brainClient.messages,
+                activeThreadID: workspaceStore.activeBrainThreadID
+            )
 
         inputState.isExpanded = expanded
         if !expanded {
@@ -454,7 +478,11 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         inputState.forceExpanded = true
         inputState.text = ""
         show()
-        brainClient.sendText(trimmed, attachments: [])
+        let activeThreadID = workspaceStore.ensureActiveBrainThreadID()
+        workspaceStore.clearDraft(for: activeThreadID)
+        if let turnId = brainClient.sendText(trimmed, attachments: [], threadId: activeThreadID) {
+            workspaceStore.registerTurn(turnId, inThread: activeThreadID, displayPrompt: trimmed)
+        }
     }
 
     /// Entry point for the three NSServices actions. Captures the source app
@@ -503,7 +531,15 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
             userPrompt: instruction,
             selection: selection
         )
-        brainClient.sendText(prompt, turnMode: mode, sourceText: context.selectedText)
+        let activeThreadID = workspaceStore.ensureActiveBrainThreadID()
+        if let turnId = brainClient.sendText(
+            prompt,
+            turnMode: mode,
+            sourceText: context.selectedText,
+            threadId: activeThreadID
+        ) {
+            workspaceStore.registerTurn(turnId, inThread: activeThreadID, displayPrompt: prompt)
+        }
         if mode == .rewrite {
             inputState.ghostWriteTurnId = brainClient.currentTurnId
         }

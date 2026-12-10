@@ -20,6 +20,10 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var sheetError = ""
     @Published private(set) var draftThreads: [WorkspaceThread] = []
     @Published var pendingTaskOpenRequest: String? = nil
+    @Published var pendingWorkspaceHandoff: WorkspaceHandoff? = nil
+    @Published var activeBrainThreadID: String? = nil
+    @Published private(set) var composerDrafts: [String: ComposerDraft] = [:]
+    @Published private(set) var threadTitles: [String: String] = [:]
 
     private let brainClient: BrainClient?
     private let fileURL: URL?
@@ -28,19 +32,39 @@ final class WorkspaceStore: ObservableObject {
     private var messageSignatures: [String: MessageSignature] = [:]
     private var turnThreadBindings: [String: String] = [:]
     private var turnDisplayPrompts: [String: String] = [:]
-    private(set) var lastActiveBrainThreadID: String? = nil
+    private var didHydrateThreads = false
+    private(set) var lastActiveBrainThreadID: String? = nil {
+        didSet {
+            if activeBrainThreadID != lastActiveBrainThreadID {
+                activeBrainThreadID = lastActiveBrainThreadID
+            }
+        }
+    }
     private let persistQueue = DispatchQueue(
         label: "com.qimingxing.workspace.persist",
         qos: .utility
     )
 
-    init(brainClient: BrainClient) {
-        self.brainClient = brainClient
+    convenience init(brainClient: BrainClient) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Qimingxing", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        self.fileURL = support.appendingPathComponent("workspace.json")
-        load()
+        self.init(
+            brainClient: brainClient,
+            fileURL: support.appendingPathComponent("workspace.json")
+        )
+    }
+
+    init(brainClient: BrainClient, fileURL: URL?) {
+        self.brainClient = brainClient
+        self.fileURL = fileURL
+        if let fileURL {
+            try? FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            load()
+        }
         observe()
     }
 
@@ -77,6 +101,15 @@ final class WorkspaceStore: ObservableObject {
         brainClient.$artifactCapsules
             .sink { [weak self] artifacts in self?.ingestArtifacts(artifacts) }
             .store(in: &cancellables)
+        brainClient.$phase
+            .sink { [weak self] phase in
+                guard let self, phase == .connected, !self.didHydrateThreads else { return }
+                self.didHydrateThreads = true
+                Task { @MainActor [weak self] in
+                    await self?.hydrateThreadsFromBrain()
+                }
+            }
+            .store(in: &cancellables)
     }
 
     private struct TurnSnapshot {
@@ -87,6 +120,7 @@ final class WorkspaceStore: ObservableObject {
         var sources: [SourceItem] = []
         var media: [MediaItem] = []
         var cards: [OutputCardItem] = []
+        var threadId: String? = nil
     }
 
     private struct MessageSignature: Equatable {
@@ -95,6 +129,7 @@ final class WorkspaceStore: ObservableObject {
         let sources: [SourceItem]
         let media: [MediaItem]
         let cards: [OutputCardItem]
+        let threadId: String?
 
         init(_ message: ChatEntry) {
             textCount = message.text.count
@@ -102,6 +137,7 @@ final class WorkspaceStore: ObservableObject {
             sources = message.sources
             media = message.media
             cards = message.cards
+            threadId = message.threadId
         }
     }
 
@@ -132,6 +168,9 @@ final class WorkspaceStore: ObservableObject {
                 order.append(message.turnId)
                 map[message.turnId] = TurnSnapshot(id: message.turnId)
             }
+            if let messageThreadId = ConversationThreadID.normalize(message.threadId) {
+                map[message.turnId]?.threadId = messageThreadId
+            }
             if message.isUser {
                 map[message.turnId]?.prompt = message.text
             } else {
@@ -146,10 +185,35 @@ final class WorkspaceStore: ObservableObject {
         for id in order {
             guard let turn = map[id] else { continue }
             guard !turn.prompt.isEmpty || !turn.answer.isEmpty || !turn.cards.isEmpty else { continue }
-            let itemID = "turn_\(id)"
-            let existing = items.first(where: { $0.id == itemID })
-            let boundThreadId = turnThreadBindings[id] ?? existing?.threadId
+            let itemID = ConversationTurnID.storageID(id) ?? id
+            let existing = items.first(where: {
+                $0.id == itemID || ConversationTurnID.isSame($0.id, itemID)
+            })
+            let canonicalTurnID = ConversationTurnID.normalize(id) ?? id
+            let boundThreadId = turnThreadBindings[canonicalTurnID]
+                ?? turnThreadBindings[id]
+                ?? turn.threadId
+                ?? existing?.threadId
+                ?? activeBrainThreadID
+            // Ephemeral surface-scoped AI drawers (Live Sheet / Veins) stay isolated
+            // from the unified main conversation thread stream and never hijack activeBrainThreadID.
+            if ConversationThreadID.isEphemeralSurface(boundThreadId) {
+                continue
+            }
+            if let boundThreadId, !boundThreadId.isEmpty {
+                turnThreadBindings[canonicalTurnID] = boundThreadId
+                // Background ingestion must not steal the user's explicit
+                // Workspace selection. Only adopt when no thread is selected,
+                // or when the dirty turn belongs to the selected thread.
+                if activeBrainThreadID == nil || activeBrainThreadID == boundThreadId {
+                    lastActiveBrainThreadID = boundThreadId
+                }
+                draftThreads.removeAll { $0.id == boundThreadId }
+            }
             let displayPrompt: String = {
+                if let explicit = turnDisplayPrompts[canonicalTurnID], !explicit.isEmpty {
+                    return explicit
+                }
                 if let explicit = turnDisplayPrompts[id], !explicit.isEmpty {
                     return explicit
                 }
@@ -192,10 +256,14 @@ final class WorkspaceStore: ObservableObject {
     }
 
     @discardableResult
-    func createDraftThread() -> WorkspaceThread {
+    func createDraftThread(id explicitID: String? = nil) -> WorkspaceThread {
         let now = Date()
+        let tid = ConversationThreadID.normalize(explicitID) ?? ConversationThreadID.generate()
+        if let existing = draftThreads.first(where: { $0.id == tid }) {
+            return existing
+        }
         let draft = WorkspaceThread(
-            id: "chat_\(UUID().uuidString.prefix(12).lowercased())",
+            id: tid,
             day: Calendar.current.startOfDay(for: now),
             turns: []
         )
@@ -207,15 +275,150 @@ final class WorkspaceStore: ObservableObject {
         draftThreads.removeAll { $0.id == id }
     }
 
+    // MARK: - Unified Conversation Kernel (H1-H5)
+
+    /// Returns the active conversation thread ID (never a `surface_*` ephemeral drawer).
+    /// Creates a fresh `th_<uuid12>` thread if none exists yet.
+    @discardableResult
+    func ensureActiveBrainThreadID() -> String {
+        if let active = ConversationThreadID.normalize(activeBrainThreadID),
+           !ConversationThreadID.isEphemeralSurface(active) {
+            return active
+        }
+        if let latest = WorkspaceThread.group(items.filter { $0.kind == .answer }).first {
+            lastActiveBrainThreadID = latest.id
+            return latest.id
+        }
+        if let firstDraft = draftThreads.first {
+            lastActiveBrainThreadID = firstDraft.id
+            return firstDraft.id
+        }
+        let created = createDraftThread()
+        lastActiveBrainThreadID = created.id
+        return created.id
+    }
+
+    /// Starts a new conversation topic (`thread_new`) without deleting or hiding prior threads (H4).
+    @discardableResult
+    func startNewBrainThread(title: String = "") -> WorkspaceThread {
+        let previousID = ConversationThreadID.normalize(activeBrainThreadID)
+        let created = createDraftThread()
+        if !title.isEmpty {
+            threadTitles[created.id] = title
+        }
+        lastActiveBrainThreadID = created.id
+        brainClient?.startNewThread(
+            previousThreadId: previousID,
+            newThreadId: created.id,
+            title: title,
+            archivePrevious: false
+        )
+        return created
+    }
+
+    /// Switches the active conversation thread shared by QuickEntry and Workspace (H2).
+    func activateBrainThread(_ threadID: String, notifyBrain: Bool = true) {
+        guard let normalized = ConversationThreadID.normalize(threadID),
+              !ConversationThreadID.isEphemeralSurface(normalized)
+        else { return }
+        lastActiveBrainThreadID = normalized
+        if notifyBrain {
+            brainClient?.resumeThread(normalized)
+        }
+    }
+
+    func draft(for threadID: String) -> ComposerDraft {
+        composerDrafts[threadID] ?? ComposerDraft()
+    }
+
+    func updateDraft(for threadID: String, _ mutate: (inout ComposerDraft) -> Void) {
+        var current = composerDrafts[threadID] ?? ComposerDraft()
+        mutate(&current)
+        if current.isEmpty {
+            composerDrafts.removeValue(forKey: threadID)
+        } else {
+            composerDrafts[threadID] = current
+        }
+    }
+
+    func clearDraft(for threadID: String) {
+        composerDrafts.removeValue(forKey: threadID)
+    }
+
+    /// Returns chronological turns for `threadID`, supporting both explicit `threadId`
+    /// and legacy `thread_yyyyMMdd` day buckets.
+    func turns(for threadID: String) -> [WorkspaceItem] {
+        let allAnswers = items.filter { $0.kind == .answer }
+        if let grouped = WorkspaceThread.group(allAnswers).first(where: { $0.id == threadID }) {
+            return grouped.turns
+        }
+        return []
+    }
+
+    func thread(for threadID: String) -> WorkspaceThread? {
+        let allAnswers = items.filter { $0.kind == .answer }
+        if let grouped = WorkspaceThread.group(allAnswers).first(where: { $0.id == threadID }) {
+            return grouped
+        }
+        return draftThreads.first(where: { $0.id == threadID })
+    }
+
+    func hydrateThreadsFromBrain(limit: Int = 20) async {
+        guard let brainClient else { return }
+        let summaries = await brainClient.fetchThreads(limit: limit, includeArchived: false)
+        guard !summaries.isEmpty else { return }
+        for summary in summaries where !ConversationThreadID.isEphemeralSurface(summary.threadId) {
+            if !summary.title.isEmpty {
+                threadTitles[summary.threadId] = summary.title
+            }
+        }
+        // Hydrate the most recent threads whose turns are not yet present locally.
+        for summary in summaries.prefix(6) where summary.turnCount > 0 {
+            let localTurns = turns(for: summary.threadId)
+            if localTurns.count >= summary.turnCount { continue }
+            guard let detail = await brainClient.fetchThreadHistory(threadId: summary.threadId, limit: 120) else {
+                continue
+            }
+            for turn in detail.turns {
+                let itemID = ConversationTurnID.storageID(turn.turnId) ?? turn.turnId
+                if items.contains(where: { $0.id == itemID }) { continue }
+                let titleSrc = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                upsert(WorkspaceItem(
+                    id: itemID,
+                    kind: .answer,
+                    title: titleSrc.isEmpty ? (detail.title.isEmpty ? "对话" : detail.title) : String(titleSrc.prefix(80)),
+                    prompt: turn.prompt,
+                    body: qmxCleanAssistantText(turn.answer),
+                    status: turn.answer.isEmpty ? "waiting" : "completed",
+                    progress: 0,
+                    path: "",
+                    createdAt: turn.createdAt,
+                    updatedAt: turn.updatedAt,
+                    sources: turn.sources.isEmpty ? nil : turn.sources,
+                    media: turn.media.isEmpty ? nil : turn.media,
+                    cards: turn.cards.isEmpty ? nil : turn.cards,
+                    threadId: detail.threadId
+                ))
+            }
+        }
+        if activeBrainThreadID == nil, let top = summaries.first {
+            lastActiveBrainThreadID = top.threadId
+        }
+    }
+
     func registerTurn(_ turnId: String, inThread threadId: String, displayPrompt: String) {
-        turnThreadBindings[turnId] = threadId
+        if ConversationThreadID.isEphemeralSurface(threadId) {
+            return
+        }
+        let canonicalTurnID = ConversationTurnID.normalize(turnId) ?? turnId
+        turnThreadBindings[canonicalTurnID] = threadId
         if !displayPrompt.isEmpty {
-            turnDisplayPrompts[turnId] = displayPrompt
+            turnDisplayPrompts[canonicalTurnID] = displayPrompt
         }
         lastActiveBrainThreadID = threadId
         draftThreads.removeAll { $0.id == threadId }
 
-        let itemID = "turn_\(turnId)"
+        let itemID = ConversationTurnID.storageID(turnId) ?? turnId
         let now = Date()
         let cleanedTitle = displayPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         upsert(WorkspaceItem(
@@ -583,7 +786,15 @@ final class WorkspaceStore: ObservableObject {
             let turnId = turnItemID.hasPrefix("turn_")
                 ? String(turnItemID.dropFirst("turn_".count))
                 : turnItemID
-            brainClient.sendCardAction(cardId: card.cardId, action: action.id, turnId: turnId)
+            let boundThreadId = items.first(where: { $0.id == turnItemID })?.threadId
+                ?? turnThreadBindings[turnId]
+                ?? activeBrainThreadID
+            brainClient.sendCardAction(
+                cardId: card.cardId,
+                action: action.id,
+                turnId: turnId,
+                threadId: boundThreadId
+            )
         case .local:
             if action.id == "copy" {
                 let pasteboard = NSPasteboard.general
@@ -745,7 +956,9 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func upsert(_ item: WorkspaceItem) {
-        if let index = items.firstIndex(where: { $0.id == item.id }) {
+        if let index = items.firstIndex(where: {
+            $0.id == item.id || (item.kind == .answer && ConversationTurnID.isSame($0.id, item.id))
+        }) {
             var merged = item
             merged.createdAt = items[index].createdAt
             items[index] = merged
@@ -807,14 +1020,20 @@ final class WorkspaceStore: ObservableObject {
         guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        items = ((try? decoder.decode([WorkspaceItem].self, from: data)) ?? []).map { item in
-            var cleaned = item
-            if cleaned.kind == .answer {
-                cleaned.body = qmxCleanAssistantText(cleaned.body)
-                cleaned.prompt = qmxCleanAssistantText(cleaned.prompt)
+        let decoded = (try? decoder.decode([WorkspaceItem].self, from: data)) ?? []
+        var seenIDs = Set<String>()
+        items = decoded
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .compactMap { item -> WorkspaceItem? in
+                var cleaned = item
+                if cleaned.kind == .answer {
+                    cleaned.body = qmxCleanAssistantText(cleaned.body)
+                    cleaned.prompt = qmxCleanAssistantText(cleaned.prompt)
+                    cleaned.id = ConversationTurnID.storageID(cleaned.id) ?? cleaned.id
+                }
+                guard seenIDs.insert(cleaned.id).inserted else { return nil }
+                return cleaned
             }
-            return cleaned
-        }
         items.sort { $0.updatedAt > $1.updatedAt }
     }
 }
