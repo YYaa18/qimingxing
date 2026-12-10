@@ -112,6 +112,18 @@ class SandboxedPluginTool:
     def is_concurrency_safe(self, arguments: dict[str, Any]) -> bool:
         return self.concurrency_safe
 
+    def approval_scope_key(self, arguments: dict[str, Any]) -> str | None:
+        return self._tool_base.approval_scope_key(self, arguments)
+
+    def format_status_label(self, arguments: dict[str, Any]) -> str:
+        return self._tool_base.format_status_label(self, arguments)
+
+    def format_approval_summary(self, arguments: dict[str, Any]) -> str:
+        return self._tool_base.format_approval_summary(self, arguments)
+
+    def format_approval_details(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return self._tool_base.format_approval_details(self, arguments)
+
     def to_openai_schema(self) -> dict[str, Any]:
         return {
             "type": "function",

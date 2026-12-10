@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import time
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -113,6 +114,27 @@ def friendly_failure_fallback(raw_error: str) -> str:
     elif "http" in lower or "api" in lower or "llm" in lower:
         fallback = "模型服务暂时不可用，任务已停止，稍后重试即可。"
     return fallback
+
+
+def _serialize_plugin_scope(value: Any) -> list[dict[str, Any]]:
+    """Normalize typed or already-serialized scopes for durable checkpoints."""
+    if value is None:
+        return []
+    if isinstance(value, Mapping):
+        return [dict(value)]
+    if callable(getattr(value, "to_dict", None)):
+        return [value.to_dict()]
+    if isinstance(value, (str, bytes)) or not isinstance(value, Iterable):
+        raise TypeError("plugin_scope must be a scope or an iterable of scopes")
+    serialized: list[dict[str, Any]] = []
+    for item in value:
+        if isinstance(item, Mapping):
+            serialized.append(dict(item))
+        elif callable(getattr(item, "to_dict", None)):
+            serialized.append(item.to_dict())
+        else:
+            raise TypeError("plugin_scope entries must be scopes or scope snapshots")
+    return serialized
 
 
 class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
@@ -313,7 +335,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         run_mode: str = "prod",
         trace_emitter: Any = None,
         parent_span_id: str = "",
-        plugin_scope: Optional[Dict[str, Any]] = None,
+        plugin_scope: Any = None,
     ) -> BackgroundTaskRecord:
         task_id = new_bg_task_id()
         inherited = current_tool_trace()
@@ -376,7 +398,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             "origin_turn_id": origin_turn_id,
             "run_mode": run_mode,
             "parent_span_id": parent_span_id,
-            "plugin_scope": dict(plugin_scope or {}),
+            "plugin_scope": _serialize_plugin_scope(plugin_scope),
             "harness_policy": resolve_harness_policy(
                 self.config,
                 mandate_obj,

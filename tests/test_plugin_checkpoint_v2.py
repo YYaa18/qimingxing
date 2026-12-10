@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+
 from brain.plugins.scope import ScopedPluginView
+from brain.task_runner import _serialize_plugin_scope
 from brain.worker_stages.checkpoint import (
     CHECKPOINT_VERSION,
     build_durable_checkpoint_snapshot,
@@ -50,3 +53,20 @@ def test_checkpoint_v1_remains_restorable() -> None:
     assert restored.plugin_scope == {}
     assert restored.expanded_tools == []
     assert restored.observation_next_seq == 1
+
+
+def test_task_runner_accepts_typed_and_serialized_plugin_scopes() -> None:
+    scope = ScopedPluginView.freeze(
+        plugin_id="demo",
+        generation_hash="a" * 64,
+        config_epoch=4,
+        trust_tier="sandboxed",
+        permissions={"readable_paths": ["/tmp/qmx_dsh_fs_search_fixture"], "allow_network": False},
+    )
+    expected = [scope.to_dict()]
+    json.dumps(expected, ensure_ascii=False)
+    assert _serialize_plugin_scope(None) == []
+    assert _serialize_plugin_scope(scope) == expected
+    assert _serialize_plugin_scope([scope]) == expected
+    assert _serialize_plugin_scope(expected) == expected
+    assert _serialize_plugin_scope(expected[0]) == expected

@@ -44,7 +44,7 @@ def deep_freeze(value: Any) -> Any:
         # nested containers through the same path.
         import copy
 
-        clone = copy.deepcopy(value)
+        clone = copy.copy(value)
         for item in fields(clone):
             object.__setattr__(clone, item.name, deep_freeze(getattr(clone, item.name)))
         return clone
@@ -363,15 +363,15 @@ class ScopedPluginView:
             "generation_hash": self.generation_hash,
             "config_epoch": self.config_epoch,
             "trust_tier": self.trust_tier,
-            "permissions": dict(self.permissions),
+            "permissions": _thaw(self.permissions),
             "tools": [
                 {
                     "name": tool.name,
                     "default_risk": tool.default_risk,
                     "read_only": tool.read_only,
                     "concurrency_safe": tool.concurrency_safe,
-                    "effects": dict(tool.effects) if tool.effects is not None else None,
-                    "parameters_schema": dict(tool.parameters_schema) if tool.parameters_schema is not None else None,
+                    "effects": _thaw(tool.effects) if tool.effects is not None else None,
+                    "parameters_schema": _thaw(tool.parameters_schema) if tool.parameters_schema is not None else None,
                 }
                 for tool in self.tools
             ],
@@ -413,6 +413,14 @@ def deserialize_scope_set(raw: Any) -> tuple[ScopedPluginView, ...]:
     if not isinstance(raw, (list, tuple)):
         raise ScopeError("scope snapshot set must be an array")
     return tuple(ScopedPluginView.from_dict(item) for item in raw)
+
+
+def _thaw(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, frozenset)):
+        return [_thaw(item) for item in value]
+    return value
 
 
 def _json_default(value: Any) -> Any:

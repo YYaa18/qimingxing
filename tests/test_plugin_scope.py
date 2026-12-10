@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, dataclass
+from types import MappingProxyType
 
 import pytest
 
 from brain.plugins.manifest import PluginPermissions, PluginTool
-from brain.plugins.scope import PluginScopeOverlay, ScopedPluginView, ScopeError
+from brain.plugins.scope import PluginScopeOverlay, ScopedPluginView, ScopeError, deep_freeze
 
 
 def tool(name: str = "read_file", *, read_only: bool = True) -> PluginTool:
@@ -55,6 +56,19 @@ def test_scope_freezes_identity_permissions_tools_and_hooks() -> None:
         scoped.config_epoch = 4  # type: ignore[misc]
     original = scoped.permissions["readable_paths"]
     assert original == ("/workspace",)
+
+
+def test_deep_freeze_handles_dataclasses_with_existing_mapping_proxies() -> None:
+    @dataclass
+    class Payload:
+        metadata: object
+
+    source = Payload(MappingProxyType({"nested": MappingProxyType({"value": 1})}))
+    frozen = deep_freeze(source)
+    assert frozen is not source
+    assert frozen.metadata["nested"]["value"] == 1
+    with pytest.raises(TypeError):
+        frozen.metadata["nested"]["value"] = 2  # type: ignore[index]
 
 
 @pytest.mark.parametrize(

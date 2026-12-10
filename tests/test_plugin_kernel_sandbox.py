@@ -162,6 +162,10 @@ async def test_tier1_kernel_registers_deferred_tool_and_hook(tmp_path: Path, mon
         assert view["status"] == "active"
         tool = registry.get("sandbox_demo__echo")
         assert tool is not None and registry.is_deferred("sandbox_demo__echo")
+        assert tool.approval_scope_key({"value": "x"}).startswith("sandbox_demo__echo:")
+        assert "sandbox_demo__echo" in tool.format_status_label({"value": "x"})
+        assert "sandbox_demo__echo" in tool.format_approval_summary({"value": "x"})
+        assert tool.format_approval_details({"value": "x"}) == {"value": "x"}
         assert kernel.router_tool_names() == {"sandbox_demo__echo"}
         assert "sandbox_demo__echo" in kernel.router_catalog_prompt()
 
