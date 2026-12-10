@@ -136,6 +136,20 @@ class MemoryBackend(ABC):
     ) -> None:
         """Persist updated rolling compression summary and watermark message ID."""
 
+    async def compact_session(
+        self,
+        session_id: str,
+        *,
+        rolling_summary: str,
+        compacted_up_to_msg_id: int,
+    ) -> None:
+        """Atomically replace the rolling summary and advance the L2 compaction cursor.
+
+        This cursor is independent from ``last_summarized_msg_id`` (the memory
+        extractor cursor), so deterministic /compact never steals extractor work.
+        """
+        raise NotImplementedError("Memory backend does not support deterministic compaction")
+
     @abstractmethod
     async def append_message(
         self,

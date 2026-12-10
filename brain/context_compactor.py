@@ -390,6 +390,11 @@ def _render_middle_transcript(middle: List[Dict[str, Any]], max_chars: int = 320
     return joined
 
 
+def extractive_compaction(messages: List[Dict[str, Any]]) -> str:
+    """Public zero-LLM extractive compaction used by the /compact command."""
+    return _extractive_compaction(messages)
+
+
 def _extractive_compaction(middle: List[Dict[str, Any]]) -> str:
     """Deterministic zero-LLM fallback preserving facts, references (obs_id/URLs), files, and failures."""
     facts: List[str] = []

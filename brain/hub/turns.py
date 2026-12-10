@@ -9,7 +9,7 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 from protocol.models import (
     AvatarStatePayload,
@@ -21,14 +21,11 @@ from protocol.models import (
     OutputReasoningDeltaPayload,
     OutputTextDeltaPayload,
     OutputToolStatusPayload,
-    OutputTurnEndPayload,
-    OutputTurnStartPayload,
     RiskLevel,
     SensesCaptureRequestPayload,
     SourceItem,
     SystemCaptureDonePayload,
     SystemCapturePreparePayload,
-    SystemErrorPayload,
     WorkspaceContextRef,
     make_envelope,
 )
@@ -152,6 +149,7 @@ class TurnStreamMixin:
         collected_card_payloads: Optional[List[Dict[str, Any]]] = None,
         on_text_delta: Optional[Any] = None,
         flush_pending_text: Optional[Any] = None,
+        finalizer: Optional[Any] = None,
     ) -> int:
         for ev in events:
             if isinstance(ev, EmotionEvent):
@@ -206,14 +204,17 @@ class TurnStreamMixin:
                 if collected_card_payloads is not None:
                     collected_card_payloads.append(card_payload.model_dump())
                 self._register_card_actions(ev.card_id, [action.id for action in actions])
-                await conn.send_envelope(
-                    make_envelope(
-                        "brain",
-                        "output.card",
-                        card_payload,
-                        turn_id=turn_id,
+                if finalizer is not None:
+                    await finalizer.emit_card(card_payload)
+                else:
+                    await conn.send_envelope(
+                        make_envelope(
+                            "brain",
+                            "output.card",
+                            card_payload,
+                            turn_id=turn_id,
+                        )
                     )
-                )
         return seq
 
     async def _start_turn(
@@ -233,41 +234,66 @@ class TurnStreamMixin:
         permission_mode: str = "confirm",
         thread_id: Optional[str] = None,
     ) -> None:
-        await self._cancel_active_turn(conn, notify=True)
+        from brain.hub.turn_finalizer import TurnFinalizer
+
+        # Reserve synchronously before the first await. Serialize the expensive
+        # cancel-old/create-new section so concurrent starts cannot overwrite the
+        # active task belonging to the last reservation.
+        old_thread_id = getattr(conn, "active_thread_id", None) or ""
         conn.active_turn_id = turn_id
         conn.active_thread_id = normalize_thread_id(thread_id)
-        task = asyncio.create_task(
-            self._run_turn(
+        finalizer = TurnFinalizer(self, conn, turn_id, user_text, conn.active_thread_id or "")
+        self._turn_finalizers[turn_id] = finalizer
+        start_lock = self._turn_start_locks.setdefault(conn.client_id, asyncio.Lock())
+        async with start_lock:
+            old_task = conn.active_task
+            old_turn_id = self._turn_task_ids.get(id(old_task)) if old_task is not None else None
+            conn.active_turn_id = turn_id
+            conn.active_thread_id = normalize_thread_id(thread_id)
+            await self._cancel_turn_task(
                 conn,
-                turn_id,
-                user_text,
-                attachments=attachments,
-                context_refs=context_refs,
-                worker_slug=worker_slug,
-                selected_skill_ids=selected_skill_ids,
-                allow_worker_mention_fallback=allow_worker_mention_fallback,
-                turn_mode=turn_mode,
-                source_text=source_text,
-                thinking_mode=thinking_mode,
-                permission_mode=permission_mode,
-                thread_id=thread_id,
+                task=old_task,
+                old_turn_id=old_turn_id,
+                old_thread_id=old_thread_id,
+                notify=True,
+                preserve_reservation=True,
             )
-        )
-
-        def _log_turn_crash(t: asyncio.Task[None]) -> None:
-            if t.cancelled():
-                return
-            exc = t.exception()
-            if exc is not None:
-                logger.error(
-                    "Turn task crashed turn_id=%s: %s",
+            task = asyncio.create_task(
+                self._run_turn(
+                    conn,
                     turn_id,
-                    exc,
-                    exc_info=(type(exc), exc, exc.__traceback__),
+                    user_text,
+                    attachments=attachments,
+                    context_refs=context_refs,
+                    worker_slug=worker_slug,
+                    selected_skill_ids=selected_skill_ids,
+                    allow_worker_mention_fallback=allow_worker_mention_fallback,
+                    turn_mode=turn_mode,
+                    source_text=source_text,
+                    thinking_mode=thinking_mode,
+                    permission_mode=permission_mode,
+                    thread_id=thread_id,
+                    finalizer=finalizer,
                 )
+            )
 
-        task.add_done_callback(_log_turn_crash)
-        conn.active_task = task
+            def _log_turn_crash(t: asyncio.Task[None]) -> None:
+                if self._turn_task_ids.get(id(t)) == turn_id:
+                    self._turn_task_ids.pop(id(t), None)
+                if t.cancelled():
+                    return
+                exc = t.exception()
+                if exc is not None:
+                    logger.error(
+                        "Turn task crashed turn_id=%s: %s",
+                        turn_id,
+                        exc,
+                        exc_info=(type(exc), exc, exc.__traceback__),
+                    )
+
+            task.add_done_callback(_log_turn_crash)
+            self._turn_task_ids[id(task)] = turn_id
+            conn.active_task = task
 
     async def _request_screen_capture(
         self,
@@ -646,7 +672,12 @@ class TurnStreamMixin:
         thinking_mode: Optional[str] = None,
         permission_mode: str = "confirm",
         thread_id: Optional[str] = None,
+        finalizer: Optional[Any] = None,
     ) -> None:
+        from brain.hub.turn_finalizer import TurnFinalizer
+
+        finalizer = finalizer or TurnFinalizer(self, conn, turn_id, user_text, thread_id or "")
+        self._turn_finalizers[turn_id] = finalizer
         started = time.perf_counter()
         thinking_effort = resolve_turn_thinking_effort(turn_mode, thinking_mode, self.config)
         # Keep static capability catalog in L0 so it hits Prefix Cache and never
@@ -839,6 +870,7 @@ class TurnStreamMixin:
             rolling_summary = resolved_session.rolling_summary
         if hasattr(conn, "active_thread_id"):
             conn.active_thread_id = active_session_id or None
+        finalizer.bind_thread(active_session_id)
 
         trace_id = f"trc_{turn_id}"
         trace_emitter = resolve_trace_emitter(self)
@@ -850,38 +882,111 @@ class TurnStreamMixin:
             summary=f"前台对话 {turn_mode}", input_preview=user_text,
         )
         root_span_id = trace_span_id(root_handle)
-        turn_outcome = "ok"
+        finalizer.bind_trace(root_handle)
         try:
+            # Registered commands are resolved after thread/session resolution
+            # but before any model profile lookup. Unknown /xxx input continues
+            # through the existing explicit-skill flow below.
+            from brain.hub.builtin_commands import execute_builtin_command, resolve_builtin_command
+
+            command = resolve_builtin_command(user_text)
+            command_arguments = command.arguments if command is not None else ""
+            kernel_command = None
+            if command is None and self.plugin_kernel is not None:
+                kernel_command = self.plugin_kernel.resolve_command(user_text)
+                if kernel_command is not None:
+                    command_arguments = getattr(kernel_command, "arguments", ()) or ()
+                    if isinstance(kernel_command, dict):
+                        command_arguments = kernel_command.get("arguments", ()) or ()
+            if command is not None or kernel_command is not None:
+                command_context = {
+                    "hub": self,
+                    "conn": conn,
+                    "turn_id": turn_id,
+                    "thread_id": active_session_id,
+                    "session_id": active_session_id,
+                    "user_text": user_text,
+                    "memory_backend": self.memory_backend,
+                    "context_builder": self.context_builder,
+                    "cancel_event": cancel_event,
+                }
+                await finalizer.start(command=True)
+                command_name = command.name if command is not None else str(
+                    getattr(kernel_command, "name", "") or kernel_command
+                )
+                command_handle = start_trace_span(
+                    trace_emitter, self.config, trace_id=trace_id,
+                    parent_span_id=root_span_id, turn_id=turn_id, origin_turn_id=turn_id,
+                    session_id=active_session_id,
+                    phase="execute", component=f"command:{command_name}",
+                    summary=f"执行命令 /{command_name}", input_preview=user_text,
+                )
+                command_outcome = "ok"
+                try:
+                    if command is not None:
+                        result = await execute_builtin_command(command, command_context)
+                    else:
+                        result = await self.plugin_kernel.execute_command(
+                            kernel_command, command_arguments, command_context
+                        )
+                except BaseException:
+                    command_outcome = "error"
+                    raise
+                finally:
+                    finish_trace_span(
+                        self.config, command_handle, outcome=command_outcome,
+                        summary=f"命令 /{command_name} 结束",
+                        metrics={"llm_calls": 0},
+                    )
+                result_data = dict(result) if isinstance(result, Mapping) else {
+                    key: getattr(result, key)
+                    for key in ("text", "title", "card_type", "content_markdown", "props", "data_model", "actions")
+                    if hasattr(result, key)
+                }
+                answer = str(result_data.get("text") or "")
+                if answer:
+                    await finalizer.emit_text(answer)
+                    await finalizer.finish_text()
+                card = result_data.get("card")
+                if isinstance(card, Mapping):
+                    card = {"card_id": card.get("card_id") or f"card_{turn_id}", **card}
+                    await finalizer.emit_card(card)
+                elif card is not None:
+                    await finalizer.emit_card(card)
+                elif result_data.get("content_markdown"):
+                    await finalizer.emit_card({
+                        "card_id": f"card_{turn_id}",
+                        "card_type": result_data.get("card_type") or "plugin",
+                        "title": result_data.get("title") or "",
+                        "content_markdown": result_data["content_markdown"],
+                        "actions": result_data.get("actions") or [],
+                        "props": result_data.get("props") or {},
+                        "data_model": result_data.get("data_model") or {},
+                    })
+                history_cards = []
+                if isinstance(card, Mapping):
+                    history_cards.append(dict(card))
+                elif card is not None:
+                    history_cards.append(card.model_dump() if hasattr(card, "model_dump") else dict(card))
+                elif result_data.get("content_markdown"):
+                    history_cards.append({
+                        "card_id": f"card_{turn_id}",
+                        "card_type": result_data.get("card_type") or "plugin",
+                        "title": result_data.get("title") or "",
+                        "content_markdown": result_data["content_markdown"],
+                    })
+                persist_task = asyncio.create_task(
+                    finalizer.persist_history(answer, card_payloads=history_cards)
+                )
+                await finalizer.complete()
+                await asyncio.shield(persist_task)
+                return
+
             # Resolve the profile inside the try: a missing/invalid model must
             # still produce system.error + output.turn_end instead of escaping
             # the coroutine and leaving the shell stuck in "generating".
             profile = self.llm_router.get_profile()
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "output.turn_start",
-                    OutputTurnStartPayload(
-                        profile=profile.name,
-                        provider=profile.provider,
-                        model=profile.model,
-                        origin_client_id=conn.client_id,
-                        origin_client_type=conn.client_type,
-                        user_text=user_text,
-                        thread_id=active_session_id,
-                    ),
-                    turn_id=turn_id,
-                ),
-            )
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="thinking", intensity=0.7, activity="thinking"),
-                    turn_id=turn_id,
-                ),
-            )
+            await finalizer.start(profile=profile)
 
             # Subscription direct follow-up bypass: if the user explicitly
             # targets a workspace surface / task card currently owned by an
@@ -1154,7 +1259,10 @@ class TurnStreamMixin:
                 raw_msgs, core_facts, raw_categories, recalled_skills = await asyncio.gather(
                     self.memory_backend.get_messages(
                         session.session_id,
-                        after_msg_id=session.last_summarized_msg_id,
+                        after_msg_id=max(
+                            session.last_summarized_msg_id,
+                            getattr(session, "compacted_up_to_msg_id", 0),
+                        ),
                         limit=100,
                     ),
                     self.memory_backend.list_facts(status="active", limit=30),
@@ -1368,6 +1476,7 @@ class TurnStreamMixin:
                         collected_card_payloads=collected_card_payloads,
                         on_text_delta=_queue_text_delta,
                         flush_pending_text=_drain_text_delta_buffer,
+                        finalizer=finalizer,
                     )
 
                 async def _on_status(
@@ -1660,6 +1769,7 @@ class TurnStreamMixin:
                         collected_card_payloads=collected_card_payloads,
                         on_text_delta=_queue_text_delta,
                         flush_pending_text=_drain_text_delta_buffer,
+                        finalizer=finalizer,
                     )
                 if self.llm_router.last_usage is not None:
                     turn_usages.append(self.llm_router.last_usage)
@@ -1692,15 +1802,7 @@ class TurnStreamMixin:
                 logger.debug(
                     "Failed flushing pending text deltas", exc_info=True
                 )
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "output.text_delta",
-                    OutputTextDeltaPayload(seq=seq + 1, delta="", is_final=True),
-                    turn_id=turn_id,
-                ),
-            )
+            await finalizer.finish_text(seq=seq + 1)
 
             if chunker is not None and tts_queue is not None:
                 for sent in chunker.flush():
@@ -1837,36 +1939,11 @@ class TurnStreamMixin:
             turn_sources = [SourceItem(**item) for item in source_payloads]
             turn_media = [MediaItem(**item) for item in media_payloads]
             scene_summary = self.context_store.get_window_summary()
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
             built.stats.turn_end_tail_ms = round((time.perf_counter() - tail_started) * 1000.0, 2)
 
             # Release the UI immediately with output.turn_end BEFORE SQLite
             # persistence (usage ledger, work history, chat messages).
-            self._turn_end_sent.add(turn_id)
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "output.turn_end",
-                    OutputTurnEndPayload(
-                        finish_reason="completed",
-                        elapsed_ms=elapsed_ms,
-                        sources=turn_sources,
-                        media=turn_media,
-                        thread_id=active_session_id,
-                    ),
-                    turn_id=turn_id,
-                ),
-            )
-            await self._send_with_mirrors(
-                conn,
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="neutral", intensity=0.5, activity="idle"),
-                    turn_id=turn_id,
-                ),
-            )
+            await finalizer.complete(sources=turn_sources, media=turn_media)
 
             async def _persist_turn_records() -> None:
                 if self.memory_backend is not None:
@@ -1931,29 +2008,14 @@ class TurnStreamMixin:
                                         recalled_skills[0].skill_id, success=False
                                     )
 
+                user_rec, assistant_rec = await finalizer.persist_history(
+                    assistant_reply or card_markdown,
+                    card_payloads=collected_card_payloads,
+                    desktop_context_summary=scene_summary,
+                    sources=source_payloads,
+                    media=media_payloads,
+                )
                 if self.memory_backend is not None and active_session_id:
-                    user_rec = await self.memory_backend.append_message(
-                        session_id=active_session_id,
-                        turn_id=turn_id,
-                        role="user",
-                        content=user_text,
-                        desktop_context_summary=scene_summary,
-                    )
-                    assistant_rec = None
-                    # A card-only answer has no spoken text; store the card body as
-                    # the assistant content so the turn is not lost from memory.
-                    stored_assistant_content = assistant_reply or card_markdown
-                    if stored_assistant_content or collected_card_payloads:
-                        assistant_rec = await self.memory_backend.append_message(
-                            session_id=active_session_id,
-                            turn_id=turn_id,
-                            role="assistant",
-                            content=stored_assistant_content,
-                            desktop_context_summary=scene_summary,
-                            sources=source_payloads,
-                            media=media_payloads,
-                            cards=collected_card_payloads,
-                        )
                     if self.memory_extractor is not None:
                         self.memory_extractor.schedule_post_turn(
                             session_id=active_session_id,
@@ -1963,7 +2025,7 @@ class TurnStreamMixin:
                             recent_budget=built.stats.recent_budget,
                         )
                     organizer = getattr(self, "wiki_organizer", None)
-                    if organizer is not None and len(user_text + stored_assistant_content) >= 20:
+                    if organizer is not None and len(user_text + (assistant_reply or card_markdown)) >= 20:
                         try:
                             await organizer.enqueue(
                                 event_key=f"turn:{turn_id}",
@@ -1975,17 +2037,6 @@ class TurnStreamMixin:
                             )
                         except Exception:
                             logger.warning("Wiki organize enqueue failed for turn %s", turn_id, exc_info=True)
-                else:
-                    self.memory_store.append_turn(
-                        memory_store_key, "user", user_text, scene_summary=scene_summary
-                    )
-                    if assistant_reply or card_markdown:
-                        self.memory_store.append_turn(
-                            memory_store_key,
-                            "assistant",
-                            assistant_reply or card_markdown,
-                            scene_summary=scene_summary,
-                        )
 
             await asyncio.shield(_persist_turn_records())
             # TTS synthesis may run for seconds after the text is complete.
@@ -1994,12 +2045,9 @@ class TurnStreamMixin:
             if tts_task is not None:
                 await tts_task
         except asyncio.CancelledError:
-            turn_outcome = "error"
             logger.info("Turn task cancelled cleanly turn_id=%s", turn_id)
             raise
         except LLMError as exc:
-            turn_outcome = "error"
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
             logger.error("Turn failed with LLMError turn_id=%s code=%s", turn_id, exc.code)
             try:
                 await _drain_text_delta_buffer()
@@ -2007,42 +2055,12 @@ class TurnStreamMixin:
                 logger.debug(
                     "Failed flushing pending text deltas", exc_info=True
                 )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "system.error",
-                    SystemErrorPayload(
-                        code=exc.code,
-                        message=exc.message,
-                        recoverable=exc.recoverable,
-                    ),
-                    turn_id=turn_id,
-                )
-            )
-            self._turn_end_sent.add(turn_id)
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "output.turn_end",
-                    OutputTurnEndPayload(
-                        finish_reason="error",
-                        elapsed_ms=elapsed_ms,
-                        thread_id=active_session_id,
-                    ),
-                    turn_id=turn_id,
-                )
-            )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="warning", intensity=0.8, activity="idle"),
-                    turn_id=turn_id,
-                )
+            await finalizer.fail(
+                code=exc.code,
+                message=exc.message,
+                recoverable=exc.recoverable,
             )
         except Exception as exc:
-            turn_outcome = "error"
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
             logger.exception("Unexpected error in turn_id=%s", turn_id)
             try:
                 await _drain_text_delta_buffer()
@@ -2050,45 +2068,14 @@ class TurnStreamMixin:
                 logger.debug(
                     "Failed flushing pending text deltas", exc_info=True
                 )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "system.error",
-                    SystemErrorPayload(
-                        code="INTERNAL_ERROR",
-                        message=f"大脑处理异常: {type(exc).__name__}",
-                        recoverable=True,
-                    ),
-                    turn_id=turn_id,
-                )
-            )
-            self._turn_end_sent.add(turn_id)
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "output.turn_end",
-                    OutputTurnEndPayload(
-                        finish_reason="error",
-                        elapsed_ms=elapsed_ms,
-                        thread_id=active_session_id,
-                    ),
-                    turn_id=turn_id,
-                )
-            )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="warning", intensity=0.8, activity="idle"),
-                    turn_id=turn_id,
-                )
+            await finalizer.fail(
+                code="INTERNAL_ERROR",
+                message=f"大脑处理异常: {type(exc).__name__}",
+                recoverable=True,
             )
         finally:
-            finish_trace_span(
-                self.config, root_handle, outcome=turn_outcome,
-                summary=f"前台对话结束（{turn_outcome}）", input_preview=user_text,
-                metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
-            )
+            finalizer.finish_trace()
+            finalizer.close()
             task = text_flush_task
             if task is not None and not task.done():
                 task.cancel()

@@ -206,6 +206,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         tts_provider: Optional[TTSProvider] = None,
         batch_path_store: Optional[BatchPathContextStore] = None,
         task_runner: Optional[Any] = None,
+        plugin_kernel: Optional[Any] = None,
         local_platform_adapter: Optional[LocalPlatformAdapter] = None,
         capture_timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS,
     ) -> None:
@@ -289,6 +290,11 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             batch_path_store or BatchPathContextStore()
         )
         self.task_runner: Optional[Any] = task_runner
+        self.plugin_kernel = plugin_kernel
+        if self.plugin_kernel is not None and hasattr(self.plugin_kernel, "register_core_command"):
+            from brain.hub.builtin_commands import register_builtin_commands
+
+            register_builtin_commands(self.plugin_kernel)
         self.wiki_organizer = wiki_organizer
         self.capture_timeout_seconds = capture_timeout_seconds
 
@@ -315,6 +321,9 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self._conn_aliases: Dict[str, ClientConnection] = {}
         self._turn_cancel_events: Dict[str, asyncio.Event] = {}
         self._turn_end_sent: Set[str] = set()
+        self._turn_finalizers: Dict[str, Any] = {}
+        self._turn_start_locks: Dict[str, asyncio.Lock] = {}
+        self._turn_task_ids: Dict[int, str] = {}
         self._active_audio_inputs: Dict[str, _AudioInputBuffer] = {}
         self._latest_audio_turn_by_client: Dict[str, str] = {}
         self._tts_tasks: Dict[str, asyncio.Task[None]] = {}
@@ -981,14 +990,36 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         notify: bool,
         target_turn_id: Optional[str] = None,
     ) -> None:
-        task = conn.active_task
-        old_turn_id = conn.active_turn_id
-        old_thread_id = getattr(conn, "active_thread_id", None) or ""
+        active_task = conn.active_task
+        await self._cancel_turn_task(
+            conn,
+            task=active_task,
+            old_turn_id=self._turn_task_ids.get(id(active_task), conn.active_turn_id) if active_task is not None else conn.active_turn_id,
+            old_thread_id=getattr(conn, "active_thread_id", None) or "",
+            notify=notify,
+            target_turn_id=target_turn_id,
+        )
+
+    async def _cancel_turn_task(
+        self,
+        conn: ClientConnection,
+        *,
+        task: Optional[asyncio.Task[None]],
+        old_turn_id: Optional[str],
+        old_thread_id: str,
+        notify: bool,
+        target_turn_id: Optional[str] = None,
+        preserve_reservation: bool = False,
+    ) -> None:
+        finalizer = self._turn_finalizers.get(old_turn_id or "")
         if task is None or task.done():
-            conn.active_task = None
-            conn.active_turn_id = None
-            if hasattr(conn, "active_thread_id"):
-                conn.active_thread_id = None
+            if task is not None:
+                self._turn_task_ids.pop(id(task), None)
+            if not preserve_reservation and conn.active_task is task:
+                conn.active_task = None
+                conn.active_turn_id = None
+                if hasattr(conn, "active_thread_id"):
+                    conn.active_thread_id = None
             if target_turn_id or old_turn_id:
                 await self._cancel_tts_for_turn(target_turn_id or old_turn_id)
             return
@@ -1013,29 +1044,33 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         except asyncio.CancelledError:
             pass
         finally:
-            if conn.active_task is task:
+            self._turn_task_ids.pop(id(task), None)
+            if not preserve_reservation and conn.active_task is task:
                 conn.active_task = None
                 conn.active_turn_id = None
                 if hasattr(conn, "active_thread_id"):
                     conn.active_thread_id = None
 
         if notify and old_turn_id and not end_already_sent:
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "output.turn_end",
-                    OutputTurnEndPayload(finish_reason="cancelled", thread_id=old_thread_id),
-                    turn_id=old_turn_id,
+            if finalizer is not None:
+                await finalizer.cancel()
+            else:
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.turn_end",
+                        OutputTurnEndPayload(finish_reason="cancelled", thread_id=old_thread_id),
+                        turn_id=old_turn_id,
+                    )
                 )
-            )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="neutral", intensity=0.5, activity="idle"),
-                    turn_id=old_turn_id,
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "avatar.state",
+                        AvatarStatePayload(emotion="neutral", intensity=0.5, activity="idle"),
+                        turn_id=old_turn_id,
+                    )
                 )
-            )
 
     async def _send_shell_ui_action(
         self, action: str, args: Dict[str, Any]

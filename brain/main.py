@@ -28,6 +28,7 @@ from brain.app.routes.skills import build_skills_router
 from brain.app.routes.tasks import build_tasks_router
 from brain.app.routes.threads import build_threads_router
 from brain.app.routes.connectors import build_connectors_router
+from brain.app.routes.plugins import build_plugins_router
 from brain.app.routes.traces import build_traces_router
 from brain.app.routes.triggers import build_triggers_router
 from brain.app.routes.veins import build_veins_router
@@ -324,6 +325,32 @@ def create_app(
         tool_registry=hub.tool_registry,
         redact=cfg.redact_secrets,
     )
+    from brain.plugins import PluginSecrets
+    from brain.plugins.kernel import PluginKernel
+    from brain.platform.paths import get_app_data_dir
+
+    plugin_secrets = PluginSecrets(secret_registry=cfg)
+    plugins_root = Path(
+        os.environ.get("QIMINGXING_PLUGINS_ROOT", "").strip()
+        or (get_app_data_dir() / "plugins")
+    )
+    legacy_plugin_roots: list[Path] = []
+    if external_skill_store is not None:
+        legacy_plugin_roots.append(
+            Path(str(cfg.tools.external_skills.root_dir)).expanduser()
+        )
+    plugin_kernel = PluginKernel(
+        plugins_root=plugins_root,
+        secrets=plugin_secrets,
+        tool_registry=hub.tool_registry,
+        worker_store=task_runner.worker_spec_store,
+        connector_registry=connector_registry,
+        skill_registry=external_skill_store,
+        legacy_roots=legacy_plugin_roots,
+        host_version=SERVER_VERSION,
+    )
+    hub.plugin_kernel = plugin_kernel
+    task_runner.plugin_kernel = plugin_kernel
     webhook_secret_store = _WebhookSecretStore()
     email_keychain = MacOSKeychainBackend(service="qimingxing.connector.email_gmail")
 
@@ -485,6 +512,10 @@ def create_app(
             mcp_start_task.add_done_callback(lambda _t: mcp_state.__setitem__("starting", False))
 
         await active_scheduler.start()
+        try:
+            await plugin_kernel.start()
+        except Exception:
+            logger.warning("Plugin kernel startup degraded", exc_info=True)
         await trigger_engine.start()
 
         warm_task: Optional[asyncio.Task[None]] = None
@@ -531,6 +562,10 @@ def create_app(
                 await trace_emitter.stop()
             except Exception:
                 logger.debug("Trace emitter shutdown degraded", exc_info=True)
+            try:
+                await plugin_kernel.stop()
+            except Exception:
+                logger.debug("Plugin kernel shutdown degraded", exc_info=True)
             await trigger_engine.stop()
             await active_scheduler.stop()
             if mcp_start_task is not None and not mcp_start_task.done():
@@ -607,6 +642,7 @@ def create_app(
     app.state.trace_distiller = trace_distiller
     app.state.mcp_manager = active_mcp
     app.state.oauth_coordinator = active_oauth
+    app.state.plugin_kernel = plugin_kernel
 
     # -- Security gate ------------------------------------------------------
     # Loopback only, no CORS headers, no cross-site writes. Native clients and
@@ -701,6 +737,7 @@ def create_app(
         trigger_engine=trigger_engine,
         webhook_adapter=webhook_adapter,
         webhook_secret_store=webhook_secret_store,
+        plugin_kernel=plugin_kernel,
     )
     app.include_router(build_memory_router(deps=deps))
 
@@ -739,6 +776,8 @@ def create_app(
     app.include_router(build_veins_router(deps=deps))
 
     app.include_router(build_connectors_router(deps=deps))
+
+    app.include_router(build_plugins_router(deps=deps))
 
     app.include_router(build_triggers_router(deps=deps))
 

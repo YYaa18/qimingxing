@@ -258,6 +258,10 @@ class SQLiteMemoryStore(
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''"
                 )
+            if "compacted_up_to_msg_id" not in session_cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN compacted_up_to_msg_id INTEGER NOT NULL DEFAULT 0"
+                )
             usage_cols = {
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(usage_ledger)").fetchall()
@@ -675,6 +679,30 @@ class SQLiteMemoryStore(
                 WHERE session_id = ?
                 """,
                 (rolling_summary, last_summarized_msg_id, time.time(), session_id),
+            )
+            conn.commit()
+
+    async def compact_session(
+        self,
+        session_id: str,
+        *,
+        rolling_summary: str,
+        compacted_up_to_msg_id: int,
+    ) -> None:
+        """Atomically publish the deterministic summary and its message cursor."""
+        cleaned = str(session_id or "").strip()
+        if not cleaned:
+            raise ValueError("session_id is required")
+        cursor = max(0, int(compacted_up_to_msg_id))
+        async with self._lock:
+            conn = self._ensure_conn()
+            conn.execute(
+                """
+                UPDATE sessions
+                SET rolling_summary = ?, compacted_up_to_msg_id = ?, updated_at = ?
+                WHERE session_id = ?
+                """,
+                (str(rolling_summary or ""), cursor, time.time(), cleaned),
             )
             conn.commit()
 

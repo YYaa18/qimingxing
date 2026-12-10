@@ -1,5 +1,13 @@
-"""Plugin package transactions, secrets, and declarative effect contracts."""
+"""Reversible plugin host, package transactions, secrets, and effect contracts."""
 
+from brain.plugins.command_registry import (
+    CORE_COMMAND_NAMES,
+    CommandParseError,
+    CommandRegistrationError,
+    PluginCommandRegistry,
+    ResolvedCommand,
+    SlashCommandSpec,
+)
 from brain.plugins.effects import (
     EffectPolicyError,
     ToolEffect,
@@ -16,6 +24,21 @@ from brain.plugins.generations import (
     GenerationStore,
     RepairReport,
 )
+from brain.plugins.kernel import (
+    PluginConflictError,
+    PluginError,
+    PluginKernel,
+    PluginNotFoundError,
+    PluginValidationError,
+)
+from brain.plugins.manifest import (
+    QmxPluginManifest,
+    PluginManifestError,
+    PluginPermissions,
+    PluginTool,
+    load_manifest,
+    validate_schema,
+)
 from brain.plugins.package import (
     ImportedPackage,
     PackageFile,
@@ -26,6 +49,14 @@ from brain.plugins.package import (
     sanitize_html,
     sanitize_svg,
 )
+from brain.plugins.patch_store import (
+    PluginPatch,
+    PluginPatchConflict,
+    PluginPatchError,
+    PluginPatchState,
+    PluginPatchStore,
+    PluginPatchUpdate,
+)
 from brain.plugins.secrets import PLUGIN_SECRET_SERVICE, PluginSecretError, PluginSecrets
 from brain.plugins.staging import (
     StagingError,
@@ -35,6 +66,9 @@ from brain.plugins.staging import (
 )
 
 __all__ = [
+    "CORE_COMMAND_NAMES",
+    "CommandParseError",
+    "CommandRegistrationError",
     "CurrentGeneration",
     "EffectPolicyError",
     "Generation",
@@ -45,9 +79,27 @@ __all__ = [
     "PackageFile",
     "PackageLimits",
     "PackageSecurityError",
+    "PluginCommandRegistry",
+    "PluginConflictError",
+    "PluginError",
+    "PluginKernel",
+    "PluginManifestError",
+    "PluginNotFoundError",
+    "PluginPatch",
+    "PluginPatchConflict",
+    "PluginPatchError",
+    "PluginPatchState",
+    "PluginPatchStore",
+    "PluginPatchUpdate",
+    "PluginPermissions",
     "PluginSecretError",
     "PluginSecrets",
+    "PluginTool",
+    "PluginValidationError",
+    "QmxPluginManifest",
     "RepairReport",
+    "ResolvedCommand",
+    "SlashCommandSpec",
     "StagingError",
     "StagingPreparation",
     "StagingRecord",
@@ -58,8 +110,10 @@ __all__ = [
     "extract_declared_paths",
     "import_package",
     "inspect_package",
+    "load_manifest",
     "parse_path_roles",
     "parse_tool_effect",
     "sanitize_html",
     "sanitize_svg",
+    "validate_schema",
 ]

@@ -56,6 +56,23 @@ class ConnectorRegistry:
             )
         self._manifests[manifest.connector_id] = manifest
 
+    def unregister(self, connector_id: str, *, expected: Optional[ConnectorManifest] = None) -> ConnectorManifest:
+        """Remove a non-builtin manifest, optionally guarding the exact object.
+
+        This is the reverser for plugin-owned connector registrations.  A stale
+        disposer cannot remove a newer generation or any builtin connector.
+        """
+        clean = str(connector_id).strip().lower()
+        existing = self._manifests.get(clean)
+        if existing is None:
+            raise KeyError(f"Unknown connector '{connector_id}'")
+        if existing.builtin:
+            raise ValueError(f"Cannot unregister builtin connector '{clean}'")
+        if expected is not None and existing is not expected:
+            raise ValueError(f"Connector '{clean}' changed since registration")
+        del self._manifests[clean]
+        return existing
+
     def get_manifest(self, connector_id: str) -> Optional[ConnectorManifest]:
         return self._manifests.get(str(connector_id).strip().lower())
 

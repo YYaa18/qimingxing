@@ -76,7 +76,7 @@ last_verified: 2026-12-10
 9. **确定性卡片动作路由**：扩展 `CardAction` 支持绑定服务端签发能力凭证的确定性插件 action handler（校验 card/thread/plugin/action/expiry 与风险等级），不再全部退化为拼接 LLM Prompt；HTML 沙箱卡片与 `icon.svg`/`DETAIL.md` 强制静态净化与断网 CSP。
 10. **核心命令归属与内置打包**：`/compact`、`/plugins` 归属宿主核心命令（不依赖外部插件即可在无 Provider 态运行，且插件命令禁止 shadow 核心命令）；定义内置官方插件只读资源路径与用户态配置覆盖分离。
 11. **文档、ADR 状态与 WebKit 验收门禁规范**：
-    - Phase 0 新建的 `ADR-0007` 初始状态必须为 **`status: proposed`**，待全量实施并通过真机验收后才翻转为 `accepted`；
+    - Phase 0 新建的 `ADR-0008` 初始状态必须为 **`status: proposed`**，待全量实施并通过真机验收后才翻转为 `accepted`；
     - `docs/README.md` 将未实施的 `draft` 规格/计划单列于「规划与设计草案」小节，不混入已实现的「当前权威文档」主表；
     - `--dump-ui` headless 模式对 `WKWebView` 仅渲染静态占位，因此插件 `qmx.interactive_html` 卡片必须走安装版真机或真实 WebKit 交互验收（如实标注 preview fidelity）。
 
@@ -88,7 +88,7 @@ last_verified: 2026-12-10
 
 - 运行并记录当前全量 pytest / Swift XCTest / UI Catalog 基线，区分既有基线状态与新增改动。
 - 从 `main` 创建 `feat/plugin-system` 分支。
-- 新增 `docs/adr/0007-plugin-host-and-sandboxed-trust-tiers.md`（**`status: proposed`**），记录三级信任分层、不可变代际、Tier-1 断网 + `stdio` RPC 外联代理及 Hook 单调安全决策，同步更新 `docs/adr/README.md`。
+- 新增 `docs/adr/0008-plugin-host-and-sandboxed-trust-tiers.md`（**`status: proposed`**），记录三级信任分层、不可变代际、Tier-1 断网 + `stdio` RPC 外联代理及 Hook 单调安全决策，同步更新 `docs/adr/README.md`。
 - 在 `YYaa18/qimingxing` 建立 1 个父 Issue 与 Phase 0–4 子 Issue。
 
 ### 3.2 新增基座模块
@@ -111,7 +111,7 @@ brain/plugins/
 - [x] 安装/升级/回滚在故障注入（中途抛错/断电模拟）下原子恢复，不激活半成品代际，上一代可一键回滚。
 - [x] `staging_id` 与审批 `challenge` 重放、过期、哈希/权限篡改 commit 均被确定性拒绝。
 - [x] `.zip` 路径逃逸（`..`）、symlink、大小写路径碰撞、超压缩比炸弹、恶意 `<script>` SVG 均被拦截。
-- [x] 插件秘密在安全存储不可用时 Fail-Closed 拒绝落盘；`config_epoch` 即时失效、异步冷读与统一脱敏注册单测通过。`plugins.patch.yaml` / SQLite / HTTP / WS / 日志 / Trace 的接入级零明文验收随 Phase 1 `patch_store` 与 REST 一起执行。
+- [x] 插件秘密在安全存储不可用时 Fail-Closed 拒绝落盘；`config_epoch` 即时失效、异步冷读与统一脱敏注册单测通过；`plugins.patch.yaml` / SQLite / HTTP / WS / 日志 / Trace 的接入级零明文验收已随 Phase 1 `patch_store` 与 REST 完成。
 - [x] `ToolEffect` + `x-qmx-path-role` 与 `WorkerMandate` / `EventMandatePolicy` 路径及网络权限交集断言全绿。
 
 ---
@@ -136,10 +136,10 @@ brain/plugins/
 
 ### 4.3 Phase 1 验收门禁
 
-- [ ] `prepare → commit → enable → command → reload → upgrade → rollback → uninstall` 全链路 E2E 通过。
-- [ ] 热启停/重载/卸载后 `ToolRegistry`、`ConnectorRegistry`、`WorkerSpecStore`、`PluginCommandRegistry` 零残留引用。
-- [ ] 无任何模型 Provider 配置时 `/compact`、`/plugins` 及 Tier-0 插件命令正常执行，Mock LLM 断言 0 请求，WS 帧携带正确 `thread_id` 且 `turn_end` 严格单次发送。
-- [ ] `/compact` 后下一轮对话仅加载压缩水位之后的新消息 + 新 `rolling_summary`，且会话 `_l1_snapshots` 命中率保持 100% 不被清空。
+- [x] `prepare → commit → enable → command → reload → upgrade → rollback → uninstall` 全链路 E2E 通过。
+- [x] 热启停/重载/卸载后 `ToolRegistry`、`ConnectorRegistry`、`WorkerSpecStore`、`PluginCommandRegistry` 零残留引用。
+- [x] 无任何模型 Provider 配置时 `/compact`、`/plugins` 及 Tier-0 插件命令正常执行，Mock LLM 断言 0 请求，WS 帧携带正确 `thread_id` 且 `turn_end` 严格单次发送。
+- [x] `/compact` 后下一轮对话仅加载压缩水位之后的新消息 + 新 `rolling_summary`，且会话 `_l1_snapshots` 命中率保持 100% 不被清空。
 
 ---
 
@@ -262,12 +262,12 @@ brain/plugins/
 
 | 提交序列 | 范围 |
 | :--- | :--- |
-| `docs` | [plugin-system-spec.md](plugin-system-spec.md)、本实施计划、`ADR-0007 (status: proposed)`、`docs/README.md` 与 `docs/adr/README.md` 索引 |
+| `docs` | [plugin-system-spec.md](plugin-system-spec.md)、本实施计划、`ADR-0008 (status: proposed)`、`docs/README.md` 与 `docs/adr/README.md` 索引 |
 | `phase-0` | `package.py`、`generations.py`、`staging.py`、`secrets.py`、`effects.py` 及协议增量 Schema |
 | `phase-1` | Tier-0 `PluginKernel/Fiber`、Loopback REST、0-Token 命令快车道、`TurnFinalizer` 与 `/compact` L2 游标 |
 | `phase-2` | `ToolExecutor` 唯一单次管线、`PluginHookBus`、`ScopedPluginView`、Tier-1 Seatbelt 沙箱 + `stdio` `http_fetch` 及 Checkpoint v2 |
 | `phase-3` | 原生 SwiftUI `PluginsSettingsPane`、Schema 表单、长按审批卡、确定性卡片动作与 `UI Catalog` |
 | `phase-4` | 前后台统一 Spill、`PythonSandboxTool` PTC 本地 IPC、最小插件健康探针与性能基准证据 |
-| `docs-acceptance` | 勾选已实测通过的规格 Checklist、更新 `architecture.md` / `SECURITY.md`、将实测通过后的 `ADR-0007` 翻转为 `accepted` |
+| `docs-acceptance` | 勾选已实测通过的规格 Checklist、更新 `architecture.md` / `SECURITY.md`、将实测通过后的 `ADR-0008` 翻转为 `accepted` |
 
 每个 Phase 提交前必须通过：新增专项单测 + 既有全量回归 + `python3 scripts/check_docs_links.py` + `git diff --check`。受环境限制（如无真实 Windows 硬沙箱环境时仅验证 Windows Fail-Closed 契约）的条目必须如实标注，绝不虚报或提前勾选。

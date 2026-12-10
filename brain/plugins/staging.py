@@ -425,6 +425,7 @@ class StagingStore:
         host_version: str,
         owner: str,
         generations: GenerationStore,
+        repair: bool = True,
     ) -> Generation:
         """Verify every approval binding, burn the challenge, and publish a generation."""
         if not isinstance(challenge, str) or not challenge:
@@ -454,7 +455,7 @@ class StagingStore:
             if inspected.digest != record.digest or inspected.total_bytes != record.total_bytes:
                 raise StagingError("staged package digest differs from the approval binding")
             self._consume(record, challenge)
-            return generations.install(package_path, expected_digest=record.digest)
+            return generations.install(package_path, expected_digest=record.digest, repair=repair)
 
     @staticmethod
     def _remove(path: Path) -> None:

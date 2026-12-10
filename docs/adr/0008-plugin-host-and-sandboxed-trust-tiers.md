@@ -6,7 +6,7 @@ baseline: ea9a14b
 last_verified: 2026-12-10
 ---
 
-# ADR-0007：插件宿主与沙箱化信任分层（Plugin Host & Sandboxed Trust Tiers）
+# ADR-0008：插件宿主与沙箱化信任分层（Plugin Host & Sandboxed Trust Tiers）
 
 > **提议中｜本 ADR 冻结 v2.4.0+ 的目标安全边界与 Phase 0 协议契约，不代表插件宿主、沙箱或确定性动作路由已经实现或通过验收。**  
 > 关联文档：[插件系统规格](../current/plugin-system-spec.md)、[插件系统实施计划](../current/plugin-system-implementation-plan.md)、[安全模型](../../SECURITY.md)、[ADR-0001 Host Capability](0001-host-capability-bridge.md)、[ADR-0005 连接器与事件触发器](0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](0006-unified-conversation-kernel.md)

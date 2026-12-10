@@ -54,6 +54,7 @@ class WorkerSpecStore:
         self.repo_root = (
             Path(repo_root).expanduser().resolve() if repo_root is not None else None
         )
+        self._ephemeral: Dict[str, WorkerSpec] = {}
 
     def ensure(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -128,9 +129,37 @@ class WorkerSpecStore:
             logger.debug("WorkerSpecStore git commit skipped", exc_info=True)
             return ""
 
+    def register_ephemeral(self, spec: WorkerSpec) -> WorkerSpec:
+        """Expose a plugin-owned Worker without persisting or overriding user files."""
+        clean = self._validate_slug(spec.slug)
+        if clean in BUILTIN_WORKERS or clean in self._ephemeral or self.exists(clean):
+            raise WorkerSpecError(f"Worker 命名空间冲突: {clean}")
+        if clean != spec.slug:
+            raise WorkerSpecError("Worker slug 必须使用规范化形式")
+        snapshot = spec.model_copy(deep=True)
+        snapshot.identity.builtin = False
+        self._ephemeral[clean] = snapshot
+        return snapshot
+
+    def unregister_ephemeral(
+        self, slug: str, *, expected: Optional[WorkerSpec] = None
+    ) -> WorkerSpec:
+        """Remove only the currently registered ephemeral generation."""
+        clean = self._validate_slug(slug)
+        existing = self._ephemeral.get(clean)
+        if existing is None:
+            raise WorkerSpecError(f"临时 Worker 不存在: {clean}")
+        if expected is not None and existing is not expected:
+            raise WorkerSpecError(f"临时 Worker 已被其他代际替换: {clean}")
+        del self._ephemeral[clean]
+        return existing
+
     def get(self, slug: str) -> WorkerSpec:
         self.ensure()
         clean = self._validate_slug(slug)
+        ephemeral = self._ephemeral.get(clean)
+        if ephemeral is not None:
+            return ephemeral.model_copy(deep=True)
         path = self._worker_path(clean)
         if path.is_file():
             return self._load_yaml(path, clean)
@@ -152,6 +181,10 @@ class WorkerSpecStore:
             slug: spec.model_copy(deep=True)
             for slug, spec in BUILTIN_WORKERS.items()
         }
+        by_slug.update(
+            (slug, spec.model_copy(deep=True))
+            for slug, spec in self._ephemeral.items()
+        )
         invalid: List[Dict[str, str]] = []
         for path in sorted(self.root.glob(f"*/{_WORKER_FILENAME}")):
             slug = path.parent.name

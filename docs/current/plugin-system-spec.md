@@ -335,14 +335,14 @@ class ToolResult:
 > 详细提交边界与风险说明见 [实施计划（二次交叉 Review 定稿版）](plugin-system-implementation-plan.md)。未实测通过前不得勾选。
 
 ### Phase 0：事务、安全与契约基座
-- [x] 建立 `feat/plugin-system` 分支、记录全量测试基线、新增 `ADR-0007 (status: proposed)` 及父子 Issue。
+- [x] 建立 `feat/plugin-system` 分支、记录全量测试基线、新增 `ADR-0008 (status: proposed)` 及父子 Issue。
 - [x] 实现 `brain/plugins/{package,generations,staging,secrets,effects}.py` 与协议增量 Schema。
 - [x] 通过故障注入升级/回滚、`staging/challenge` 防重放、`.zip` 炸弹/symlink/SVG 净化拦截、Fail-Closed 钥匙串 + `config_epoch` 非阻塞缓存及 `ToolEffect` 路径交集单测。
 
 ### Phase 1：Tier-0 宿主、REST 与 0-Token 命令快车道
-- [ ] 实现 `brain/plugins/{manifest,fiber,kernel,patch_store,command_registry}.py`、`LegacyExtSkillPluginAdapter` 与 `brain/app/routes/plugins.py`。
-- [ ] 修复 `_start_turn` 占位竞态，落地统一 `TurnFinalizer`、无 Provider 前置 `/command` 快车道及不清空 `_l1_snapshots` 的确定性 `/compact`（含 `sessions.compacted_up_to_msg_id` 游标）。
-- [ ] 通过 `prepare → commit → command → reload → upgrade → rollback → uninstall` 全链路、LIFO 零残留与 0-LLM 调用验收。
+- [x] 实现 `brain/plugins/{manifest,fiber,kernel,patch_store,command_registry}.py`、`LegacyExtSkillPluginAdapter` 与 `brain/app/routes/plugins.py`。
+- [x] 修复 `_start_turn` 占位竞态，落地统一 `TurnFinalizer`、无 Provider 前置 `/command` 快车道及不清空 `_l1_snapshots` 的确定性 `/compact`（含 `sessions.compacted_up_to_msg_id` 游标）。
+- [x] 通过 `prepare → commit → command → reload → upgrade → rollback → uninstall` 全链路、LIFO 零残留与 0-LLM 调用验收。
 
 ### Phase 2：唯一调用管线、Hook 总线、Scope 与 Tier-1 硬沙箱
 - [ ] 收口 `ToolExecutor` 唯一单次调用管线（串行/并行/子代理/batch-map 共用），追加 `ToolResult(structured_value, card_intent)` 并完成结果缓存 epoch 版本化。

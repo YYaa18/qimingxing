@@ -244,7 +244,7 @@ class GenerationStore:
                     generations.append(self._verify_generation(digest))
             return tuple(generations)
 
-    def install(self, source: Path, *, expected_digest: str | None = None) -> Generation:
+    def install(self, source: Path, *, expected_digest: str | None = None, repair: bool = True) -> Generation:
         """Import, verify, and atomically activate a local directory or hardened ZIP."""
         with self._locked():
             imported = import_package(source, self.generations_dir / ".pending-install")
@@ -255,7 +255,7 @@ class GenerationStore:
                 destination = self._generation_path(imported.digest)
                 if os.path.lexists(destination):
                     generation = self._verify_generation(imported.digest)
-                    return self._activate(generation)
+                    return self._activate(generation, repair=repair)
                 os.replace(temporary, destination)
                 metadata = {
                     "format": 1,
@@ -268,7 +268,7 @@ class GenerationStore:
                 }
                 _atomic_json(destination / _METADATA_NAME, metadata)
                 generation = self._verify_generation(imported.digest)
-                return self._activate(generation)
+                return self._activate(generation, repair=repair)
             except BaseException:
                 # A generation that was renamed but not fully recorded is never
                 # published; startup repair will remove it as an orphan.
@@ -277,7 +277,7 @@ class GenerationStore:
                 if temporary.is_dir() and not temporary.is_symlink():
                     shutil.rmtree(temporary)
 
-    def _activate(self, generation: Generation) -> Generation:
+    def _activate(self, generation: Generation, *, repair: bool = True) -> Generation:
         current = self._load_current()
         if current is not None and current.generation.digest == generation.digest:
             return generation
@@ -291,21 +291,47 @@ class GenerationStore:
                 "activated_at": self._now(),
             },
         )
-        self.repair_orphans()
+        if repair:
+            self.repair_orphans()
         return generation
 
-    def activate(self, digest: str) -> Generation:
+    def activate(self, digest: str, *, repair: bool = True) -> Generation:
         """Atomically activate an existing verified generation."""
         with self._locked():
-            return self._activate(self._verify_generation(digest))
+            return self._activate(self._verify_generation(digest), repair=repair)
 
-    def rollback(self) -> Generation:
+    def restore(self, current: CurrentGeneration) -> Generation:
+        """Restore an exact prior activation pointer after a failed transaction.
+
+        Unlike :meth:`activate`, this preserves the prior ``previous_digest`` and
+        ``activated_at`` binding, so a failed update cannot become the next
+        rollback target.
+        """
+        if not isinstance(current, CurrentGeneration):
+            raise GenerationError("restore requires a CurrentGeneration snapshot")
+        with self._locked():
+            generation = self._verify_generation(current.generation.digest)
+            if current.previous_digest is not None:
+                self._verify_generation(current.previous_digest)
+            _atomic_json(
+                self.current_path,
+                {
+                    "format": 1,
+                    "digest": current.generation.digest,
+                    "previous_digest": current.previous_digest,
+                    "activated_at": current.activated_at,
+                },
+            )
+            self.repair_orphans()
+            return generation
+
+    def rollback(self, *, repair: bool = True) -> Generation:
         """Atomically switch to the retained previous generation."""
         with self._locked():
             current = self._load_current()
             if current is None or current.previous_digest is None:
                 raise GenerationError("no previous generation is available for rollback")
-            return self._activate(self._verify_generation(current.previous_digest))
+            return self._activate(self._verify_generation(current.previous_digest), repair=repair)
 
     def repair_orphans(self) -> RepairReport:
         """Remove interrupted temporary files and non-retained orphan generations.

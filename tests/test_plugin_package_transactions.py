@@ -587,3 +587,23 @@ def test_staging_restart_preserves_pending_record_and_cleans_consumed(tmp_path: 
     assert not prepared.record.path.exists()
 
 
+def test_generations_restore_exact_prior_pointer_after_failed_update(tmp_path: Path) -> None:
+    store = GenerationStore(tmp_path / "plugins", "demo")
+    store.install(_package(tmp_path, "one", b"one"))
+    second = store.install(_package(tmp_path, "two", b"two"))
+    prior = store.current()
+    assert prior is not None and prior.generation.digest == second.digest
+    assert prior.previous_digest is not None
+
+    store.install(_package(tmp_path, "three", b"three"), repair=False)
+    restored = store.restore(prior)
+    current = store.current()
+
+    assert restored.digest == second.digest
+    assert current is not None
+    assert current.generation.digest == second.digest
+    assert current.previous_digest == prior.previous_digest
+    assert current.activated_at == prior.activated_at
+    assert len(store.list_generations()) == 2
+
+
