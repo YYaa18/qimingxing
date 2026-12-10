@@ -1,14 +1,14 @@
 ---
 kind: adr
-status: proposed
+status: accepted
 applies_to: v2.4.0+
-baseline: ea9a14b
+baseline: 2e7b6d5
 last_verified: 2026-12-10
 ---
 
 # ADR-0008：插件宿主与沙箱化信任分层（Plugin Host & Sandboxed Trust Tiers）
 
-> **提议中｜本 ADR 冻结 v2.4.0+ 的目标安全边界与 Phase 0 协议契约，不代表插件宿主、沙箱或确定性动作路由已经实现或通过验收。**  
+> **已接受｜Phase 0–4 已实现并通过本仓库回归、macOS 真机 Seatbelt 与安装版验收；Windows 仅验证 Fail-Closed 契约。**
 > 关联文档：[插件系统规格](../current/plugin-system-spec.md)、[插件系统实施计划](../current/plugin-system-implementation-plan.md)、[安全模型](../../SECURITY.md)、[ADR-0001 Host Capability](0001-host-capability-bridge.md)、[ADR-0005 连接器与事件触发器](0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](0006-unified-conversation-kernel.md)
 
 ## 1. 背景与问题（Context）
@@ -99,7 +99,7 @@ Tier 0/1/2 不是权限递增的快捷开关。局部作用域只能收窄全局
 
 ## 5. 状态与验收门槛（Acceptance Gate）
 
-本 ADR 保持 `status: proposed`，直到下列条件有真实证据后才可改为 `accepted`：
+本 ADR 已达到 `status: accepted`。验收证据与边界如下：
 
 - Phase 0–4 对应实现与专项测试完成，安装、升级、回滚、重放/过期挑战与故障注入验收通过。
 - macOS 真机验证 Tier-1 无法直接访问公网、`127.0.0.1:18790`、凭据与未授权路径；仅声明域名可经宿主代理访问，重定向与 DNS 解析后的私网目标被拒绝。
@@ -107,4 +107,4 @@ Tier 0/1/2 不是权限递增的快捷开关。局部作用域只能收窄全局
 - 安装版真机完成 Tier-1/2 长按审批、确定性卡片动作过期/重放拒绝及真实 WebKit 交互验收。
 - 全量 Python / Swift 回归、Schema 漂移检查、文档链接检查与 `git diff --check` 通过。
 
-未完成上述验收前，不得把本 ADR 的目标描述当作当前已实现行为。
+Windows 当前只验收“无硬沙箱时拒绝执行”的契约，不代表已有 Windows 硬沙箱实现。Phase 4 性能门禁使用受控微基准，不代表外部真实 LLM E2E。

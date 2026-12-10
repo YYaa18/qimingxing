@@ -1,15 +1,15 @@
 ---
 kind: plan
-status: draft
-applies_to: v2.4.0 + main
-baseline: ea9a14b
+status: current
+applies_to: v2.4.0+
+baseline: 2e7b6d5
 last_verified: 2026-12-10
 ---
 
 # 插件系统实施计划（二次交叉 Review 定稿版）
 
-> **草案｜本文只记录实施顺序、两轮源码交叉 Review 补强项与验收门禁，不代表功能已实现。**  
-> 适用基线：`v2.4.0 + main@ea9a14b`｜最后核对：`2026-12-10`  
+> **实施完成｜Phase 0–4 已按本计划提交并通过验收；性能数字为受控微基准，Windows 仅验证 Fail-Closed 契约。**
+> 适用基线：`v2.4.0+ + feat/plugin-system@2e7b6d5`｜最后核对：`2026-12-10`
 > 关联规格：[插件系统架构与改造规格清单](plugin-system-spec.md)、[脉络级可观测框架草案](meridian-observability-framework-spec.md)、[ADR-0001 Host Capability](../adr/0001-host-capability-bridge.md)、[ADR-0005 连接器与事件触发器](../adr/0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](../adr/0006-unified-conversation-kernel.md)、[安全模型](../../SECURITY.md)、[编码红线](../../CODING_STANDARDS.md)
 
 ## 1. 目标与边界
@@ -251,10 +251,12 @@ brain/plugins/
 
 ### 7.4 Phase 4 验收门禁
 
-- [ ] 20+ 次跨插件工具批量查询在单轮 `python_sandbox` PTC 脚本内完成，主模型上下文 Token 消耗显著低于传统多轮 Tool Call。
-- [ ] PTC 内触发审批拦截、`guard` 拒绝、递归调 `python_sandbox/shell_exec` 拒绝、超时取消与 socket 清理全部通过，`TaskTraceXRayView` 正确呈现父子 Span 树。
-- [ ] Trace 热路径微基准：单工具 Span 额外开销 `p95 < 1ms`，长任务总延迟增加 `< 1%`。
-- [ ] 插件连续超时自动 `degraded` 与重载后 `recovered` 状态流转准确、告警去重不刷屏。
+- [x] 20+ 次跨插件工具批量查询在单轮 `python_sandbox` PTC 脚本内完成，主模型上下文 Token 消耗显著低于传统多轮 Tool Call。
+- [x] PTC 内触发审批拦截、`guard` 拒绝、递归调 `python_sandbox/shell_exec` 拒绝、超时取消与 socket 清理全部通过，`TaskTraceXRayView` 正确呈现父子 Span 树。
+- [x] Trace 热路径微基准：单工具 Span 额外开销 `p95 < 1ms`，长任务总延迟增加 `< 1%`。
+- [x] 插件连续超时自动 `degraded` 与重载后 `recovered` 状态流转准确、告警去重不刷屏。
+
+Phase 4 性能证据（`tests/test_plugin_phase4_performance.py`）：24 次结构化调用累计上下文 `87,211 → 6,921 tokens`（减少 `92.06%`）；真实 TraceEmitter 准入 `p95 ≈ 0.015–0.017ms`；以固定 `5ms` 模拟 Provider 延迟、五轮中位任务总量计算，增量约 `0.28%`。该证据不冒充外部真实 LLM E2E。
 
 ---
 

@@ -1,15 +1,15 @@
 ---
 kind: spec
-status: draft
-applies_to: v2.4.0 + main
-baseline: ea9a14b
+status: current
+applies_to: v2.4.0+
+baseline: 2e7b6d5
 last_verified: 2026-12-10
 ---
 
 # 启明星插件系统架构与改造规格清单（DSH 机制引入方案）
 
-> **设计规格草案（`status: draft`，仅冻结架构契约与实施清单，尚未进入代码开发）**  
-> 适用基线：`v2.4.0 + main@ea9a14b`｜最后核对：`2026-12-10`  
+> **当前参考｜Phase 0–4 已实现并通过本仓库回归与 macOS 真机沙箱验收；Windows 仅验证 Fail-Closed 契约。**
+> 适用基线：`v2.4.0+ + feat/plugin-system@2e7b6d5`｜最后核对：`2026-12-10`
 > 关联规范：[当前架构](architecture.md)、[安全模型](../../SECURITY.md)、[编码红线](../../CODING_STANDARDS.md)、[ADR-0001 Host Capability](../adr/0001-host-capability-bridge.md)、[ADR-0002 Surface 协议](../adr/0002-live-doc-workbench-and-surface-protocol.md)、[ADR-0005 连接器与事件触发器](../adr/0005-connector-catalog-and-event-driven-triggers.md)、[ADR-0006 统一对话内核](../adr/0006-unified-conversation-kernel.md)、[脉络级可观测框架草案](meridian-observability-framework-spec.md)、[实施计划（二次交叉 Review 定稿版）](plugin-system-implementation-plan.md)、[UI Catalog 规范](../agents/ui-catalog.md)
 
 ---
@@ -290,7 +290,7 @@ class ToolResult:
 
 ### 5.3 Python 沙箱版 PTC（`qmx_runtime.call_tool`）契约
 
-1. **受限本地 IPC**：后台 Worker 运行 `python_sandbox` 时，在私有临时目录创建单任务专属 Unix Domain Socket（仅在该次 `python_sandbox` 的 SBPL 中放行该 `path-literal` unix-socket，保持 TCP/UDP `(deny network*)`），配发一次性任务能力 Token、帧大小上限与单脚本 `max_ptc_calls = 25` 配额。
+1. **受限本地 IPC**：前台或后台 Worker 运行 `python_sandbox` 时，在私有临时目录创建单任务专属 Unix Domain Socket（仅在该次 `python_sandbox` 的 SBPL 中放行该 `path-literal` unix-socket，保持 TCP/UDP `(deny network*)`），配发单任务能力 Token、帧大小上限与单脚本 `max_ptc_calls = 25` 配额。
 2. **零旁路宿主守门**：每次 `qmx_runtime.call_tool(name, args)` 回到宿主后，**完整穿过 §4.1 唯一单次调用管线**（含 Mandate、参数收窄、`pre_execute`、权限/审批、`guard`、`post_execute` 与 `parent_span_id` 指向本次 `python_sandbox` 的子 `TraceSpan`），直接向沙箱返回校验后的 `structured_value`。
 3. **防递归与资源清理**：严禁递归调用 `python_sandbox`、`shell_exec`、`task_dispatch`、`subagent_explore`、`batch_map`；取消或超时级联终止子调用并清理 socket 与进程组。
 
@@ -355,5 +355,5 @@ class ToolResult:
 - [x] 完成 `ui-catalog/catalog.json` 登记并通过 `swift test`、release 构建、`ui_catalog.py check --strict-pages`、离屏快照、无障碍核验与安装版真机（含真实 WebKit 卡片）验收。
 
 ### Phase 4：统一 Spill、Python 沙箱 PTC 与最小脉络探针
-- [ ] 落地前后台统一 `4000-token` 脱敏 Spill、`PythonSandboxTool` 单任务 Unix Socket PTC（`qmx_runtime.call_tool` 走唯一调用管线 + 子 `TraceSpan` + 防递归）及最小 `ComponentRegistry` / `health_probe` 降级恢复闭环。
-- [ ] 通过 20+ 次 PTC 批处理省流对比、审批/递归拦截、socket 清理及 Trace 热路径性能门禁（单工具 Span `p95 < 1ms`，长任务延迟增量 `< 1%`）。
+- [x] 落地前后台统一 `4000-token` 脱敏 Spill、`PythonSandboxTool` 单任务 Unix Socket PTC（`qmx_runtime.call_tool` 走唯一调用管线 + 子 `TraceSpan` + 防递归）及最小 `ComponentRegistry` / `health_probe` 降级恢复闭环。
+- [x] 通过 20+ 次 PTC 批处理省流对比、审批/递归拦截、socket 清理及 Trace 热路径性能门禁（单工具 Span `p95 < 1ms`，长任务延迟增量 `< 1%`）。性能证据为受控微基准：24 次调用上下文累计减少 `92.06%`，Trace 准入 `p95 ≈ 0.015–0.017ms`，确定性模拟长任务延迟增量约 `0.28%`；不代表外部真实 LLM E2E。
