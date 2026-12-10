@@ -97,10 +97,26 @@ def build_plugins_router(*, deps: RouteDeps) -> APIRouter:
     async def list_plugins(request: Request) -> JSONResponse:
         _require_loopback(request)
         try:
-            plugins = await _kernel().list_plugins()
+            kernel = _kernel()
+            plugins = await kernel.list_plugins()
+            commands = []
+            list_commands = getattr(getattr(kernel, "commands", None), "list_commands", None)
+            if callable(list_commands):
+                for resolved in list_commands():
+                    spec = getattr(resolved, "spec", resolved)
+                    commands.append(
+                        {
+                            "name": getattr(resolved, "name", getattr(spec, "name", "")),
+                            "description": getattr(spec, "description", ""),
+                            "input_hint": getattr(spec, "input_hint", ""),
+                            "risk": getattr(spec, "risk", "safe"),
+                            "plugin_id": getattr(resolved, "plugin_id", None),
+                            "core": bool(getattr(resolved, "core", False)),
+                        }
+                    )
         except Exception as exc:
             _raise_http(exc)
-        return JSONResponse({"status": "ok", "plugins": plugins})
+        return JSONResponse({"status": "ok", "plugins": plugins, "commands": commands})
 
     @router.post("/api/plugins/prepare")
     async def prepare_plugin(
@@ -128,6 +144,7 @@ def build_plugins_router(*, deps: RouteDeps) -> APIRouter:
                     "permissions": record.permissions,
                     "host_version": record.host_version,
                     "owner": record.owner,
+                    "trust_tier": record.trust_tier,
                     "created_at": record.created_at,
                     "expires_at": int(record.expires_at * 1000),
                 },

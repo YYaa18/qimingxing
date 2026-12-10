@@ -28,6 +28,7 @@ struct ComposerPaletteTrigger: Equatable, Sendable {
 /// Pure parsing, filtering, grouping and keyboard navigation for both palettes.
 enum ComposerPaletteModel {
     static let maxDisplayedResources = 60
+    static let pluginCommandGroupTitle = "⚡ 快捷指令（即时执行）"
 
     /// The rightmost trigger token opens a palette. It must start the text or
     /// follow whitespace, and its query cannot contain a path slash. This
@@ -106,6 +107,32 @@ enum ComposerPaletteModel {
         category: String = "all"
     ) -> [QuickEntryContextCandidate] {
         Array(resources(candidates, query: query, category: category).prefix(maxDisplayedResources))
+    }
+
+    static func pluginCommands(
+        _ candidates: [PluginCommandItem],
+        query: String
+    ) -> [PluginCommandItem] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return candidates.filter { command in
+            guard !command.core,
+                  let pluginId = command.pluginId,
+                  !pluginId.isEmpty,
+                  !command.name.isEmpty
+            else { return false }
+            return needle.isEmpty
+                || command.name.lowercased().contains(needle)
+                || command.description.lowercased().contains(needle)
+                || command.inputHint.lowercased().contains(needle)
+                || pluginId.lowercased().contains(needle)
+        }
+        .sorted {
+            let lhs = $0.name.lowercased()
+            let rhs = $1.name.lowercased()
+            return lhs == rhs ? ($0.pluginId ?? "") < ($1.pluginId ?? "") : lhs < rhs
+        }
     }
 
     static func skills(

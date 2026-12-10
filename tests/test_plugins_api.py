@@ -25,6 +25,7 @@ class FakeRecord:
     permissions: dict = None
     host_version: str = "2.4.0"
     owner: str = "local"
+    trust_tier: str = "declarative"
     created_at: float = 1000.0
     expires_at: float = 2000.0
 

@@ -254,6 +254,8 @@ class InputTextPayload(ProtocolModel):
 class InputActionPayload(ProtocolModel):
     action: str
     card_id: Optional[str] = None
+    # Additive server-issued capability for deterministic plugin card actions.
+    capability_token: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     worker_slug: Optional[str] = None
@@ -450,6 +452,9 @@ class CardAction(ProtocolModel):
     # Additive deterministic plugin-action capability. Legacy actions leave all
     # capability fields empty and retain their existing kind/prompt behavior.
     handler: Optional[Literal["plugin_action"]] = None
+    # Opaque, single-use server capability. Binding fields remain optional for
+    # wire compatibility; Hub always verifies this token for plugin handlers.
+    capability_token: Optional[str] = Field(default=None, min_length=1)
     card_id: Optional[str] = Field(default=None, min_length=1)
     thread_id: Optional[str] = Field(default=None, min_length=1)
     plugin_id: Optional[str] = Field(default=None, min_length=1)
@@ -461,6 +466,8 @@ class CardAction(ProtocolModel):
     def _validate_plugin_action_binding(self) -> CardAction:
         binding = (self.card_id, self.thread_id, self.plugin_id, self.action_id, self.expires_at)
         if self.handler is None:
+            if self.capability_token is not None:
+                raise ValueError("plugin action capability requires handler='plugin_action'")
             if any(value is not None for value in binding) or self.args:
                 raise ValueError("plugin action binding requires handler='plugin_action'")
             return self

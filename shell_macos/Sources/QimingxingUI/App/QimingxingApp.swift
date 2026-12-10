@@ -182,6 +182,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             await self.supervisor.startAll { [weak self] in
                 self?.brainClient.start()
             }
+            if args.contains("--show-settings") {
+                self.settingsController.show()
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
     }
 
@@ -539,6 +543,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showWorkspaceWindow(taskId: String? = nil, handoff: WorkspaceHandoff? = nil) {
+        guard !ProcessInfo.processInfo.arguments.contains("--show-settings") else { return }
         if let handoff {
             workspaceController.openHandoff(
                 handoff,

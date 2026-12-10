@@ -135,7 +135,7 @@ enum CardActionRoute: Equatable, Sendable {
 }
 
 /// Client-side whitelist. Local actions never leave the app; only
-/// `more_hint` is allowed to open a new Brain turn.
+/// `more_hint` and server-authorized deterministic plugin actions open a Brain turn.
 enum CardActionRouter {
     static let localActions: Set<String> = [
         "dismiss", "copy", "insert", "replace", "save", "open",
@@ -146,5 +146,36 @@ enum CardActionRouter {
         if localActions.contains(actionId) { return .local }
         if remoteActions.contains(actionId) { return .remote }
         return .ignore
+    }
+
+    static func route(_ action: CardActionItem) -> CardActionRoute {
+        if action.isPluginAction {
+            guard let token = action.capabilityToken,
+                  !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return .ignore }
+            return .remote
+        }
+        return route(action.id)
+    }
+
+    static func remoteActionName(_ action: CardActionItem) -> String {
+        action.isPluginAction ? "plugin_action" : action.id
+    }
+
+    /// Only server-issued capability material belongs in `input.action.data`.
+    /// Legacy dismiss/more_hint/prompt actions continue to send an empty object.
+    static func data(for action: CardActionItem) -> [String: Any] {
+        guard route(action) == .remote, action.isPluginAction,
+              let token = action.capabilityToken,
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return [:] }
+        var data: [String: Any] = ["capability_token": token]
+        if let cardId = action.cardId { data["card_id"] = cardId }
+        if let threadId = action.threadId { data["thread_id"] = threadId }
+        if let pluginId = action.pluginId { data["plugin_id"] = pluginId }
+        if let actionId = action.actionId { data["action_id"] = actionId }
+        if let expiresAt = action.expiresAt { data["expires_at"] = expiresAt }
+        if let args = action.args { data["args"] = args.mapValues(\.rawValue) }
+        return data
     }
 }

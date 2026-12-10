@@ -288,6 +288,9 @@ def build_workers_router(
         mcp_servers = [
             srv.name for srv in (getattr(cfg, "mcp_servers", None) or []) if srv.name
         ]
+        plugin_ids = sorted(
+            getattr(getattr(deps, "plugin_kernel", None), "tool_plugin_ids", lambda: set())()
+        )
         return JSONResponse(
             {
                 "status": "ok",
@@ -309,6 +312,8 @@ def build_workers_router(
                 "icon_presets": list(_ICON_PRESETS),
                 "accent_colors": list(_ACCENT_COLORS),
                 "mcp_servers": sorted(mcp_servers),
+                "plugins": plugin_ids,
+                "plugin_ids": plugin_ids,
             }
         )
 

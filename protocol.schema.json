@@ -447,6 +447,19 @@
           "default": null,
           "title": "Handler"
         },
+        "capability_token": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capability Token"
+        },
         "card_id": {
           "anyOf": [
             {
@@ -908,6 +921,18 @@
           ],
           "default": null,
           "title": "Card Id"
+        },
+        "capability_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capability Token"
         },
         "data": {
           "additionalProperties": true,

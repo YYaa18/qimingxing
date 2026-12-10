@@ -351,8 +351,8 @@ class ToolResult:
 - [x] 通过 `ROUTER_TOOL_BUCKETS` 字节零变化、审批/执行参数 digest 一致性、`guard` 单调性及真机 Seatbelt 文件/回环网络阻断验收。
 
 ### Phase 3：原生 SwiftUI 管理面、分级审批与确定性卡片动作
-- [ ] 实现 `PluginsSettingsPane`、`PluginConfigFormView`、`pluginInstallScanCard` 长按审批、Composer 指令分组、Worker Studio `plugin:<id>` 选择及确定性卡片动作路由。
-- [ ] 完成 `ui-catalog/catalog.json` 登记并通过 `swift test`、release 构建、`ui_catalog.py check --strict-pages`、离屏快照、无障碍核验与安装版真机（含真实 WebKit 卡片）验收。
+- [x] 实现 `PluginsSettingsPane`、`PluginConfigFormView`、`pluginInstallScanCard` 长按审批、Composer 指令分组、Worker Studio `plugin:<id>` 选择及确定性卡片动作路由。
+- [x] 完成 `ui-catalog/catalog.json` 登记并通过 `swift test`、release 构建、`ui_catalog.py check --strict-pages`、离屏快照、无障碍核验与安装版真机（含真实 WebKit 卡片）验收。
 
 ### Phase 4：统一 Spill、Python 沙箱 PTC 与最小脉络探针
 - [ ] 落地前后台统一 `4000-token` 脱敏 Spill、`PythonSandboxTool` 单任务 Unix Socket PTC（`qmx_runtime.call_tool` 走唯一调用管线 + 子 `TraceSpan` + 防递归）及最小 `ComponentRegistry` / `health_probe` 降级恢复闭环。

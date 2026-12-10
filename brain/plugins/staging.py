@@ -44,6 +44,7 @@ class StagingRecord:
     created_at: float
     expires_at: float
     path: Path
+    trust_tier: str = "declarative"
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,7 @@ class StagingStore:
                 "permissions": record["permissions"],
                 "host_version": record["host_version"],
                 "owner": record["owner"],
+                "trust_tier": record.get("trust_tier", "declarative"),
                 "expires_at": record["expires_at"],
             }
         )
@@ -201,10 +203,11 @@ class StagingStore:
         if not isinstance(envelope, dict) or set(envelope) != {"record", "mac", "challenge_sha256"}:
             raise StagingError("staging record is malformed")
         record = envelope["record"]
-        if not isinstance(record, dict) or set(record) != {
+        required = {
             "staging_id", "plugin_id", "digest", "total_bytes", "permissions",
             "host_version", "owner", "created_at", "expires_at",
-        }:
+        }
+        if not isinstance(record, dict) or set(record) not in (required, required | {"trust_tier"}):
             raise StagingError("staging record is malformed")
         try:
             expected_mac = self._mac(self._binding(record))
@@ -222,6 +225,8 @@ class StagingStore:
             raise StagingError("staging record has an invalid host version")
         if not isinstance(record.get("owner"), str) or not record["owner"]:
             raise StagingError("staging record has an invalid owner")
+        if record.get("trust_tier", "declarative") not in {"declarative", "sandboxed", "in_process_trusted"}:
+            raise StagingError("staging record has an invalid trust tier")
         if not isinstance(record.get("permissions"), dict):
             raise StagingError("staging record has invalid permissions")
         if not isinstance(record.get("total_bytes"), int) or record["total_bytes"] < 0:
@@ -244,6 +249,7 @@ class StagingStore:
             created_at=float(record["created_at"]),
             expires_at=float(record["expires_at"]),
             path=path,
+            trust_tier=str(record.get("trust_tier", "declarative")),
         )
 
     def _read_record(self, staging_id: str) -> StagingRecord | None:
@@ -299,6 +305,7 @@ class StagingStore:
         permissions: Mapping[str, Any],
         host_version: str,
         owner: str,
+        trust_tier: str = "declarative",
         limits: PackageLimits = PackageLimits(),
     ) -> StagingPreparation:
         """Validate and stage a package, returning its one-time approval challenge."""
@@ -308,6 +315,8 @@ class StagingStore:
             raise StagingError("host_version must be a non-empty bounded string")
         if not isinstance(owner, str) or not owner or len(owner) > 128:
             raise StagingError("owner must be a non-empty bounded string")
+        if trust_tier not in {"declarative", "sandboxed", "in_process_trusted"}:
+            raise StagingError("invalid trust tier")
         normalized_permissions = _normalize_permissions(permissions)
         with self._locked():
             self.cleanup()
@@ -328,6 +337,7 @@ class StagingStore:
                     "permissions": normalized_permissions,
                     "host_version": host_version,
                     "owner": owner,
+                    "trust_tier": trust_tier,
                     "created_at": now,
                     "expires_at": now + self.ttl_seconds,
                 }

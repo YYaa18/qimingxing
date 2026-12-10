@@ -1,0 +1,480 @@
+import Foundation
+
+/// JSON values accepted by the controlled plugin schema subset. Secret values
+/// are never retained in these API models: they are replaced with `masked`.
+enum PluginConfigValue: Equatable, Sendable, Hashable {
+    case string(String)
+    case integer(Int)
+    case number(Double)
+    case boolean(Bool)
+    case object([String: PluginConfigValue])
+    case array([PluginConfigValue])
+    case null
+
+    static let maskedSecret = "********"
+
+    init?(json: Any) {
+        switch json {
+        case let value as String: self = .string(value)
+        case let value as Bool: self = .boolean(value)
+        case let value as Int: self = .integer(value)
+        case let value as Double where value.isFinite: self = .number(value)
+        case let value as [String: Any]:
+            var result: [String: PluginConfigValue] = [:]
+            for (key, child) in value {
+                guard let parsed = PluginConfigValue(json: child) else { return nil }
+                result[key] = parsed
+            }
+            self = .object(result)
+        case let value as [Any]:
+            var result: [PluginConfigValue] = []
+            for child in value {
+                guard let parsed = PluginConfigValue(json: child) else { return nil }
+                result.append(parsed)
+            }
+            self = .array(result)
+        case is NSNull: self = .null
+        default: return nil
+        }
+    }
+
+    var json: Any {
+        switch self {
+        case .string(let value): return value
+        case .integer(let value): return value
+        case .number(let value): return value
+        case .boolean(let value): return value
+        case .object(let value): return value.mapValues(\.json)
+        case .array(let value): return value.map(\.json)
+        case .null: return NSNull()
+        }
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    var boolValue: Bool? {
+        if case .boolean(let value) = self { return value }
+        return nil
+    }
+
+    var displayText: String {
+        switch self {
+        case .string(let value): return value
+        case .integer(let value): return String(value)
+        case .number(let value): return String(value)
+        case .boolean(let value): return value ? "是" : "否"
+        case .null: return "未设置"
+        case .object, .array: return "结构化配置"
+        }
+    }
+}
+
+struct PluginSchemaField: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case string
+        case integer
+        case number
+        case boolean
+        case enumeration([String])
+        case unsupported
+    }
+
+    let name: String
+    let path: String
+    let title: String
+    let description: String
+    let kind: Kind
+    let isRequired: Bool
+    let isSecret: Bool
+    let defaultValue: PluginConfigValue?
+    let choices: [PluginConfigValue]
+    let minLength: Int?
+    let maxLength: Int?
+    let minimum: Double?
+    let maximum: Double?
+    let exclusiveMinimum: Double?
+    let exclusiveMaximum: Double?
+
+    var id: String { path }
+
+    var label: String { title.isEmpty ? name : title }
+}
+
+struct PluginConfigSchema: Equatable, Sendable {
+    let fields: [PluginSchemaField]
+    let hasUnsupportedFields: Bool
+
+    init(json: [String: Any]) {
+        let properties = json["properties"] as? [String: Any] ?? [:]
+        let required = Set(json["required"] as? [String] ?? [])
+        var fields: [PluginSchemaField] = []
+        for key in properties.keys.sorted() {
+            guard let raw = properties[key] as? [String: Any] else { continue }
+            let type = raw["type"] as? String
+            let isSecret = (raw["x-qmx-secret"] as? Bool) == true
+            let choices = (raw["enum"] as? [Any] ?? []).compactMap(PluginConfigValue.init(json:))
+            let kind: PluginSchemaField.Kind
+            if isSecret && (type == nil || type == "string") {
+                kind = .string
+            } else if !choices.isEmpty && choices.allSatisfy({ $0.stringValue != nil }) {
+                kind = .enumeration(choices.compactMap(\.stringValue))
+            } else {
+                switch type {
+                case "string": kind = .string
+                case "integer": kind = .integer
+                case "number": kind = .number
+                case "boolean": kind = .boolean
+                default: kind = .unsupported
+                }
+            }
+            fields.append(PluginSchemaField(
+                name: key,
+                path: key,
+                title: raw["title"] as? String ?? "",
+                description: raw["description"] as? String ?? "",
+                kind: kind,
+                isRequired: required.contains(key),
+                isSecret: isSecret,
+                defaultValue: raw["default"].flatMap(PluginConfigValue.init(json:)),
+                choices: choices,
+                minLength: raw["minLength"] as? Int,
+                maxLength: raw["maxLength"] as? Int,
+                minimum: (raw["minimum"] as? Double) ?? (raw["minimum"] as? Int).map(Double.init),
+                maximum: (raw["maximum"] as? Double) ?? (raw["maximum"] as? Int).map(Double.init),
+                exclusiveMinimum: (raw["exclusiveMinimum"] as? Double) ?? (raw["exclusiveMinimum"] as? Int).map(Double.init),
+                exclusiveMaximum: (raw["exclusiveMaximum"] as? Double) ?? (raw["exclusiveMaximum"] as? Int).map(Double.init)
+            ))
+        }
+        self.fields = fields
+        self.hasUnsupportedFields = fields.contains { $0.kind == .unsupported }
+    }
+
+    func sanitizedConfig(_ config: [String: PluginConfigValue]) -> [String: PluginConfigValue] {
+        var result = config
+        for field in fields where field.isSecret {
+            if let value = result[field.name] {
+                result[field.name] = value == .null ? .null : .string(PluginConfigValue.maskedSecret)
+            }
+        }
+        // Defense in depth: even an unknown nested secret or sentinel returned by
+        // an older server must not reach views, logs, or previews.
+        for key in result.keys {
+            if let value = result[key] { result[key] = Self.redact(value) }
+        }
+        return result
+    }
+
+    private static func redact(_ value: PluginConfigValue) -> PluginConfigValue {
+        switch value {
+        case .string(let text):
+            if text.hasPrefix("keychain:com.qimingxing.plugin-secret:") { return .string(PluginConfigValue.maskedSecret) }
+            return .string(text)
+        case .object(let object):
+            return .object(object.mapValues(redact))
+        case .array(let array):
+            return .array(array.map(redact))
+        default:
+            return value
+        }
+    }
+}
+
+struct PluginListItem: Identifiable, Equatable, Sendable {
+    let pluginId: String
+    let name: String
+    let version: String
+    let generation: String
+    let generationHash: String
+    let previousDigest: String?
+    let trustTier: String
+    let status: String
+    let enabled: Bool
+    let config: [String: PluginConfigValue]
+    let configSchema: PluginConfigSchema
+    let configEpoch: Int
+    let revision: Int
+    let permissions: [String: PluginConfigValue]
+    let owner: String
+    let hostVersion: String
+    let error: String
+    let cards: [String]
+
+    var id: String { pluginId }
+    var displayName: String { name.isEmpty ? pluginId : name }
+    var canRollback: Bool { previousDigest?.isEmpty == false }
+    var isQuarantined: Bool { status == "quarantined" }
+    var isDegraded: Bool { status == "degraded" }
+    var isActive: Bool { status == "active" && enabled }
+
+    var statusLabel: String {
+        switch status {
+        case "active": return enabled ? "运行中" : "已停用"
+        case "degraded": return "已降级"
+        case "quarantined": return "已隔离"
+        case "disabled": return "已停用"
+        case "inactive": return "未激活"
+        default: return status.isEmpty ? "未知" : status
+        }
+    }
+
+    var trustTierLabel: String {
+        switch trustTier {
+        case "declarative": return "T0 · 声明式"
+        case "sandboxed": return "T1 · 沙箱"
+        case "in_process_trusted": return "T2 · 进程内受信"
+        default: return "未知信任等级"
+        }
+    }
+
+    static func parse(_ raw: [String: Any]) -> PluginListItem? {
+        guard let id = raw["plugin_id"] as? String, !id.isEmpty else { return nil }
+        let schemaJSON = raw["config_schema"] as? [String: Any] ?? [:]
+        let schema = PluginConfigSchema(json: schemaJSON)
+        let config = (raw["config"] as? [String: Any] ?? [:]).compactMap { key, value in
+            PluginConfigValue.init(json: value).map { (key, $0) }
+        }.reduce(into: [String: PluginConfigValue]()) { $0[$1.0] = $1.1 }
+        return PluginListItem(
+            pluginId: id,
+            name: raw["name"] as? String ?? id,
+            version: raw["version"] as? String ?? "",
+            generation: raw["generation"] as? String ?? "",
+            generationHash: raw["generation_hash"] as? String ?? raw["digest"] as? String ?? "",
+            previousDigest: raw["previous_digest"] as? String,
+            trustTier: raw["trust_tier"] as? String ?? "unknown",
+            status: raw["status"] as? String ?? "inactive",
+            enabled: (raw["enabled"] as? Bool) ?? false,
+            config: schema.sanitizedConfig(config),
+            configSchema: schema,
+            configEpoch: (raw["config_epoch"] as? Int) ?? 0,
+            revision: (raw["revision"] as? Int) ?? 1,
+            permissions: Dictionary(uniqueKeysWithValues: (raw["permissions"] as? [String: Any] ?? [:]).compactMap { key, value in
+                PluginConfigValue.init(json: value).map { (key, $0) }
+            }),
+            owner: raw["owner"] as? String ?? "",
+            hostVersion: raw["host_version"] as? String ?? "",
+            error: BrainClient.redactedPluginMessage(raw["error"] as? String ?? ""),
+            cards: raw["cards"] as? [String] ?? []
+        )
+    }
+}
+
+extension PluginPreparation: Identifiable {
+    var id: String { stagingId }
+}
+
+struct PluginPreparation: Equatable, Sendable {
+    let stagingId: String
+    let pluginId: String
+    let digest: String
+    let permissions: [String: PluginConfigValue]
+    let hostVersion: String
+    let owner: String
+    let expiresAt: Double
+    let challenge: String
+    let trustTier: String
+
+    var approvalPayload: [String: Any] {
+        [
+            "plugin_id": pluginId,
+            "staging_id": stagingId,
+            "pkg_sha256": digest,
+            "trust_tier": trustTier,
+            "permissions": permissions.mapValues(\.json),
+            "host_version": hostVersion,
+            "challenge": challenge,
+            "expires_at": String(Int((expiresAt * 1000).rounded())),
+        ]
+    }
+
+    static func parse(response: [String: Any], requestedTrustTier: String?) -> PluginPreparation? {
+        guard let staging = response["staging"] as? [String: Any],
+              let stagingId = staging["staging_id"] as? String,
+              let pluginId = staging["plugin_id"] as? String,
+              let digest = staging["pkg_sha256"] as? String,
+              let challenge = response["challenge"] as? String,
+              digest.count == 64 else { return nil }
+        return PluginPreparation(
+            stagingId: stagingId,
+            pluginId: pluginId,
+            digest: digest,
+            permissions: Dictionary(uniqueKeysWithValues: (staging["permissions"] as? [String: Any] ?? [:]).compactMap { key, value in
+                PluginConfigValue.init(json: value).map { (key, $0) }
+            }),
+            hostVersion: staging["host_version"] as? String ?? "",
+            owner: staging["owner"] as? String ?? "",
+            expiresAt: ((staging["expires_at"] as? Double)
+                ?? (staging["expires_at"] as? Int).map(Double.init)
+                ?? 0) / 1000,
+            challenge: challenge,
+            trustTier: staging["trust_tier"] as? String ?? requestedTrustTier ?? "unknown"
+        )
+    }
+}
+
+struct PluginConfigUpdate: Equatable, Sendable {
+    let config: [String: PluginConfigValue]
+    let secrets: [String: String]
+    let clearSecrets: [String]
+
+    var requestBody: [String: Any] {
+        [
+            "config": config.mapValues(\.json),
+            "secrets": secrets,
+            "clear_secrets": clearSecrets,
+        ]
+    }
+}
+
+enum PluginConfigFieldError: Equatable {
+    case required
+    case invalidNumber
+    case outOfRange
+    case invalidLength
+    case invalidChoice
+}
+
+struct PluginAPIError: Error, Equatable, Sendable {
+    let statusCode: Int
+    let message: String
+
+    var isConflict: Bool { statusCode == 409 }
+    var isNotFound: Bool { statusCode == 404 }
+}
+
+/// Transient form state. It is intentionally not Codable, Sendable, logged, or
+/// retained by API models. Plaintext exists only while the user is re-entering it.
+@MainActor
+final class PluginConfigFormDraft: ObservableObject {
+    @Published var values: [String: PluginConfigValue]
+    @Published var secretInputs: [String: String]
+    @Published var clearSecrets: Set<String>
+    @Published private(set) var storedSecrets: Set<String>
+    @Published private(set) var errors: [String: PluginConfigFieldError]
+
+    let plugin: PluginListItem
+
+    init(plugin: PluginListItem) {
+        self.plugin = plugin
+        var values: [String: PluginConfigValue] = [:]
+        var stored = Set<String>()
+        for field in plugin.configSchema.fields {
+            let current = plugin.config[field.name] ?? field.defaultValue
+            if field.isSecret {
+                if case .string(let value) = current, value == PluginConfigValue.maskedSecret {
+                    stored.insert(field.name)
+                }
+            } else if let current {
+                values[field.name] = current
+            }
+        }
+        self.values = values
+        self.storedSecrets = stored
+        secretInputs = [:]
+        clearSecrets = []
+        errors = [:]
+    }
+
+    func setValue(_ field: PluginSchemaField, value: PluginConfigValue) {
+        values[field.name] = value
+        errors[field.name] = nil
+    }
+
+    func removeValue(_ field: PluginSchemaField) {
+        values[field.name] = nil
+        errors[field.name] = nil
+    }
+
+    func cancelSecretClear(_ field: PluginSchemaField) {
+        clearSecrets.remove(field.name)
+        if case .string(let value) = plugin.config[field.name], value == PluginConfigValue.maskedSecret {
+            storedSecrets.insert(field.name)
+        }
+    }
+
+    func setSecret(_ field: PluginSchemaField, input: String) {
+        secretInputs[field.name] = input
+        clearSecrets.remove(field.name)
+        errors[field.name] = nil
+    }
+
+    func clearStoredSecret(_ field: PluginSchemaField) {
+        secretInputs[field.name] = ""
+        clearSecrets.insert(field.name)
+        storedSecrets.remove(field.name)
+        errors[field.name] = nil
+    }
+
+    var isDirty: Bool {
+        let stored = plugin.config.filter { key, _ in
+            plugin.configSchema.fields.contains { $0.name == key && !$0.isSecret }
+        }
+        return !secretInputs.values.filter { !$0.isEmpty }.isEmpty || !clearSecrets.isEmpty || values != stored
+    }
+
+    func validatedUpdate() -> PluginConfigUpdate? {
+        errors = [:]
+        for field in plugin.configSchema.fields {
+            let error = validationError(field)
+            errors[field.name] = error
+            if error != nil { return nil }
+        }
+        var config: [String: PluginConfigValue] = [:]
+        var secrets: [String: String] = [:]
+        var cleared: [String] = []
+        for field in plugin.configSchema.fields {
+            if field.isSecret {
+                let input = secretInputs[field.name] ?? ""
+                if !input.isEmpty {
+                    secrets[field.name] = input
+                } else if clearSecrets.contains(field.name) {
+                    cleared.append(field.name)
+                }
+            } else if let value = values[field.name] {
+                config[field.name] = value
+            }
+        }
+        return PluginConfigUpdate(config: config, secrets: secrets, clearSecrets: cleared.sorted())
+    }
+
+    private func validationError(_ field: PluginSchemaField) -> PluginConfigFieldError? {
+        if field.isSecret {
+            let input = secretInputs[field.name] ?? ""
+            if !input.isEmpty && input == PluginConfigValue.maskedSecret { return .invalidChoice }
+            if field.isRequired && input.isEmpty && !storedSecrets.contains(field.name) { return .required }
+            return nil
+        }
+        guard let value = values[field.name] else {
+            return field.isRequired ? .required : nil
+        }
+        switch field.kind {
+        case .string:
+            guard case .string(let text) = value else { return .invalidChoice }
+            if let min = field.minLength, text.count < min { return .invalidLength }
+            if let max = field.maxLength, text.count > max { return .invalidLength }
+        case .integer:
+            guard case .integer(let number) = value else { return .invalidNumber }
+            return numericRangeError(Double(number), field: field)
+        case .number:
+            guard case .number(let number) = value else { return .invalidNumber }
+            return numericRangeError(number, field: field)
+        case .enumeration(let choices):
+            guard case .string(let text) = value, choices.contains(text) else { return .invalidChoice }
+        case .unsupported:
+            return nil
+        case .boolean:
+            guard value.boolValue != nil else { return .invalidChoice }
+        }
+        return nil
+    }
+
+    private func numericRangeError(_ number: Double, field: PluginSchemaField) -> PluginConfigFieldError? {
+        if let min = field.minimum, number < min { return .outOfRange }
+        if let max = field.maximum, number > max { return .outOfRange }
+        if let min = field.exclusiveMinimum, number <= min { return .outOfRange }
+        if let max = field.exclusiveMaximum, number >= max { return .outOfRange }
+        return nil
+    }
+}

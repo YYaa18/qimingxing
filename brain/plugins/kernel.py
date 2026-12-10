@@ -150,6 +150,30 @@ class SandboxedPluginTool:
             result.structured_value = self._spec.validate_structured_output(result.structured_value)
         result.output = ctx.config.redact_secrets(result.output)
         result.summary = ctx.config.redact_secrets(result.summary)
+        if result.card_intent is not None and callable(getattr(ctx, "_on_emit_card", None)):
+            import uuid
+            from brain.plugins.card_actions import CardActionRegistry
+
+            card = dict(result.card_intent)
+            card.setdefault("card_id", f"card_{uuid.uuid4().hex[:16]}")
+            card.setdefault("title", self.description)
+            card.setdefault("content_markdown", result.output)
+            card.setdefault("card_type", "plugin")
+            actions = []
+            for raw_action in card.get("actions") or []:
+                action = dict(raw_action) if isinstance(raw_action, dict) else {"id": str(raw_action), "label": str(raw_action)}
+                action.setdefault("handler", "plugin_action")
+                action.setdefault("action_id", action.get("id"))
+                action.setdefault("plugin_id", self.plugin_id)
+                actions.append(action)
+            card["actions"] = actions
+            await ctx._on_emit_card(
+                CardActionRegistry.card_from_intent(
+                    card,
+                    thread_id=ctx.session_id,
+                    plugin_id=self.plugin_id,
+                )
+            )
         return result
 
 
@@ -177,6 +201,7 @@ class PluginKernel:
         hook_bus: Any = None,
         workspace_root: Path | str | None = None,
         plugin_data_root: Path | str | None = None,
+        card_actions: Any = None,
     ) -> None:
         from brain.utils import get_app_version
 
@@ -201,6 +226,11 @@ class PluginKernel:
         self.hook_bus = hook_bus
         self.workspace_root = Path(workspace_root).expanduser() if workspace_root is not None else None
         self.plugin_data_root = Path(plugin_data_root).expanduser() if plugin_data_root is not None else self.plugins_root / ".data"
+        if card_actions is None:
+            from brain.plugins.card_actions import CardActionRegistry
+
+            card_actions = CardActionRegistry()
+        self.card_actions = card_actions
         self.host_version = host_version or get_app_version()
         self._manifest_loader = manifest_loader or load_manifest
         self.legacy_roots = list(legacy_roots or [])
@@ -262,6 +292,13 @@ class PluginKernel:
         if self._legacy is not None:
             active.update(self._legacy.active_plugin_ids())
         return active
+
+    def tool_plugin_ids(self) -> set[str]:
+        return {
+            plugin_id
+            for plugin_id, runtime in self._runtimes.items()
+            if runtime.active and runtime.manifest is not None and runtime.manifest.contributes.tools
+        }
 
     def _runtime_scope(self, runtime: _Runtime) -> Any:
         if not runtime.active or runtime.manifest is None:
@@ -429,7 +466,7 @@ class PluginKernel:
             raise PluginValidationError(str(exc)) from exc
         if manifest.permissions.allow_network and not manifest.permissions.allowed_domains:
             raise PluginValidationError("Network access requires an explicit domain allowlist")
-        has_runtime_tools = bool(manifest.contributes.tools or manifest.contributes.hooks)
+        has_runtime_tools = bool(manifest.contributes.tools or manifest.contributes.hooks or manifest.contributes.card_actions)
         if manifest.trust_tier == "sandboxed" and has_runtime_tools and not (path / "runtime" / "stdio_host.py").is_file():
             raise PluginValidationError("Sandboxed tools/hooks require runtime/stdio_host.py")
         for candidate in path.rglob("*"):
@@ -680,6 +717,7 @@ class PluginKernel:
                 permissions=permissions,
                 host_version=self.host_version,
                 owner=owner,
+                trust_tier=manifest.trust_tier,
             )
         except PluginValidationError:
             raise
@@ -889,7 +927,7 @@ class PluginKernel:
         fiber = runtime.fiber
         contributions = runtime.manifest.contributes
         bridge = None
-        if runtime.manifest.trust_tier == "sandboxed" and (contributions.tools or contributions.hooks):
+        if runtime.manifest.trust_tier == "sandboxed" and (contributions.tools or contributions.hooks or contributions.card_actions):
             from brain.plugins.http_fetch import SafePluginHttpFetcher
             from brain.plugins.sandbox_bridge import SandboxedPluginBridge
 
@@ -1005,6 +1043,18 @@ class PluginKernel:
                     priority=100 + index,
                     timeout_ms=hook.timeout_ms,
                     filter_tools=hook.filter_tools,
+                )
+                fiber.add_disposer(dispose)
+
+            for spec in contributions.card_actions:
+                async def card_handler(invocation: Any, spec: Any = spec) -> Any:
+                    return await bridge.call_card_action(spec.id, dict(invocation.args))
+
+                dispose = self.card_actions.register(
+                    runtime.plugin_id,
+                    spec.id,
+                    card_handler,
+                    risk=spec.risk,
                 )
                 fiber.add_disposer(dispose)
 

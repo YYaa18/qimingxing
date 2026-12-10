@@ -36,6 +36,7 @@ class FakeBridge:
         self.closed = False
         self.tool_calls: list[tuple[str, dict]] = []
         self.hook_calls: list[tuple[str, dict]] = []
+        self.card_calls: list[tuple[str, dict]] = []
         self.__class__.instances.append(self)
 
     async def start(self, manifest, **kwargs) -> None:
@@ -52,6 +53,10 @@ class FakeBridge:
     async def call_hook(self, point, payload):
         self.hook_calls.append((point, payload))
         return {"decision": "allow"}
+
+    async def call_card_action(self, action_id, arguments):
+        self.card_calls.append((action_id, dict(arguments)))
+        return {"ok": True}
 
     async def close(self) -> None:
         self.closed = True
@@ -107,6 +112,18 @@ def _package(root: Path) -> Path:
                     "timeout_ms": 500,
                 }
             ],
+            "card_actions": [
+                {
+                    "id": "open_issue",
+                    "description": "Open an issue",
+                    "risk": "safe",
+                    "parameters_schema": {
+                        "type": "object",
+                        "properties": {"key": {"type": "string"}},
+                        "required": ["key"],
+                    },
+                }
+            ],
         },
     }
     (root / "qmx-plugin.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
@@ -160,6 +177,24 @@ async def test_tier1_kernel_registers_deferred_tool_and_hook(tmp_path: Path, mon
         bridge = FakeBridge.instances[0]
         assert bridge.started and bridge.tool_calls == [("echo", {"value": "x"})]
         assert bridge.hook_calls[0][0] == "tools/pre_execute"
+
+        assert kernel.card_actions.has_handler("sandbox_demo", "open_issue")
+        action = kernel.card_actions.issue(
+            card_id="card_1",
+            thread_id="thread_1",
+            plugin_id="sandbox_demo",
+            action_id="open_issue",
+            args={"key": "QMX-1"},
+        )
+        invocation = kernel.card_actions.consume(
+            action.capability_token,
+            card_id="card_1",
+            thread_id="thread_1",
+            plugin_id="sandbox_demo",
+            action_id="open_issue",
+        )
+        await kernel.card_actions.handler_for("sandbox_demo", "open_issue")(invocation)
+        assert bridge.card_calls == [("open_issue", {"key": "QMX-1"})]
 
         await kernel.uninstall_plugin("sandbox_demo", expected_revision=view["revision"])
         assert registry.get("sandbox_demo__echo") is None

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
+import json
 import logging
 import os
 import time
@@ -291,6 +293,13 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         )
         self.task_runner: Optional[Any] = task_runner
         self.plugin_kernel = plugin_kernel
+        from brain.plugins.card_actions import get_card_action_registry
+
+        self._card_action_registry = (
+            getattr(self.plugin_kernel, "card_actions", None)
+            or getattr(self.plugin_kernel, "card_action_registry", None)
+            or get_card_action_registry()
+        )
         if self.plugin_kernel is not None and hasattr(self.plugin_kernel, "register_core_command"):
             from brain.hub.builtin_commands import register_builtin_commands
 
@@ -871,6 +880,10 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             )
             return
 
+        if payload.capability_token is not None:
+            await self._handle_plugin_card_action(conn, env, payload)
+            return
+
         if payload.action == "more_hint":
             prompt_text = "请基于刚才的防剧透提示，给出更进一步的第 2 级提示（依然尽量避免直接剧透结局）。"
         else:
@@ -907,6 +920,117 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             thinking_mode=payload.thinking_mode,
             thread_id=payload.thread_id,
         )
+
+    async def _handle_plugin_card_action(
+        self,
+        conn: ClientConnection,
+        env: Envelope,
+        payload: InputActionPayload,
+    ) -> None:
+        """Consume a server capability and dispatch without starting an LLM turn."""
+        from brain.hub.turn_finalizer import TurnFinalizer
+        from brain.plugins.card_actions import CardActionCapabilityError
+
+        turn_id = env.turn_id or new_turn_id()
+        thread_id = normalize_thread_id(payload.thread_id)
+        data = payload.data if isinstance(payload.data, dict) else {}
+        finalizer = TurnFinalizer(self, conn, turn_id, "", thread_id)
+        self._turn_finalizers[turn_id] = finalizer
+        trace_handle = None
+        from brain.tools.base import finish_trace_span, resolve_trace_emitter, start_trace_span
+
+        trace_emitter = resolve_trace_emitter(self)
+        invocation = None
+        try:
+            if trace_emitter is not None:
+                trace_handle = start_trace_span(
+                    trace_emitter,
+                    self.config,
+                    trace_id=f"trc_{turn_id}",
+                    turn_id=turn_id,
+                    origin_turn_id=turn_id,
+                    session_id=thread_id,
+                    phase="execute",
+                    component=f"card_action:{payload.action}",
+                    summary=f"确定性卡片动作 {payload.action}",
+                )
+                finalizer.bind_trace(trace_handle)
+            invocation = self._card_action_registry.consume(
+                payload.capability_token or "",
+                card_id=str(payload.card_id or ""),
+                thread_id=thread_id,
+                plugin_id=str(data.get("plugin_id") or "") or None,
+                action_id=payload.action,
+                data=data,
+            )
+            handler = self._card_action_registry.handler_for(
+                invocation.plugin_id, invocation.action_id
+            )
+            await finalizer.start(command=True)
+            result = handler(invocation)
+            if inspect.isawaitable(result):
+                result = await result
+            if result is None:
+                answer = "已完成。"
+                card = None
+            elif isinstance(result, str):
+                answer = result
+                card = None
+            elif isinstance(result, dict):
+                if result.get("ok") is False:
+                    await finalizer.fail(
+                        code="card_action_failed",
+                        message=self.config.redact_secrets(
+                            str(result.get("error") or result.get("output") or "卡片动作执行失败。")
+                        ),
+                    )
+                    return
+                answer = str(result.get("text") or result.get("output") or "")
+                card = result.get("card")
+            else:
+                answer = json.dumps(result, ensure_ascii=False, default=str)
+                card = None
+            answer = self.config.redact_secrets(answer)
+            if answer:
+                await finalizer.emit_text(answer)
+                await finalizer.finish_text()
+            history_cards = []
+            if isinstance(card, dict):
+                card = {"card_id": card.get("card_id") or f"card_{turn_id}", **card}
+                await finalizer.emit_card(card)
+                history_cards.append(card)
+            elif card is not None:
+                await finalizer.emit_card(card)
+                history_cards.append(
+                    card.model_dump() if hasattr(card, "model_dump") else dict(card)
+                )
+            persist_task = asyncio.create_task(
+                finalizer.persist_history(answer, card_payloads=history_cards)
+            )
+            await finalizer.complete()
+            await asyncio.shield(persist_task)
+        except CardActionCapabilityError as exc:
+            logger.info("Rejected card action %s: %s", payload.action, exc.code)
+            await conn.send_envelope(
+                make_envelope(
+                    "brain",
+                    "system.error",
+                    SystemErrorPayload(code=exc.code, message=exc.args[0], recoverable=True),
+                    turn_id=turn_id,
+                )
+            )
+        except asyncio.CancelledError:
+            await finalizer.cancel()
+            raise
+        except Exception:
+            logger.warning("Card action handler failed: %s", payload.action, exc_info=True)
+            await finalizer.fail(
+                code="card_action_failed",
+                message="卡片动作执行失败，请稍后重试。",
+            )
+        finally:
+            finalizer.finish_trace()
+            finalizer.close()
 
     async def _send_welcome(self, conn: ClientConnection) -> None:
         welcome = SystemWelcomePayload(

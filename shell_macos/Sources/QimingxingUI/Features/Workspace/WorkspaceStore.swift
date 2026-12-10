@@ -780,7 +780,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func sendCardAction(_ card: OutputCardItem, action: CardActionItem, turnItemID: String) {
-        switch CardActionRouter.route(action.id) {
+        switch CardActionRouter.route(action) {
         case .remote:
             guard let brainClient else { return }
             let turnId = turnItemID.hasPrefix("turn_")
@@ -791,8 +791,9 @@ final class WorkspaceStore: ObservableObject {
                 ?? activeBrainThreadID
             brainClient.sendCardAction(
                 cardId: card.cardId,
-                action: action.id,
+                action: CardActionRouter.remoteActionName(action),
                 turnId: turnId,
+                data: CardActionRouter.data(for: action),
                 threadId: boundThreadId
             )
         case .local:

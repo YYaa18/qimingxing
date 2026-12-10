@@ -351,19 +351,207 @@ struct ChatEntry: Identifiable, Equatable, Sendable {
     var threadId: String? = nil
 }
 
+struct PluginCommandItem: Codable, Identifiable, Equatable, Sendable {
+    let name: String
+    let description: String
+    let inputHint: String
+    let risk: String
+    let pluginId: String?
+    let core: Bool
+
+    var id: String { pluginId.map { "\($0):\(name)" } ?? "core:\(name)" }
+    var invocationText: String { "/\(name.hasPrefix("/") ? String(name.dropFirst()) : name)" }
+
+    enum CodingKeys: String, CodingKey {
+        case name, description, risk, core
+        case inputHint = "input_hint"
+        case pluginId = "plugin_id"
+    }
+
+    init(name: String, description: String = "", inputHint: String = "", risk: String = "safe",
+         pluginId: String? = nil, core: Bool = false) {
+        self.name = name
+        self.description = description
+        self.inputHint = inputHint
+        self.risk = risk
+        self.pluginId = pluginId
+        self.core = core
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        inputHint = try c.decodeIfPresent(String.self, forKey: .inputHint) ?? ""
+        risk = try c.decodeIfPresent(String.self, forKey: .risk) ?? "safe"
+        pluginId = try c.decodeIfPresent(String.self, forKey: .pluginId)
+        core = try c.decodeIfPresent(Bool.self, forKey: .core) ?? false
+    }
+
+    static func parse(_ raw: [String: Any]) -> PluginCommandItem? {
+        guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
+        return PluginCommandItem(
+            name: name,
+            description: raw["description"] as? String ?? "",
+            inputHint: raw["input_hint"] as? String ?? "",
+            risk: raw["risk"] as? String ?? "safe",
+            pluginId: raw["plugin_id"] as? String,
+            core: raw["core"] as? Bool ?? false
+        )
+    }
+}
+
+enum CardActionArgumentValue: Codable, Equatable, Sendable {
+    case string(String)
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case null
+    case array([CardActionArgumentValue])
+    case object([String: CardActionArgumentValue])
+
+    var rawValue: Any {
+        switch self {
+        case let .string(value): return value
+        case let .bool(value): return value
+        case let .int(value): return value
+        case let .double(value): return value
+        case .null: return NSNull()
+        case let .array(value): return value.map(\.rawValue)
+        case let .object(value): return value.mapValues(\.rawValue)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let value = try? c.decode(String.self) { self = .string(value) }
+        else if let value = try? c.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? c.decode(Int.self) { self = .int(value) }
+        else if let value = try? c.decode(Double.self) { self = .double(value) }
+        else if c.decodeNil() { self = .null }
+        else if let value = try? c.decode([CardActionArgumentValue].self) { self = .array(value) }
+        else { self = .object(try c.decode([String: CardActionArgumentValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case let .string(value): try c.encode(value)
+        case let .bool(value): try c.encode(value)
+        case let .int(value): try c.encode(value)
+        case let .double(value): try c.encode(value)
+        case .null: try c.encodeNil()
+        case let .array(value): try c.encode(value)
+        case let .object(value): try c.encode(value)
+        }
+    }
+
+    init?(raw: Any) {
+        switch raw {
+        case is NSNull: self = .null
+        case let value as String: self = .string(value)
+        case let value as Bool: self = .bool(value)
+        case let value as Int: self = .int(value)
+        case let value as Double: self = .double(value)
+        case let values as [Any]: self = .array(values.compactMap(Self.init(raw:)))
+        case let values as [String: Any]: self = .object(values.compactMapValues(Self.init(raw:)))
+        default: return nil
+        }
+    }
+}
+
 struct CardActionItem: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let label: String
+    var handler: String?
+    var capabilityToken: String?
+    var cardId: String?
+    var threadId: String?
+    var pluginId: String?
+    var actionId: String?
+    var expiresAt: Int?
+    var args: [String: CardActionArgumentValue]?
 
-    init(id: String, label: String) {
+    var isPluginAction: Bool {
+        handler == "plugin_action" || id == "plugin_action"
+    }
+
+    init(
+        id: String,
+        label: String,
+        handler: String? = nil,
+        capabilityToken: String? = nil,
+        cardId: String? = nil,
+        threadId: String? = nil,
+        pluginId: String? = nil,
+        actionId: String? = nil,
+        expiresAt: Int? = nil,
+        args: [String: CardActionArgumentValue]? = nil
+    ) {
         self.id = id
         self.label = label
+        self.handler = handler
+        self.capabilityToken = capabilityToken
+        self.cardId = cardId
+        self.threadId = threadId
+        self.pluginId = pluginId
+        self.actionId = actionId
+        self.expiresAt = expiresAt
+        self.args = args
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, handler, args
+        case capabilityToken = "capability_token"
+        case capability
+        case cardId = "card_id"
+        case threadId = "thread_id"
+        case pluginId = "plugin_id"
+        case actionId = "action_id"
+        case expiresAt = "expires_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? id
+        handler = try c.decodeIfPresent(String.self, forKey: .handler)
+        capabilityToken = try c.decodeIfPresent(String.self, forKey: .capabilityToken)
+            ?? c.decodeIfPresent(String.self, forKey: .capability)
+        cardId = try c.decodeIfPresent(String.self, forKey: .cardId)
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        pluginId = try c.decodeIfPresent(String.self, forKey: .pluginId)
+        actionId = try c.decodeIfPresent(String.self, forKey: .actionId)
+        expiresAt = try c.decodeIfPresent(Int.self, forKey: .expiresAt)
+        args = try c.decodeIfPresent([String: CardActionArgumentValue].self, forKey: .args)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(label, forKey: .label)
+        try c.encodeIfPresent(handler, forKey: .handler)
+        try c.encodeIfPresent(capabilityToken, forKey: .capabilityToken)
+        try c.encodeIfPresent(cardId, forKey: .cardId)
+        try c.encodeIfPresent(threadId, forKey: .threadId)
+        try c.encodeIfPresent(pluginId, forKey: .pluginId)
+        try c.encodeIfPresent(actionId, forKey: .actionId)
+        try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try c.encodeIfPresent(args, forKey: .args)
     }
 
     init?(dict: [String: Any]) {
         guard let id = dict["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
-        self.label = (dict["label"] as? String) ?? id
+        label = (dict["label"] as? String) ?? id
+        handler = dict["handler"] as? String
+        capabilityToken = (dict["capability_token"] as? String) ?? (dict["capability"] as? String)
+        cardId = dict["card_id"] as? String
+        threadId = dict["thread_id"] as? String
+        pluginId = dict["plugin_id"] as? String
+        actionId = dict["action_id"] as? String
+        expiresAt = dict["expires_at"] as? Int ?? (dict["expires_at"] as? NSNumber)?.intValue
+        args = (dict["args"] as? [String: Any])?.compactMapValues(CardActionArgumentValue.init(raw:))
     }
 }
 

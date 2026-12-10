@@ -125,6 +125,24 @@ class TurnStreamMixin:
     async def _send_with_mirrors(
         self, origin_conn: ClientConnection, envelope: Envelope
     ) -> None:
+        if envelope.type == "output.card" and isinstance(envelope.payload, dict):
+            raw_actions = envelope.payload.get("actions") or []
+            if any(
+                isinstance(action, dict) and action.get("handler") == "plugin_action"
+                for action in raw_actions
+            ):
+                finalizer = self._turn_finalizers.get(envelope.turn_id or "")
+                thread_id = (
+                    getattr(finalizer, "thread_id", "")
+                    or getattr(origin_conn, "active_thread_id", None)
+                    or ""
+                )
+                if thread_id:
+                    prepared = self._card_action_registry.issue_card_capabilities(
+                        envelope.payload,
+                        thread_id=str(thread_id),
+                    )
+                    envelope = envelope.model_copy(update={"payload": prepared.model_dump()})
         await origin_conn.send_envelope(envelope)
         for client in list(self.clients.values()):
             if (

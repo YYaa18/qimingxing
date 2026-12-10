@@ -563,6 +563,28 @@ class PluginHook(_StrictModel):
         return tuple(sorted(set(value)))
 
 
+class PluginCardAction(_StrictModel):
+    id: str
+    description: str = Field(min_length=1)
+    risk: Literal["safe", "confirm", "blocked"] = "safe"
+    parameters_schema: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        if not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", value):
+            raise ValueError("Card action id must be a safe lowercase identifier")
+        return value
+
+    @field_validator("parameters_schema")
+    @classmethod
+    def validate_parameters(cls, value: dict[str, Any]) -> dict[str, Any]:
+        schema = validate_schema(value, label="card action parameters_schema")
+        if schema.get("type") != "object":
+            raise ValueError("Card action parameters_schema must have type object")
+        return schema
+
+
 class PluginContributions(_StrictModel):
     skills: tuple[str, ...] = ()
     workers: tuple[str, ...] = ()
@@ -571,6 +593,7 @@ class PluginContributions(_StrictModel):
     commands: tuple[PluginCommand, ...] = ()
     tools: tuple[PluginTool, ...] = ()
     hooks: tuple[PluginHook, ...] = ()
+    card_actions: tuple[PluginCardAction, ...] = ()
 
     @field_validator("skills", "workers", "connectors", "cards", mode="before")
     @classmethod
@@ -584,9 +607,9 @@ class PluginContributions(_StrictModel):
 
     @model_validator(mode="after")
     def unique_names(self) -> PluginContributions:
-        for field in ("commands", "tools"):
+        for field in ("commands", "tools", "card_actions"):
             values = getattr(self, field)
-            names = [item.name for item in values]
+            names = [item.name if hasattr(item, "name") else item.id for item in values]
             if len(set(names)) != len(names):
                 raise ValueError(f"Contribution {field} must have unique names")
         # Multiple hooks may intentionally observe the same point with distinct
@@ -692,8 +715,8 @@ class QmxPluginManifest(_StrictModel):
         if tier == "declarative":
             # Declarative plugins never carry executable handlers. Cards/templates
             # are inert static payloads; tools/hooks require Tier 1/2.
-            if self.contributes.tools or self.contributes.hooks:
-                raise ValueError("Tools and hooks require sandboxed or in_process_trusted trust")
+            if self.contributes.tools or self.contributes.hooks or self.contributes.card_actions:
+                raise ValueError("Tools, hooks and card actions require sandboxed or in_process_trusted trust")
         elif tier == "sandboxed":
             # Runtime entry existence is verified by the package scanner/kernel;
             # no manifest field may smuggle an inproc_entry.py into Tier 1.
@@ -838,6 +861,7 @@ __all__ = [
     "HOOK_POINTS",
     "QmxPluginManifest",
     "PluginCommand",
+    "PluginCardAction",
     "PluginContributions",
     "PluginEngines",
     "PluginHook",

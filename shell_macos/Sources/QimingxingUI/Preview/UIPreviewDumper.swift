@@ -907,6 +907,23 @@ enum UIPreviewDumper {
         let customSheet = CustomProviderSheet { _ in }
         render(customSheet, size: CGSize(width: 480, height: 460), to: outputDir.appendingPathComponent("custom_provider_sheet.png"))
 
+        // 4b. Plugin settings and schema-driven configuration form.
+        let pluginForm = pluginConfigFormPreview()
+        render(
+            PluginConfigFormView(draft: pluginForm, isSaving: false, onSave: { _ in }, onCancel: {}),
+            size: CGSize(width: 620, height: 560),
+            to: outputDir.appendingPathComponent("plugin_config_form.png")
+        )
+        let pluginFormClear = pluginConfigFormPreview()
+        if let secretField = pluginFormClear.plugin.configSchema.fields.first(where: { $0.name == "api_token" }) {
+            pluginFormClear.clearStoredSecret(secretField)
+        }
+        render(
+            PluginConfigFormView(draft: pluginFormClear, isSaving: false, onSave: { _ in }, onCancel: {}),
+            size: CGSize(width: 620, height: 560),
+            to: outputDir.appendingPathComponent("plugin_config_form_clear.png")
+        )
+
         // 5. Approval Modal
         let aprItem = PendingApprovalItem(
             approvalId: "apr_demo",
@@ -975,6 +992,42 @@ enum UIPreviewDumper {
             queueTotal: 1
         ) { _, _, _ in }
         render(aprScanView, size: CGSize(width: 440, height: 420), to: outputDir.appendingPathComponent("approval_modal_skill_scan.png"))
+
+        for (tier, risk, filename) in [
+            ("declarative", "safe", "approval_modal_plugin_t0.png"),
+            ("sandboxed", "high", "approval_modal_plugin_t1.png"),
+        ] {
+            let pluginApproval = PendingApprovalItem(
+                approvalId: "apr-plugin-\(tier)",
+                turnId: "turn-plugin",
+                toolName: "plugin_install",
+                riskLevel: risk,
+                summary: "安装插件「jira_assistant」并授予其声明的本机能力",
+                details: [
+                    "plugin_id": "jira_assistant",
+                    "staging_id": "staging_preview",
+                    "pkg_sha256": String(repeating: "a", count: 64),
+                    "trust_tier": tier,
+                    "host_version": "2.4.0",
+                    "permissions": "{\"allow_network\":true,\"allowed_domains\":[\"api.atlassian.com\"]}",
+                    "challenge": "one-time-preview-challenge",
+                    "expires_at": "2026-12-10 18:00:00 +0000",
+                    "readable_paths": "$WORKSPACE",
+                    "writable_paths": "$PLUGIN_DATA",
+                    "allowed_domains": "api.atlassian.com",
+                    "hooks": "tools/post_execute",
+                ],
+                options: [],
+                isClarification: false,
+                allowRemember: false,
+                timeoutSec: 60
+            )
+            render(
+                ApprovalModalView(item: pluginApproval) { _, _, _ in },
+                size: CGSize(width: 440, height: 760),
+                to: outputDir.appendingPathComponent(filename)
+            )
+        }
 
         // 5a. Drop Shelf (Scheme C: 3 states)
         let pocketController = DropPocketController(brainClient: client)
@@ -1762,6 +1815,69 @@ enum UIPreviewDumper {
             createdAt: 1_700_000_000,
             updatedAt: 1_700_000_000
         )
+    }
+
+    @MainActor
+    private static func pluginConfigFormPreview() -> PluginConfigFormDraft {
+        let schema = PluginConfigSchema(json: [
+            "type": "object",
+            "required": ["base_url", "max_items"],
+            "properties": [
+                "base_url": [
+                    "type": "string",
+                    "title": "Jira 服务地址",
+                    "description": "插件仅允许访问此处配置的 HTTPS 服务；保存后会重新校验整包权限与网络域名白名单。",
+                    "default": "https://api.atlassian.com",
+                ],
+                "api_token": [
+                    "type": "string",
+                    "title": "API Token",
+                    "description": "密钥只保存在系统钥匙串中；列表、日志和预览均不会显示明文。",
+                    "x-qmx-secret": true,
+                ],
+                "max_items": [
+                    "type": "integer",
+                    "title": "单次拉取上限",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 100,
+                ],
+                "sync_enabled": ["type": "boolean", "title": "自动同步", "default": true],
+                "project": [
+                    "type": "string",
+                    "title": "默认项目",
+                    "enum": ["QMX", "DESIGN", "PLATFORM"],
+                    "default": "QMX",
+                ],
+            ],
+        ])
+        let plugin = PluginListItem(
+            pluginId: "jira_assistant",
+            name: "Jira Assistant",
+            version: "1.2.0",
+            generation: "1.2.0+abcdef123456",
+            generationHash: "abcdef123456",
+            previousDigest: "123456abcdef",
+            trustTier: "sandboxed",
+            status: "active",
+            enabled: true,
+            config: [
+                "base_url": .string("https://api.atlassian.com"),
+                "api_token": .string(PluginConfigValue.maskedSecret),
+                "max_items": .integer(20),
+                "sync_enabled": .boolean(true),
+                "project": .string("QMX"),
+            ],
+            configSchema: schema,
+            configEpoch: 3,
+            revision: 7,
+            permissions: [:],
+            owner: "local-preview",
+            hostVersion: "2.4.0",
+            error: "",
+            cards: ["cards/issue_table.html"]
+        )
+        return PluginConfigFormDraft(plugin: plugin)
     }
 
     private static var previewFrameworkFoundation: some View {

@@ -500,6 +500,16 @@ class SandboxedPluginBridge:
             raise SandboxBridgeError("Hook point is required")
         return await self._call("plugin.call_hook", {"point": point, "payload": dict(payload)}, timeout_sec)
 
+    async def call_card_action(self, action_id: str, arguments: Mapping[str, Any] | None = None, *, timeout_sec: float | None = None) -> Any:
+        """Invoke one deterministic plugin card action through JSON-RPC."""
+        if not isinstance(action_id, str) or not action_id:
+            raise SandboxBridgeError("Card action id is required")
+        return await self._call(
+            "plugin.call_card_action",
+            {"action_id": action_id, "arguments": dict(arguments or {})},
+            timeout_sec,
+        )
+
     async def _read_loop(self) -> None:
         proc = self._proc
         failure: BaseException | None = None

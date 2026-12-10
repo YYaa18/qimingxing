@@ -8,6 +8,7 @@ from brain.plugins.command_registry import (
     ResolvedCommand,
     SlashCommandSpec,
 )
+from brain.plugins.card_actions import CardActionRegistry
 from brain.plugins.effects import (
     EffectPolicyError,
     ToolEffect,
@@ -36,6 +37,7 @@ from brain.plugins.kernel import (
 )
 from brain.plugins.manifest import (
     QmxPluginManifest,
+    PluginCardAction,
     PluginManifestError,
     PluginPermissions,
     PluginTool,
@@ -76,6 +78,7 @@ from brain.plugins.staging import (
 
 __all__ = [
     "CORE_COMMAND_NAMES",
+    "CardActionRegistry",
     "CommandParseError",
     "CommandRegistrationError",
     "CompatHooksBridge",
@@ -90,6 +93,7 @@ __all__ = [
     "PackageLimits",
     "PackageSecurityError",
     "PluginCommandRegistry",
+    "PluginCardAction",
     "PluginConflictError",
     "PluginError",
     "PluginKernel",

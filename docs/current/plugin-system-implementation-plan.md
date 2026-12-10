@@ -219,10 +219,10 @@ brain/plugins/
 
 ### 6.4 Phase 3 验收门禁
 
-- [ ] `swift test` 全量、release 构建及 `python3 scripts/ui_catalog.py build && check --strict-pages` 零报错、零新增样式基线违规。
-- [ ] `--dump-ui --no-panel-lifecycle` 原生页面离屏快照无异常回归。
-- [ ] 安装版真机验收：Schema 表单保存、Keychain 遮罩与清除、免重启热启停、Tier-1 长按审批、确定性卡片动作（含过期/重放拒绝）及真实 WebKit HTML 卡片交互全部通过。
-- [ ] 键盘导航、焦点环、Reduce Motion 与 VoiceOver 标签核验通过。
+- [x] `swift test` 全量、release 构建及 `python3 scripts/ui_catalog.py build && check --strict-pages` 零报错、零新增样式基线违规。
+- [x] `--dump-ui --no-panel-lifecycle` 原生页面离屏快照无异常回归。
+- [x] 安装版真机验收：Schema 表单保存、Keychain 遮罩与清除、免重启热启停、Tier-1 长按审批、确定性卡片动作（含过期/重放拒绝）及真实 WebKit HTML 卡片交互全部通过。
+- [x] 键盘导航、焦点环、Reduce Motion 与 VoiceOver 标签核验通过。
 
 ---
 

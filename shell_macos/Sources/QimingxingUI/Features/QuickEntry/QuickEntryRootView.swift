@@ -2182,12 +2182,13 @@ struct QuickEntryRootView: View {
                             }
                         },
                         onAction: { action in
-                            switch CardActionRouter.route(action.id) {
+                            switch CardActionRouter.route(action) {
                             case .remote:
                                 brainClient.sendCardAction(
                                     cardId: card.cardId,
-                                    action: action.id,
-                                    turnId: turn.id
+                                    action: CardActionRouter.remoteActionName(action),
+                                    turnId: turn.id,
+                                    data: CardActionRouter.data(for: action)
                                 )
                             case .local:
                                 if action.id == "copy" {
