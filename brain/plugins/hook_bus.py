@@ -205,6 +205,7 @@ class PluginHookBus:
         observer_budget_ms: float = 1.0,
         redactor: Callable[[str], str] | None = None,
         activation_check: Callable[[ScopedPluginView], bool] | None = None,
+        health_change_callback: Callable[[str, bool, str], None] | None = None,
     ) -> None:
         if isinstance(default_timeout_ms, bool) or not isinstance(default_timeout_ms, int) or not 1 <= default_timeout_ms <= 30_000:
             raise ValueError("default_timeout_ms must be between 1 and 30000")
@@ -216,15 +217,21 @@ class PluginHookBus:
             raise TypeError("redactor must be callable")
         if activation_check is not None and not callable(activation_check):
             raise TypeError("activation_check must be callable")
+        if health_change_callback is not None and not callable(health_change_callback):
+            raise TypeError("health_change_callback must be callable")
         self.default_timeout_ms = default_timeout_ms
         self.result_queue_size = result_queue_size
         self.observer_budget_ms = float(observer_budget_ms)
         self._redactor = redactor
         self._activation_check = activation_check
+        self._health_change_callback = health_change_callback
         self._registrations: list[_Registration] = []
         self._sequence = 0
         self._failures: dict[str, int] = {}
         self._degraded: set[str] = set()
+        self._hook_degraded: set[str] = set()
+        self._queue_degraded: set[str] = set()
+        self._degrade_reasons: dict[str, str] = {}
         self._result_queue: deque[tuple[Any, Any, set[str] | None]] = deque()
         self._dropped_results = 0
         self._observer_failures = 0
@@ -311,13 +318,71 @@ class PluginHookBus:
             filter_tools=filter_tools,
         )
 
+    def set_health_change_callback(self, callback: Callable[[str, bool, str], None] | None) -> None:
+        """Set the fail-soft observer for actual component health transitions."""
+        if callback is not None and not callable(callback):
+            raise TypeError("health_change_callback must be callable")
+        self._health_change_callback = callback
+
     def degrade(self, plugin_id: str) -> None:
         """Bypass only this plugin's non-security hooks until :meth:`recover`."""
-        self._degraded.add(plugin_id)
+        self._hook_degraded.add(plugin_id)
+        self._refresh_health(plugin_id)
 
     def recover(self, plugin_id: str) -> None:
-        self._degraded.discard(plugin_id)
+        self._hook_degraded.discard(plugin_id)
         self._failures[plugin_id] = 0
+        self._refresh_health(plugin_id)
+
+    def _refresh_health(self, plugin_id: str) -> None:
+        if plugin_id == HOST_PLUGIN_ID:
+            return
+        was_degraded = plugin_id in self._degraded
+        previous_reason = self._degrade_reasons.get(plugin_id, "")
+        if plugin_id in self._queue_degraded:
+            degraded, reason = True, "Plugin result queue saturated"
+        elif plugin_id in self._hook_degraded:
+            degraded, reason = True, "Plugin hooks degraded after consecutive failures"
+        else:
+            degraded, reason = False, ""
+        if degraded:
+            self._degraded.add(plugin_id)
+        else:
+            self._degraded.discard(plugin_id)
+        if reason:
+            self._degrade_reasons[plugin_id] = reason
+        else:
+            self._degrade_reasons.pop(plugin_id, None)
+        if was_degraded != degraded or previous_reason != reason:
+            self._emit_health_change(plugin_id, degraded, reason)
+
+    def _emit_health_change(self, plugin_id: str, degraded: bool, reason: str) -> None:
+        callback = self._health_change_callback
+        if callback is None:
+            return
+        try:
+            callback(plugin_id, degraded, reason)
+        except Exception:
+            self._observer_failures += 1
+
+    def _refresh_queue_health(self) -> None:
+        saturated = len(self._result_queue) >= self.result_queue_size
+        if saturated:
+            targets: set[str] = set()
+            for _, _, selected in self._result_queue:
+                if selected is None:
+                    targets.update(
+                        item.scope.plugin_id for item in self._registrations
+                        if item.point == "tools/result"
+                    )
+                else:
+                    targets.update(selected)
+            targets.update(self._queue_degraded)
+            self._queue_degraded.update(targets)
+        else:
+            self._queue_degraded.clear()
+        for plugin_id in sorted(set(self._queue_degraded) | set(self._degrade_reasons) | set(self._degraded)):
+            self._refresh_health(plugin_id)
 
     def is_degraded(self, plugin_id: str) -> bool:
         return plugin_id in self._degraded
@@ -327,6 +392,9 @@ class PluginHookBus:
             "plugin_id": plugin_id,
             "degraded": plugin_id in self._degraded,
             "consecutive_failures": self._failures.get(plugin_id, 0),
+            "degrade_reason": self._degrade_reasons.get(plugin_id, ""),
+            "result_queue_depth": len(self._result_queue),
+            "result_queue_saturated": plugin_id in self._queue_degraded,
         }
 
     @property
@@ -457,8 +525,10 @@ class PluginHookBus:
         selected = self._scope_ids(scope, "tools/result")
         if len(self._result_queue) >= self.result_queue_size:
             self._dropped_results += 1
+            self._refresh_queue_health()
             return
         self._result_queue.append((snapshot[0], snapshot[1], selected))
+        self._refresh_queue_health()
 
     def drain_result_observations(self, *, max_items: int | None = None) -> int:
         """Host-only drain of trusted sync observers, bounded by queue and time.
@@ -501,6 +571,7 @@ class PluginHookBus:
                     slow.add(plugin_id)
                 else:
                     self._record_success(plugin_id)
+        self._refresh_queue_health()
         return processed
 
     async def stopping(
@@ -643,7 +714,8 @@ class PluginHookBus:
         count = self._failures.get(plugin_id, 0) + 1
         self._failures[plugin_id] = count
         if count >= 3:
-            self._degraded.add(plugin_id)
+            self._hook_degraded.add(plugin_id)
+            self._refresh_health(plugin_id)
 
     def _record_success(self, plugin_id: str) -> None:
         if plugin_id != HOST_PLUGIN_ID:

@@ -209,11 +209,13 @@ class ToolExecutor:
         *,
         result_cache: Optional[Any] = None,
         observation_store: Optional[Any] = None,
+        observation_store_factory: Optional[Callable[[ToolExecutionContext], Any]] = None,
         hook_bus: Optional[Any] = None,
     ) -> None:
         self.llm_router = llm_router
         self.result_cache = result_cache
         self.observation_store = observation_store
+        self.observation_store_factory = observation_store_factory
         self.hook_bus = hook_bus
 
     @staticmethod
@@ -248,6 +250,13 @@ class ToolExecutor:
         on_checkpoint: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
     ) -> ToolLoopResult:
         limit = max(1, max_steps if max_steps is not None else ctx.config.tools.max_tool_steps)
+        observation_store = self.observation_store
+        if observation_store is None and self.observation_store_factory is not None:
+            observation_store = self.observation_store_factory(ctx)
+        if observation_store is not None:
+            # Context-local binding lets the shared foreground registry expose
+            # observation_read without leaking one session's store into another.
+            ctx.observation_store = observation_store
 
         def _resolve_active_schema() -> List[Dict[str, Any]]:
             raw_schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
@@ -529,13 +538,13 @@ class ToolExecutor:
                     soft_fold_limit is not None
                     and usage_est.tokens > soft_fold_limit
                     and stage0_cooled_down
-                    and self.observation_store is not None
+                    and observation_store is not None
                 ):
                     before_stage0 = usage_est.tokens
                     before_stage0_raw = estimate_messages_tokens(working_messages)
                     working_messages, folded_refs = fold_referenced_tool_outputs(
                         working_messages,
-                        self.observation_store,
+                        observation_store,
                         keep_recent_turns=2,
                     )
                     if folded_refs > 0:
@@ -639,6 +648,7 @@ class ToolExecutor:
                             keep_last=2,
                             calibration_scale=token_tracker.calibration_scale,
                             tools_tokens=base_tools_tokens,
+                            observation_store=observation_store,
                         )
                         history_mutated_before_turn = True
                         token_tracker.invalidate_anchor()
@@ -1024,36 +1034,36 @@ class ToolExecutor:
                 outcome.trace_step.elapsed_ms = elapsed_ms
                 trace_steps.append(outcome.trace_step)
                 dup_ref = (
-                    self.observation_store.find_duplicate(tc.name, result.output)
-                    if (self.observation_store is not None and result.ok)
+                    observation_store.find_duplicate(tc.name, result.output)
+                    if (observation_store is not None and result.ok)
                     else None
                 )
                 if dup_ref is not None:
-                    tool_output = self.observation_store.format_duplicate_ref(
+                    tool_output = observation_store.format_duplicate_ref(
                         dup_ref, tc.name
                     )
                 elif (
-                    self.observation_store is not None
+                    observation_store is not None
                     and result.ok
-                    and self.observation_store.should_externalize(tc.name, result.output)
+                    and observation_store.should_externalize(tc.name, result.output)
                 ):
-                    obs_ref = self.observation_store.store(
+                    obs_ref = observation_store.store(
                         tc.name,
                         result.output,
                         summary=result.summary,
                     )
-                    tool_output = self.observation_store.format_stub(obs_ref, result.output)
+                    tool_output = observation_store.format_stub(obs_ref, result.output)
                 elif (
-                    self.observation_store is not None
+                    observation_store is not None
                     and result.ok
-                    and self.observation_store.should_archive_inline_reference(tc.name, result.output)
+                    and observation_store.should_archive_inline_reference(tc.name, result.output)
                 ):
-                    obs_ref = self.observation_store.store(
+                    obs_ref = observation_store.store(
                         tc.name,
                         result.output,
                         summary=result.summary,
                     )
-                    tool_output = self.observation_store.format_inline_with_ref(obs_ref, result.output)
+                    tool_output = observation_store.format_inline_with_ref(obs_ref, result.output)
                 else:
                     tool_output = truncate_head_tail(
                         result.output,
@@ -1226,6 +1236,7 @@ class ToolExecutor:
                     keep_last=2,
                     calibration_scale=token_tracker.calibration_scale,
                     tools_tokens=0,
+                    observation_store=observation_store,
                 )
                 wrap_messages = self._truncate_tool_outputs_to_fit(
                     wrap_messages,
@@ -1673,6 +1684,11 @@ class ToolExecutor:
                                 result = ToolResult(ok=False, output="SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，请稍后重试。",
                                                     summary="应用忙，稍后重试", status="error")
                         if not app_busy:
+                            missing = object()
+                            previous_ptc_executor = getattr(ctx, "_ptc_executor", missing)
+                            previous_ptc_registry = getattr(ctx, "_ptc_registry", missing)
+                            ctx._ptc_executor = self
+                            ctx._ptc_registry = registry
                             try:
                                 with tool_trace_context(ctx, parent_span_id=trace_span_id(plan.handle)):
                                     result = await tool.execute(self._thaw(plan.arguments), ctx)
@@ -1684,6 +1700,14 @@ class ToolExecutor:
                                 result = ToolResult(ok=False, output=f"工具执行发生异常: {safe_err}",
                                                     summary=f"异常: {type(exc).__name__}", status="error")
                             finally:
+                                if previous_ptc_executor is missing:
+                                    ctx.__dict__.pop("_ptc_executor", None)
+                                else:
+                                    ctx._ptc_executor = previous_ptc_executor
+                                if previous_ptc_registry is missing:
+                                    ctx.__dict__.pop("_ptc_registry", None)
+                                else:
+                                    ctx._ptc_registry = previous_ptc_registry
                                 if app_lock is not None:
                                     backend, key, owner = app_lock
                                     try:
@@ -2064,6 +2088,7 @@ class ToolExecutor:
         keep_last: int = 2,
         calibration_scale: float = 1.0,
         tools_tokens: int = 0,
+        observation_store: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Replace older long tool observations with a one-line marker.
 
@@ -2097,16 +2122,17 @@ class ToolExecutor:
             tool_name, args_json = call_lookup.get(call_id, ("tool", ""))
             brief = self._brief_tool_args(args_json)
             call_text = f"{tool_name}({brief})" if brief else tool_name
-            if self.observation_store is not None:
+            store = observation_store if observation_store is not None else self.observation_store
+            if store is not None:
                 ref_match = re.search(r"\b(obs_\d{3,})\b", content[:240])
                 ref = None
                 if ref_match:
                     try:
-                        ref = self.observation_store.get_ref(ref_match.group(1))
+                        ref = store.get_ref(ref_match.group(1))
                     except KeyError:
                         ref = None
                 if ref is None:
-                    ref = self.observation_store.store(
+                    ref = store.store(
                         tool_name,
                         content,
                         summary=f"第 {order} 步 {call_text}",

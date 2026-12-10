@@ -8,6 +8,7 @@ import logging
 import os
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -70,6 +71,7 @@ from brain.tools import (
 )
 from brain.tools.base import ToolTraceStep
 from brain.tools.desktop_io import AttachPathsResult
+from brain.tools.observation_store import ObservationStore, ReadObservationTool
 from brain.utils import get_app_version
 from brain.hub.connection import ClientConnection
 from brain.hub.approvals import ApprovalMixin
@@ -167,6 +169,8 @@ _DANGEROUS_OPEN_EXTENSIONS = {
     ".ps1",
     ".workflow",
 }
+_OBSERVATION_STORE_CACHE_LIMIT = 32
+
 
 
 @dataclass
@@ -254,7 +258,9 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             else build_default_tool_registry(self.config)
         )
         self.router_include_mcp = False
-        self.router_extra_tool_names: Set[str] = set()
+        self.router_extra_tool_names: Set[str] = {ReadObservationTool.name}
+        if self.tool_registry.get(ReadObservationTool.name) is None:
+            self.tool_registry.register(ReadObservationTool())
         self.router_tool_registry = build_router_registry(
             self.tool_registry,
             extra_tool_names=self.router_extra_tool_names,
@@ -269,8 +275,18 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             except Exception:
                 cache_file = None
         self.tool_result_cache = ToolResultCache(persist_path=cache_file)
+        observation_base = (
+            cache_file.parent
+            if cache_file is not None
+            else Path(sqlite_path or "data/qimingxing_memory.db").expanduser().resolve().parent
+        )
+        self.observation_root = observation_base / "observations" / "sessions"
+        self._observation_store_cache_limit = _OBSERVATION_STORE_CACHE_LIMIT
+        self._observation_stores: OrderedDict[str, ObservationStore] = OrderedDict()
         self.tool_executor = tool_executor or ToolExecutor(
-            llm_router, result_cache=self.tool_result_cache
+            llm_router,
+            result_cache=self.tool_result_cache,
+            observation_store_factory=self._observation_store_for_context,
         )
         if skill_manager is not None:
             self.skill_manager: Optional[SkillManager] = skill_manager
@@ -344,6 +360,29 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self._card_action_prompts: Dict[str, Dict[str, str]] = {}
         self._card_action_limit = 200
         self.last_build_stats: Optional[BuildStats] = None
+
+    def _observation_store_for_context(self, ctx: ToolExecutionContext) -> ObservationStore:
+        """Return a session-private store from a bounded, lazy LRU cache."""
+        stores = getattr(self, "_observation_stores", None)
+        if not isinstance(stores, OrderedDict):
+            stores = OrderedDict(stores or ())
+            self._observation_stores = stores
+        session_key = str(ctx.session_id or "session")
+        store = stores.get(session_key)
+        if store is not None:
+            stores.move_to_end(session_key)
+            return store
+
+        root = ObservationStore.scoped_root(self.observation_root, session_key)
+        store = ObservationStore(root_dir=root, redactor=ctx.config.redact_secrets)
+        stores[session_key] = store
+        limit = max(
+            1,
+            int(getattr(self, "_observation_store_cache_limit", _OBSERVATION_STORE_CACHE_LIMIT)),
+        )
+        while len(stores) > limit:
+            stores.popitem(last=False)
+        return store
 
     def register(self, websocket: WebSocket) -> ClientConnection:
         self._conn_seq += 1

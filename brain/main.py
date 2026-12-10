@@ -329,6 +329,15 @@ def create_app(
     from brain.plugins.hook_bus import PluginHookBus
     from brain.plugins.kernel import PluginKernel
     from brain.platform.paths import get_app_data_dir
+    from brain.telemetry.registry import ComponentRegistry
+
+    component_registry = ComponentRegistry(redactor=cfg.redact_secrets)
+
+    async def _emit_plugin_health_alert(message: str) -> None:
+        try:
+            await hub.broadcast_soft_alert(message)
+        except Exception:
+            logger.debug("Plugin health soft alert delivery failed", exc_info=True)
 
     plugin_secrets = PluginSecrets(secret_registry=cfg)
     plugins_root = Path(
@@ -351,6 +360,8 @@ def create_app(
         host_version=SERVER_VERSION,
         hook_bus=PluginHookBus(redactor=cfg.redact_secrets),
         workspace_root=Path(str(cfg.wiki.root_dir)).expanduser(),
+        component_registry=component_registry,
+        component_alert_callback=_emit_plugin_health_alert,
     )
     hub.plugin_kernel = plugin_kernel
     task_runner.plugin_kernel = plugin_kernel
@@ -646,6 +657,7 @@ def create_app(
     app.state.mcp_manager = active_mcp
     app.state.oauth_coordinator = active_oauth
     app.state.plugin_kernel = plugin_kernel
+    app.state.component_registry = component_registry
 
     # -- Security gate ------------------------------------------------------
     # Loopback only, no CORS headers, no cross-site writes. Native clients and
@@ -715,6 +727,7 @@ def create_app(
             embedding_provider=emb_provider,
             model_store_mode=model_store_mode,
             mcp_state=mcp_state,
+            component_registry=component_registry,
         )
     )
     deps = RouteDeps(

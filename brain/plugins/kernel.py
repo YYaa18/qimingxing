@@ -202,6 +202,8 @@ class PluginKernel:
         workspace_root: Path | str | None = None,
         plugin_data_root: Path | str | None = None,
         card_actions: Any = None,
+        component_registry: Any = None,
+        component_alert_callback: Callable[[str], Any] | None = None,
     ) -> None:
         from brain.utils import get_app_version
 
@@ -231,6 +233,17 @@ class PluginKernel:
 
             card_actions = CardActionRegistry()
         self.card_actions = card_actions
+        self.component_registry = component_registry
+        self._component_alert_callback = component_alert_callback
+        self._component_alert_status: dict[str, str] = {}
+        self._component_manifests: dict[str, Any] = {}
+        self._component_alert_loop: asyncio.AbstractEventLoop | None = None
+        set_health_callback = getattr(self.hook_bus, "set_health_change_callback", None)
+        if callable(set_health_callback):
+            try:
+                set_health_callback(self._on_hook_health_change)
+            except Exception:
+                logger.debug("Plugin hook health callback registration skipped", exc_info=True)
         self.host_version = host_version or get_app_version()
         self._manifest_loader = manifest_loader or load_manifest
         self.legacy_roots = list(legacy_roots or [])
@@ -703,6 +716,8 @@ class PluginKernel:
                     logger.warning("Plugin '%s' cleanup failed", plugin_id, exc_info=True)
                 runtime.status = "inactive"
             self._skill_dirs.clear()
+            self._component_alert_status.clear()
+            self._component_manifests.clear()
             self._bump_catalog()
             self._started = False
 
@@ -897,7 +912,119 @@ class PluginKernel:
 
         return handler
 
+    def _emit_component_alert(self, component_id: str, status: str) -> None:
+        callback = self._component_alert_callback
+        previous = self._component_alert_status.get(component_id)
+        if callback is None or previous == status or (status == "healthy" and previous != "degraded"):
+            if status == "healthy" and previous is None:
+                self._component_alert_status[component_id] = status
+            return
+        # Mark first so repeated probes and callback failures cannot spam users.
+        self._component_alert_status[component_id] = status
+        if status == "degraded":
+            message = f"Plugin {component_id.removeprefix('plugin.')} degraded"
+        else:
+            message = f"Plugin {component_id.removeprefix('plugin.')} recovered"
+        try:
+            result = callback(message)
+            if inspect.isawaitable(result):
+                loop = self._component_alert_loop
+                if loop is not None and loop.is_running():
+                    loop.call_soon_threadsafe(lambda: asyncio.ensure_future(result, loop=loop))
+                else:
+                    asyncio.run(result)
+        except Exception:
+            logger.debug("Plugin health alert delivery skipped", exc_info=True)
+
+    def _on_hook_health_change(self, plugin_id: str, degraded: bool, reason: str) -> None:
+        component = self._component_manifests.get(plugin_id)
+        if component is None or self.component_registry is None:
+            return
+        try:
+            self.component_registry.update_status(
+                component.component_id,
+                "degraded" if degraded else "healthy",
+                degrade_reason=reason,
+                expected=component,
+            )
+            self._emit_component_alert(
+                component.component_id, "degraded" if degraded else "healthy",
+            )
+        except Exception:
+            logger.debug("Plugin health synchronization skipped", exc_info=True)
+
+    def _sync_component_health(self, runtime: _Runtime) -> None:
+        """Reflect hook circuit state without changing plugin activation."""
+        if self.component_registry is None:
+            return
+        try:
+            health = self.hook_bus.plugin_health(runtime.plugin_id)
+            self._on_hook_health_change(
+                runtime.plugin_id,
+                bool(health.get("degraded")),
+                str(health.get("degrade_reason") or ""),
+            )
+        except Exception:
+            # Observability must never interfere with plugin activation or hooks.
+            logger.debug("Plugin health synchronization skipped", exc_info=True)
+
+    def _dispose_component(self, runtime: _Runtime, component: Any) -> None:
+        if self._component_manifests.get(runtime.plugin_id) is component:
+            self._component_manifests.pop(runtime.plugin_id, None)
+        if self.component_registry is not None:
+            self.component_registry.unregister(component.component_id, expected=component)
+
+    def _register_component(self, runtime: _Runtime) -> None:
+        """Register an active mount as ``plugin.<id>``; fail soft by design."""
+        if self.component_registry is None or runtime.manifest is None:
+            return
+        try:
+            from brain.telemetry.registry import ComponentManifest
+
+            manifest = runtime.manifest
+            component = ComponentManifest(
+                component_id=f"plugin.{runtime.plugin_id}",
+                display_name=runtime.plugin_id,
+                suite="plugins",
+                owner_module="brain.plugins.kernel",
+                version=manifest.version,
+                trust_tier=manifest.trust_tier,
+            )
+
+            def health_probe() -> dict[str, Any]:
+                self._sync_component_health(runtime)
+                health = self.hook_bus.plugin_health(runtime.plugin_id)
+                degraded = bool(health.get("degraded"))
+                bridge = runtime.bridge
+                return {
+                    "status": "degraded" if degraded else "healthy",
+                    "degrade_reason": str(health.get("degrade_reason") or ""),
+                    "vitals": {
+                        "sandbox_process_running": bool(bridge.running) if bridge is not None else True,
+                        "queue_depth": int(self.hook_bus.result_queue_depth),
+                        "result_queue_saturated": bool(health.get("result_queue_saturated")),
+                        "hook_degraded": degraded,
+                        "hook_consecutive_failures": int(health.get("consecutive_failures", 0)),
+                    },
+                }
+
+            self.component_registry.register(component, health_probe)
+            self._component_manifests[runtime.plugin_id] = component
+            self._component_alert_loop = asyncio.get_running_loop()
+            self._sync_component_health(runtime)
+        except Exception:
+            logger.warning("Plugin health registration skipped")
+            return
+        try:
+            fiber = runtime.fiber
+            fiber.add_disposer(lambda: self._dispose_component(runtime, component))
+        except Exception:
+            logger.warning("Plugin health cleanup registration skipped")
+            self._dispose_component(runtime, component)
+
     async def _mount(self, runtime: _Runtime) -> None:
+        # A successful remount is the explicit recovery boundary for hooks.
+        self.hook_bus.recover(runtime.plugin_id)
         assert runtime.manifest is not None
         fiber = runtime.fiber
         contributions = runtime.manifest.contributes
@@ -921,6 +1048,7 @@ class PluginKernel:
                 raise PluginConflictError(f"Worker '{spec.slug}' is already registered")
 
         await fiber.run_mount(lambda: self._mount_contributions(runtime))
+        self._register_component(runtime)
 
     async def _mount_contributions(self, runtime: _Runtime) -> None:
         assert runtime.manifest is not None
@@ -1427,6 +1555,7 @@ class PluginKernel:
             self._runtimes.pop(plugin_id, None)
             self._generation_stores.pop(plugin_id, None)
             self._skill_dirs.pop(plugin_id, None)
+            self._component_alert_status.pop(f"plugin.{plugin_id}", None)
             self._bump_catalog()
             return {"plugin_id": plugin_id, "uninstalled": True}
 

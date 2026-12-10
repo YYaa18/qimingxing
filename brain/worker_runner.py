@@ -705,7 +705,8 @@ class WorkerRunMixin:
                     else self._resolve_bg_profile_name()
                 )
                 observation_store = ObservationStore(
-                    root_dir=self.artifact_dir / task_id / "observations"
+                    root_dir=self.artifact_dir / task_id / "observations",
+                    redactor=self.config.redact_secrets,
                 )
                 sub_registry = assemble_worker_registry(
                     sub_registry=self._build_sub_registry(

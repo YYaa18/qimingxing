@@ -17,12 +17,26 @@ def build_health_router(
     embedding_provider: Any,
     model_store_mode: str,
     mcp_state: Optional[Dict[str, Any]] = None,
+    component_registry: Any = None,
 ) -> APIRouter:
     router = APIRouter()
     state = mcp_state or {}
 
+    async def component_snapshot() -> Dict[str, Any]:
+        if component_registry is None:
+            return {"status": "disabled", "components": []}
+        try:
+            return {
+                "status": "ok",
+                "components": await component_registry.snapshot(),
+            }
+        except Exception:
+            # Health reporting is optional and must preserve host readiness.
+            return {"status": "unavailable", "components": []}
+
     @router.get("/health")
     async def health() -> JSONResponse:
+        diagnostics = await component_snapshot()
         return JSONResponse(
             {
                 "status": "ok",
@@ -34,6 +48,7 @@ def build_health_router(
                 "embedding_enabled": embedding_provider.enabled,
                 "model_store_mode": model_store_mode,
                 "mcp_starting": state.get("starting", False),
+                "components": diagnostics,
             }
         )
 
