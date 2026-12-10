@@ -16,6 +16,7 @@ import socket
 import ssl
 import time
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -107,13 +108,19 @@ def _headers(values: Mapping[str, str] | None) -> dict[str, str]:
     return result
 
 
-def _public_address(address: str) -> str:
+def _public_address(address: str, *, allow_fake_ip: bool = False) -> str:
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         raise HttpFetchDenied("DNS returned an invalid address") from None
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
+    # Some networks (notably transparent fake-IP DNS/TUN setups) map public
+    # domains into 198.18.0.0/15. The official store may opt into exactly this
+    # benchmarking range; hostname policy, TLS verification and redirect checks
+    # still apply. Runtime plugin fetchers keep the default strict rejection.
+    if allow_fake_ip and ip in ipaddress.ip_network("198.18.0.0/15"):
+        return str(ip)
     # is_global excludes loopback, private, link-local, multicast, unspecified,
     # reserved and CGNAT. Explicit checks document security-critical ranges.
     if (
@@ -144,6 +151,8 @@ class SafePluginHttpFetcher:
         max_redirects: int = 3,
         resolver: Callable[[str, int], Sequence[tuple[int, int, int, str, tuple[str, int]]]] | None = None,
         connection_factory: Callable[[str, int, str, float], socket.socket] | None = None,
+        url_policy: Callable[[str], None] | None = None,
+        allow_fake_ip: bool = False,
     ) -> None:
         if isinstance(allowed_domains, (str, bytes)) or isinstance(allowed_ports, (str, bytes)):
             raise HttpFetchDenied("Domain and port policies must be sequences")
@@ -168,6 +177,10 @@ class SafePluginHttpFetcher:
         self.max_redirects = max_redirects
         self._resolver = resolver or socket.getaddrinfo
         self._connection_factory = connection_factory or self._connect_tls
+        if url_policy is not None and not callable(url_policy):
+            raise HttpFetchDenied("Invalid URL policy")
+        self._url_policy = url_policy
+        self.allow_fake_ip = bool(allow_fake_ip)
 
     @staticmethod
     def _connect_tls(host: str, port: int, address: str, timeout: float) -> socket.socket:
@@ -195,7 +208,7 @@ class SafePluginHttpFetcher:
                     address = answer[4][0]
                 except (IndexError, TypeError):
                     raise HttpFetchDenied("DNS returned an invalid answer") from None
-                normalized = _public_address(address)
+                normalized = _public_address(address, allow_fake_ip=self.allow_fake_ip)
                 if normalized not in addresses:
                     addresses.append(normalized)
         except HttpFetchDenied:
@@ -220,6 +233,68 @@ class SafePluginHttpFetcher:
         encoded so the JSON-RPC boundary stays lossless. No ambient credentials
         or proxy configuration are consulted.
         """
+        chunks = bytearray()
+        result = self._fetch(
+            url,
+            method=method,
+            headers=headers,
+            body=body,
+            write=chunks.extend,
+        )
+        result["body_base64"] = base64.b64encode(chunks).decode("ascii")
+        return result
+
+    def download_to_file(
+        self,
+        url: str,
+        destination: Path | str,
+        *,
+        max_body_bytes: int,
+        method: str = "GET",
+        headers: Mapping[str, str] | None = None,
+        timeout_sec: float | None = None,
+    ) -> dict[str, Any]:
+        """Stream a GET directly into a private file without whole-body buffering.
+
+        The caller owns ``destination`` and must use a fresh private directory.
+        Redirects are revalidated before every connection. The response body
+        limit applies independently of the small JSON-RPC body limit.
+        """
+        if method != "GET":
+            raise HttpFetchDenied("Streaming downloads only support GET")
+        if isinstance(max_body_bytes, bool) or not isinstance(max_body_bytes, int) or not 0 < max_body_bytes <= 128 * 1024 * 1024:
+            raise HttpFetchDenied("Invalid streaming download size limit")
+        path = Path(destination)
+        try:
+            with path.open("xb") as stream:
+                path.chmod(0o600)
+                result = self._fetch(
+                    url,
+                    method=method,
+                    headers=headers,
+                    max_body_bytes=max_body_bytes,
+                    timeout_sec=timeout_sec,
+                    require_success=True,
+                    write=stream.write,
+                )
+                stream.flush()
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return result
+
+    def _fetch(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: Mapping[str, str] | None = None,
+        body: bytes | str | None = None,
+        max_body_bytes: int | None = None,
+        timeout_sec: float | None = None,
+        require_success: bool = False,
+        write: Callable[[bytes], Any],
+    ) -> dict[str, Any]:
         if not self.allow_network:
             raise HttpFetchDenied("Plugin network permission is disabled")
         if not self.allowed_domains:
@@ -240,11 +315,17 @@ class SafePluginHttpFetcher:
             raise HttpFetchDenied("Request body must be text or bytes")
         if len(payload) > self.max_request_bytes:
             raise HttpFetchDenied("Request body exceeds the size limit")
+        response_limit = self.max_body_bytes if max_body_bytes is None else max_body_bytes
+        effective_timeout = self.timeout_sec if timeout_sec is None else timeout_sec
+        if isinstance(effective_timeout, bool) or not isinstance(effective_timeout, (int, float)) or not 0.05 <= effective_timeout <= 120:
+            raise HttpFetchDenied("Invalid HTTP timeout")
         request_headers = _headers(headers)
-        deadline = time.monotonic() + self.timeout_sec
+        deadline = time.monotonic() + float(effective_timeout)
         current_url = url
         for redirects in range(self.max_redirects + 1):
             host, port, path = _validate_url(current_url, self.allowed_domains, self.allowed_ports)
+            if self._url_policy is not None:
+                self._url_policy(current_url)
             addresses = self._resolve(host, port, deadline)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -278,21 +359,6 @@ class SafePluginHttpFetcher:
                 connection.sock.settimeout(remaining)
                 connection.request(method, path, body=payload, headers=send_headers)
                 response = connection.getresponse()
-                chunks = bytearray()
-                while len(chunks) <= self.max_body_bytes:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise HttpFetchDenied("HTTP request timed out")
-                    connection.sock.settimeout(remaining)
-                    chunk = response.read1(min(8192, self.max_body_bytes + 1 - len(chunks)))
-                    if not chunk:
-                        break
-                    chunks.extend(chunk)
-                data = bytes(chunks)
-                if len(data) > self.max_body_bytes:
-                    raise HttpFetchDenied("Response body exceeds the size limit")
-                if time.monotonic() > deadline:
-                    raise HttpFetchDenied("HTTP request timed out")
                 response_headers = {
                     name.lower(): value for name, value in response.getheaders()[:_MAX_HEADERS]
                 }
@@ -316,10 +382,26 @@ class SafePluginHttpFetcher:
                         request_headers.pop(name, None)
                     current_url = next_url
                     continue
+                total = 0
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise HttpFetchDenied("HTTP request timed out")
+                    connection.sock.settimeout(remaining)
+                    chunk = response.read1(min(8192, response_limit + 1 - total))
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > response_limit:
+                        raise HttpFetchDenied("Response body exceeds the size limit")
+                    write(chunk)
+                if time.monotonic() > deadline:
+                    raise HttpFetchDenied("HTTP request timed out")
+                if require_success and not 200 <= response.status < 300:
+                    raise HttpFetchDenied(f"HTTP request returned status {response.status}")
                 return {
                     "status": response.status,
                     "headers": response_headers,
-                    "body_base64": base64.b64encode(data).decode("ascii"),
                 }
             except HttpFetchDenied:
                 raise

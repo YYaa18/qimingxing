@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// JSON values accepted by the controlled plugin schema subset. Secret values
 /// are never retained in these API models: they are replaced with `masked`.
@@ -258,6 +259,236 @@ struct PluginListItem: Identifiable, Equatable, Sendable {
             error: BrainClient.redactedPluginMessage(raw["error"] as? String ?? ""),
             cards: raw["cards"] as? [String] ?? []
         )
+    }
+}
+
+struct PluginStoreMetadata: Equatable, Sendable {
+    let id: String
+    let displayName: String
+    let catalogRevision: String
+    let publishedAt: String
+    let fromCache: Bool
+    let fetchedAt: String
+
+    var displayTitle: String { displayName.isEmpty ? "在线商店" : displayName }
+}
+
+struct PluginStoreSource: Equatable, Sendable {
+    let kind: String
+    let package: String
+    let version: String
+    let repository: String
+    let commit: String
+    let path: String
+
+    var upstreamLabel: String {
+        if !package.isEmpty {
+            return version.isEmpty ? package : "\(package) @ \(version)"
+        }
+        return [kind, version].filter { !$0.isEmpty }.joined(separator: " @ ")
+    }
+}
+
+struct PluginStorePlugin: Identifiable, Equatable, Sendable {
+    enum InstallAction: Equatable, Sendable {
+        case install
+        case update
+        case installed
+    }
+
+    let pluginId: String
+    let name: String
+    let summary: String
+    let version: String
+    let category: String
+    let tags: [String]
+    let trustTier: String
+    let compatibility: String
+    let license: String
+    let source: PluginStoreSource
+    let engines: [String: String]
+    let platforms: [String]
+    let iconURL: String
+    let archiveSize: Int
+    let archiveSHA256: String
+    let treeSHA256: String
+    let installedVersion: String?
+    let updateAvailable: Bool
+
+    var id: String { pluginId }
+    var displayName: String { name.isEmpty ? pluginId : name }
+
+    var trustTierLabel: String {
+        switch trustTier {
+        case "declarative": return "T0 · 声明式"
+        case "sandboxed": return "T1 · 沙箱"
+        case "in_process_trusted": return "T2 · 进程内受信"
+        case "unknown", "": return "信任等级未知"
+        default: return trustTier
+        }
+    }
+
+    var compatibilityLabel: String {
+        compatibility.isEmpty ? "兼容性由服务端校验" : compatibility
+    }
+
+    var installAction: InstallAction {
+        guard let installedVersion, !installedVersion.isEmpty else { return .install }
+        return updateAvailable ? .update : .installed
+    }
+
+    var isInstalled: Bool { installAction == .installed }
+
+    static func parse(_ raw: [String: Any]) -> PluginStorePlugin? {
+        guard let id = raw["id"] as? String, !id.isEmpty else { return nil }
+        let source = raw["source"] as? [String: Any] ?? [:]
+        let installed = raw["installed_version"] as? String
+        return PluginStorePlugin(
+            pluginId: id,
+            name: raw["name"] as? String ?? id,
+            summary: raw["summary"] as? String ?? "",
+            version: raw["version"] as? String ?? "",
+            category: raw["category"] as? String ?? "",
+            tags: raw["tags"] as? [String] ?? [],
+            trustTier: raw["trust_tier"] as? String ?? "unknown",
+            compatibility: PluginStorePlugin.compatibilityText(raw["compatibility"]),
+            license: raw["license"] as? String ?? "",
+            source: PluginStoreSource(
+                kind: source["kind"] as? String ?? "",
+                package: source["package"] as? String ?? "",
+                version: source["version"] as? String ?? "",
+                repository: source["repository"] as? String ?? "",
+                commit: source["commit"] as? String ?? "",
+                path: source["path"] as? String ?? ""
+            ),
+            engines: raw["engines"] as? [String: String] ?? [:],
+            platforms: raw["platforms"] as? [String] ?? [],
+            iconURL: raw["icon_url"] as? String ?? "",
+            archiveSize: raw["archive_size"] as? Int ?? 0,
+            archiveSHA256: raw["archive_sha256"] as? String ?? "",
+            treeSHA256: raw["tree_sha256"] as? String ?? "",
+            installedVersion: installed,
+            updateAvailable: (raw["update_available"] as? Bool) ?? false
+        )
+    }
+
+    private static func compatibilityText(_ value: Any?) -> String {
+        switch value {
+        case let text as String: return text
+        case let values as [String]: return values.joined(separator: " · ")
+        case let versions as [String: Any]:
+            let qimingxing = versions["qimingxing"]
+            if let text = qimingxing as? String { return "启明星 \(text)" }
+            if let range = qimingxing as? [String: Any] {
+                let minimum = range["min"] as? String ?? range["minimum"] as? String
+                let maximum = range["max"] as? String ?? range["maximum"] as? String
+                return [minimum.map { "≥ \($0)" }, maximum.map { "≤ \($0)" }]
+                    .compactMap { $0 }.joined(separator: "，")
+            }
+            return versions.keys.sorted().map { "\($0) \(versions[$0] ?? "")" }.joined(separator: " · ")
+        case is NSNull, nil: return ""
+        default: return String(describing: value!)
+        }
+    }
+}
+
+struct PluginStoreCatalog: Equatable, Sendable {
+    let store: PluginStoreMetadata
+    let plugins: [PluginStorePlugin]
+
+    static func parse(response: [String: Any]) -> PluginStoreCatalog? {
+        guard response["status"] as? String == "ok",
+              let store = response["store"] as? [String: Any],
+              let rawPlugins = response["plugins"] as? [[String: Any]] else { return nil }
+        let plugins = rawPlugins.compactMap(PluginStorePlugin.parse)
+        guard plugins.count == rawPlugins.count else { return nil }
+        return PluginStoreCatalog(
+            store: PluginStoreMetadata(
+                id: store["id"] as? String ?? "",
+                displayName: store["display_name"] as? String ?? "",
+                catalogRevision: PluginStoreCatalog.revisionText(store["catalog_revision"]),
+                publishedAt: store["published_at"] as? String ?? "",
+                fromCache: (store["from_cache"] as? Bool) ?? false,
+                fetchedAt: store["fetched_at"] as? String ?? ""
+            ),
+            plugins: plugins.sorted {
+                $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+            }
+        )
+    }
+
+    private static func revisionText(_ value: Any?) -> String {
+        if let text = value as? String { return text }
+        if let number = value as? Int { return String(number) }
+        if let number = value as? Double { return String(Int(number)) }
+        return ""
+    }
+
+    var availableUpdateCount: Int { plugins.filter { $0.installAction == .update }.count }
+
+    /// A successful commit is authoritative for the installed plugin until the
+    /// next catalog response; never leave a stale update button on screen.
+    func reconcilingInstalledPlugin(_ plugin: PluginListItem) -> PluginStoreCatalog {
+        guard plugins.contains(where: { $0.pluginId == plugin.pluginId }) else { return self }
+        return PluginStoreCatalog(store: store, plugins: plugins.map { item in
+            guard item.pluginId == plugin.pluginId else { return item }
+            return PluginStorePlugin(
+                pluginId: item.pluginId, name: item.name, summary: item.summary,
+                version: item.version, category: item.category, tags: item.tags,
+                trustTier: item.trustTier, compatibility: item.compatibility,
+                license: item.license, source: item.source, engines: item.engines,
+                platforms: item.platforms, iconURL: item.iconURL,
+                archiveSize: item.archiveSize, archiveSHA256: item.archiveSHA256,
+                treeSHA256: item.treeSHA256, installedVersion: plugin.version,
+                updateAvailable: false
+            )
+        })
+    }
+}
+
+@MainActor
+final class PluginStoreCatalogModel: ObservableObject {
+    enum Phase: Equatable, Sendable {
+        case idle
+        case loading
+        case loaded
+        case empty
+        case offline(String)
+        case error(String)
+    }
+
+    @Published private(set) var catalog: PluginStoreCatalog?
+    @Published private(set) var phase: Phase = .idle
+
+    var plugins: [PluginStorePlugin] { catalog?.plugins ?? [] }
+
+    func beginLoading(allowCachedResults: Bool = true) {
+        phase = allowCachedResults && catalog != nil ? .loaded : .loading
+    }
+
+    func receive(_ catalog: PluginStoreCatalog) {
+        self.catalog = catalog
+        phase = catalog.plugins.isEmpty ? .empty : .loaded
+    }
+
+    func fail(_ error: Error) {
+        let message: String
+        if let apiError = error as? PluginAPIError {
+            message = apiError.statusCode == 0
+                ? "无法连接在线商店。请检查网络与 Brain 服务后重试。"
+                : apiError.message
+        } else {
+            message = "无法加载在线商店，请稍后重试。"
+        }
+        if let apiError = error as? PluginAPIError, apiError.statusCode == 0 {
+            phase = .offline(message)
+        } else {
+            phase = .error(message)
+        }
+    }
+
+    func didCommit(_ plugin: PluginListItem) {
+        if let catalog { receive(catalog.reconcilingInstalledPlugin(plugin)) }
     }
 }
 

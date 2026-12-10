@@ -3,10 +3,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PluginsSettingsPane: View {
+    private enum Section: Hashable {
+        case installed
+        case onlineStore
+        case desktopControl
+    }
+
     @ObservedObject var brainClient: BrainClient
     var onPrepareInstall: ((PluginPreparation) -> Void)? = nil
     var onCommitInstall: ((PluginPreparation) -> Void)? = nil
     var refreshTrigger: Int = 0
+
+    @StateObject private var store = PluginStoreCatalogModel()
+    @State private var section: Section = .installed
 
     @State private var plugins: [PluginListItem] = []
     @State private var isLoading = false
@@ -18,12 +27,49 @@ struct PluginsSettingsPane: View {
     @State private var draft: PluginConfigFormDraft?
     @State private var isInstalling = false
     @State private var uninstallTarget: PluginListItem?
+    @State private var isRefreshingStore = false
+    @State private var busyStorePluginId: String?
+    @State private var isPreparingStoreInstall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.md) {
+            QMXSegmentedControl(
+                options: [
+                    (value: Section.installed, title: "已安装"),
+                    (value: Section.onlineStore, title: "在线商店"),
+                    (value: Section.desktopControl, title: "桌面控制")
+                ],
+                selection: $section
+            )
+
+            switch section {
+            case .installed: installedSection
+            case .onlineStore: onlineStoreSection
+            case .desktopControl: CuaDriverSettingsView()
+            }
+        }
+        .task { await reloadPlugins() }
+        .onChange(of: refreshTrigger) { _ in
+            Task {
+                await reloadPlugins()
+                if store.catalog != nil { await reloadPluginStore() }
+            }
+        }
+        .alert("卸载这个插件？", isPresented: uninstallBinding) {
+            Button("卸载", role: .destructive) {
+                if let plugin = uninstallTarget { Task { await uninstall(plugin) } }
+            }
+            Button("取消", role: .cancel) { uninstallTarget = nil }
+        } message: {
+            Text("会撤销插件能力、删除已存储密钥并移除本地插件文件。此操作无法撤销。")
+        }
+    }
+
+    private var installedSection: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.md) {
             HStack(alignment: .center, spacing: QMXSpacing.sm) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("插件")
+                    Text("已安装插件")
                         .font(QMXTypography.cardTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
                     Text("安装、配置与管理本地插件；更改会热生效，无需重启。")
@@ -38,15 +84,7 @@ struct PluginsSettingsPane: View {
                     .buttonStyle(.qmxProminent)
                     .disabled(isInstalling)
             }
-
-            if let actionError {
-                conflictBanner(actionError)
-            }
-            if !feedbackMessage.isEmpty {
-                QMXInlineStatusBanner(message: feedbackMessage, isError: false) {
-                    feedbackMessage = ""
-                }
-            }
+            feedbackBanners
             if plugins.contains(where: \.isQuarantined) {
                 QMXInlineStatusBanner(
                     message: "有插件因完整性校验失败被隔离，其能力已撤销。可重载验证或回滚到上一代。",
@@ -85,15 +123,185 @@ struct PluginsSettingsPane: View {
                 }
             }
         }
-        .task { await reloadPlugins() }
-        .onChange(of: refreshTrigger) { _ in Task { await reloadPlugins() } }
-        .alert("卸载这个插件？", isPresented: uninstallBinding) {
-            Button("卸载", role: .destructive) {
-                if let plugin = uninstallTarget { Task { await uninstall(plugin) } }
+    }
+
+    private var onlineStoreSection: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.md) {
+            HStack(alignment: .center, spacing: QMXSpacing.sm) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.catalog?.store.displayTitle ?? "DSH 在线商店")
+                        .font(QMXTypography.cardTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text(storeMetadata)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                Spacer(minLength: QMXSpacing.sm)
+                Button(isRefreshingStore ? "刷新中…" : "刷新目录") {
+                    Task { await reloadPluginStore(forceRefresh: true) }
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(isRefreshingStore || isPreparingStoreInstall)
             }
-            Button("取消", role: .cancel) { uninstallTarget = nil }
-        } message: {
-            Text("会撤销插件能力、删除已存储密钥并移除本地插件文件。此操作无法撤销。")
+            feedbackBanners
+            storeContent
+        }
+        .task(id: section) {
+            guard section == .onlineStore, store.catalog == nil else { return }
+            await reloadPluginStore()
+        }
+    }
+
+    private var feedbackBanners: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            if let actionError { conflictBanner(actionError) }
+            if !feedbackMessage.isEmpty {
+                QMXInlineStatusBanner(message: feedbackMessage, isError: false) {
+                    feedbackMessage = ""
+                }
+            }
+        }
+    }
+
+    private var storeMetadata: String {
+        guard let catalog = store.catalog else { return "浏览经服务端校验的插件；下载与安装始终由本机 Brain 服务完成。" }
+        var details = ["\(catalog.plugins.count) 个插件"]
+        if !catalog.store.catalogRevision.isEmpty { details.append("目录 \(catalog.store.catalogRevision)") }
+        if !catalog.store.publishedAt.isEmpty { details.append("发布于 \(catalog.store.publishedAt)") }
+        if catalog.store.fromCache { details.append("缓存目录") }
+        return details.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var storeContent: some View {
+        switch store.phase {
+        case .idle, .loading:
+            if store.plugins.isEmpty {
+                QMXPageStateView(style: .loading, title: "正在加载在线商店…")
+            } else {
+                storeList(store.plugins)
+            }
+        case .loaded:
+            storeList(store.plugins)
+        case .empty:
+            QMXPageStateView(
+                style: .empty,
+                title: "在线商店暂无插件",
+                message: "目录已经是最新状态，可以稍后刷新。"
+            )
+        case .offline, .error:
+            if store.plugins.isEmpty {
+                QMXPageStateView(
+                    style: .error,
+                    title: "无法加载在线商店",
+                    message: storeErrorMessage,
+                    actionTitle: "重试"
+                ) {
+                    Task { await reloadPluginStore(forceRefresh: true) }
+                }
+            } else {
+                QMXInlineStatusBanner(
+                    message: "\(storeErrorMessage)；当前展示上次成功加载的目录。",
+                    isError: true
+                ) { }
+                storeList(store.plugins)
+            }
+        }
+    }
+
+    private var storeErrorMessage: String {
+        switch store.phase {
+        case .offline(let message), .error(let message): return message
+        default: return ""
+        }
+    }
+
+    private func storeList(_ plugins: [PluginStorePlugin]) -> some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.md) {
+            ForEach(plugins) { plugin in
+                storeCard(plugin)
+            }
+        }
+    }
+
+    private func storeCard(_ plugin: PluginStorePlugin) -> some View {
+        let busy = busyStorePluginId == plugin.pluginId
+        return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            HStack(alignment: .top, spacing: QMXSpacing.sm) {
+                Image(systemName: "shippingbox.fill")
+                    .font(QMXTypography.rowTitle)
+                    .foregroundStyle(plugin.updateAvailable ? QMXTheme.warning : QMXTheme.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: QMXSpacing.sm) {
+                        Text(plugin.displayName)
+                            .font(QMXTypography.cardTitle)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                        Text(plugin.trustTierLabel)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                    }
+                    Text(plugin.pluginId)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                Spacer(minLength: QMXSpacing.sm)
+                storeActionButton(plugin, busy: busy)
+            }
+            if !plugin.summary.isEmpty {
+                Text(plugin.summary)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                if !plugin.source.upstreamLabel.isEmpty {
+                    Text("DSH 上游  \(plugin.source.upstreamLabel)")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
+                Text("商店版本 \(plugin.version.isEmpty ? "未知" : plugin.version) · \(plugin.compatibilityLabel)")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                if let installedVersion = plugin.installedVersion, !installedVersion.isEmpty {
+                    Text("已安装 \(installedVersion)\(plugin.updateAvailable ? " · 可更新" : "")")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(plugin.updateAvailable ? QMXTheme.warning : QMXTheme.success)
+                }
+                if !plugin.category.isEmpty || !plugin.license.isEmpty || !plugin.platforms.isEmpty {
+                    Text([plugin.category, plugin.license, plugin.platforms.joined(separator: " / ")]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                if !plugin.tags.isEmpty {
+                    Text(plugin.tags.joined(separator: " · "))
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+            }
+        }
+        .padding(QMXSpacing.md)
+        .qmxCard(fill: QMXTheme.surface.opacity(0.6))
+    }
+
+    @ViewBuilder
+    private func storeActionButton(_ plugin: PluginStorePlugin, busy: Bool) -> some View {
+        switch plugin.installAction {
+        case .installed:
+            Label("已安装", systemImage: "checkmark.circle.fill")
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.success)
+                .accessibilityLabel("\(plugin.displayName) 已安装")
+        case .install:
+            Button(busy ? "准备中…" : "安装") { Task { await installFromStore(plugin) } }
+                .buttonStyle(.qmxProminent)
+                .disabled(busy || isPreparingStoreInstall)
+                .accessibilityLabel("安装 \(plugin.displayName)")
+        case .update:
+            Button(busy ? "准备中…" : "更新") { Task { await installFromStore(plugin) } }
+                .buttonStyle(.qmxProminent)
+                .disabled(busy || isPreparingStoreInstall)
+                .accessibilityLabel("更新 \(plugin.displayName)")
         }
     }
 
@@ -274,6 +482,52 @@ struct PluginsSettingsPane: View {
             actionError = error
         } catch {
             actionError = PluginAPIError(statusCode: 0, message: "插件安装失败，请检查安装包后重试")
+        }
+    }
+
+    private func installFromStore(_ plugin: PluginStorePlugin) async {
+        isPreparingStoreInstall = true
+        busyStorePluginId = plugin.pluginId
+        actionError = nil
+        feedbackMessage = ""
+        defer {
+            isPreparingStoreInstall = false
+            busyStorePluginId = nil
+        }
+        do {
+            let prepared = try await brainClient.preparePluginStoreInstall(plugin: plugin)
+            onPrepareInstall?(prepared)
+            if let onCommitInstall {
+                onCommitInstall(prepared)
+            } else {
+                guard prepared.trustTier == "declarative" else {
+                    throw PluginAPIError(
+                        statusCode: 0,
+                        message: "此插件需要安装审批，当前审批界面不可用。"
+                    )
+                }
+                let installed = try await brainClient.commitPluginInstall(prepared)
+                store.didCommit(installed)
+                await reloadPlugins()
+                feedbackMessage = "已安装 \(installed.displayName)"
+            }
+        } catch let error as PluginAPIError {
+            actionError = error
+        } catch {
+            actionError = PluginAPIError(statusCode: 0, message: "在线商店安装失败，请稍后重试")
+        }
+    }
+
+    private func reloadPluginStore(forceRefresh: Bool = false) async {
+        isRefreshingStore = true
+        store.beginLoading()
+        defer { isRefreshingStore = false }
+        do {
+            store.receive(try forceRefresh
+                ? await brainClient.refreshPluginStoreCatalog()
+                : await brainClient.fetchPluginStoreCatalog())
+        } catch {
+            store.fail(error)
         }
     }
 

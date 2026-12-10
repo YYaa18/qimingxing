@@ -29,6 +29,7 @@ from brain.app.routes.tasks import build_tasks_router
 from brain.app.routes.threads import build_threads_router
 from brain.app.routes.connectors import build_connectors_router
 from brain.app.routes.plugins import build_plugins_router
+from brain.app.routes.plugin_store import build_plugin_store_router
 from brain.app.routes.traces import build_traces_router
 from brain.app.routes.triggers import build_triggers_router
 from brain.app.routes.veins import build_veins_router
@@ -365,6 +366,13 @@ def create_app(
     )
     hub.plugin_kernel = plugin_kernel
     task_runner.plugin_kernel = plugin_kernel
+    from brain.plugin_store import PluginStore
+
+    plugin_store = PluginStore(
+        cfg.tools.plugin_store,
+        kernel=plugin_kernel,
+        root_dir=plugins_root.parent / "plugin_store",
+    )
     webhook_secret_store = _WebhookSecretStore()
     email_keychain = MacOSKeychainBackend(service="qimingxing.connector.email_gmail")
 
@@ -657,6 +665,7 @@ def create_app(
     app.state.mcp_manager = active_mcp
     app.state.oauth_coordinator = active_oauth
     app.state.plugin_kernel = plugin_kernel
+    app.state.plugin_store = plugin_store
     app.state.component_registry = component_registry
 
     # -- Security gate ------------------------------------------------------
@@ -794,6 +803,8 @@ def create_app(
     app.include_router(build_connectors_router(deps=deps))
 
     app.include_router(build_plugins_router(deps=deps))
+
+    app.include_router(build_plugin_store_router(deps=deps, store=plugin_store))
 
     app.include_router(build_triggers_router(deps=deps))
 

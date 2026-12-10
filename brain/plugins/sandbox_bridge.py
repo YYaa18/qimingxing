@@ -294,8 +294,9 @@ class SandboxedPluginBridge:
             result: list[str] = []
             for raw in values:
                 for macro, path in roots.items():
-                    if raw == macro or raw.startswith(macro + "/"):
-                        raw = path + raw[len(macro):]
+                    token = f"${macro}"
+                    if raw == token or raw.startswith(token + "/"):
+                        raw = path + raw[len(token):]
                         break
                 if not raw.startswith("/"):
                     raise SandboxBridgeError("Plugin permissions require resolved absolute paths")

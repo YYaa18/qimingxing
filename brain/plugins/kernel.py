@@ -823,10 +823,11 @@ class PluginKernel:
         result: list[str] = []
         for raw in runtime.permissions.get("writable_paths") or ():
             for macro, path in roots.items():
-                if raw == macro or raw.startswith(macro + "/"):
+                token = f"${macro}"
+                if raw == token or raw.startswith(token + "/"):
                     if path is None:
-                        raise PluginValidationError(f"Cannot resolve {macro} without a host path")
-                    raw = str(path) + raw[len(macro):]
+                        raise PluginValidationError(f"Cannot resolve {token} without a host path")
+                    raw = str(path) + raw[len(token):]
                     break
             result.append(raw)
         return tuple(result)

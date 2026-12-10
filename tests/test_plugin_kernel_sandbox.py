@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -205,3 +206,21 @@ async def test_tier1_kernel_registers_deferred_tool_and_hook(tmp_path: Path, mon
         assert bridge.closed is True
     finally:
         await kernel.stop()
+
+
+def test_kernel_resolves_dollar_prefixed_writable_macros(tmp_path: Path) -> None:
+    kernel = PluginKernel(
+        tmp_path / "plugins",
+        secrets=PluginSecrets(backend=FakeKeychain()),
+        host_version="2.4.0",
+        workspace_root=tmp_path / "workspace",
+    )
+    runtime = SimpleNamespace(
+        plugin_id="demo",
+        generation=SimpleNamespace(path=tmp_path / "plugins" / "demo" / "generations" / "abc"),
+        permissions={"writable_paths": ["$PLUGIN_DATA/cache"]},
+    )
+
+    assert kernel._resolved_writable_paths(runtime) == (
+        str(tmp_path / "plugins" / ".data" / "demo" / "cache"),
+    )

@@ -18,8 +18,28 @@ def manifest(**permissions):
         writable_paths=(),
         host_capabilities=(),
     )
-    defaults.update(permissions)
+    defaults.update(**permissions)
     return SimpleNamespace(id="demo_plugin", trust_tier="sandboxed", permissions=SimpleNamespace(**defaults))
+
+
+def test_policy_expands_dollar_prefixed_permission_macros(tmp_path) -> None:
+    workspace = tmp_path / "workspace"
+    plugin_data = tmp_path / "plugin-data"
+    work_dir = tmp_path / "sandbox"
+    bridge = SandboxedPluginBridge(
+        tmp_path,
+        manifest(readable_paths=("$WORKSPACE",), writable_paths=("$PLUGIN_DATA",)),
+    )
+    bridge._workspace = workspace
+    bridge._plugin_data = plugin_data
+    bridge._work_dir = work_dir
+    bridge._mandate_writable = (str(plugin_data),)
+
+    policy = bridge._policy()
+
+    assert str(workspace) in policy.readable_paths
+    assert str(plugin_data) in policy.writable_paths
+
 
 
 class FakeProcess:

@@ -80,6 +80,8 @@ jobs:
             tests/test_macos_apps.py \
             tests/test_ui_catalog.py \
             tests/test_plugin_card_actions.py \
+            tests/test_plugin_store.py \
+            tests/test_plugin_http_fetch.py \
             tests/test_docs_links.py
 
   swift-build:
