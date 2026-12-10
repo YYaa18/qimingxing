@@ -908,6 +908,18 @@
           ],
           "default": null,
           "title": "Thinking Mode"
+        },
+        "thread_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thread Id"
         }
       },
       "required": [
@@ -1029,6 +1041,18 @@
           ],
           "title": "Permission Mode",
           "type": "string"
+        },
+        "thread_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thread Id"
         }
       },
       "required": [
@@ -1443,6 +1467,11 @@
           },
           "title": "Media",
           "type": "array"
+        },
+        "thread_id": {
+          "default": "",
+          "title": "Thread Id",
+          "type": "string"
         }
       },
       "title": "OutputTurnEndPayload",
@@ -1491,6 +1520,11 @@
         "user_text": {
           "default": "",
           "title": "User Text",
+          "type": "string"
+        },
+        "thread_id": {
+          "default": "",
+          "title": "Thread Id",
           "type": "string"
         }
       },

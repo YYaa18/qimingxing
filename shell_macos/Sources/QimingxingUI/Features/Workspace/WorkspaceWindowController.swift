@@ -57,6 +57,15 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSToolbarDele
         show()
     }
 
+    func openHandoff(
+        _ handoff: WorkspaceHandoff,
+        anchoredTo anchor: NSRect? = nil,
+        movePanelBy: ((CGFloat) -> Void)? = nil
+    ) {
+        store.pendingWorkspaceHandoff = handoff
+        show(anchoredTo: anchor, movePanelBy: movePanelBy)
+    }
+
     func windowWillClose(_ notification: Notification) {
         if let lease = windowLease, let windowCoordinator {
             windowCoordinator.dismiss(lease)

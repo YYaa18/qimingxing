@@ -70,6 +70,7 @@ final class BrainClient: ObservableObject {
     @Published var ttsEnabled: Bool = (UserDefaults.standard.object(forKey: "qmx.ttsEnabled") as? Bool) ?? true
     @Published var thinkingMode: String = UserDefaults.standard.string(forKey: "qmx.thinkingMode") ?? "auto"
     @Published var currentTurnId: String?
+    @Published var currentThreadId: String?
     @Published var toolStatusText: String = ""
     @Published var errorBannerText: String = ""
 
@@ -307,13 +308,15 @@ final class BrainClient: ObservableObject {
         skillIDs: [String] = [],
         thinkingMode overrideThinkingMode: String? = nil,
         workerSlug: String? = nil,
-        allowWorkerMentionFallback: Bool = true
+        allowWorkerMentionFallback: Bool = true,
+        threadId: String? = nil
     ) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty || !skillIDs.isEmpty else { return nil }
         if isGenerating {
             cancelActiveTurn(reason: "superseded")
         }
+        let normalizedThreadId = ConversationThreadID.normalize(threadId)
         let effectiveText = trimmed.isEmpty ? "请使用所选技能处理这项任务。" : trimmed
         let effectiveThinkingMode = overrideThinkingMode ?? self.thinkingMode
         let payload = Self.makeTextPayload(
@@ -326,10 +329,14 @@ final class BrainClient: ObservableObject {
             thinkingMode: effectiveThinkingMode,
             permissionMode: permissionMode.rawValue,
             workerSlug: workerSlug,
-            allowWorkerMentionFallback: allowWorkerMentionFallback
+            allowWorkerMentionFallback: allowWorkerMentionFallback,
+            threadId: normalizedThreadId
         )
         let turnId = "turn_\(UUID().uuidString.prefix(12).lowercased())"
         currentTurnId = turnId
+        if let normalizedThreadId, !ConversationThreadID.isEphemeralSurface(normalizedThreadId) {
+            currentThreadId = normalizedThreadId
+        }
         isGenerating = true
         emotion = "thinking"
         errorBannerText = ""
@@ -338,7 +345,14 @@ final class BrainClient: ObservableObject {
             ? ""
             : attachments.map { "[附件:\($0.filename)]" }.joined(separator: " ") + " "
         messages.append(
-            ChatEntry(id: UUID().uuidString, turnId: turnId, isUser: true, meta: "我", text: prefix + effectiveText)
+            ChatEntry(
+                id: UUID().uuidString,
+                turnId: turnId,
+                isUser: true,
+                meta: "我",
+                text: prefix + effectiveText,
+                threadId: normalizedThreadId
+            )
         )
         trimMessagesIfNeeded()
 
@@ -357,7 +371,8 @@ final class BrainClient: ObservableObject {
         thinkingMode: String,
         permissionMode: String,
         workerSlug: String?,
-        allowWorkerMentionFallback: Bool
+        allowWorkerMentionFallback: Bool,
+        threadId: String? = nil
     ) -> [String: Any] {
         var payload: [String: Any] = [
             "text": text,
@@ -372,6 +387,9 @@ final class BrainClient: ObservableObject {
         if !contextRefs.isEmpty { payload["context_refs"] = contextRefs }
         let selected = Array(Set(skillIDs.filter { !$0.isEmpty })).sorted()
         if !selected.isEmpty { payload["selected_skill_ids"] = selected }
+        if let normalizedThreadId = ConversationThreadID.normalize(threadId) {
+            payload["thread_id"] = normalizedThreadId
+        }
         return payload
     }
 
@@ -407,7 +425,7 @@ final class BrainClient: ObservableObject {
         toolStatusText = ""
     }
 
-    func clearHistory() {
+    func clearHistory(threadId: String? = nil) {
         if isGenerating {
             cancelActiveTurn(reason: "clear_history")
         }
@@ -415,9 +433,53 @@ final class BrainClient: ObservableObject {
         emotion = "neutral"
         toolStatusText = ""
         errorBannerText = ""
-        messages.removeAll()
-        artifactCapsules.removeAll()
-        sendEnvelope(type: "input.action", payload: ["action": "clear_history"])
+        if let normalized = ConversationThreadID.normalize(threadId) {
+            messages.removeAll { $0.threadId == normalized }
+            sendEnvelope(type: "input.action", payload: ["action": "clear_history", "thread_id": normalized])
+        } else {
+            messages.removeAll()
+            artifactCapsules.removeAll()
+            sendEnvelope(type: "input.action", payload: ["action": "clear_history"])
+        }
+    }
+
+    /// Starts a new conversation thread without wiping or archiving sibling threads (H4).
+    func startNewThread(
+        previousThreadId: String?,
+        newThreadId: String,
+        title: String = "",
+        archivePrevious: Bool = false
+    ) {
+        if isGenerating {
+            cancelActiveTurn(reason: "thread_new")
+        }
+        currentTurnId = nil
+        currentThreadId = newThreadId
+        emotion = "neutral"
+        toolStatusText = ""
+        errorBannerText = ""
+        var payload: [String: Any] = [
+            "action": "thread_new",
+            "data": [
+                "new_thread_id": newThreadId,
+                "title": title,
+                "archive_previous": archivePrevious,
+            ],
+        ]
+        if let prev = ConversationThreadID.normalize(previousThreadId) {
+            payload["thread_id"] = prev
+        }
+        sendEnvelope(type: "input.action", payload: payload)
+    }
+
+    func resumeThread(_ threadId: String) {
+        guard let normalized = ConversationThreadID.normalize(threadId),
+              !ConversationThreadID.isEphemeralSurface(normalized) else { return }
+        currentThreadId = normalized
+        sendEnvelope(
+            type: "input.action",
+            payload: ["action": "thread_resume", "thread_id": normalized]
+        )
     }
 
     func setTTSEnabled(_ enabled: Bool) {
@@ -694,8 +756,17 @@ final class BrainClient: ObservableObject {
                 // Mirrored turn from another client, including another macOS body.
                 currentTurnId = turnId
             }
+            let serverThreadId = ConversationThreadID.normalize(payload["thread_id"] as? String)
+            if let serverThreadId, !ConversationThreadID.isEphemeralSurface(serverThreadId) {
+                currentThreadId = serverThreadId
+            }
             isGenerating = true
             emotion = "thinking"
+            if let serverThreadId {
+                for idx in messages.indices where messages[idx].turnId == turnId {
+                    messages[idx].threadId = serverThreadId
+                }
+            }
             if let userText = payload["user_text"] as? String,
                !userText.isEmpty,
                !messages.contains(where: { $0.turnId == turnId && $0.isUser }) {
@@ -705,14 +776,15 @@ final class BrainClient: ObservableObject {
                         turnId: turnId,
                         isUser: true,
                         meta: "我",
-                        text: userText
+                        text: userText,
+                        threadId: serverThreadId ?? currentThreadId
                     )
                 )
             }
             let prof = (payload["profile"] as? String) ?? ""
             let mod = (payload["model"] as? String) ?? ""
             let meta = prof.isEmpty ? "启明星" : "启明星 · \(prof) (\(mod))"
-            ensureAssistantMessage(turnId: turnId, meta: meta)
+            ensureAssistantMessage(turnId: turnId, meta: meta, threadId: serverThreadId ?? currentThreadId)
 
         case "output.card":
             guard let card = OutputCardItem(dict: payload) else { break }
@@ -738,6 +810,15 @@ final class BrainClient: ObservableObject {
 
         case "output.turn_end":
             let isCurrentTurn = turnId.isEmpty || turnId == currentTurnId
+            let serverThreadId = ConversationThreadID.normalize(payload["thread_id"] as? String)
+            if let serverThreadId {
+                for idx in messages.indices where messages[idx].turnId == turnId {
+                    messages[idx].threadId = serverThreadId
+                }
+                if !ConversationThreadID.isEphemeralSurface(serverThreadId) && isCurrentTurn {
+                    currentThreadId = serverThreadId
+                }
+            }
             finishReasoningIfStreaming(turnId: turnId)
             if let idx = messages.lastIndex(where: { !$0.isUser && $0.turnId == turnId }) {
                 let wasStreaming = messages[idx].isStreaming
@@ -1024,10 +1105,19 @@ final class BrainClient: ObservableObject {
         }
     }
 
-    func sendCardAction(cardId: String, action: String, turnId: String, data: [String: Any] = [:]) {
+    func sendCardAction(
+        cardId: String,
+        action: String,
+        turnId: String,
+        data: [String: Any] = [:],
+        threadId: String? = nil
+    ) {
         var payload: [String: Any] = ["action": action, "card_id": cardId]
         if !data.isEmpty {
             payload["data"] = data
+        }
+        if let normalized = ConversationThreadID.normalize(threadId) {
+            payload["thread_id"] = normalized
         }
         sendEnvelope(
             type: "input.action",
@@ -1036,13 +1126,24 @@ final class BrainClient: ObservableObject {
         )
     }
 
-    private func ensureAssistantMessage(turnId: String, meta: String) {
+    private func ensureAssistantMessage(turnId: String, meta: String, threadId: String? = nil) {
         if let idx = messages.lastIndex(where: { !$0.isUser && $0.turnId == turnId }) {
             messages[idx].isStreaming = true
+            if let threadId, messages[idx].threadId == nil {
+                messages[idx].threadId = threadId
+            }
             return
         }
         messages.append(
-            ChatEntry(id: UUID().uuidString, turnId: turnId, isUser: false, meta: meta, text: "", isStreaming: true)
+            ChatEntry(
+                id: UUID().uuidString,
+                turnId: turnId,
+                isUser: false,
+                meta: meta,
+                text: "",
+                isStreaming: true,
+                threadId: threadId
+            )
         )
         trimMessagesIfNeeded()
     }

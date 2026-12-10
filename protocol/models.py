@@ -248,6 +248,7 @@ class InputTextPayload(ProtocolModel):
     source_text: Optional[str] = None
     thinking_mode: Optional[ThinkingMode] = None
     permission_mode: Literal["plan", "confirm", "autonomous", "full"] = "confirm"
+    thread_id: Optional[str] = None
 
 
 class InputActionPayload(ProtocolModel):
@@ -261,6 +262,7 @@ class InputActionPayload(ProtocolModel):
     turn_mode: Optional[Literal["default", "rewrite", "explain", "summarize", "insert"]] = None
     source_text: Optional[str] = None
     thinking_mode: Optional[ThinkingMode] = None
+    thread_id: Optional[str] = None
 
 
 class InputCancelPayload(ProtocolModel):
@@ -327,6 +329,7 @@ class OutputTurnStartPayload(ProtocolModel):
     # Mirrored user input so every body client can render a complete
     # conversation history (including turns started from voice or another UI).
     user_text: str = ""
+    thread_id: str = ""
 
 
 class SourceItem(ProtocolModel):
@@ -370,6 +373,7 @@ class OutputTurnEndPayload(ProtocolModel):
     elapsed_ms: Optional[int] = None
     sources: List[SourceItem] = Field(default_factory=list)
     media: List[MediaItem] = Field(default_factory=list)
+    thread_id: str = ""
 
 
 class OutputTextDeltaPayload(ProtocolModel):

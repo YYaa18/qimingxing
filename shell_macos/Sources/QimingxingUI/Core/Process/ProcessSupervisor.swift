@@ -1,8 +1,15 @@
 import AppKit
 import Foundation
+import Darwin
 
 @MainActor
 final class ProcessSupervisor: ObservableObject {
+    enum BackendStartupDecision {
+        case launch
+        case adoptOwned
+        case failUnowned
+    }
+
     @Published private(set) var brainRunning = false
     @Published private(set) var sensesRunning = false
     @Published private(set) var lastFatalError = ""
@@ -21,11 +28,16 @@ final class ProcessSupervisor: ObservableObject {
     private var isShuttingDown = false
     private var brainCrashCount = 0
     private var sensesCrashCount = 0
+    private let ownershipStore: BackendProcessOwnershipStore
+    private let processInspector = BackendProcessInspector.live
+    private let processTerminator = BackendProcessTerminator.live
+    private var signalSources: [DispatchSourceSignal] = []
+    private var didInstallSignalHandlers = false
 
     var httpBase: String { "http://\(host):\(port)" }
     var wsURL: String { "ws://\(host):\(port)/ws" }
 
-    init() {
+    init(ownershipStore: BackendProcessOwnershipStore? = nil) {
         self.host = ProcessInfo.processInfo.environment["QIMINGXING_HOST"] ?? "127.0.0.1"
         self.port = Int(ProcessInfo.processInfo.environment["QIMINGXING_PORT"] ?? "18790") ?? 18790
 
@@ -33,6 +45,9 @@ final class ProcessSupervisor: ObservableObject {
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         self.dataDir = appSupport.appendingPathComponent("Qimingxing", isDirectory: true)
         self.logsDir = dataDir.appendingPathComponent("logs", isDirectory: true)
+        self.ownershipStore = ownershipStore ?? BackendProcessOwnershipStore(
+            fileURL: dataDir.appendingPathComponent("backend-processes.json")
+        )
         try? fm.createDirectory(at: dataDir.appendingPathComponent("data", isDirectory: true), withIntermediateDirectories: true)
         try? fm.createDirectory(at: logsDir, withIntermediateDirectories: true)
 
@@ -137,8 +152,24 @@ final class ProcessSupervisor: ObservableObject {
         env["QIMINGXING_WS_URL"] = wsURL
         env["QIMINGXING_APP_VERSION"] = appVersion
         let curPath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(curPath)"
+        let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraBins = [
+            "\(homeDir)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(homeDir)/.cargo/bin",
+            "\(homeDir)/.bun/bin",
+            "\(homeDir)/go/bin",
+        ].joined(separator: ":")
+        env["PATH"] = "\(extraBins):\(curPath)"
         return env
+    }
+
+    nonisolated static func startupDecision(healthy: Bool, owned: Bool) -> BackendStartupDecision {
+        if healthy {
+            return owned ? .adoptOwned : .failUnowned
+        }
+        return .launch
     }
 
     nonisolated static func crashRestartDelay(crashCount: Int, maxRestarts: Int = 3) -> TimeInterval? {
@@ -152,19 +183,26 @@ final class ProcessSupervisor: ObservableObject {
 
     func startAll(onReady: @escaping @MainActor () -> Void) async {
         isShuttingDown = false
+        installSignalHandlers()
+        recoverStaleOwnedProcesses()
+
         let alreadyHealthy = await checkBrainHealth()
-        if !alreadyHealthy {
+        guard !isShuttingDown else { return }
+        let ownsBrain = ownershipStore.load().brain.map(processInspector.owns) ?? false
+        switch Self.startupDecision(healthy: alreadyHealthy, owned: ownsBrain) {
+        case .launch:
             launchBrain()
             // Senses retries its WS connection on its own; starting it now
             // overlaps its cold import with Brain's Python startup instead of
             // adding them serially.
             launchSenses()
             let healthy = await waitForBrainHealthy(timeoutSeconds: 15.0)
+            guard !isShuttingDown else { return }
             if !healthy {
                 lastFatalError = "Brain 后端未能在 15 秒内启动就绪。"
                 // Senses was started optimistically in parallel; stop it so it
                 // does not retry forever behind a failed Brain.
-                stopProcess(sensesProcess)
+                stopBackend(.senses, process: sensesProcess)
                 sensesProcess = nil
                 sensesRunning = false
                 showCriticalFailureAlert(
@@ -173,9 +211,16 @@ final class ProcessSupervisor: ObservableObject {
                 )
                 return
             }
-        } else {
+        case .adoptOwned:
             brainRunning = true
             launchSenses()
+        case .failUnowned:
+            lastFatalError = "端口 \(port) 已被非启明星进程占用，已停止连接旧后端。"
+            showCriticalFailureAlert(
+                title: "启明星启动失败",
+                message: "检测到端口 \(port) 上有无法验证所有权的 Brain 服务。\n请先关闭旧版启明星进程，再重新打开应用。\n日志目录：\n\(logsDir.path)"
+            )
+            return
         }
 
         onReady()
@@ -184,17 +229,49 @@ final class ProcessSupervisor: ObservableObject {
     func terminateAll() {
         isShuttingDown = true
 
-        stopProcess(sensesProcess)
+        stopBackend(.senses, process: sensesProcess)
         sensesProcess = nil
         sensesRunning = false
 
-        stopProcess(brainProcess)
+        stopBackend(.brain, process: brainProcess)
         brainProcess = nil
         brainRunning = false
+
+        signalSources.forEach { $0.cancel() }
+        signalSources.removeAll()
     }
 
-    private func baseEnvironment() -> [String: String] {
-        Self.resolveBaseEnvironment(
+    func installSignalHandlers() {
+        guard !didInstallSignalHandlers else { return }
+        didInstallSignalHandlers = true
+        for signal in [SIGTERM, SIGINT] {
+            Darwin.signal(signal, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: signal, queue: .main)
+            source.setEventHandler { [weak self] in
+                self?.requestTermination()
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
+
+    private func requestTermination() {
+        NSApp.terminate(nil)
+    }
+
+    private func recoverStaleOwnedProcesses() {
+        let snapshot = ownershipStore.load()
+        for service in BackendService.allCases {
+            guard let record = snapshot[service] else { continue }
+            if processInspector.owns(record) {
+                processTerminator.terminate(record)
+            }
+            ownershipStore.remove(record)
+        }
+    }
+
+    private func baseEnvironment(nonce: UUID) -> [String: String] {
+        var environment = Self.resolveBaseEnvironment(
             baseEnv: ProcessInfo.processInfo.environment,
             appDir: appDir,
             configFile: configFile,
@@ -202,6 +279,8 @@ final class ProcessSupervisor: ObservableObject {
             port: port,
             appVersion: appVersion
         )
+        environment["QIMINGXING_PROCESS_NONCE"] = nonce.uuidString
+        return environment
     }
 
     private func launchBrain() {
@@ -210,11 +289,18 @@ final class ProcessSupervisor: ObservableObject {
             lastFatalError = "未找到 Python 运行时: \(pythonBin.path)"
             return
         }
+        let nonce = UUID()
         let proc = Process()
         proc.executableURL = pythonBin
-        proc.arguments = ["-m", "brain.main"]
+        proc.arguments = [
+            "-c",
+            "import os,sys; os.setpgid(0,0); os.execv(sys.argv[1], sys.argv[1:])",
+            pythonBin.path,
+            "-m",
+            "brain.main",
+        ]
         proc.currentDirectoryURL = appDir == Bundle.main.resourceURL?.appendingPathComponent("app") ? dataDir : appDir
-        proc.environment = baseEnvironment()
+        proc.environment = baseEnvironment(nonce: nonce)
         redirectOutput(proc: proc, logName: "brain.log")
         proc.terminationHandler = { [weak self] terminated in
             Task { @MainActor [weak self] in
@@ -222,9 +308,11 @@ final class ProcessSupervisor: ObservableObject {
                 self.brainRunning = false
                 if self.brainProcess === terminated {
                     self.brainProcess = nil
+                    self.removeOwnership(service: .brain, nonce: nonce)
                     self.brainCrashCount += 1
                     if let delay = Self.crashRestartDelay(crashCount: self.brainCrashCount) {
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        guard !self.isShuttingDown else { return }
                         self.launchBrain()
                     } else {
                         self.showCriticalFailureAlert(
@@ -239,6 +327,13 @@ final class ProcessSupervisor: ObservableObject {
             try proc.run()
             brainProcess = proc
             brainRunning = true
+            ownershipStore.update(BackendProcessRecord(
+                service: .brain,
+                pid: proc.processIdentifier,
+                pgid: proc.processIdentifier,
+                nonce: nonce,
+                startedAt: Date()
+            ))
         } catch {
             lastFatalError = "启动 Brain 失败: \(error.localizedDescription)"
         }
@@ -247,11 +342,22 @@ final class ProcessSupervisor: ObservableObject {
     private func launchSenses() {
         guard !isShuttingDown else { return }
         guard FileManager.default.isExecutableFile(atPath: pythonBin.path) else { return }
+        let nonce = UUID()
         let proc = Process()
         proc.executableURL = pythonBin
-        proc.arguments = ["-m", "senses.main", "--ws-url", wsURL, "--http-base", httpBase]
+        proc.arguments = [
+            "-c",
+            "import os,sys; os.setpgid(0,0); os.execv(sys.argv[1], sys.argv[1:])",
+            pythonBin.path,
+            "-m",
+            "senses.main",
+            "--ws-url",
+            wsURL,
+            "--http-base",
+            httpBase,
+        ]
         proc.currentDirectoryURL = appDir == Bundle.main.resourceURL?.appendingPathComponent("app") ? dataDir : appDir
-        proc.environment = baseEnvironment()
+        proc.environment = baseEnvironment(nonce: nonce)
         redirectOutput(proc: proc, logName: "senses.log")
         proc.terminationHandler = { [weak self] terminated in
             Task { @MainActor [weak self] in
@@ -259,9 +365,11 @@ final class ProcessSupervisor: ObservableObject {
                 self.sensesRunning = false
                 if self.sensesProcess === terminated {
                     self.sensesProcess = nil
+                    self.removeOwnership(service: .senses, nonce: nonce)
                     self.sensesCrashCount += 1
                     if let delay = Self.crashRestartDelay(crashCount: self.sensesCrashCount) {
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        guard !self.isShuttingDown else { return }
                         self.launchSenses()
                     }
                 }
@@ -271,6 +379,13 @@ final class ProcessSupervisor: ObservableObject {
             try proc.run()
             sensesProcess = proc
             sensesRunning = true
+            ownershipStore.update(BackendProcessRecord(
+                service: .senses,
+                pid: proc.processIdentifier,
+                pgid: proc.processIdentifier,
+                nonce: nonce,
+                startedAt: Date()
+            ))
         } catch {
             NSLog("Failed to launch senses: \(error)")
         }
@@ -286,16 +401,31 @@ final class ProcessSupervisor: ObservableObject {
         }
     }
 
-    private func stopProcess(_ proc: Process?) {
-        guard let proc, proc.isRunning else { return }
-        proc.terminate()
-        let deadline = Date().addingTimeInterval(1.5)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
+    private func stopBackend(_ service: BackendService, process: Process?) {
+        let record = ownershipStore.load()[service]
+        if let record, processInspector.owns(record) {
+            processTerminator.terminate(record)
+            ownershipStore.remove(record)
+            return
         }
-        if proc.isRunning {
-            kill(proc.processIdentifier, SIGKILL)
+        if let process, process.isRunning {
+            process.terminate()
+            let deadline = Date().addingTimeInterval(1.5)
+            while process.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if process.isRunning {
+                Darwin.kill(process.processIdentifier, SIGKILL)
+            }
         }
+        if let record {
+            ownershipStore.remove(record)
+        }
+    }
+
+    private func removeOwnership(service: BackendService, nonce: UUID) {
+        guard let record = ownershipStore.load()[service], record.nonce == nonce else { return }
+        ownershipStore.remove(record)
     }
 
     func checkBrainHealth() async -> Bool {
@@ -316,7 +446,9 @@ final class ProcessSupervisor: ObservableObject {
         let started = Date()
         let deadline = started.addingTimeInterval(timeoutSeconds)
         while Date() < deadline {
+            guard !isShuttingDown else { return false }
             if await checkBrainHealth() {
+                guard !isShuttingDown else { return false }
                 brainRunning = true
                 return true
             }

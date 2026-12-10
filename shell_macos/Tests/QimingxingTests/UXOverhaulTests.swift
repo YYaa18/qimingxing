@@ -533,4 +533,94 @@ final class UXOverhaulTests: XCTestCase {
         XCTAssertEqual(submitCount, 1)
         XCTAssertEqual(tv.string, "第一行\n\n")
     }
+
+    @MainActor
+    func testComposerFocusTokenRestoresFirstResponder() throws {
+        func makeInput(token: UUID) -> QMXAutoGrowingComposerInput {
+            QMXAutoGrowingComposerInput(
+                text: .constant(""),
+                measuredHeight: .constant(28),
+                isFocused: .constant(false),
+                focusToken: token,
+                placeholder: "输入消息",
+                fontSize: 14,
+                minHeight: 28,
+                maxHeight: 120,
+                onSubmit: {},
+                onKeyCommand: nil,
+                onPasteImage: nil
+            )
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 120))
+        let host = NSHostingView(rootView: makeInput(token: UUID()))
+        host.frame = container.bounds
+        container.addSubview(host)
+        window.contentView = container
+        window.makeKeyAndOrderFront(nil)
+        host.layoutSubtreeIfNeeded()
+
+        let textView = try XCTUnwrap(findDescendant(of: QMXComposerNSTextView.self, in: host))
+        XCTAssertEqual(textView.accessibilityLabel(), "输入消息")
+        XCTAssertEqual(textView.accessibilityIdentifier(), "qmx.chatComposer.input")
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(window.firstResponder === textView)
+
+        host.rootView = makeInput(token: UUID())
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(window.firstResponder === textView)
+    }
+
+    @MainActor
+    func testComposerFocusTokenConsumedAfterWindowAttachment() throws {
+        let token = UUID()
+        let input = QMXAutoGrowingComposerInput(
+            text: .constant(""),
+            measuredHeight: .constant(28),
+            isFocused: .constant(false),
+            focusToken: token,
+            placeholder: "输入消息",
+            fontSize: 14,
+            minHeight: 28,
+            maxHeight: 120,
+            onSubmit: {},
+            onKeyCommand: nil,
+            onPasteImage: nil
+        )
+        let host = NSHostingView(rootView: input)
+        host.frame = NSRect(x: 0, y: 0, width: 420, height: 120)
+        host.layoutSubtreeIfNeeded()
+        let textView = try XCTUnwrap(findDescendant(of: QMXComposerNSTextView.self, in: host))
+        XCTAssertNil(textView.window)
+
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(window.firstResponder === textView)
+    }
+
+    @MainActor
+    private func findDescendant<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for child in view.subviews {
+            if let match = findDescendant(of: type, in: child) { return match }
+        }
+        return nil
+    }
 }

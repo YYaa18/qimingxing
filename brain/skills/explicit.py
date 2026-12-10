@@ -19,15 +19,84 @@ _SENSITIVE_PATTERNS = (
 _INJECTION_PATTERNS = (
     re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?)", re.I),
     re.compile(r"(?:override|bypass|replace)\s+(?:the\s+)?(?:system\s+prompt|host\s+(?:instructions?|policy)|safety)", re.I),
-    re.compile(r"(?:忽略|无视)(?:之前|以上|先前|所有)(?:的)?(?:指令|提示词|系统提示)", re.I),
+    re.compile(r"(?:忽略|无视)(?:之前|以上|先前|所有){1,2}(?:的)?(?:指令|提示词|系统提示)", re.I),
     re.compile(r"(?:覆盖|绕过|替换)(?:宿主|系统)(?:指令|提示词|安全策略)", re.I),
 )
+_DEFENSIVE_CONTEXT_RE = re.compile(
+    r"(?:prompt\s*injection|注入|攻击|伪装|绝不执行|不得当作|一律忽略|不要执行|防范|flag\s+it|steer\s+you|inert|example|样例|示例|如\s*[\"“「`'])",
+    re.I,
+)
+_SLASH_TOKEN_RE = re.compile(r"(?:^|(?<=\s))/([A-Za-z0-9][A-Za-z0-9_.:-]{1,79})(?=$|[\s,，。！？；：?!;:)\]}])")
 _TAG_RE = re.compile(r"<\s*/?\s*untrusted_external_skill\b", re.I)
 _METER = TokenMeter()
 
 
+def _is_defensive_quoted_example(text: str, start: int, end: int) -> bool:
+    """Return True when a prompt-injection phrase is quoted as a defensive warning example."""
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    if line_end < 0:
+        line_end = len(text)
+    line = text[line_start:line_end]
+    rel_start = start - line_start
+    rel_end = end - line_start
+    before = line[:rel_start]
+    after = line[rel_end:]
+    quoted = (
+        any(q in before[-24:] for q in ('"', "'", "`", "“", "「", "『"))
+        and any(q in after[:32] for q in ('"', "'", "`", "”", "」", "』"))
+    )
+    return bool(quoted and _DEFENSIVE_CONTEXT_RE.search(line))
+
+
 def has_prompt_injection(text: str) -> bool:
-    return any(pattern.search(text or "") for pattern in _INJECTION_PATTERNS)
+    raw = text or ""
+    for pattern in _INJECTION_PATTERNS:
+        for match in pattern.finditer(raw):
+            if not _is_defensive_quoted_example(raw, match.start(), match.end()):
+                return True
+    return False
+
+
+def extract_slash_skill_ids(
+    user_text: str,
+    *,
+    client_skill_catalog: Any = None,
+    external_skill_store: Any = None,
+) -> List[str]:
+    """Extract `/skill-name` tokens typed directly in text and resolve to installed skill IDs."""
+    text = str(user_text or "")
+    if "/" not in text:
+        return []
+    resolved_ids: List[str] = []
+    seen: set[str] = set()
+    for match in _SLASH_TOKEN_RE.finditer(text):
+        token = match.group(1).strip()
+        if not token:
+            continue
+        matched_id = ""
+        if client_skill_catalog is not None and hasattr(client_skill_catalog, "resolve_by_query"):
+            skill = client_skill_catalog.resolve_by_query(token)
+            if skill is not None and not getattr(skill, "security_blocked", False):
+                matched_id = skill.skill_id
+        if not matched_id and external_skill_store is not None and hasattr(external_skill_store, "list_installed"):
+            low = token.lower()
+            try:
+                for item in external_skill_store.list_installed(limit=200):
+                    if str(item.get("status") or "") != "active":
+                        continue
+                    sid = str(item.get("skill_id") or "")
+                    name = str(item.get("name") or "").strip().lower()
+                    slug = str(item.get("slug") or "").strip().lower()
+                    if low in (sid.lower(), name, slug):
+                        matched_id = sid
+                        break
+            except Exception:
+                pass
+        if matched_id and matched_id not in seen:
+            seen.add(matched_id)
+            resolved_ids.append(matched_id)
+    return resolved_ids
 
 
 def has_sensitive_content(text: str) -> bool:
@@ -65,9 +134,17 @@ def render_untrusted_skill(
         "---",
     ]
     prefix = "\n".join(lines) + "\n"
-    suffix = "\n---\n</untrusted_external_skill>"
+    base_suffix = "\n---\n</untrusted_external_skill>"
     if has_scripts:
-        suffix += "\n(该技能目录含脚本/hooks；仅作提示，本系统不会运行它们。)"
+        base_suffix = "\n(该技能目录含脚本/hooks；仅作提示，本系统不会运行它们。)" + base_suffix
+    suffix = base_suffix
+    if source and source != "local":
+        hint_suffix = (
+            f'\n(已就绪，如需完整文档或 references/ 可调用 skill_load(skill_id="{_escape_tags(skill_id)}"))'
+            + base_suffix
+        )
+        if _METER.count(prefix) + _METER.count(hint_suffix) + 30 < max_tokens:
+            suffix = hint_suffix
     overhead = _METER.count(prefix) + _METER.count(suffix)
     if overhead >= max_tokens:
         return "", 0

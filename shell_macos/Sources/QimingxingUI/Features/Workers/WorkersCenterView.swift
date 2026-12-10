@@ -539,6 +539,7 @@ struct WorkersCenterView: View {
                 isBusy: store.isDrafting || store.isDryRunning,
                 submitIcon: store.composerMode == .build ? "arrow.up" : "play.fill",
                 submitHelp: store.composerMode == .build ? "发送修改指令 (↵)" : "安全试运行 (↵)",
+                accessibilityIDPrefix: "qmx.workerComposer",
                 onSubmit: { submitComposer() }
             ) {
                 Button {

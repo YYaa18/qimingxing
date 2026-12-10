@@ -32,6 +32,7 @@
 | 文档 | 类型 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
 | [当前架构](current/architecture.md) | Reference | current | 模块边界、数据流与权威优先级 |
+| [统一对话内核规格](current/unified-conversation-kernel-spec.md) | Spec | current | QuickEntry 与 Workspace 双密度投影、`thread_id == session_id` 与 `/api/threads` 契约 |
 | [Worker / Trace 当前行为](current/workers-and-trace.md) | Reference | current | Worker v2、Trace、Evolution 的当前契约 |
 | [长任务商业标准评测与产出质量体系](current/long-task-commercial-benchmark-standard.md) | Reference | current | 对标 DeepResearch Bench / GAIA / BrowseComp / GDPval 的 QMX-LTQ 评分体系与 L3 评测规范 |
 | [脉络（Veins）设计与架构](current/vein_workspace_design_spec.md) | Reference | current | 脉络库、多标签空间画布与全局检索 1-Hop 扩散契约 |
@@ -43,6 +44,7 @@
 | [Gemini](current/gemini-api-adaptation.md) | API | current | Gemini Native 能力适配 |
 | [Provider-Agnostic Voice](adr/0004-provider-agnostic-voice.md) | ADR | accepted | 公共语音会话分层、Google Live 适配边界与语音体验增强方案 |
 | [Connector Catalog & Event Triggers](adr/0005-connector-catalog-and-event-driven-triggers.md) | ADR | proposed | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 |
+| [Unified Conversation Kernel](adr/0006-unified-conversation-kernel.md) | ADR | accepted | 统一对话内核（`thread_id == session_id`）、双表面投影与 `/api/threads` 契约 |
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
 

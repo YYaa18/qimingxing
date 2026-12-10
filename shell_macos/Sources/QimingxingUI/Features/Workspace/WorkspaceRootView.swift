@@ -135,6 +135,10 @@ struct WorkspaceRootView: View {
     @State var threadAttachments: [StagedAttachment] = []
     @State var threadContextRefs: [QuickEntryContextRef] = []
     @State var threadSelectedSkillIDs: [String] = []
+    @State var isSyncingThreadDraft = false
+    @State var pendingAnchorTurnID: String? = nil
+    @State var threadScrollState = StickyBottomScrollState()
+    @State var turnRatings: [String: String] = [:]
     @State var showThreadRefPopover = false
     @State var threadRefCandidates: [WikiPageSummary] = []
     @State var copiedTurnID: String? = nil
@@ -386,6 +390,7 @@ struct WorkspaceRootView: View {
                     await loadTodayHubData()
                 }
             }
+            consumePendingWorkspaceHandoff()
             if selectedID == nil && !filter.isDocumentBacked
                 && filter != .sheets && !filter.isPlaceholder {
                 if filter == .today {
@@ -467,6 +472,14 @@ struct WorkspaceRootView: View {
         }
         .onChange(of: store.pendingTaskOpenRequest) { _ in
             consumePendingTaskOpenRequest()
+        }
+        .onChange(of: store.pendingWorkspaceHandoff) { _ in
+            consumePendingWorkspaceHandoff()
+        }
+        .onChange(of: selectedID) { newID in
+            if filter == .conversations, !showDriveBrowser, let newID, !newID.isEmpty {
+                store.activateBrainThread(newID)
+            }
         }
         .onChange(of: search) { _ in
             if filter == .sheets {
@@ -803,13 +816,16 @@ struct WorkspaceRootView: View {
     }
 
     func startNewWorkspaceConversation() {
-        let draft = store.createDraftThread()
+        let draft = store.startNewBrainThread()
+        isSyncingThreadDraft = true
         threadFollowUpText = ""
         threadAttachments = []
         threadContextRefs = []
         threadSelectedSkillIDs = []
+        isSyncingThreadDraft = false
         showThreadRefPopover = false
         showDriveBrowser = false
+        threadScrollState.forceAnchorToBottom()
         navigate(to: .conversations, selecting: draft.id)
         syncActiveTab()
     }
@@ -1166,6 +1182,22 @@ struct WorkspaceRootView: View {
         search = ""
         navigate(to: .tasks, selecting: itemID)
         store.pendingTaskOpenRequest = nil
+    }
+
+    func consumePendingWorkspaceHandoff() {
+        guard let handoff = store.pendingWorkspaceHandoff else { return }
+        store.pendingWorkspaceHandoff = nil
+        let targetThreadID = ConversationThreadID.normalize(handoff.threadID)
+            ?? store.ensureActiveBrainThreadID()
+        if store.thread(for: targetThreadID) == nil {
+            _ = store.createDraftThread(id: targetThreadID)
+        }
+        store.activateBrainThread(targetThreadID, notifyBrain: true)
+        search = ""
+        showDriveBrowser = false
+        pendingAnchorTurnID = handoff.anchorTurnID
+        navigate(to: .conversations, selecting: targetThreadID)
+        syncActiveTab()
     }
 
     var currentWorkspaceRoute: WorkspaceRoute {

@@ -240,6 +240,8 @@ class ToolExecutionContext:
         branch: str = "main",
         run_mode: Literal["prod", "dry_run"] = "prod",
         injected_skill_ids: Optional[List[str]] = None,
+        selected_skill_ids: Optional[List[str]] = None,
+        client_skill_catalog: Optional[Any] = None,
         parent_span_id: str = "",
         subagent_depth: int = 0,
     ) -> None:
@@ -282,6 +284,8 @@ class ToolExecutionContext:
         self.branch = branch
         self.run_mode = run_mode
         self.injected_skill_ids = list(injected_skill_ids or [])
+        self.selected_skill_ids = list(selected_skill_ids or [])
+        self.client_skill_catalog = client_skill_catalog
         self.parent_span_id = parent_span_id
         self.subagent_depth = max(0, int(subagent_depth))
 

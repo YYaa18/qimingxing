@@ -8,6 +8,7 @@ struct StreamingAnswerContentView: View {
     let fontSize: CGFloat
     let turnID: String
     let isServerStreaming: Bool
+    var settledOnly: Bool = false
     var tableMedia: [MediaItem] = []
     var tableActionLabel: String = "媒体区"
     var onOpenTable: (Int, QMXMarkdownTable?) -> Void = { _, _ in }
@@ -22,15 +23,19 @@ struct StreamingAnswerContentView: View {
         max(12, (fontSize * 0.72).rounded())
     }
 
+    private var bypassRevealer: Bool {
+        settledOnly || QMXTheme.isHeadlessDump || reduceMotion
+    }
+
     private var activeRawText: String {
-        if QMXTheme.isHeadlessDump || reduceMotion {
+        if bypassRevealer {
             return text
         }
         return revealer.revealedText
     }
 
     private var isFullyFinished: Bool {
-        if QMXTheme.isHeadlessDump || reduceMotion {
+        if bypassRevealer {
             return !isServerStreaming
         }
         return !isServerStreaming && !revealer.isRevealing && revealer.revealedCount >= revealer.totalCharacterCount
@@ -63,6 +68,7 @@ struct StreamingAnswerContentView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
+            guard !settledOnly else { return }
             revealer.reset(turnId: turnID, onFinish: onFinish)
             revealer.updateFullText(text, turnId: turnID)
             if !isServerStreaming {
@@ -70,6 +76,7 @@ struct StreamingAnswerContentView: View {
             }
         }
         .onChange(of: turnID) { newTurnID in
+            guard !settledOnly else { return }
             revealer.reset(turnId: newTurnID, onFinish: onFinish)
             revealer.updateFullText(text, turnId: newTurnID)
             if !isServerStreaming {
@@ -77,6 +84,7 @@ struct StreamingAnswerContentView: View {
             }
         }
         .onChange(of: text) { newText in
+            guard !settledOnly else { return }
             if revealer.activeTurnId != turnID {
                 revealer.reset(turnId: turnID, onFinish: onFinish)
             }
@@ -92,6 +100,7 @@ struct StreamingAnswerContentView: View {
             }
         }
         .onChange(of: isServerStreaming) { streaming in
+            guard !settledOnly else { return }
             if !streaming {
                 revealer.markServerTurnEnded(turnId: turnID)
                 if reduceMotion || QMXTheme.isHeadlessDump {
@@ -100,6 +109,7 @@ struct StreamingAnswerContentView: View {
             }
         }
         .onChange(of: revealer.revealedText) { _ in
+            guard !settledOnly else { return }
             if !reduceMotion && !QMXTheme.isHeadlessDump {
                 tailOpacity = 0.92
                 withAnimation(.easeOut(duration: 0.08)) {

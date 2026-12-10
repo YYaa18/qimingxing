@@ -1090,6 +1090,8 @@ class WorkerRunMixin:
                     branch=initial_ticket.current_event_branch if initial_ticket else "main",
                     run_mode=run_mode,  # type: ignore[arg-type]
                     injected_skill_ids=[*injected_skill_ids, *injected_external_ids],
+                    selected_skill_ids=selected_skill_ids,
+                    client_skill_catalog=getattr(self, "client_skill_catalog", None),
                     parent_span_id=worker_span_id,
                 )
 

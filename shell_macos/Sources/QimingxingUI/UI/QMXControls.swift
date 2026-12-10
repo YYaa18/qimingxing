@@ -513,6 +513,7 @@ struct QMXDropdownButton<Label: View>: View {
     var showBorder: Bool = true
     var useCapsule: Bool = false
     var hoverFill: Color? = nil
+    var onDismiss: (() -> Void)? = nil
     @ViewBuilder let label: () -> Label
 
     @State private var isPresented = false
@@ -596,6 +597,9 @@ struct QMXDropdownButton<Label: View>: View {
                     option.action()
                 }
             )
+        }
+        .onChange(of: isPresented) { presented in
+            if !presented { onDismiss?() }
         }
     }
 }

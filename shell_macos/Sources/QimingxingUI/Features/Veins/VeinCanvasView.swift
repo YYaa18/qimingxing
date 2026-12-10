@@ -1315,6 +1315,7 @@ struct VeinCanvasView: View {
                 placeholder: "围绕脉络提问；@ 引用资料，/ 使用技能…",
                 isBusy: brainClient.isGenerating,
                 busyStatusText: brainClient.toolStatusText.isEmpty ? "正在分析并同步脉络…" : brainClient.toolStatusText,
+                accessibilityIDPrefix: "qmx.veinChat",
                 onSubmit: submitVeinChat,
                 onCancel: {
                     brainClient.cancelActiveTurn(reason: "user_cancelled")
@@ -1441,11 +1442,16 @@ struct VeinCanvasView: View {
         chatAttachments.removeAll()
         chatSelectedSkillIDs = []
 
+        let veinThreadId = ConversationThreadID.surfaceThreadID(
+            surface: "vein",
+            scopeID: map.id
+        )
         if let turnId = brainClient.sendText(
             trimmed,
             attachments: stagedAttachments,
             contextRefs: refsPayload,
-            skillIDs: stagedSkills
+            skillIDs: stagedSkills,
+            threadId: veinThreadId
         ) {
             drawerTurnIDs.append(turnId)
             pendingRefreshTurnID = turnId

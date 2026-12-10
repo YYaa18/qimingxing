@@ -53,6 +53,9 @@
 | `web.sheet-schedule-picker` | 自主任务可视化定时规则选择器 | html | experimental | 自主任务表需要可视化设置每天、工作日、每周、间隔或一次性执行规则。 |
 | `swift.connectors-settings-pane` | 连接器目录、快捷模板与自动化规则设置面板 | swiftui | experimental | 在设置窗口的“知识与扩展 > 连接器与触发器”页签中管理内置连接器目录、一键启用 5 个快捷模板、启停/删除自动化规则与查看最近触发审计日志。 |
 | `swift.today-async-approval-card` | Today Hub 事件触发异步审批卡片 | swiftui | experimental | 在 Today Hub 顶部主队列中展示由事件触发器启动且处于 waiting_approval 泊车态的后台任务，供用户核对触发来源、外发内容预览与剩余过期时间后执行单次批准或拒绝。 |
+| `swift.turn-status-lane` | 统一对话轮次状态轨道 | swiftui | experimental | 在 QuickEntry 浮条或 Workspace 对话详情中呈现单轮对话的排队、思考（含可折叠推理链）、工具调用、流式输出、完成摘要或取消/错误状态。 |
+| `swift.turn-action-bar` | 统一对话轮次操作栏 | swiftui | experimental | 在 QuickEntry 底部栏或 Workspace 回答下方提供统一的复制、沉淀为文档/表格、赞踩反馈、时间戳与打开工作区操作。 |
+| `swift.turn-renderer` | 统一对话回答渲染器 | swiftui | experimental | 在 QuickEntry（含展开历史）与 Workspace 对话流中以同一管线渲染 Markdown、代码围栏、图表/Mermaid 与行内表格。 |
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 
@@ -667,6 +670,54 @@ content.qmxCard()
 - Note: ADR-0005 硬性不变量：界面物理上不渲染任何“记住选择 / 始终允许”复选框（后端强制 allow_remember=false，每次事件触发独立审批）。
 - Note: 通过 POST /api/tasks/{task_id}/approval 写回审批决议，审批结果即时回流 Today Hub 列表。
 - Note: 尚无独立截图；reference 仅表示源码可查阅，不代表视觉验收。
+
+## swift.turn-status-lane — 统一对话轮次状态轨道
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnStatusLane.swift:TurnStatusLane`
+- Use when: 在 QuickEntry 浮条或 Workspace 对话详情中呈现单轮对话的排队、思考（含可折叠推理链）、工具调用、流式输出、完成摘要或取消/错误状态。
+- Do not use when: 页面级 loading/empty/error 状态（用 QMXPageStateView）或后台长任务执行透视时间线（用 TaskTraceXRayView）。
+- Example: `TurnStatusLane(phase: phase, toolStatusText: toolStatus, reasoningText: reasoning, reasoningElapsedSec: elapsed, compact: true)`
+- Tokens: `semantic.light.surface.list`, `semantic.dark.surface.list`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `primitive.radius.control`, `primitive.space.sm`
+- States: queued, thinking, tooling, streaming, completed-summary, reasoning-expanded, cancelled, error
+- Variants: compact, full
+- Dependencies: ConversationTurnPhase, QMXRingSpinner, QMXTheme, QMXTypography, QMXSpacing
+- Accessibility: 每个阶段同时使用图标与文字状态说明，不只依赖旋转指示器; 思考过程折叠按钮暴露明确展开/收起符号并保留全文可选中
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnStatusLane.swift` — 组件源码参考；尚无独立截图
+- Note: ADR-0006 统一对话内核共享状态原语，保证 QuickEntry 与 Workspace 状态反馈一致。
+- Note: 尚无独立截图；reference 仅表示源码可查阅。
+
+## swift.turn-action-bar — 统一对话轮次操作栏
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnActionBar.swift:TurnActionBar`
+- Use when: 在 QuickEntry 底部栏或 Workspace 回答下方提供统一的复制、沉淀为文档/表格、赞踩反馈、时间戳与打开工作区操作。
+- Do not use when: 页面顶栏导航动作或卡片协议内自定义动作按钮（卡片动作使用 QMXOutputCardView）。
+- Example: `TurnActionBar(isCopied: copied, promoteLabel: "沉淀", onCopy: copy, onPromote: promote, onRate: rate)`
+- Tokens: `semantic.light.text.secondary`, `semantic.dark.text.secondary`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `primitive.space.ms`
+- States: default, disabled, copied, promoting, promoted, rated-up, rated-down
+- Variants: quick-entry-footer, workspace-turn-footer
+- Dependencies: QMXTheme, QMXTypography, QMXSpacing
+- Accessibility: 所有操作提供清晰文字或 help 提示; 复制与沉淀完成状态同时变更图标与文案
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnActionBar.swift` — 组件源码参考；尚无独立截图
+- Note: ADR-0006 统一对话内核共享操作原语，避免 QuickEntry 与 Workspace 各自维护复制/沉淀/反馈按钮。
+- Note: 尚无独立截图；reference 仅表示源码可查阅。
+
+## swift.turn-renderer — 统一对话回答渲染器
+
+- Category: `rich-content` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnRenderer.swift:TurnRenderer`
+- Use when: 在 QuickEntry（含展开历史）与 Workspace 对话流中以同一管线渲染 Markdown、代码围栏、图表/Mermaid 与行内表格。
+- Do not use when: 可编辑文档（用 LiveDocEditorView）或非对话纯文本展示。
+- Example: `TurnRenderer(text: turn.body, turnID: turn.id, isStreaming: isLive, settledOnly: !isLive, density: .full)`
+- Tokens: `semantic.light.text.primary`, `semantic.dark.text.primary`, `semantic.light.border.hairline`, `semantic.dark.border.hairline`
+- States: streaming, settled
+- Variants: compact, full, live-streaming, settled-only
+- Dependencies: StreamingAnswerContentView, QMXMarkdownTable, MediaItem
+- Accessibility: 已落定内容保持全文可选中; 代码围栏与表格沿用 StreamingAnswerContentView 的复制与放大入口
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Conversation/TurnRenderer.swift` — 组件源码参考；尚无独立截图
+- Note: ADR-0006 统一封装 StreamingAnswerContentView，已落定轮次通过 settledOnly 跳过流式揭示器开销。
+- Note: 尚无独立截图；reference 仅表示源码可查阅。
 
 ## Reference Assets
 
