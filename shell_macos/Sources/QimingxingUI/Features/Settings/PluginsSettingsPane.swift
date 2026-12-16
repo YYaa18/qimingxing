@@ -6,6 +6,7 @@ struct PluginsSettingsPane: View {
     enum Section: Hashable {
         case installed
         case onlineStore
+        case desktopControl
     }
 
     @ObservedObject var brainClient: BrainClient
@@ -16,6 +17,7 @@ struct PluginsSettingsPane: View {
     var previewStoreCatalog: PluginStoreCatalog? = nil
     var previewSection: Section? = nil
     var previewExpandedPluginId: String? = nil
+    var previewCuaDriverManager: CuaDriverManager? = nil
 
     @StateObject private var store = PluginStoreCatalogModel()
     @State private var section: Section = .installed
@@ -61,7 +63,8 @@ struct PluginsSettingsPane: View {
             QMXSegmentedControl(
                 options: [
                     (value: Section.installed, title: "已安装"),
-                    (value: Section.onlineStore, title: "在线商店")
+                    (value: Section.onlineStore, title: "在线商店"),
+                    (value: Section.desktopControl, title: "桌面控制")
                 ],
                 selection: Binding(
                     get: { activeSection },
@@ -72,6 +75,7 @@ struct PluginsSettingsPane: View {
             switch activeSection {
             case .installed: installedSection
             case .onlineStore: onlineStoreSection
+            case .desktopControl: CuaDriverSettingsView(manager: previewCuaDriverManager)
             }
         }
         .onAppear {

@@ -19,6 +19,7 @@
 | `swift.plugin-config-form` | 插件 JSON Schema 原生配置表单 | swiftui | experimental | 在插件设置详情中投影后端受控 JSON Schema 子集，编辑 string/integer/number/boolean/enum 配置并保存或撤销。 |
 | `swift.plugins-settings-pane` | 插件安装、配置与生命周期管理面板 | swiftui | experimental | 在设置窗口的知识与扩展区域安装、启停、重新加载、回滚、卸载插件并编辑配置。 |
 | `swift.plugin-store-list` | DSH 在线插件商店卡片列表 | swiftui | experimental | 在插件设置的在线商店页签展示 DSH 上游来源、兼容性、信任等级、版本与安装或更新操作。 |
+| `swift.cua-driver-settings` | 桌面控制驱动（cua-driver）安装与授权面板 | swiftui | experimental | 在设置窗口的「插件与扩展 → 桌面控制」分段中检测、安装、重装、卸载固定版本 cua-driver 并引导系统辅助功能与屏幕录制授权。 |
 | `swift.design-system` | 原生设计系统（QMXTheme / 按钮 / 卡片） | swiftui | stable | 搭建任何原生界面时，统一获取颜色、圆角、间距、动效、按钮与卡片表面。 |
 | `swift.page-scaffold` | 原生页面与分栏骨架 | swiftui | stable | 搭建原生工作区页面、双栏工作室的 pane header，或固定尺寸的模块编辑 Sheet。 |
 | `swift.responsive-toolbar` | 响应式顶栏与折叠避让原语 | swiftui | stable | 构建 44pt 详情顶栏或 52pt 浏览工具栏，需要在 820pt 最小窗体下按 wide/medium/compact 三档降级并自动避让折叠态红绿灯。 |
@@ -89,7 +90,7 @@
 - Accessibility: 插件启停开关带插件名称语义标签; 运行、降级、隔离状态同时使用文字与颜色; 配置请求期间禁用重复操作，错误与 409 冲突提供可读反馈
 - Preview (headless): `ui-catalog/previews/swift-plugins-settings.png` — 已安装插件列表与展开操作栏深色预览（含摘要、贡献徽章与配置入口）
 - Note: 安装审批不由面板自行判定，必须消费服务端一次性 challenge。
-- Note: 在线目录通过已安装 / 在线商店分段切换；目录刷新、搜索筛选、离线缓存与在线安装更新由插件设置面板承载。
+- Note: 通过已安装 / 在线商店 / 桌面控制分段切换；在线目录刷新、搜索筛选、离线缓存、在线安装更新及桌面驱动管理均由此面板承载。
 - Note: 预览图来自 --dump-ui headless fixture；真实热启停与 Keychain 操作需安装版验收。
 
 ## swift.plugin-store-list — DSH 在线插件商店卡片列表
@@ -108,6 +109,22 @@
 - Note: 下载、完整性校验与 refresh 由本机 Brain 服务完成；Swift 不请求 source.repository 或 icon_url。
 - Note: 安装与更新均调用 POST /api/plugin-store/prepare，随后复用现有 BrainClient commit 与审批回调。
 - Note: 离线时若已有目录则保留卡片，并显示可关闭错误提示；预览图来自 --dump-ui headless fixture，不代表联网验收。
+
+## swift.cua-driver-settings — 桌面控制驱动（cua-driver）安装与授权面板
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Settings/CuaDriverSettingsView.swift:CuaDriverSettingsView`
+- Use when: 在设置窗口的「插件与扩展 → 桌面控制」分段中检测、安装、重装、卸载固定版本 cua-driver 并引导系统辅助功能与屏幕录制授权。
+- Do not use when: 由应用后台静默下载可执行文件、绕过 SHA-256 校验，或替代 Brain 的安全审批链。
+- Example: `CuaDriverSettingsView()`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.space.md`
+- States: unsupported, not-installed, busy-installing, ready, failed, log-streaming
+- Variants: unsupported, not-installed, installing, ready, failed
+- Dependencies: CuaDriverManager, CuaDriverPin, CuaDriverManifest, QMXInlineStatusBanner, QMXButtonStyle, View.qmxCard
+- Accessibility: 驱动状态同时使用图标、颜色与可读状态文案表达; 安装/卸载前提供二次确认弹窗并展示固定版本号与 SHA-256 前缀; 日志与签名标识支持文本选择复制，系统授权提供直达系统设置按钮
+- Preview (headless): `ui-catalog/previews/swift-cua-driver-settings.png` — 桌面控制驱动已就绪态深色预览（含签名标识、安装日志与系统授权入口）
+- Note: 遵循 ADR-0010：安装包内仅随附固定版本清单与安装脚本（Resources/CuaDriver），用户显式确认后由脚本执行下载、SHA-256 校验与本机证书重签名。
+- Note: 预览图来自 --dump-ui headless fixture；真实下载、重签名与 TCC 授权需真机验收。
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 
