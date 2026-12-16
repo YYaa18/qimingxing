@@ -31,7 +31,8 @@ let package = Package(
             path: "Sources/QimingxingUI",
             resources: [
                 .copy("Resources/LiveDocEditor"),
-                .copy("Resources/LiveSheetTable")
+                .copy("Resources/LiveSheetTable"),
+                .copy("Resources/CuaDriver")
             ],
             swiftSettings: qmxSwiftSettings,
             linkerSettings: [

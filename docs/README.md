@@ -48,7 +48,10 @@
 | [Provider-Agnostic Voice](adr/0004-provider-agnostic-voice.md) | ADR | accepted | 公共语音会话分层、Google Live 适配边界与语音体验增强方案 |
 | [Connector Catalog & Event Triggers](adr/0005-connector-catalog-and-event-driven-triggers.md) | ADR | proposed | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 |
 | [Unified Conversation Kernel](adr/0006-unified-conversation-kernel.md) | ADR | accepted | 统一对话内核（`thread_id == session_id`）、双表面投影与 `/api/threads` 契约 |
+| [Computer-Use & VM Sandbox](adr/0007-computer-use-and-vm-sandbox.md) | ADR | proposed | 接入 Cua 执行层（MCP / Driver）与可选 Lume VM 沙箱的安全与分层决策 |
 | [Plugin Host & Sandboxed Trust Tiers](adr/0008-plugin-host-and-sandboxed-trust-tiers.md) | ADR | accepted | 可逆插件宿主、三级信任分层、不可变代际与单调安全执行契约 |
+| [DSH-Compatible Plugin Store](adr/0009-dsh-compatible-plugin-store.md) | ADR | accepted | 独立 Public 商店仓库、官方目录、安全下载与复用本地审批 |
+| [Runtime Asset Provisioning](adr/0010-runtime-asset-distribution.md) | ADR | proposed | 可执行运行时由本地安装脚本供给：固定版本、SHA-256、本机重签名与固定路径 |
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
 
@@ -59,6 +62,7 @@
 | 文档 | 类型 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
 | [脉络级可观测性与自查框架规范](current/meridian-observability-framework-spec.md) | Spec | draft | `ComponentManifest`、`health_probe()` 与任务级脉络自查草案 |
+| [多模态桌面协同总需求（语音 × 屏幕演化画布 × Computer-Use）](current/multimodal-desktop-copilot-spec.md) | Spec | draft | 合并 ADR-0004 公共语音、屏幕演化画布（Screen Co-Canvas）与 ADR-0007 Computer-Use / Lume VM 的完整端到端需求与 M0–M4 路线图 |
 
 ## 历史与档案
 

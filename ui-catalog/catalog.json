@@ -509,12 +509,13 @@
       "related": [
         "swift.plugin-config-form",
         "swift.plugin-store-list",
+        "swift.cua-driver-settings",
         "swift.connectors-settings-pane",
         "swift.approval-sheet"
       ],
       "notes": [
         "安装审批不由面板自行判定，必须消费服务端一次性 challenge。",
-        "在线目录通过已安装 / 在线商店分段切换；目录刷新、搜索筛选、离线缓存与在线安装更新由插件设置面板承载。",
+        "通过已安装 / 在线商店 / 桌面控制分段切换；在线目录刷新、搜索筛选、离线缓存、在线安装更新及桌面驱动管理均由此面板承载。",
         "预览图来自 --dump-ui headless fixture；真实热启停与 Keychain 操作需安装版验收。"
       ],
       "verifiedAt": "2026-12-16"
@@ -599,6 +600,80 @@
         "下载、完整性校验与 refresh 由本机 Brain 服务完成；Swift 不请求 source.repository 或 icon_url。",
         "安装与更新均调用 POST /api/plugin-store/prepare，随后复用现有 BrainClient commit 与审批回调。",
         "离线时若已有目录则保留卡片，并显示可关闭错误提示；预览图来自 --dump-ui headless fixture，不代表联网验收。"
+      ],
+      "verifiedAt": "2026-12-16"
+    },
+    {
+      "id": "swift.cua-driver-settings",
+      "title": "桌面控制驱动（cua-driver）安装与授权面板",
+      "category": "workspace",
+      "kind": "component",
+      "status": "experimental",
+      "implementation": "swiftui",
+      "source": {
+        "path": "shell_macos/Sources/QimingxingUI/Features/Settings/CuaDriverSettingsView.swift",
+        "symbol": "CuaDriverSettingsView"
+      },
+      "usage": {
+        "when": "在设置窗口的「插件与扩展 → 桌面控制」分段中检测、安装、重装、卸载固定版本 cua-driver 并引导系统辅助功能与屏幕录制授权。",
+        "notWhen": "由应用后台静默下载可执行文件、绕过 SHA-256 校验，或替代 Brain 的安全审批链。",
+        "example": "CuaDriverSettingsView()"
+      },
+      "tokens": [
+        "semantic.light.surface.elevated",
+        "semantic.dark.surface.elevated",
+        "semantic.light.status.success",
+        "semantic.dark.status.success",
+        "semantic.light.status.warning",
+        "semantic.dark.status.warning",
+        "semantic.light.status.error",
+        "semantic.dark.status.error",
+        "primitive.radius.card",
+        "primitive.space.md"
+      ],
+      "variants": [
+        "unsupported",
+        "not-installed",
+        "installing",
+        "ready",
+        "failed"
+      ],
+      "states": [
+        "unsupported",
+        "not-installed",
+        "busy-installing",
+        "ready",
+        "failed",
+        "log-streaming"
+      ],
+      "dependencies": [
+        "CuaDriverManager",
+        "CuaDriverPin",
+        "CuaDriverManifest",
+        "QMXInlineStatusBanner",
+        "QMXButtonStyle",
+        "View.qmxCard"
+      ],
+      "accessibility": [
+        "驱动状态同时使用图标、颜色与可读状态文案表达",
+        "安装/卸载前提供二次确认弹窗并展示固定版本号与 SHA-256 前缀",
+        "日志与签名标识支持文本选择复制，系统授权提供直达系统设置按钮"
+      ],
+      "previews": [
+        {
+          "path": "ui-catalog/previews/swift-cua-driver-settings.png",
+          "label": "桌面控制驱动已就绪态深色预览（含签名标识、安装日志与系统授权入口）",
+          "appearance": "dark",
+          "fidelity": "headless"
+        }
+      ],
+      "related": [
+        "swift.plugins-settings-pane",
+        "swift.feedback"
+      ],
+      "notes": [
+        "遵循 ADR-0010：安装包内仅随附固定版本清单与安装脚本（Resources/CuaDriver），用户显式确认后由脚本执行下载、SHA-256 校验与本机证书重签名。",
+        "预览图来自 --dump-ui headless fixture；真实下载、重签名与 TCC 授权需真机验收。"
       ],
       "verifiedAt": "2026-12-16"
     },

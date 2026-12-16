@@ -1009,6 +1009,43 @@ enum UIPreviewDumper {
             size: CGSize(width: 680, height: 620),
             to: outputDir.appendingPathComponent("plugin_store_list.png")
         )
+        let previewCuaManager = CuaDriverManager(
+            previewStatus: .ready(
+                version: "0.73.7",
+                identifier: CuaDriverManager.signedIdentifier,
+                installedAt: "2026-12-16T07:00:00Z",
+                usesLocalCertificate: true
+            ),
+            previewPin: CuaDriverPin(
+                version: "0.73.7",
+                tag: "cua-driver-rs-v0.73.7",
+                asset: "cua-driver-rs-0.73.7-darwin-universal-binary.tar.gz",
+                url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-universal-binary.tar.gz",
+                sha256: "5a20e20d1decb87a411edbc9bacc5da3496761abd09033a50fba56fe5876c9b9",
+                minMacOS: "14.0"
+            ),
+            previewLogLines: [
+                "macOS 15.3 ✓",
+                "架构 arm64 ✓（使用 darwin-universal 资产）",
+                "SHA-256 ✓",
+                "已用本机证书重签名：Qimingxing Local Code Signing",
+                "签名标识：com.qimingxing.runtime.cua-driver ✓"
+            ]
+        )
+        render(
+            ScrollView {
+                PluginsSettingsPane(
+                    brainClient: client,
+                    previewPlugins: previewPluginItems,
+                    previewSection: .desktopControl,
+                    previewCuaDriverManager: previewCuaManager
+                )
+                .padding(QMXSpacing.lg)
+            }
+            .background(QMXTheme.surface),
+            size: CGSize(width: 680, height: 620),
+            to: outputDir.appendingPathComponent("cua_driver_settings.png")
+        )
 
         // 5. Approval Modal
         let aprItem = PendingApprovalItem(
