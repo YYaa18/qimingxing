@@ -37,9 +37,9 @@ struct ChineseIMETextView: NSViewRepresentable {
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
-        // Keep one stable optical inset. Recomputing it from the live height
-        // made the whole text block move on every keystroke and panel resize.
-        tv.textContainerInset = NSSize(width: 0, height: 20)
+        // Keep one stable optical inset so the 17pt single-line baseline centers cleanly
+        // inside the 68pt input row alongside the 19pt brand mark and 26pt keycaps.
+        tv.textContainerInset = NSSize(width: 0, height: 23)
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true
         tv.textContainer?.containerSize = NSSize(
