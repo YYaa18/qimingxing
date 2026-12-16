@@ -97,8 +97,10 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
                     guard panel.isVisible else { return }
                     guard NSApp.keyWindow == nil || NSApp.keyWindow === panel else { return }
                     panel.makeKeyAndOrderFront(nil)
-                    self.inputState.focusRequestToken = UUID()
-                    NotificationCenter.default.post(name: .qmxFocusComposer, object: nil)
+                    if !self.inputState.isPaletteDrawerOpen {
+                        self.inputState.focusRequestToken = UUID()
+                        NotificationCenter.default.post(name: .qmxFocusComposer, object: nil)
+                    }
                 }
             }
         )
@@ -119,8 +121,10 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
                         return
                     }
                     panel.makeKey()
-                    self.inputState.focusRequestToken = UUID()
-                    NotificationCenter.default.post(name: .qmxFocusComposer, object: nil)
+                    if !self.inputState.isPaletteDrawerOpen {
+                        self.inputState.focusRequestToken = UUID()
+                        NotificationCenter.default.post(name: .qmxFocusComposer, object: nil)
+                    }
                 }
             }
         )

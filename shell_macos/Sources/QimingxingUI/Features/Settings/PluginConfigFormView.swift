@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Native projection of the backend's controlled JSON Schema subset. Secret
@@ -83,14 +84,18 @@ struct PluginConfigFormView: View {
                 case .number:
                     numberField(field, integer: false)
                 case .string:
-                    QMXInputField(
-                        label: fieldLabel(field),
-                        placeholder: field.defaultValue?.displayText ?? "未设置",
-                        text: Binding(
-                            get: { draft.values[field.name]?.stringValue ?? "" },
-                            set: { draft.setValue(field, value: .string($0)) }
+                    if field.isDirectoryPathField {
+                        directoryField(field)
+                    } else {
+                        QMXInputField(
+                            label: fieldLabel(field),
+                            placeholder: field.defaultValue?.displayText ?? "未设置",
+                            text: Binding(
+                                get: { draft.values[field.name]?.stringValue ?? "" },
+                                set: { draft.setValue(field, value: .string($0)) }
+                            )
                         )
-                    )
+                    }
                 case .unsupported:
                     EmptyView()
                 }
@@ -107,6 +112,58 @@ struct PluginConfigFormView: View {
                 }
             }
         }
+    }
+
+    private func directoryField(_ field: PluginSchemaField) -> some View {
+        let currentPath = draft.values[field.name]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+            HStack(alignment: .bottom, spacing: QMXSpacing.sm) {
+                QMXInputField(
+                    label: fieldLabel(field),
+                    placeholder: field.defaultValue?.displayText ?? "请选择可访问目录",
+                    text: Binding(
+                        get: { draft.values[field.name]?.stringValue ?? "" },
+                        set: { draft.setValue(field, value: .string($0)) }
+                    ),
+                    mono: true
+                )
+                Button("选择目录…") {
+                    chooseDirectory(for: field)
+                }
+                .buttonStyle(.qmxSecondary)
+                .disabled(isSaving)
+            }
+            if !currentPath.isEmpty {
+                let exists = FileManager.default.fileExists(atPath: (currentPath as NSString).expandingTildeInPath)
+                Label(
+                    exists
+                        ? "预览访问范围：插件仅可读取 \(currentPath) 及其子目录"
+                        : "当前路径不存在，请重新选择有效目录",
+                    systemImage: exists ? "folder.badge.gearshape" : "exclamationmark.triangle"
+                )
+                .font(QMXTypography.caption)
+                .foregroundStyle(exists ? QMXTheme.textSecondary : QMXTheme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("未选择目录前，插件不会访问任何本地文件。")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+        }
+    }
+
+    private func chooseDirectory(for field: PluginSchemaField) {
+        let panel = NSOpenPanel()
+        panel.title = "选择插件可访问的目录"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        if let existing = draft.values[field.name]?.stringValue, !existing.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: (existing as NSString).expandingTildeInPath)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        draft.setValue(field, value: .string(url.path))
     }
 
     private func numberField(_ field: PluginSchemaField, integer: Bool) -> some View {

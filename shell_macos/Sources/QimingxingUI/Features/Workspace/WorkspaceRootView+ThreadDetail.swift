@@ -157,11 +157,14 @@ extension WorkspaceRootView {
                                 let viewportHeight = scrollViewportGeo.size.height
                                 ScrollView {
                                     if thread.turns.isEmpty {
-                                        newThreadEmptyWelcome(thread)
-                                            .padding(.horizontal, lanePadding)
-                                            .padding(.top, 72)
-                                            .frame(maxWidth: laneMaxWidth, alignment: .center)
-                                            .frame(maxWidth: .infinity, alignment: .center)
+                                        VStack(spacing: 0) {
+                                            Spacer(minLength: 24)
+                                            newThreadEmptyWelcome(thread)
+                                                .padding(.horizontal, lanePadding)
+                                                .padding(.bottom, 16)
+                                                .frame(maxWidth: laneMaxWidth, alignment: .center)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: max(220, viewportHeight - 12), alignment: .bottom)
                                     } else {
                                         LazyVStack(alignment: .leading, spacing: 26) {
                                             ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
@@ -297,21 +300,14 @@ extension WorkspaceRootView {
             "总结我最近的文档与待办",
             "对比两个方案的优缺点",
         ]
-        return VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(QMXTheme.spaceConversations.opacity(0.12))
-                    .frame(width: 54, height: 54)
-                MorningStarMark(size: 28, color: QMXTheme.spaceConversations)
-            }
-
-            VStack(spacing: 5) {
+        return VStack(spacing: 12) {
+            VStack(spacing: 4) {
                 Text("开始一段新对话")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("在这里持续多轮探讨、引用本地资料，随时可将回答保存为文档。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                Text("支持引用本地资料或直接点选下方示例开始")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
             }
 
             HStack(spacing: 8) {
@@ -320,10 +316,11 @@ extension WorkspaceRootView {
                         submitThreadFollowUp(prompt, from: thread)
                     } label: {
                         Text(prompt)
-                            .font(.system(size: 12.5))
+                            .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
                             .padding(.horizontal, 12)
-                            .frame(height: 30)
+                            .frame(height: 28)
                             .background(
                                 Capsule().fill(QMXTheme.surfaceRaised)
                             )
@@ -335,7 +332,6 @@ extension WorkspaceRootView {
                     .disabled(brainClient.isGenerating)
                 }
             }
-            .padding(.top, 6)
         }
     }
 
@@ -686,8 +682,9 @@ extension WorkspaceRootView {
                         )
                     }
 
-                    // Unified TurnActionBar beneath assistant reply
-                    if hasAnswer && !isStreamingThisTurn {
+                    // Unified TurnActionBar beneath assistant reply (supports text, card-only, and mixed turns)
+                    let hasExportableContent = hasAnswer || !(turn.cards?.isEmpty ?? true)
+                    if hasExportableContent && !isStreamingThisTurn {
                         TurnActionBar(
                             isCopied: isCopied,
                             isPromoting: isPromoting,
@@ -695,7 +692,13 @@ extension WorkspaceRootView {
                             timestampText: timeLabel(turn.updatedAt),
                             promoteLabel: "保存为文档",
                             onCopy: {
-                                copyToPasteboard(QMXCardMarkers.strip(turn.body))
+                                let exported = TurnExportFormatter.format(
+                                    prompt: turn.prompt,
+                                    body: turn.body,
+                                    cards: turn.cards ?? [],
+                                    sources: turn.sources ?? []
+                                )
+                                copyToPasteboard(exported.plainCopyText)
                                 copiedTurnID = turn.id
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                                     if copiedTurnID == turn.id { copiedTurnID = nil }
@@ -799,25 +802,19 @@ extension WorkspaceRootView {
         promotingTurnID = turn.id
         defer { promotingTurnID = nil }
 
-        let cleanBody = QMXCardMarkers.strip(turn.body).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanBody.isEmpty else { return }
-
-        let rawTitle = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = rawTitle.isEmpty
-            ? "对话沉淀"
-            : (rawTitle.count <= 48 ? rawTitle : String(rawTitle.prefix(48)))
-        let markdown: String
-        if cleanBody.hasPrefix("# ") {
-            markdown = cleanBody + "\n"
-        } else {
-            markdown = "# \(title)\n\n\(cleanBody)\n"
-        }
+        let exported = TurnExportFormatter.format(
+            prompt: turn.prompt,
+            body: turn.body,
+            cards: turn.cards ?? [],
+            sources: turn.sources ?? []
+        )
+        guard !exported.markdown.isEmpty else { return }
 
         if let created = await store.createWikiPage(
-            title: title,
+            title: exported.title,
             kind: "doc",
-            markdown: markdown,
-            origin: "ai"
+            markdown: exported.markdown,
+            origin: exported.origin
         ) {
             selectedWikiTag = ""
             selectedOriginFilter = ""

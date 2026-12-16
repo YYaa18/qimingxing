@@ -92,6 +92,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "voice", "privacy": return .voicePrivacy
         case "knowledge", "wiki", "sandbox": return .knowledge
         case "skills", "skill": return .skills
+        case "plugins", "plugin": return .plugins
         case "shortcuts": return .shortcuts
         case "browser": return .browser
         case "mcp": return .mcp

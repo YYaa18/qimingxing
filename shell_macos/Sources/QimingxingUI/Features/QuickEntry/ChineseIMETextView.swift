@@ -64,6 +64,10 @@ struct ChineseIMETextView: NSViewRepresentable {
         ) { [weak tv] _ in
             Task { @MainActor [weak tv] in
                 guard let tv, let window = tv.window else { return }
+                // Respect active auxiliary editors (e.g. command/context palette search box).
+                if let responder = window.firstResponder as? NSTextView, responder !== tv {
+                    return
+                }
                 NSApp.activate(ignoringOtherApps: true)
                 window.makeKey()
                 window.makeFirstResponder(tv)
@@ -104,6 +108,9 @@ struct ChineseIMETextView: NSViewRepresentable {
             context.coordinator.lastFocusToken = focusToken
             DispatchQueue.main.async { [weak tv] in
                 guard let tv, let window = tv.window else { return }
+                if let responder = window.firstResponder as? NSTextView, responder !== tv {
+                    return
+                }
                 window.makeFirstResponder(tv)
             }
         }

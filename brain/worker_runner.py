@@ -1435,7 +1435,14 @@ class WorkerRunMixin:
                 rework_usages.extend(verify_stage.rework_usages)
                 phase_routing_used = verify_stage.phase_routing_used
                 exec_usage_slot = verify_stage.exec_usage_slot
-                checkpoint = verify_stage.checkpoint
+                checkpoint = await _checkpoint_with(
+                    {
+                        "verification": {
+                            "status": "passed" if verify_ok else "failed",
+                            "issues": [str(item) for item in (verify_issues or []) if str(item).strip()],
+                        }
+                    }
+                )
                 summary_text = clean_result_narration(summary_text)
                 if verify_ok:
                     summary_text = fallback_summary_from_deliverables(

@@ -416,7 +416,8 @@ final class ApprovalSheetController {
         win.level = .floating
         win.isMovableByWindowBackground = true
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        win.setContentSize(NSSize(width: 440, height: 372))
+        let isPluginInstall = queueModel.currentItem?.toolName == "plugin_install"
+        win.setContentSize(NSSize(width: isPluginInstall ? 480 : 440, height: isPluginInstall ? 496 : 404))
         win.center()
         if windowCoordinator == nil {
             NSApp.activate(ignoringOtherApps: true)
@@ -566,12 +567,14 @@ struct ApprovalModalView: View {
                 } else {
                     detailsCard
                     rememberRow
+                    Divider().opacity(0.55)
                     actionButtons
+                        .layoutPriority(1)
                 }
             }
             .padding(20)
         }
-        .frame(width: 440)
+        .frame(width: item.toolName == "plugin_install" ? 480 : 440)
         .clipShape(RoundedRectangle(cornerRadius: QMXTheme.approvalRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: QMXTheme.approvalRadius, style: .continuous)
@@ -621,7 +624,7 @@ struct ApprovalModalView: View {
                     .buttonStyle(.plain)
 
                     Text("\(queueIndex + 1) / \(queueTotal)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textSecondary)
                         .monospacedDigit()
 
@@ -692,9 +695,13 @@ struct ApprovalModalView: View {
                 }
             }
             .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: 160)
+        .frame(
+            minHeight: item.toolName == "plugin_install" ? 180 : 100,
+            maxHeight: item.toolName == "plugin_install" ? 272 : 176
+        )
+        .clipShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
         .background(
             RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
                 .fill(QMXTheme.surface)
@@ -1009,21 +1016,26 @@ struct PluginInstallApprovalView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("确认安装 \(scan.pluginId)")
-                    .font(QMXTypography.sectionTitle)
+                .font(QMXTypography.sectionTitle)
                 .foregroundStyle(QMXTheme.textPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 PluginInstallScanCard(scan: scan)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 320)
+            .frame(minHeight: 180, maxHeight: 320)
+            .clipShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
             if !errorMessage.isEmpty {
                 Text(errorMessage)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Divider().opacity(0.55)
             HStack(spacing: 10) {
-                ApprovalButton(title: "取消", isPrimary: false, haptic: .generic, action: onCancel)
+                ApprovalButton(title: "拒绝 Esc", isPrimary: false, haptic: .generic, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
                     .disabled(isBusy)
                 Spacer()
                 if scan.trustTier.requiresHold {
@@ -1036,9 +1048,10 @@ struct PluginInstallApprovalView: View {
                     .disabled(isBusy)
                 }
             }
+            .layoutPriority(1)
         }
         .padding(16)
-        .frame(width: 460)
+        .frame(width: 480)
         .onAppear {
             holdDriver.reset()
             holdDriver.onApprove = { if !isBusy { onApprove() } }

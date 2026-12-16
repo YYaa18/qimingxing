@@ -58,6 +58,7 @@ class PluginPatch(BaseModel):
 
     enabled: bool = False
     approved_sha256: str | None = None
+    approved_permissions: dict[str, Any] | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("approved_sha256")
@@ -66,6 +67,16 @@ class PluginPatch(BaseModel):
         if value is not None and not _DIGEST_RE.fullmatch(value):
             raise ValueError("approved_sha256 must be a lowercase SHA-256 digest")
         return value
+
+    @field_validator("approved_permissions")
+    @classmethod
+    def validate_permissions_json(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        clean = _strict_json(value, label="plugin patch approved_permissions")
+        if not isinstance(clean, dict):
+            raise ValueError("plugin patch approved_permissions must be an object")
+        return clean
 
     @field_validator("config")
     @classmethod
@@ -267,6 +278,7 @@ class PluginPatchStore:
         expected_revision: int,
         enabled: bool | None = None,
         approved_sha256: str | None | object = UNSET,
+        approved_permissions: Mapping[str, Any] | None | object = UNSET,
         config: Mapping[str, Any] | None = None,
         secret_values: Mapping[str, str] | None = None,
         clear_secrets: tuple[str, ...] = (),
@@ -357,6 +369,11 @@ class PluginPatchStore:
                 new_patch = previous.model_copy(update={
                     "enabled": previous.enabled if enabled is None else enabled,
                     "approved_sha256": previous.approved_sha256 if approved_sha256 is UNSET else approved_sha256,
+                    "approved_permissions": (
+                        previous.approved_permissions
+                        if approved_permissions is UNSET
+                        else (dict(approved_permissions) if isinstance(approved_permissions, Mapping) else None)
+                    ),
                     "config": new_config,
                 })
                 try:

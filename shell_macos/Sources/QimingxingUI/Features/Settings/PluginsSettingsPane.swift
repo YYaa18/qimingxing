@@ -23,6 +23,7 @@ struct PluginsSettingsPane: View {
     @State private var section: Section = .installed
 
     @State private var plugins: [PluginListItem] = []
+    @State private var pluginCommands: [PluginCommandItem] = []
     @State private var isLoading = false
     @State private var loadError: PluginAPIError?
     @State private var actionError: PluginAPIError?
@@ -32,6 +33,7 @@ struct PluginsSettingsPane: View {
     @State private var draft: PluginConfigFormDraft?
     @State private var isInstalling = false
     @State private var uninstallTarget: PluginListItem?
+    @State private var tryOutDirectoryByPlugin: [String: String] = [:]
     @State private var isRefreshingStore = false
     @State private var busyStorePluginId: String?
     @State private var isPreparingStoreInstall = false
@@ -400,7 +402,9 @@ struct PluginsSettingsPane: View {
     private func pluginCard(_ plugin: PluginListItem) -> some View {
         let expanded = expandedPluginId == plugin.pluginId
         let busy = busyPluginId == plugin.pluginId
+        let example = plugin.usageExample(commands: pluginCommands)
         return VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+            // 首屏顶行：中文名称、状态、启用开关与详情入口（版本/哈希/ID 收进详情）
             HStack(alignment: .center, spacing: QMXSpacing.sm) {
                 Image(systemName: "puzzlepiece.extension")
                     .font(QMXTypography.rowTitle)
@@ -410,22 +414,17 @@ struct PluginsSettingsPane: View {
                         Text(plugin.displayName)
                             .font(QMXTypography.cardTitle)
                             .foregroundStyle(QMXTheme.textPrimary)
-                        Text(plugin.trustTierLabel)
-                            .font(QMXTypography.caption)
-                            .foregroundStyle(QMXTheme.textSecondary)
                         Text(plugin.statusLabel)
                             .font(QMXTypography.caption)
                             .foregroundStyle(statusColor(plugin))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(statusColor(plugin).opacity(0.12), in: Capsule())
                     }
-                    HStack(spacing: QMXSpacing.sm) {
-                        Text(plugin.pluginId)
-                            .font(QMXTypography.monoLabel)
-                            .foregroundStyle(QMXTheme.textTertiary)
-                        if !plugin.version.isEmpty { Text("v\(plugin.version)") }
-                        if plugin.revision > 0 { Text("版本 \(plugin.revision)") }
-                    }
-                    .font(QMXTypography.caption)
-                    .foregroundStyle(QMXTheme.textTertiary)
+                    Text(plugin.purposeText)
+                        .font(QMXTypography.body)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: QMXSpacing.sm)
                 Toggle("", isOn: Binding(
@@ -443,41 +442,175 @@ struct PluginsSettingsPane: View {
                         actionError = nil
                     }
                 } label: {
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(QMXTypography.label)
-                        .foregroundStyle(QMXTheme.textTertiary)
+                    HStack(spacing: 4) {
+                        Text(expanded ? "收起详情" : "详情")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "收起配置" : "展开配置")
+                .accessibilityLabel(expanded ? "收起详情" : "展开详情")
             }
 
-            if !plugin.summary.isEmpty {
-                Text(plugin.summary)
-                    .font(QMXTypography.body)
-                    .foregroundStyle(QMXTheme.textSecondary)
+            // 首屏可访问范围
+            HStack(spacing: 6) {
+                Image(systemName: plugin.needsDirectoryConfiguration ? "folder.badge.questionmark" : "lock.shield")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(plugin.needsDirectoryConfiguration ? QMXTheme.warning : QMXTheme.textTertiary)
+                Text("可访问范围：\(plugin.accessibleScopeSummary)")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(plugin.needsDirectoryConfiguration ? QMXTheme.warning : QMXTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if plugin.needsDirectoryConfiguration {
+                    Button("选择目录…") {
+                        openDirectoryConfig(for: plugin)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(busy)
+                }
             }
 
-            if !plugin.contributesSummary.badges.isEmpty {
-                Text(plugin.contributesSummary.badges.joined(separator: " · "))
+            // 首屏使用示例与快捷试用入口
+            HStack(spacing: QMXSpacing.sm) {
+                if let example {
+                    HStack(spacing: 5) {
+                        Text("示例")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text(example.display)
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(QMXTheme.surfaceMuted.opacity(0.65), in: RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
+                    }
+                } else if !plugin.contributesSummary.badges.isEmpty {
+                    Text("提供能力：\(plugin.contributesSummary.badges.joined(separator: " · "))")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+
+                Spacer(minLength: QMXSpacing.sm)
+
+                if !plugin.enabled && !plugin.isQuarantined {
+                    Button("启用以试用") {
+                        Task { await setEnabled(plugin, enabled: true) }
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(busy || isInstalling)
+                } else if plugin.isActive, !plugin.needsDirectoryConfiguration, let example {
+                    if plugin.isFileSearchPlugin && plugin.primaryDirectoryField == nil {
+                        Button("选择目录…") {
+                            chooseTryOutDirectory(for: plugin)
+                        }
+                        .buttonStyle(.qmxSecondary)
+                        .disabled(busy)
+                    }
+                    Button("试用") {
+                        if let dir = tryOutDirectoryByPlugin[plugin.pluginId], !dir.isEmpty {
+                            let prefill = "请使用「\(plugin.displayName)」在目录 \(dir) 中搜索文件："
+                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: prefill)
+                        } else {
+                            NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: example.prefill)
+                        }
+                    }
+                    .buttonStyle(.qmxProminent)
+                    .disabled(busy)
+                } else if plugin.isActive && plugin.hasConfigurableFields && !expanded {
+                    Button("配置范围") {
+                        openDirectoryConfig(for: plugin)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                    .disabled(busy)
+                }
+            }
+
+            if let previewDir = tryOutDirectoryByPlugin[plugin.pluginId], !previewDir.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.badge.gearshape")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.accent)
+                    Text("试用目录预览：仅检索 \(previewDir)")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Button("清除") {
+                        tryOutDirectoryByPlugin.removeValue(forKey: plugin.pluginId)
+                    }
+                    .buttonStyle(.plain)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
+                }
             }
 
-            if plugin.isQuarantined || plugin.isDegraded || !plugin.error.isEmpty {
+            if plugin.isQuarantined || plugin.isDegraded || plugin.needsPermissionReconfirmation {
                 Label(
-                    plugin.error.isEmpty
-                        ? (plugin.isQuarantined ? "完整性校验失败，插件已隔离。" : "插件连续异常，已自动降级。")
-                        : plugin.error,
+                    plugin.needsPermissionReconfirmation
+                        ? plugin.error
+                        : (plugin.isQuarantined ? "完整性校验失败，插件已隔离。展开详情查看原因或回滚。" : "插件连续异常，已自动降级。展开详情查看日志并重载。"),
                     systemImage: plugin.isQuarantined ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"
                 )
                 .font(QMXTypography.caption)
-                .foregroundStyle(QMXTheme.danger)
+                .foregroundStyle(plugin.needsPermissionReconfirmation ? QMXTheme.warning : QMXTheme.danger)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
+            // 详情区：配置、版本、哈希、日志与运维操作
             if expanded {
                 Divider().opacity(0.5)
+
+                if !plugin.hasConfigurableFields {
+                    Text("此插件无需额外配置。")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                } else if let current = draft, current.plugin.pluginId == plugin.pluginId {
+                    PluginConfigFormView(draft: current, isSaving: busy) { update in
+                        Task { await save(plugin, update: update) }
+                    } onCancel: {
+                        draft = nil
+                    }
+                } else {
+                    Button(plugin.primaryDirectoryField != nil ? "编辑可访问目录与配置" : "编辑配置") {
+                        draft = PluginConfigFormDraft(plugin: plugin)
+                    }
+                    .buttonStyle(.qmxSecondary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("技术详情")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                    HStack(spacing: QMXSpacing.sm) {
+                        Text("ID：\(plugin.pluginId)")
+                        if !plugin.version.isEmpty { Text("版本：v\(plugin.version)") }
+                        if plugin.revision > 0 { Text("修订：\(plugin.revision)") }
+                        Text("等级：\(plugin.trustTierLabel)")
+                    }
+                    .font(QMXTypography.monoLabel)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    if !plugin.generationHash.isEmpty {
+                        Text("校验哈希：\(plugin.generationHash.prefix(16))…")
+                            .font(QMXTypography.monoLabel)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    if !plugin.error.isEmpty {
+                        Label("最近日志：\(plugin.error)", systemImage: "exclamationmark.triangle.fill")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, QMXSpacing.xs)
+
                 HStack(spacing: QMXSpacing.sm) {
                     Button("重新加载") { Task { await reload(plugin) } }
                         .buttonStyle(.qmxSecondary)
@@ -490,29 +623,29 @@ struct PluginsSettingsPane: View {
                         .buttonStyle(.qmxDestructive)
                         .disabled(busy)
                 }
-                if !plugin.hasConfigurableFields {
-                    Text("此插件无需额外配置。")
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .padding(.top, QMXSpacing.xs)
-                } else if let current = draft, current.plugin.pluginId == plugin.pluginId {
-                    PluginConfigFormView(draft: current, isSaving: busy) { update in
-                        Task { await save(plugin, update: update) }
-                    } onCancel: {
-                        draft = nil
-                    }
-                    .padding(.top, QMXSpacing.xs)
-                } else {
-                    Button("编辑配置") {
-                        draft = PluginConfigFormDraft(plugin: plugin)
-                    }
-                    .buttonStyle(.qmxSecondary)
-                    .padding(.top, QMXSpacing.xs)
-                }
+                .padding(.top, QMXSpacing.xs)
             }
         }
         .padding(QMXSpacing.md)
         .qmxCard(fill: plugin.isActive ? QMXTheme.listSurface : QMXTheme.surface.opacity(0.6))
+    }
+
+    private func openDirectoryConfig(for plugin: PluginListItem) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            expandedPluginId = plugin.pluginId
+            draft = PluginConfigFormDraft(plugin: plugin)
+            actionError = nil
+        }
+    }
+
+    private func chooseTryOutDirectory(for plugin: PluginListItem) {
+        let panel = NSOpenPanel()
+        panel.title = "选择试用检索目录"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        tryOutDirectoryByPlugin[plugin.pluginId] = url.path
     }
 
     private func statusColor(_ plugin: PluginListItem) -> Color {
@@ -624,9 +757,13 @@ struct PluginsSettingsPane: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            plugins = try await brainClient.fetchPlugins().sorted {
+            async let fetchedPlugins = brainClient.fetchPlugins()
+            async let fetchedCommands = brainClient.fetchPluginCommands()
+            let (list, commands) = (try await fetchedPlugins, await fetchedCommands)
+            plugins = list.sorted {
                 $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
             }
+            pluginCommands = commands
             loadError = nil
             actionError = nil
         } catch let error as PluginAPIError {

@@ -102,6 +102,14 @@ struct PluginSchemaField: Identifiable, Equatable, Sendable {
     var id: String { path }
 
     var label: String { title.isEmpty ? name : title }
+
+    /// Detects directory/path configuration fields so the macOS UI can offer a native directory picker.
+    var isDirectoryPathField: Bool {
+        guard case .string = kind, !isSecret else { return false }
+        let combined = "\(name) \(title) \(description)".lowercased()
+        let tokens = ["dir", "folder", "root_path", "search_path", "base_path", "allowed_path", "workspace_path", "目录", "文件夹"]
+        return tokens.contains { combined.contains($0) }
+    }
 }
 
 struct PluginConfigSchema: Equatable, Sendable {
@@ -318,6 +326,147 @@ struct PluginListItem: Identifiable, Equatable, Sendable {
         case "in_process_trusted": return "T2 · 进程内受信"
         default: return "未知信任等级"
         }
+    }
+
+    var purposeText: String {
+        let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if !contributesSummary.badges.isEmpty {
+            return "提供 \(contributesSummary.badges.joined(separator: "、")) 能力"
+        }
+        return "本地扩展插件"
+    }
+
+    var primaryDirectoryField: PluginSchemaField? {
+        configSchema.fields.first(where: \.isDirectoryPathField)
+    }
+
+    var configuredDirectoryPath: String? {
+        if let field = primaryDirectoryField,
+           let val = config[field.name]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !val.isEmpty {
+            return val
+        }
+        for (key, value) in config {
+            let lower = key.lowercased()
+            if (lower.contains("dir") || lower.contains("folder") || lower.contains("path")),
+               let str = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !str.isEmpty {
+                return str
+            }
+        }
+        return nil
+    }
+
+    var needsDirectoryConfiguration: Bool {
+        primaryDirectoryField != nil && configuredDirectoryPath == nil
+    }
+
+    private func permissionStringValues(for keys: [String]) -> [String] {
+        var result: [String] = []
+        for key in keys {
+            guard let val = permissions[key] else { continue }
+            switch val {
+            case .array(let items):
+                for item in items {
+                    let s = item.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !s.isEmpty, !result.contains(s) { result.append(s) }
+                }
+            case .string(let s):
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, !result.contains(trimmed) { result.append(trimmed) }
+            default:
+                break
+            }
+        }
+        return result
+    }
+
+    private static func prettyPath(_ raw: String) -> String {
+        let home = NSHomeDirectory()
+        return raw.hasPrefix(home) ? "~" + raw.dropFirst(home.count) : raw
+    }
+
+    var isFileSearchPlugin: Bool {
+        let lower = "\(pluginId) \(name) \(title) \(summary)".lowercased()
+        return lower.contains("fs_search") || lower.contains("file-search")
+            || lower.contains("file_search") || lower.contains("文件检索") || lower.contains("文件搜索")
+    }
+
+    var needsPermissionReconfirmation: Bool {
+        error.contains("历史授权记录缺失") || error.contains("重新确认")
+    }
+
+    /// Human-readable Chinese scope summary shown on the plugin card's first screen.
+    var accessibleScopeSummary: String {
+        if needsPermissionReconfirmation {
+            return "历史授权记录缺失，请重新确认可访问范围"
+        }
+        var parts: [String] = []
+        if let dir = configuredDirectoryPath {
+            parts.append("已配置目录：\(Self.prettyPath(dir))")
+        } else if primaryDirectoryField != nil {
+            parts.append("尚未授权访问目录（请先选择目录）")
+        }
+
+        let readable = permissionStringValues(for: ["readable_paths", "fs_read"]).map(Self.prettyPath)
+        if !readable.isEmpty {
+            parts.append("可读目录：\(readable.joined(separator: "、"))")
+        }
+        let writable = permissionStringValues(for: ["writable_paths", "fs_write"]).map(Self.prettyPath)
+        if !writable.isEmpty {
+            parts.append("可写目录：\(writable.joined(separator: "、"))")
+        }
+
+        let domains = permissionStringValues(for: ["allowed_domains"])
+        let allowNetwork = permissions["allow_network"]?.boolValue ?? false
+        if !domains.isEmpty {
+            parts.append("外联域名：\(domains.joined(separator: "、"))")
+        } else if allowNetwork {
+            parts.append("联网范围：允许外网访问")
+        } else if let network = permissions["network"] {
+            let text = network.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty && text != "false" && text != "[]" {
+                parts.append("联网范围：\(text)")
+            }
+        }
+
+        let hostCaps = permissionStringValues(for: ["host_capabilities"])
+        if !hostCaps.isEmpty {
+            parts.append("宿主能力：\(hostCaps.joined(separator: "、"))")
+        }
+
+        if parts.isEmpty {
+            return trustTier == "declarative"
+                ? "仅本地只读声明能力，不访问系统目录或外网"
+                : "仅在已授权范围内运行，未申请额外目录或联网权限"
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    func usageExample(commands: [PluginCommandItem]) -> (display: String, prefill: String)? {
+        let owned = commands.filter { !$0.core && $0.pluginId == pluginId }
+        if let first = owned.first {
+            let hint = first.inputHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = hint.isEmpty ? first.invocationText : "\(first.invocationText) \(hint)"
+            return (display: display, prefill: "\(first.invocationText) ")
+        }
+        if contributesSummary.tools > 0 || contributesSummary.skills > 0 || contributesSummary.connectors > 0 {
+            let lower = "\(pluginId) \(name) \(title) \(summary)".lowercased()
+            let isFileSearch = lower.contains("fs_search") || lower.contains("file-search")
+                || lower.contains("file_search") || lower.contains("文件检索") || lower.contains("文件搜索")
+            if isFileSearch {
+                return (
+                    display: "对话调用：用「\(displayName)」搜索指定目录中的文件",
+                    prefill: "请使用「\(displayName)」帮我搜索目录中的文件："
+                )
+            }
+            return (
+                display: "对话调用：用「\(displayName)」处理当前任务",
+                prefill: "请使用「\(displayName)」帮我"
+            )
+        }
+        return nil
     }
 
     static func parse(_ raw: [String: Any]) -> PluginListItem? {

@@ -218,12 +218,20 @@ final class QMXTextView: NSTextView {
         }
     }
 
+    private static let accessiblePlaceholderColor = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        // Meets WCAG AA >= 4.5:1 on both #FFFFFF light surface (~7.0:1) and #17171A dark surface (~7.1:1).
+        return isDark
+            ? NSColor(srgbRed: 0xA1 / 255.0, green: 0xA1 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 0x59 / 255.0, green: 0x59 / 255.0, blue: 0x62 / 255.0, alpha: 1.0)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if string.isEmpty, !placeholder.isEmpty {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font ?? NSFont.systemFont(ofSize: 17),
-                .foregroundColor: NSColor.tertiaryLabelColor
+                .foregroundColor: Self.accessiblePlaceholderColor
             ]
             // The text container inset is what centers an empty single-line
             // composer, so the placeholder shares the caret's baseline.

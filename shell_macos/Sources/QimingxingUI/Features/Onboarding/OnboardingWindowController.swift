@@ -138,6 +138,39 @@ private struct OnboardingProviderPreset: Identifiable {
     let placeholder: String
 }
 
+// MARK: - Welcome Action Plan (Unconfigured vs Configured)
+
+struct OnboardingActionPlan: Equatable {
+    let hasConfiguredModel: Bool
+    let statusBadgeText: String
+    let primaryActionTitle: String
+    let topRightActionTitle: String
+    let canSkipSetup: Bool
+
+    static func resolve(profiles: [ProfileMeta], activeProfile: String, keySaved: Bool) -> OnboardingActionPlan {
+        let configured = keySaved || !profiles.isEmpty
+        if configured {
+            let modelName = profiles.first(where: { $0.name == activeProfile })?.displayModelName
+                ?? profiles.first?.displayModelName
+                ?? "已接入模型"
+            return OnboardingActionPlan(
+                hasConfiguredModel: true,
+                statusBadgeText: "模型已就绪 · \(modelName)（真实处理）",
+                primaryActionTitle: "继续上次工作",
+                topRightActionTitle: "调整模型配置",
+                canSkipSetup: false
+            )
+        }
+        return OnboardingActionPlan(
+            hasConfiguredModel: false,
+            statusBadgeText: "未配置模型 · 可先看本地示例或跳过配置",
+            primaryActionTitle: "用自己的资料开始",
+            topRightActionTitle: "跳过配置，直接进入",
+            canSkipSetup: true
+        )
+    }
+}
+
 // MARK: - Editorial Welcome Root View
 
 private struct OnboardingRootView: View {
@@ -147,6 +180,7 @@ private struct OnboardingRootView: View {
     @AppStorage(QMXAppearanceMode.defaultsKey) private var appearanceModeRaw: String = QMXAppearanceMode.system.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSetupStage = false
+    @State private var showSampleStage = false
     @State private var appeared = false
     @State private var hoveredButtonID: String? = nil
 
@@ -200,8 +234,26 @@ private struct OnboardingRootView: View {
         presets.first(where: { $0.id == selectedProviderID }) ?? presets[0]
     }
 
+    private var actionPlan: OnboardingActionPlan {
+        OnboardingActionPlan.resolve(
+            profiles: brainClient.profiles,
+            activeProfile: brainClient.activeProfile,
+            keySaved: keySaved
+        )
+    }
+
+    static var versionFooterLabel: String {
+        let raw = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !raw.isEmpty {
+            return "V\(raw.uppercased()) FOR MACOS"
+        }
+        return "FOR MACOS"
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        let plan = actionPlan
+        return VStack(spacing: 0) {
             // Subtle macOS Top Bar
             HStack(alignment: .center) {
                 Text("MORNINGSTAR · MACOS")
@@ -212,35 +264,37 @@ private struct OnboardingRootView: View {
 
                 Spacer()
 
-                Button {
-                    onFinish(true)
-                } label: {
-                    Text("打开最近空间")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(OnboardingPalette.onSurface)
-                        .padding(.horizontal, 18)
-                        .frame(height: 36)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(hoveredButtonID == "recent" ? OnboardingPalette.surfaceContainer : OnboardingPalette.surfaceLow)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    hoveredButtonID = inside ? "recent" : (hoveredButtonID == "recent" ? nil : hoveredButtonID)
+                if !showSetupStage && !showSampleStage {
+                    Button {
+                        if plan.hasConfiguredModel {
+                            showSetupStage = true
+                        } else {
+                            onFinish(true)
+                        }
+                    } label: {
+                        Text(plan.topRightActionTitle)
+                            .font(QMXTypography.label)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(hoveredButtonID == "topRight" ? OnboardingPalette.surfaceContainer : .clear)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        hoveredButtonID = inside ? "topRight" : (hoveredButtonID == "topRight" ? nil : hoveredButtonID)
+                    }
                 }
             }
             .padding(.horizontal, 36)
             .padding(.top, 20)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 14)
 
-            // Main Stage (Hero Welcome <-> Inline Quick Setup)
+            // Main Stage (Hero Welcome <-> Inline Sample Preview <-> Inline Quick Setup)
             Group {
                 if showSetupStage {
                     quickSetupStage
@@ -252,8 +306,18 @@ private struct OnboardingRootView: View {
                                     removal: .move(edge: .leading).combined(with: .opacity)
                                 )
                         )
+                } else if showSampleStage {
+                    sampleDeliverableStage
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .leading).combined(with: .opacity)
+                                )
+                        )
                 } else {
-                    heroWelcomeStage
+                    heroWelcomeStage(plan: plan)
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -269,17 +333,21 @@ private struct OnboardingRootView: View {
                 reduceMotion ? .linear(duration: 0.12) : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.32),
                 value: showSetupStage
             )
+            .animation(
+                reduceMotion ? .linear(duration: 0.12) : .timingCurve(0.2, 0.0, 0.0, 1.0, duration: 0.32),
+                value: showSampleStage
+            )
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 14)
 
             // Quiet macOS Footer
             HStack {
-                Text("本地优先 · 纯净专注工作区")
+                Text("本地优先 · 样例与真实资料完全隔离")
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .tracking(0.4)
                     .foregroundStyle(OnboardingPalette.onSurfaceVariant)
                 Spacer()
-                Text("V1.0 FOR MACOS")
+                Text(Self.versionFooterLabel)
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .tracking(0.5)
                     .foregroundStyle(OnboardingPalette.onSurfaceVariant)
@@ -301,44 +369,54 @@ private struct OnboardingRootView: View {
         }
     }
 
-    // MARK: Hero Welcome Stage (1-to-1 Stitch Editorial Layout)
+    // MARK: Hero Welcome Stage (Brand + Real Deliverable Snippet + Single Primary CTA)
 
-    private var heroWelcomeStage: some View {
-        HStack(alignment: .center, spacing: 44) {
-            // Left: Editorial brand introduction & primary actions (7/12)
-            VStack(alignment: .leading, spacing: 26) {
-                VStack(alignment: .leading, spacing: 14) {
+    private func heroWelcomeStage(plan: OnboardingActionPlan) -> some View {
+        HStack(alignment: .center, spacing: 40) {
+            // Left: Editorial brand introduction & single primary action
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text("启明星")
                         .font(.system(size: 44, weight: .semibold, design: .serif))
                         .tracking(-0.5)
                         .foregroundStyle(OnboardingPalette.onSurface)
 
-                    Text("在安静的推演中，看见思维之光")
-                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                    Text("把零散表格与记录，整理成可核对的成果")
+                        .font(.system(size: 21, weight: .semibold, design: .serif))
                         .foregroundStyle(OnboardingPalette.onSurfaceVariant)
 
-                    Text("为深度思考者打造的桌面端智能伙伴。将零散的灵感收敛为清晰脉络，在无干扰的画布与对话中持续拓展思路。")
-                        .font(.system(size: 15, weight: .regular))
+                    Text("在本地直接整理周报、报表与行动清单，每一项数字都能回溯到原始来源行，冲突与未通过项清晰标注。")
+                        .font(QMXTypography.body)
                         .foregroundStyle(OnboardingPalette.onSurfaceVariant)
-                        .lineSpacing(6)
+                        .lineSpacing(5.5)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(plan.hasConfiguredModel ? QMXTheme.success : QMXTheme.warning)
+                            .frame(width: 7, height: 7)
+                        Text(plan.statusBadgeText)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    }
+                    .padding(.top, 2)
                 }
 
-                // Pill CTA Buttons
-                HStack(spacing: 12) {
+                // Single Primary Black CTA + Clear Secondary Paths
+                VStack(alignment: .leading, spacing: 14) {
                     Button {
-                        if brainClient.profiles.isEmpty && !keySaved {
-                            showSetupStage = true
-                        } else {
+                        if plan.hasConfiguredModel {
                             onFinish(true)
+                        } else {
+                            showSetupStage = true
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            Text("开启思考")
-                                .font(.system(size: 14, weight: .medium))
+                            Text(plan.primaryActionTitle)
+                                .font(QMXTypography.rowTitle)
                             Image(systemName: "arrow.right")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(QMXTypography.label)
                         }
                         .foregroundStyle(OnboardingPalette.onPrimary)
                         .padding(.horizontal, 28)
@@ -354,104 +432,331 @@ private struct OnboardingRootView: View {
                         hoveredButtonID = inside ? "start" : (hoveredButtonID == "start" ? nil : hoveredButtonID)
                     }
 
-                    Button {
-                        showSetupStage = true
-                    } label: {
-                        Text("快速配置")
-                            .font(.system(size: 14, weight: .medium))
+                    // Clearly differentiated secondary choices: 看示例 / 用自己的资料 / 继续上次
+                    HStack(spacing: 18) {
+                        Button {
+                            showSampleStage = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.text.magnifyingglass")
+                                    .font(QMXTypography.caption)
+                                Text("看本地示例")
+                                    .font(QMXTypography.label)
+                            }
                             .foregroundStyle(OnboardingPalette.onSurface)
-                            .padding(.horizontal, 22)
-                            .frame(height: 44)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(hoveredButtonID == "setup" ? OnboardingPalette.surfaceContainer : OnboardingPalette.surfaceLow)
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
-                            )
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { inside in
-                        hoveredButtonID = inside ? "setup" : (hoveredButtonID == "setup" ? nil : hoveredButtonID)
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("·")
+                            .foregroundStyle(OnboardingPalette.outlineVariant)
+
+                        if plan.hasConfiguredModel {
+                            Button {
+                                onFinish(false)
+                                NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                            } label: {
+                                Text("用自己的资料提问 →")
+                                    .font(QMXTypography.label)
+                                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                onFinish(true)
+                            } label: {
+                                Text("暂不配置，继续上次 →")
+                                    .font(QMXTypography.label)
+                                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 
                 // Quiet Keyboard Hints
-                HStack(spacing: 22) {
-                    Text("⌘ N 新建思考")
-                    Text("⌘ K 快速唤起")
-                    Text("⌥ Space 随时对话")
+                HStack(spacing: 20) {
+                    Text("⌘ N 新建")
+                    Text("⌘ K 跳转")
+                    Text("⌥ Space 随时提问")
                 }
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .font(QMXTypography.monoLabel)
                 .tracking(0.3)
-                .foregroundStyle(OnboardingPalette.onSurfaceVariant.opacity(0.88))
-                .padding(.top, 4)
+                .foregroundStyle(OnboardingPalette.onSurfaceVariant.opacity(0.82))
+                .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 10)
 
-            // Right: Flagship calligraphic mark & two core thinking pillars (5/12)
-            VStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+            // Right: Brand Star Silhouette + Real Deliverable Snippet (clearly marked as sample)
+            VStack(spacing: 12) {
+                HStack(spacing: 14) {
+                    MorningStarMark(size: 64, color: OnboardingPalette.ink)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("示例成果预览")
+                                .font(QMXTypography.label)
+                                .foregroundStyle(OnboardingPalette.onSurface)
+                            Text("本地样例")
+                                .font(QMXTypography.caption)
+                                .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(OnboardingPalette.surfaceContainer)
+                                )
+                        }
+                        Text("以下为模拟演示数据，非你的真实文件")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
                         .fill(OnboardingPalette.surfaceLowest)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
-                        )
-                    MorningStarMark(size: 124, color: OnboardingPalette.ink)
-                }
-                .frame(height: 232)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                )
 
-                VStack(spacing: 10) {
-                    thinkingPillarCard(
-                        icon: "lightbulb",
-                        title: "灵感梳理",
-                        subtitle: "将碎片想法整理为可推演的结构"
-                    )
-                    thinkingPillarCard(
-                        icon: "safari",
-                        title: "思维引路",
-                        subtitle: "通过启发式追问打开新的思考维度"
-                    )
+                // Concrete deliverable card replacing abstract selling points
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("本周项目周报 · 费用与进度")
+                            .font(QMXTypography.cardTitle)
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                        Spacer()
+                        Text("合计 ¥25,000")
+                            .font(QMXTypography.bodyMono)
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                    }
+
+                    VStack(spacing: 7) {
+                        sampleDeliverableRow(name: "渠道投放复盘", status: "已完成", amount: "¥12,000", completed: true)
+                        Divider().opacity(0.45)
+                        sampleDeliverableRow(name: "官网视觉改版", status: "已完成", amount: "¥8,000", completed: true)
+                        Divider().opacity(0.45)
+                        sampleDeliverableRow(name: "线下活动物料", status: "进行中", amount: "¥5,000", completed: false)
+                    }
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.seal")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                        Text("3 条明细均关联来源行 · 冲突项自动标「待确认」")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                            .lineLimit(1)
+                    }
+                    .padding(.top, 2)
+
+                    Button {
+                        showSampleStage = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("查看完整示例片段")
+                                .font(QMXTypography.label)
+                            Image(systemName: "arrow.right")
+                                .font(QMXTypography.caption)
+                        }
+                        .foregroundStyle(OnboardingPalette.onSurface)
+                    }
+                    .buttonStyle(.plain)
                 }
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .fill(OnboardingPalette.surfaceLow)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                )
             }
-            .frame(width: 336)
+            .frame(width: 356)
             .opacity(appeared ? 1 : 0)
             .offset(y: appeared ? 0 : 14)
         }
     }
 
-    private func thinkingPillarCard(icon: String, title: String, subtitle: String) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .regular))
+    private func sampleDeliverableRow(name: String, status: String, amount: String, completed: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(completed ? QMXTheme.success : QMXTheme.warning)
+                .frame(width: 6, height: 6)
+            Text(name)
+                .font(QMXTypography.body)
+                .fontWeight(.medium)
                 .foregroundStyle(OnboardingPalette.onSurface)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(OnboardingPalette.onSurface)
-                Text(subtitle)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 0)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text(status)
+                .font(QMXTypography.caption)
+                .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+            Text(amount)
+                .font(QMXTypography.bodyMono)
+                .monospacedDigit()
+                .foregroundStyle(OnboardingPalette.onSurface)
+                .frame(width: 66, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(OnboardingPalette.surfaceLow)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
-        )
+    }
+
+    // MARK: Inline Sample Deliverable Stage (No API Key Required)
+
+    private var sampleDeliverableStage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("本地示例 · 本周项目周报")
+                            .font(.system(size: 26, weight: .semibold, design: .serif))
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                        Text("模拟样例 · 无需密钥")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(OnboardingPalette.surfaceContainer)
+                            )
+                    }
+                    Text("展示启明星如何将原始表格与记录整理成可核对的摘要与行动表；不会读取或修改你的本地文件。")
+                        .font(QMXTypography.body)
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                }
+                Spacer()
+                Button {
+                    showSampleStage = false
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.left")
+                            .font(QMXTypography.caption)
+                        Text("返回欢迎页")
+                            .font(QMXTypography.label)
+                    }
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(OnboardingPalette.surfaceLow)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("项目明细（来源：示例预算表 第 2–4 行）")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    VStack(spacing: 9) {
+                        sampleDeliverableRow(name: "渠道投放复盘 · 林静", status: "已完成", amount: "¥12,000", completed: true)
+                        Divider().opacity(0.45)
+                        sampleDeliverableRow(name: "官网视觉改版 · 陈涛", status: "已完成", amount: "¥8,000", completed: true)
+                        Divider().opacity(0.45)
+                        sampleDeliverableRow(name: "线下活动物料 · 周明", status: "进行中", amount: "¥5,000", completed: false)
+                        Divider().opacity(0.6)
+                        HStack {
+                            Text("总计（3 项 · 2 完成 / 1 进行中）")
+                                .font(QMXTypography.label)
+                                .foregroundStyle(OnboardingPalette.onSurface)
+                            Spacer()
+                            Text("¥25,000")
+                                .font(QMXTypography.bodyMono)
+                                .fontWeight(.bold)
+                                .monospacedDigit()
+                                .foregroundStyle(OnboardingPalette.onSurface)
+                        }
+                    }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                            .fill(OnboardingPalette.surfaceLowest)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                            .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                    )
+                }
+                .frame(maxWidth: .infinity)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("自动核对与待确认")
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("1. 金额口径一致：明细合计 ¥25,000，与原表合计行一致。")
+                            .font(QMXTypography.body)
+                            .foregroundStyle(OnboardingPalette.onSurface)
+                        Text("2. 冲突标注示例：若会议纪要与表格截止日期不一致，会在正文前自动标为「待确认」，不会静默覆盖。")
+                            .font(QMXTypography.body)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                        Text("3. 下周复用：更新原表后仅标出新增、变更与移除，保留你的手写段落。")
+                            .font(QMXTypography.body)
+                            .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                            .fill(OnboardingPalette.surfaceLow)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                            .strokeBorder(OnboardingPalette.outlineVariant, lineWidth: 1)
+                    )
+                }
+                .frame(width: 300)
+            }
+
+            HStack {
+                Button("暂不配置，直接进入工作台") {
+                    onFinish(true)
+                }
+                .buttonStyle(.plain)
+                .font(QMXTypography.label)
+                .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+
+                Spacer()
+
+                Button {
+                    showSampleStage = false
+                    if actionPlan.hasConfiguredModel {
+                        onFinish(true)
+                    } else {
+                        showSetupStage = true
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Text(actionPlan.hasConfiguredModel ? "进入工作台处理真实资料" : "配置模型，处理我的资料")
+                            .font(QMXTypography.rowTitle)
+                        Image(systemName: "arrow.right")
+                            .font(QMXTypography.label)
+                    }
+                    .foregroundStyle(OnboardingPalette.onPrimary)
+                    .padding(.horizontal, 24)
+                    .frame(height: 42)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(OnboardingPalette.primary)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     // MARK: Inline Quick Setup Stage (Monochrome Editorial Match)
@@ -634,12 +939,20 @@ private struct OnboardingRootView: View {
             }
 
             HStack {
+                if !actionPlan.hasConfiguredModel {
+                    Button("暂不配置，跳过进入工作台") {
+                        onFinish(true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(OnboardingPalette.onSurfaceVariant)
+                }
                 Spacer()
                 Button {
                     onFinish(true)
                 } label: {
                     HStack(spacing: 7) {
-                        Text("进入工作台")
+                        Text(actionPlan.hasConfiguredModel ? "进入工作台" : "跳过并进入工作台")
                             .font(.system(size: 14, weight: .medium))
                         Image(systemName: "arrow.right")
                             .font(.system(size: 12.5, weight: .semibold))

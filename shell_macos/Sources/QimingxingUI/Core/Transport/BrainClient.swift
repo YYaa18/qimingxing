@@ -44,7 +44,7 @@ enum AgentPermissionMode: String, CaseIterable {
         case .plan: return "list.bullet"
         case .confirm: return "hand.raised"
         case .autonomous: return "sparkles"
-        case .full: return "shield.checkmark"
+        case .full: return "lock.open"
         }
     }
 }
@@ -656,7 +656,9 @@ final class BrainClient: ObservableObject {
                     wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
                     wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? "",
                     reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
-                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false
+                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false,
+                    verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
+                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? []
                 )
                 upsertBackgroundTask(item)
                 if incomingStatus == "queued",
@@ -698,7 +700,9 @@ final class BrainClient: ObservableObject {
                     wikiTopicPath: (payload["wiki_topic_path"] as? String) ?? existing?.wikiTopicPath ?? "",
                     wikiTopicTitle: (payload["wiki_topic_title"] as? String) ?? existing?.wikiTopicTitle ?? "",
                     reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
-                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false
+                    sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false,
+                    verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
+                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? []
                 )
                 upsertBackgroundTask(item)
                 let previous = terminalTaskStatuses[taskId]
@@ -1360,6 +1364,8 @@ final class BrainClient: ObservableObject {
                         wikiTopicTitle: (t["wiki_topic_title"] as? String) ?? "",
                         reworkCount: (t["rework_count"] as? Int) ?? 0,
                         sandboxUsed: (t["sandbox_used"] as? Bool) ?? false,
+                        verificationStatus: (t["verification_status"] as? String) ?? "",
+                        verificationIssues: (t["verification_issues"] as? [String]) ?? [],
                         triggerProvenance: TriggerProvenanceInfo.parse(t["trigger_provenance"]),
                         pendingApproval: AsyncParkedApprovalInfo.parse(t["pending_approval"])
                     )
@@ -2770,22 +2776,40 @@ final class BrainClient: ObservableObject {
     }
 
     func fetchDiscoverableSkills(forceRefresh: Bool = false) async -> [DiscoverableSkill] {
+        switch await fetchDiscoverableSkillsResult(forceRefresh: forceRefresh) {
+        case let .success(items):
+            return items
+        case .failure:
+            return discoverableSkillsCache
+        }
+    }
+
+    func fetchDiscoverableSkillsResult(forceRefresh: Bool = false) async -> Result<[DiscoverableSkill], Error> {
         if !forceRefresh,
            let cachedAt = discoverableSkillsCachedAt,
            Date().timeIntervalSince(cachedAt) < Self.discoverableSkillsTTL {
-            return discoverableSkillsCache
+            return .success(discoverableSkillsCache)
         }
-        guard let url = URL(string: "\(httpBase)/api/skills/discover") else { return discoverableSkillsCache }
-        guard let (data, response) = try? await URLSession.shared.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let object = JSONHelper.dict(from: data),
-              let rawItems = object["items"] as? [[String: Any]] else {
-            return discoverableSkillsCache
+        guard let url = URL(string: "\(httpBase)/api/skills/discover") else {
+            return .failure(URLError(.badURL))
         }
-        let items = rawItems.compactMap(Self.discoverableSkill)
-        discoverableSkillsCache = items
-        discoverableSkillsCachedAt = Date()
-        return items
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+                return .failure(NSError(domain: "BrainClient.Skills", code: code, userInfo: [NSLocalizedDescriptionKey: "技能服务返回 HTTP \(code)"]))
+            }
+            guard let object = JSONHelper.dict(from: data),
+                  let rawItems = object["items"] as? [[String: Any]] else {
+                return .failure(NSError(domain: "BrainClient.Skills", code: -2, userInfo: [NSLocalizedDescriptionKey: "技能列表响应格式无效"]))
+            }
+            let items = rawItems.compactMap(Self.discoverableSkill)
+            discoverableSkillsCache = items
+            discoverableSkillsCachedAt = Date()
+            return .success(items)
+        } catch {
+            return .failure(error)
+        }
     }
 
     private static func discoverableSkill(_ raw: [String: Any]) -> DiscoverableSkill? {
@@ -2834,15 +2858,29 @@ final class BrainClient: ObservableObject {
     }
 
     func fetchPluginCommands() async -> [PluginCommandItem] {
-        guard let url = URL(string: "\(httpBase)/api/plugins") else { return [] }
+        switch await fetchPluginCommandsResult() {
+        case let .success(items):
+            return items
+        case .failure:
+            return []
+        }
+    }
+
+    func fetchPluginCommandsResult() async -> Result<[PluginCommandItem], Error> {
+        guard let url = URL(string: "\(httpBase)/api/plugins") else {
+            return .failure(URLError(.badURL))
+        }
         do {
             let (data, response) = try await URLSession.shared.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let object = JSONHelper.dict(from: data),
-                  let rawCommands = object["commands"] as? [[String: Any]] else {
-                return []
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+                return .failure(NSError(domain: "BrainClient.Commands", code: code, userInfo: [NSLocalizedDescriptionKey: "指令服务返回 HTTP \(code)"]))
             }
-            return rawCommands.compactMap { raw in
+            guard let object = JSONHelper.dict(from: data),
+                  let rawCommands = object["commands"] as? [[String: Any]] else {
+                return .failure(NSError(domain: "BrainClient.Commands", code: -2, userInfo: [NSLocalizedDescriptionKey: "指令列表响应格式无效"]))
+            }
+            let items: [PluginCommandItem] = rawCommands.compactMap { raw in
                 guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
                 return PluginCommandItem(
                     name: name,
@@ -2853,8 +2891,9 @@ final class BrainClient: ObservableObject {
                     core: raw["core"] as? Bool ?? false
                 )
             }
+            return .success(items)
         } catch {
-            return []
+            return .failure(error)
         }
     }
 

@@ -28,6 +28,7 @@ struct ComposerPaletteTrigger: Equatable, Sendable {
 /// Pure parsing, filtering, grouping and keyboard navigation for both palettes.
 enum ComposerPaletteModel {
     static let maxDisplayedResources = 60
+    static let builtinCommandGroupTitle = "内置命令"
     static let pluginCommandGroupTitle = "⚡ 快捷指令（即时执行）"
 
     /// The rightmost trigger token opens a palette. It must start the text or
@@ -109,6 +110,24 @@ enum ComposerPaletteModel {
         Array(resources(candidates, query: query, category: category).prefix(maxDisplayedResources))
     }
 
+    static func builtinCommands(
+        _ candidates: [PluginCommandItem],
+        query: String
+    ) -> [PluginCommandItem] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return candidates.filter { command in
+            guard command.core, !command.name.isEmpty else { return false }
+            return needle.isEmpty
+                || command.name.lowercased().contains(needle)
+                || command.invocationText.lowercased().contains(needle)
+                || command.description.lowercased().contains(needle)
+                || command.inputHint.lowercased().contains(needle)
+        }
+        .sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
     static func pluginCommands(
         _ candidates: [PluginCommandItem],
         query: String
@@ -140,7 +159,9 @@ enum ComposerPaletteModel {
         query: String,
         safetyBlockedIDs: Set<String> = []
     ) -> [DiscoverableSkill] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return candidates.filter { candidate in
             candidate.status == "active"
                 && candidate.integrityOK

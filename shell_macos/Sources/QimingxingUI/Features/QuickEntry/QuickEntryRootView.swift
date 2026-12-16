@@ -89,6 +89,7 @@ struct QuickEntryRootView: View {
     @State private var pluginCommands: [PluginCommandItem] = []
     @State private var skillSelectedIndex = 0
     @State private var isLoadingSkills = false
+    @State private var skillsLoadError: String? = nil
 
     // Promote drawer state
     @State private var promoteMode: QuickEntryPromoteMode = .liveDoc
@@ -352,7 +353,8 @@ struct QuickEntryRootView: View {
             persistDraftToKernel()
             onDesiredHeightChange(chatHeight, true)
         }
-        .onChange(of: activeDrawer) { _ in
+        .onChange(of: activeDrawer) { nextDrawer in
+            inputState.isPaletteDrawerOpen = (nextDrawer == .skill || nextDrawer == .contextPicker)
             onDesiredHeightChange(chatHeight, true)
         }
         .onChange(of: showSourcesDrawer) { _ in
@@ -819,7 +821,9 @@ struct QuickEntryRootView: View {
             activeDrawer = .none
         }
         isPaletteSearchFocused = false
+        inputState.isPaletteDrawerOpen = false
         if wasPalette || restoreInputFocus {
+            NSApp.keyWindow?.makeFirstResponder(nil)
             inputState.focusRequestToken = UUID()
         }
         onDesiredHeightChange(chatHeight, true)
@@ -946,10 +950,14 @@ struct QuickEntryRootView: View {
                                 && inputState.selectedSkillIDs.isEmpty
                                 && inputState.contextRefs.isEmpty {
                         HStack(spacing: 6) {
-                            Image(systemName: "paperclip")
-                                .font(QMXTypography.caption)
-                                .foregroundStyle(QMXTheme.accent)
-                            Text("已附加本地文件上下文")
+                            if inputState.isUploadingAttachments {
+                                QMXRingSpinner(size: 11, lineWidth: 1.5, color: QMXTheme.accent)
+                            } else {
+                                Image(systemName: "paperclip")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.accent)
+                            }
+                            Text(inputState.attachmentContextSummary)
                                 .font(QMXTypography.caption)
                                 .foregroundStyle(QMXTheme.textSecondary)
                                 .lineLimit(1)
@@ -975,9 +983,13 @@ struct QuickEntryRootView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "paperclip")
-                            .font(QMXTypography.caption)
-                        Text("\(inputState.totalAttachedFileCount) 个文件")
+                        if inputState.isUploadingAttachments {
+                            QMXRingSpinner(size: 11, lineWidth: 1.5, color: isFilesDrawerVisible ? QMXTheme.primaryText : QMXTheme.accent)
+                        } else {
+                            Image(systemName: "paperclip")
+                                .font(QMXTypography.caption)
+                        }
+                        Text(inputState.attachmentButtonBadge)
                             .font(QMXTypography.monoLabel)
                             .monospacedDigit()
                         Image(systemName: isFilesDrawerVisible ? "chevron.up" : "chevron.down")
@@ -1093,15 +1105,22 @@ struct QuickEntryRootView: View {
         ComposerPaletteModel.orderedSkills(filteredSkills)
     }
 
+    private var filteredBuiltinCommands: [PluginCommandItem] {
+        ComposerPaletteModel.builtinCommands(pluginCommands, query: skillQuery)
+    }
+
     private var filteredPluginCommands: [PluginCommandItem] {
         ComposerPaletteModel.pluginCommands(pluginCommands, query: skillQuery)
     }
 
     private var orderedSlashItems: [QuickEntrySlashItem] {
-        filteredPluginCommands.map { .quickCommand($0) } + orderedSkills.map { .skill($0) }
+        filteredBuiltinCommands.map { .quickCommand($0) }
+            + filteredPluginCommands.map { .quickCommand($0) }
+            + orderedSkills.map { .skill($0) }
     }
 
     private var skillDrawer: some View {
+        let builtins = filteredBuiltinCommands
         let commands = filteredPluginCommands
         let groups = ComposerPaletteModel.skillGroups(filteredSkills)
         let highlightedID = orderedSlashItems.indices.contains(skillSelectedIndex)
@@ -1111,8 +1130,8 @@ struct QuickEntryRootView: View {
         return VStack(spacing: 0) {
             drawerHeader(
                 icon: "sparkles",
-                title: "/ 快捷指令与技能",
-                hint: "↑↓ 选择 · ↵ 执行或挂载 · 已选 \(inputState.selectedSkillIDs.count)",
+                title: "/ 命令与技能",
+                hint: "↑↓ 选择 · ↵ 插入或挂载 · 已选 \(inputState.selectedSkillIDs.count)",
                 trailingAction: {
                     Button {
                         Task { await loadSkills(forceRefresh: true) }
@@ -1124,13 +1143,13 @@ struct QuickEntryRootView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("刷新技能与快捷指令列表")
+                    .help("刷新命令与技能列表")
                 },
                 onClose: { closeActiveDrawer() }
             )
 
             paletteSearchField(
-                placeholder: "搜索快捷指令、技能用途或来源…",
+                placeholder: "搜索内置命令、插件指令或技能（如 插件 /plugins）…",
                 text: $skillQuery,
                 onSubmit: { acceptHighlightedSlashItem() }
             )
@@ -1141,16 +1160,61 @@ struct QuickEntryRootView: View {
                     .controlSize(.small)
                     .padding(.vertical, QMXSpacing.lg)
                 Spacer(minLength: 0)
-            } else if commands.isEmpty && groups.isEmpty {
-                Text("没有匹配的快捷指令或可调用技能")
-                    .font(QMXTypography.caption)
-                    .foregroundStyle(QMXTheme.textTertiary)
+            } else if builtins.isEmpty && commands.isEmpty && groups.isEmpty {
+                if let errorMessage = skillsLoadError {
+                    VStack(spacing: QMXSpacing.sm) {
+                        Text(errorMessage)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.danger)
+                            .multilineTextAlignment(.center)
+                        Button("重试刷新") {
+                            Task { await loadSkills(forceRefresh: true) }
+                        }
+                        .buttonStyle(.qmxSecondary)
+                    }
                     .padding(.vertical, QMXSpacing.lg)
-                Spacer(minLength: 0)
+                    .padding(.horizontal, QuickEntryLayout.chromeInset)
+                    Spacer(minLength: 0)
+                } else {
+                    Text("没有匹配的内置命令、插件指令或技能")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.vertical, QMXSpacing.lg)
+                    Spacer(minLength: 0)
+                }
             } else {
+                if let errorMessage = skillsLoadError {
+                    HStack(spacing: QMXSpacing.sm) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.warning)
+                        Text(errorMessage)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button("重试") {
+                            Task { await loadSkills(forceRefresh: true) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.accent)
+                    }
+                    .padding(.horizontal, QuickEntryLayout.chromeInset)
+                    .padding(.bottom, QMXSpacing.xs)
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
+                            if !builtins.isEmpty {
+                                drawerSectionLabel(ComposerPaletteModel.builtinCommandGroupTitle)
+                                ForEach(builtins) { command in
+                                    let rowID = QuickEntrySlashItem.quickCommand(command).id
+                                    pluginCommandRow(command, isHighlighted: highlightedID == rowID)
+                                        .id(rowID)
+                                }
+                            }
+
                             if !commands.isEmpty {
                                 drawerSectionLabel(ComposerPaletteModel.pluginCommandGroupTitle)
                                 ForEach(commands) { command in
@@ -1202,9 +1266,9 @@ struct QuickEntryRootView: View {
             acceptPluginCommand(command)
         } label: {
             HStack(spacing: QMXSpacing.sm) {
-                Image(systemName: "bolt.fill")
+                Image(systemName: command.core ? "terminal" : "bolt.fill")
                     .font(QMXTypography.caption)
-                    .foregroundStyle(QMXTheme.warning)
+                    .foregroundStyle(command.core ? QMXTheme.accent : QMXTheme.warning)
                     .frame(width: 16)
 
                 Text(command.invocationText)
@@ -1214,7 +1278,7 @@ struct QuickEntryRootView: View {
                     .lineLimit(1)
                     .layoutPriority(1)
 
-                Text(command.description.isEmpty ? "插件 \(command.pluginId ?? "")" : command.description)
+                Text(command.description.isEmpty ? (command.core ? "系统内置命令" : "插件 \(command.pluginId ?? "")") : command.description)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
                     .lineLimit(1)
@@ -1228,9 +1292,9 @@ struct QuickEntryRootView: View {
                         .lineLimit(1)
                 }
 
-                Text("即时")
+                Text(command.core ? "内置" : "即时")
                     .font(QMXTypography.caption)
-                    .foregroundStyle(QMXTheme.success)
+                    .foregroundStyle(command.core ? QMXTheme.textSecondary : QMXTheme.success)
 
                 if isHighlighted {
                     returnKeycap
@@ -1339,13 +1403,30 @@ struct QuickEntryRootView: View {
     }
 
     private func loadSkills(forceRefresh: Bool = false) async {
-        if !forceRefresh && (!skillCandidates.isEmpty || !pluginCommands.isEmpty) { return }
+        if !forceRefresh && (!skillCandidates.isEmpty || !pluginCommands.isEmpty) && skillsLoadError == nil { return }
         isLoadingSkills = true
+        skillsLoadError = nil
         defer { isLoadingSkills = false }
-        async let skills = brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
-        async let commands = brainClient.fetchPluginCommands()
-        skillCandidates = await skills
-        pluginCommands = await commands
+        async let skillsResult = brainClient.fetchDiscoverableSkillsResult(forceRefresh: forceRefresh)
+        async let commandsResult = brainClient.fetchPluginCommandsResult()
+        let (skills, commands) = await (skillsResult, commandsResult)
+
+        var failures: [String] = []
+        switch skills {
+        case let .success(items):
+            skillCandidates = items
+        case .failure:
+            failures.append("技能列表")
+        }
+        switch commands {
+        case let .success(items):
+            pluginCommands = items
+        case .failure:
+            failures.append("命令列表")
+        }
+        if !failures.isEmpty {
+            skillsLoadError = "刷新\(failures.joined(separator: "与"))失败，请检查本地服务连接后重试"
+        }
     }
 
     private func acceptHighlightedSlashItem() {
@@ -1896,7 +1977,7 @@ struct QuickEntryRootView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: QMXSpacing.ms) {
-                Text("已附加 \(inputState.totalAttachedFileCount) 个文件")
+                Text(inputState.filesDrawerHeaderTitle)
                     .font(QMXTypography.label)
                     .foregroundStyle(QMXTheme.textPrimary)
 
@@ -1949,6 +2030,47 @@ struct QuickEntryRootView: View {
             .background(QMXTheme.listSurface)
 
             Divider().opacity(0.55)
+
+            // Merged Thinking Depth Quick Bar (reduces bottom bar clutter while keeping 1-click access)
+            HStack(spacing: QMXSpacing.sm) {
+                Text("思考深度")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                HStack(spacing: 4) {
+                    ForEach(
+                        [("off", "极速"), ("auto", "自动"), ("deep", "深度思考")],
+                        id: \.0
+                    ) { option in
+                        let selected = brainClient.thinkingMode.lowercased() == option.0
+                            || (option.0 == "auto" && brainClient.thinkingMode.lowercased() != "off" && brainClient.thinkingMode.lowercased() != "deep")
+                        Button {
+                            brainClient.setThinkingMode(option.0)
+                        } label: {
+                            Text(option.1)
+                                .font(QMXTypography.caption)
+                                .fontWeight(selected ? .medium : .regular)
+                                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(selected ? QMXTheme.quickEntryRowSelected : .clear)
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, QuickEntryLayout.chromeInset)
+            .frame(height: 36)
+            .background(QMXTheme.surface)
+
+            Divider().opacity(0.4)
 
             ScrollView {
                 LazyVGrid(
@@ -2061,6 +2183,47 @@ struct QuickEntryRootView: View {
             .background(QMXTheme.listSurface)
 
             Divider().opacity(0.55)
+
+            // Merged Thinking Depth Quick Bar (reduces bottom bar clutter while keeping 1-click access)
+            HStack(spacing: QMXSpacing.sm) {
+                Text("思考深度")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                HStack(spacing: 4) {
+                    ForEach(
+                        [("off", "极速"), ("auto", "自动"), ("deep", "深度思考")],
+                        id: \.0
+                    ) { option in
+                        let selected = brainClient.thinkingMode.lowercased() == option.0
+                            || (option.0 == "auto" && brainClient.thinkingMode.lowercased() != "off" && brainClient.thinkingMode.lowercased() != "deep")
+                        Button {
+                            brainClient.setThinkingMode(option.0)
+                        } label: {
+                            Text(option.1)
+                                .font(QMXTypography.caption)
+                                .fontWeight(selected ? .medium : .regular)
+                                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(selected ? QMXTheme.quickEntryRowSelected : .clear)
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, QuickEntryLayout.chromeInset)
+            .frame(height: 36)
+            .background(QMXTheme.surface)
+
+            Divider().opacity(0.4)
 
             ScrollView {
                 HStack(alignment: .top, spacing: QMXSpacing.lg) {
@@ -2708,18 +2871,18 @@ struct QuickEntryRootView: View {
     // MARK: - Promote Drawer (QMXSegmentedControl + Unified 20pt Rail)
 
     private func primaryPayload(_ turn: LiveTurn) -> String {
-        let raw: String
-        if !turn.answer.isEmpty {
-            raw = turn.answer
-        } else {
-            raw = turn.cards.map(\.contentMarkdown).joined(separator: "\n\n")
-        }
         let mode = inputState.activeTurnMode
-        return (mode == .rewrite || mode == .insert) ? qmxCleanRewritePayload(raw) : raw
+        return TurnExportFormatter.format(
+            prompt: turn.prompt,
+            body: turn.answer,
+            cards: turn.cards,
+            sources: turn.sources,
+            isRewriteOrInsert: mode == .rewrite || mode == .insert
+        ).plainCopyText
     }
 
     private func copyResult(_ turn: LiveTurn) {
-        copyText(QMXCardMarkers.strip(primaryPayload(turn)))
+        copyText(primaryPayload(turn))
     }
 
     private func copyText(_ text: String) {
@@ -2742,22 +2905,23 @@ struct QuickEntryRootView: View {
     }
 
     private func promoteResultToLiveDoc(_ turn: LiveTurn) {
-        let cleanBody = QMXCardMarkers.strip(primaryPayload(turn))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanBody.isEmpty else { return }
-        let rawTitle = promoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-            : promoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = rawTitle.isEmpty
-            ? "对话沉淀"
-            : (rawTitle.count <= 48 ? rawTitle : String(rawTitle.prefix(48)))
-        let markdown = cleanBody.hasPrefix("# ") ? (cleanBody + "\n") : "# \(title)\n\n\(cleanBody)\n"
+        let mode = inputState.activeTurnMode
+        let customTitle = promoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exported = TurnExportFormatter.format(
+            prompt: turn.prompt,
+            body: turn.answer,
+            cards: turn.cards,
+            sources: turn.sources,
+            customTitle: customTitle.isEmpty ? nil : customTitle,
+            isRewriteOrInsert: mode == .rewrite || mode == .insert
+        )
+        guard !exported.markdown.isEmpty else { return }
         Task { @MainActor in
             if await workspaceStore.createWikiPage(
-                title: title,
+                title: exported.title,
                 kind: "doc",
-                markdown: markdown,
-                origin: "ai"
+                markdown: exported.markdown,
+                origin: exported.origin
             ) != nil {
                 promotedAnswer = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
@@ -2769,7 +2933,7 @@ struct QuickEntryRootView: View {
 
     private var promoteSourceText: String {
         guard let turn = latestTurn else { return "" }
-        return QMXCardMarkers.strip(primaryPayload(turn))
+        return primaryPayload(turn)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -2988,6 +3152,47 @@ struct QuickEntryRootView: View {
             .background(QMXTheme.listSurface)
 
             Divider().opacity(0.55)
+
+            // Merged Thinking Depth Quick Bar (reduces bottom bar clutter while keeping 1-click access)
+            HStack(spacing: QMXSpacing.sm) {
+                Text("思考深度")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                HStack(spacing: 4) {
+                    ForEach(
+                        [("off", "极速"), ("auto", "自动"), ("deep", "深度思考")],
+                        id: \.0
+                    ) { option in
+                        let selected = brainClient.thinkingMode.lowercased() == option.0
+                            || (option.0 == "auto" && brainClient.thinkingMode.lowercased() != "off" && brainClient.thinkingMode.lowercased() != "deep")
+                        Button {
+                            brainClient.setThinkingMode(option.0)
+                        } label: {
+                            Text(option.1)
+                                .font(QMXTypography.caption)
+                                .fontWeight(selected ? .medium : .regular)
+                                .foregroundStyle(selected ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(selected ? QMXTheme.quickEntryRowSelected : .clear)
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(selected ? QMXTheme.borderSubtle : .clear, lineWidth: 0.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, QuickEntryLayout.chromeInset)
+            .frame(height: 36)
+            .background(QMXTheme.surface)
+
+            Divider().opacity(0.4)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -3284,10 +3489,9 @@ struct QuickEntryRootView: View {
 
             Spacer(minLength: QMXSpacing.sm)
 
-            // Right: Configuration group | Action group
+            // Right: Permission | Merged Model & Thinking | Attach & Send
             HStack(spacing: 5) {
                 permissionModeButton
-                thinkingModeButton
 
                 if brainClient.profiles.isEmpty {
                     Button {
@@ -3310,7 +3514,7 @@ struct QuickEntryRootView: View {
                     } label: {
                         let isOpen = isModelDrawerVisible
                         HStack(spacing: QMXSpacing.xs) {
-                            Text(activeModelLabel)
+                            Text(activeModelAndThinkingLabel)
                                 .font(QMXTypography.label)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -3338,7 +3542,7 @@ struct QuickEntryRootView: View {
                             isModelButtonHovered = hovering
                         }
                     }
-                    .help("切换推理模型：\(activeModelLabel)")
+                    .help("切换推理模型与思考深度：\(activeModelAndThinkingLabel)")
                 }
 
                 Rectangle()
@@ -3443,21 +3647,20 @@ struct QuickEntryRootView: View {
         .frame(height: QuickEntryLayout.footerHeight)
     }
 
+    private var activeModelAndThinkingLabel: String {
+        let mode = brainClient.thinkingMode.lowercased()
+        switch mode {
+        case "off": return "\(activeModelLabel) · 极速"
+        case "deep": return "\(activeModelLabel) · 思考"
+        default: return activeModelLabel
+        }
+    }
+
     private var permissionModeButton: some View {
         let mode = brainClient.permissionMode
-        let tint: Color
-        let hoverFill: Color
-        switch mode {
-        case .plan:
-            tint = QMXTheme.warning
-            hoverFill = QMXTheme.warningSoft
-        case .confirm:
-            tint = QMXTheme.textSecondary
-            hoverFill = QMXTheme.quickEntryRowHover
-        case .autonomous, .full:
-            tint = QMXTheme.success
-            hoverFill = QMXTheme.successSoft
-        }
+        // C2: Keep "完全访问" and all permission tiers neutral (never green, avoiding implicit endorsement).
+        let tint: Color = (mode == .full) ? QMXTheme.textPrimary : QMXTheme.textSecondary
+        let hoverFill: Color = QMXTheme.quickEntryRowHover
         return QMXDropdownButton(
             variant: .secondary,
             options: AgentPermissionMode.allCases.map { option in
@@ -3593,7 +3796,7 @@ struct QuickEntryRootView: View {
         let cols = modelDrawerColumns
         let rightCount = cols.right.count + (cols.hasLocalSplit ? 1 : 0)
         let maxRows = max(1, min(4, max(cols.left.count, rightCount)))
-        return 39 + CGFloat(maxRows) * 37 + 28
+        return 39 + 37 + CGFloat(maxRows) * 37 + 28
     }
 
     private var earlierTurnsExtraHeight: CGFloat {

@@ -361,16 +361,18 @@ extension WorkspaceRootView {
         let isSelected = filter == .tasks && selectedID == task.id
         let hoverKey = "agent:\(task.id)"
         let isHovered = hoveredSidebarItemID == hoverKey
-        let isRunning = isAgentTaskRunning(task.status)
-        let needsAttention = isAgentTaskNeedsAttention(task.status)
-        let isFailed = task.status == "failed"
-        let isUnreadCompleted = task.status == "completed" && !seenAgentTaskIDSet.contains(task.id)
+        let assessment = TaskDeliveryAssessment.assess(task)
+        let isRunning = assessment.category == .active
+        let needsAttention = assessment.category == .waitingAction
+        let isErrorDraft = assessment.category == .failed || assessment.category == .verificationFailed
+        let isCancelled = assessment.category == .cancelled
+        let isUnreadCompleted = assessment.category == .verifiedSuccess && !seenAgentTaskIDSet.contains(task.id)
         let rightMeta: String = {
             if isRunning {
-                return task.progress > 0 ? "\(task.progress)%" : "运行中"
+                return task.progress > 0 ? "\(task.progress)%" : assessment.shortBadgeLabel
             }
-            if isFailed {
-                return "失败"
+            if isErrorDraft || isCancelled {
+                return assessment.shortBadgeLabel
             }
             return timeLabel(task.updatedAt)
         }()
@@ -387,9 +389,9 @@ extension WorkspaceRootView {
                         Circle()
                             .fill(QMXTheme.warning)
                             .frame(width: 6, height: 6)
-                    } else if isFailed || isUnreadCompleted {
+                    } else if isErrorDraft || isCancelled || isUnreadCompleted {
                         Circle()
-                            .fill(taskStatusColor(task.status))
+                            .fill(assessment.statusColor)
                             .frame(width: 6, height: 6)
                     }
                     Text(task.title)
@@ -401,7 +403,7 @@ extension WorkspaceRootView {
                         .layoutPriority(0)
                     Spacer(minLength: 6)
                     if needsAttention {
-                        Text("待确认")
+                        Text(assessment.shortBadgeLabel)
                             .font(QMXTypography.caption)
                             .fontWeight(.medium)
                             .foregroundStyle(QMXTheme.warning)
@@ -410,7 +412,7 @@ extension WorkspaceRootView {
                     } else {
                         Text(rightMeta)
                             .font(QMXTypography.caption)
-                            .foregroundStyle(isRunning ? QMXTheme.accent : (isFailed ? QMXTheme.danger : QMXTheme.textTertiary))
+                            .foregroundStyle(isRunning ? QMXTheme.accent : (isErrorDraft ? QMXTheme.danger : QMXTheme.textTertiary))
                             .monospacedDigit()
                             .lineLimit(1)
                             .fixedSize()
@@ -656,7 +658,7 @@ extension WorkspaceRootView {
         }
     }
 
-    // MARK: Workspace Keyboard Flow (⌘1–⌘5, ⌘N, ⌘W)
+    // MARK: Workspace Keyboard Flow (⌘1–⌘6, ⌘N, ⌘W)
 
     func installWorkspaceKeyMonitor() {
         removeWorkspaceKeyMonitor()
@@ -1130,6 +1132,7 @@ extension WorkspaceRootView {
                     VStack(alignment: .leading, spacing: 14) {
                         shortcutGroup("工作台导航", items: [
                             ("⌘1 – ⌘6", "切换工作区空间"),
+                            ("⌘4 / ⌘5", "表格 / 对话"),
                             ("⌘K", "全局命令面板"),
                             ("⌘\\", "切换专注模式"),
                             ("⌘⌥S", "收起 / 展开侧栏"),

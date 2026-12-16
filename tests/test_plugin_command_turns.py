@@ -349,3 +349,89 @@ async def test_concurrent_starts_leave_last_reserved_task_active() -> None:
     assert conn.active_turn_id is None
     assert conn.active_task is None
     assert router.profile_calls == router.stream_calls == 0
+
+
+def test_builtin_command_payloads_include_plugins_chinese_description() -> None:
+    from brain.hub.builtin_commands import (
+        extract_unknown_slash_command,
+        list_builtin_command_payloads,
+    )
+    from brain.plugins.command_registry import PluginCommandRegistry
+
+    payloads = {item["name"]: item for item in list_builtin_command_payloads()}
+    assert payloads["plugins"]["description"] == "查看已安装插件"
+    assert payloads["plugins"]["core"] is True
+    assert payloads["compact"]["core"] is True
+
+    kernel = SimpleNamespace(commands=PluginCommandRegistry())
+    register_builtin_commands(kernel)
+    registered = {cmd.name: cmd for cmd in kernel.commands.list_commands()}
+    assert registered["plugins"].spec.description == "查看已安装插件"
+    assert registered["plugins"].core is True
+
+    assert extract_unknown_slash_command("/nonexistent arg") == "nonexistent"
+    assert extract_unknown_slash_command("/Users/alice/report.xlsx") is None
+
+
+def test_task_live_payloads_carry_verification_status_and_issues() -> None:
+    from protocol.models import TaskStateChangedPayload, TaskStatusPayload
+
+    status_payload = TaskStatusPayload(
+        task_id="t-1",
+        status="completed",
+        verification_status="passed",
+        verification_issues=[],
+    )
+    state_payload = TaskStateChangedPayload(
+        task_id="t-2",
+        status="failed",
+        verification_status="failed",
+        verification_issues=["请补充三月销售额"],
+    )
+    assert status_payload.model_dump()["verification_status"] == "passed"
+    assert state_payload.model_dump()["verification_status"] == "failed"
+    assert state_payload.model_dump()["verification_issues"] == ["请补充三月销售额"]
+
+
+def test_plugin_patch_preserves_approved_permissions_across_reload(tmp_path) -> None:
+    import asyncio
+    from brain.plugins.patch_store import PluginPatchStore
+
+    store = PluginPatchStore(tmp_path / "plugins.json")
+    perms = {
+        "allow_network": False,
+        "allowed_domains": [],
+        "readable_paths": ["$WORKSPACE/reports"],
+        "writable_paths": [],
+        "host_capabilities": [],
+    }
+    asyncio.run(
+        store.update(
+            "demo_plugin",
+            expected_revision=0,
+            enabled=True,
+            approved_permissions=perms,
+        )
+    )
+    reloaded = PluginPatchStore(tmp_path / "plugins.json").load()
+    assert reloaded.plugins["demo_plugin"].approved_permissions == perms
+
+
+def test_extract_task_verification_reads_nested_worker_checkpoint() -> None:
+    from brain.task_runner import extract_task_verification
+
+    rec = SimpleNamespace(
+        status="failed",
+        current_step="执行结束",
+        error_message="",
+        watchdog_state={},
+        checkpoint={
+            "verification": {
+                "status": "failed",
+                "issues": ["请补充三月销售额"],
+            }
+        },
+    )
+    ver_status, ver_issues = extract_task_verification(rec)
+    assert ver_status == "failed"
+    assert ver_issues == ["请补充三月销售额"]

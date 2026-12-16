@@ -484,6 +484,9 @@ extension WorkspaceRootView {
                                     }
 
                                     if !files.isEmpty {
+                                        let disambiguationHints = DriveFileDisambiguator.distinctPathHints(
+                                            for: files.map { (title: $0.title, path: $0.path) }
+                                        )
                                         VStack(alignment: .leading, spacing: 12) {
                                             driveSectionHeader(driveFileSectionTitle, count: files.count)
                                             if driveViewMode == .grid {
@@ -492,14 +495,14 @@ extension WorkspaceRootView {
                                                     spacing: 16
                                                 ) {
                                                     ForEach(files) { file in
-                                                        driveFileCard(file)
+                                                        driveFileCard(file, disambiguationHint: disambiguationHints[file.path])
                                                     }
                                                 }
                                             } else {
                                                 driveUnifiedListContainer {
                                                     VStack(spacing: 0) {
                                                         ForEach(Array(pagedFiles.enumerated()), id: \.element.id) { idx, file in
-                                                            driveFileRow(file)
+                                                            driveFileRow(file, disambiguationHint: disambiguationHints[file.path])
                                                             if idx < pagedFiles.count - 1 {
                                                                 Rectangle()
                                                                     .fill(QMXTheme.driveListDivider)
@@ -1419,21 +1422,52 @@ extension WorkspaceRootView {
 
     // MARK: File Cards & Rows (Single-Click Select, Double-Click Open in New Tab)
 
-    private func driveFileKindPill(_ file: DriveFileItem) -> String {
+    private func driveFileKindPill(_ file: DriveFileItem) -> String? {
         let lowerTitle = file.title.lowercased()
-        if lowerTitle.hasSuffix(".md") { return "MD" }
         if lowerTitle.hasSuffix(".csv") { return "CSV" }
         if lowerTitle.hasSuffix(".xlsx") { return "XLSX" }
         if lowerTitle.hasSuffix(".pdf") { return "PDF" }
         if lowerTitle.hasSuffix(".json") { return "JSON" }
+        if lowerTitle.hasSuffix(".md") { return "MD" }
+        // C3: Avoid repeating "SHEET" / "DOC" pills inside single-kind spaces.
         switch file.kind {
-        case .sheet: return "SHEET"
-        case .wiki: return filter == .journal ? "LOG" : "DOC"
+        case .sheet:
+            return filter == .sheets ? nil : "表格"
+        case .wiki:
+            if filter == .docs || filter == .journal { return nil }
+            return "文档"
         case .entry:
-            if filter == .tasks { return "TASK" }
-            if filter == .conversations { return "CHAT" }
-            return "FILE"
+            if filter == .tasks || filter == .conversations { return nil }
+            return "文件"
         }
+    }
+
+    private func driveFileLocationHint(_ file: DriveFileItem) -> String? {
+        let rawPath = file.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawPath.isEmpty else { return nil }
+        if rawPath.hasPrefix("task:") || rawPath.hasPrefix("task_") || rawPath.hasPrefix("thread:") { return nil }
+        let url = URL(fileURLWithPath: rawPath)
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        let leaf = url.lastPathComponent
+        if !parent.isEmpty && parent != "/" && parent != "." && parent != "docs" && parent != "sheets" {
+            return "\(parent)/\(leaf)"
+        }
+        return leaf.isEmpty || leaf == file.title ? nil : leaf
+    }
+
+    private func driveFileTimestamp(_ date: Date?) -> String {
+        guard let date else { return "—" }
+        let cal = Calendar.current
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        if cal.isDateInToday(date) {
+            fmt.dateFormat = "今天 HH:mm"
+        } else if cal.isDateInYesterday(date) {
+            fmt.dateFormat = "昨天 HH:mm"
+        } else {
+            fmt.dateFormat = "MM-dd HH:mm"
+        }
+        return fmt.string(from: date)
     }
 
     private func cleanedDriveSubtitle(_ file: DriveFileItem) -> String {
@@ -1735,146 +1769,110 @@ extension WorkspaceRootView {
         return true
     }
 
-    private func driveFileCard(_ file: DriveFileItem) -> some View {
+    private func driveFileCard(_ file: DriveFileItem, disambiguationHint: String? = nil) -> some View {
         let isSelected = isDriveItemSelected(file.path)
         let hoverKey = "file:\(file.path)"
         let isHovered = hoveredDriveItemID == hoverKey
         let cleanSub = cleanedDriveSubtitle(file)
+        let locationHint = disambiguationHint ?? driveFileLocationHint(file)
         let kindPill = driveFileKindPill(file)
         let accent = filter.accentColor
-        let cardShape = FoldedCornerCardShape(cornerRadius: 12, foldSize: 22)
+        let cardShape = RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
 
-        return ZStack(alignment: .topLeading) {
-            // Subtle semantic corner glow (B: tactile folded-card depth)
-            RadialGradient(
-                colors: [
-                    accent.opacity(isHovered ? 0.18 : 0.10),
-                    accent.opacity(0.0)
-                ],
-                center: .topTrailing,
-                startRadius: 2,
-                endRadius: 112
-            )
-            .allowsHitTesting(false)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: file.icon)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(isSelected ? accent : QMXTheme.textSecondary)
 
-            // Oversized cropped ambient watermark icon (A: icon fused into vertical card)
-            VStack {
-                Spacer(minLength: 0)
-                HStack {
-                    Spacer(minLength: 0)
-                    Image(systemName: file.icon)
-                        .font(.system(size: 66, weight: .regular))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [
-                                    accent.opacity(isHovered ? 0.20 : 0.13),
-                                    accent.opacity(isHovered ? 0.05 : 0.025)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .offset(x: 12, y: 12)
-                }
-            }
-            .allowsHitTesting(false)
-
-            // Portrait vertical document layout
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
+                if let kindPill {
                     Text(kindPill)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(accent)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .frame(height: 19)
                         .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .fill(accent.opacity(0.12))
+                            RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                                .fill(QMXTheme.surfaceMuted)
                         )
-
-                    if file.isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(QMXTheme.warning)
-                            .help("已锁定 / 私密保护")
-                    }
-
-                    if file.isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(accent)
-                    }
-
-                    Spacer(minLength: 0)
                 }
-                .padding(.trailing, 20)
 
-                Text(file.title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(QMXTheme.textPrimary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
+                if file.isLocked {
+                    Image(systemName: "lock.fill")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.warning)
+                        .help("已锁定 / 私密保护")
+                }
 
-                Text(cleanSub)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
+                if file.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(accent)
+                }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
-                Rectangle()
-                    .fill(QMXTheme.hairline)
-                    .frame(height: 0.75)
+                Text(driveFileTimestamp(file.updatedAt))
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
 
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 5, height: 5)
+            Text(file.title)
+                .font(QMXTypography.cardTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
 
-                    Text((file.badge?.isEmpty == false ? file.badge! : driveFileSectionTitle))
-                        .font(.system(size: 11, weight: .medium))
+            Text(cleanSub)
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 6)
+
+            Rectangle()
+                .fill(QMXTheme.hairline)
+                .frame(height: 0.75)
+
+            HStack(spacing: 6) {
+                if let locationHint, (disambiguationHint != nil || !cleanSub.contains(locationHint)) {
+                    Text(locationHint)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(disambiguationHint != nil ? QMXTheme.textPrimary : QMXTheme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if let badge = file.badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
                         .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    Text(file.updatedAt.map { dateLabel($0) } ?? kindPill)
-                        .font(.system(size: 10.5, design: .monospaced))
+                } else {
+                    Text(driveFileSectionTitle)
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textTertiary)
-                        .monospacedDigit()
+                        .lineLimit(1)
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
         }
-        .frame(height: 196)
+        .padding(.horizontal, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 12)
+        .frame(height: 176)
         .background(
             cardShape
                 .fill(isSelected ? QMXTheme.accentSoft.opacity(0.45) : (isHovered ? QMXTheme.cardSurfaceHover : QMXTheme.cardSurface))
-                .shadow(
-                    color: isSelected ? accent.opacity(0.20) : QMXTheme.cardShadow,
-                    radius: isHovered ? 9 : 4,
-                    y: isHovered ? 4 : 1.5
-                )
         )
         .clipShape(cardShape)
-        .overlay(alignment: .topTrailing) {
-            DogEarFlapShape(foldSize: 22, innerRadius: 3.5)
-                .fill(accent.opacity(isHovered ? 0.30 : 0.20))
-                .overlay(
-                    DogEarFlapShape(foldSize: 22, innerRadius: 3.5)
-                        .stroke(accent.opacity(isHovered ? 0.48 : 0.30), lineWidth: 0.75)
-                )
-                .frame(width: 22, height: 22)
-                .allowsHitTesting(false)
-        }
         .overlay(
             cardShape
                 .strokeBorder(
-                    isSelected ? QMXTheme.accent : (isHovered ? accent.opacity(0.45) : QMXTheme.cardBorder),
+                    isSelected ? QMXTheme.accent : (isHovered ? QMXTheme.borderSubtle : QMXTheme.cardBorder),
                     lineWidth: isSelected ? 1.5 : 0.75
                 )
         )
@@ -2056,15 +2054,17 @@ extension WorkspaceRootView {
                 .textSelection(.enabled)
 
             HStack(spacing: 6) {
-                Text(kindPill)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(accent.opacity(0.14))
-                    )
+                if let kindPill {
+                    Text(kindPill)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(QMXTheme.surfaceMuted)
+                        )
+                }
 
                 if let badge = file.badge, !badge.isEmpty {
                     Text(badge)
@@ -2241,76 +2241,94 @@ extension WorkspaceRootView {
         )
     }
 
-    private func driveFileRow(_ file: DriveFileItem) -> some View {
+    private func driveFileRow(_ file: DriveFileItem, disambiguationHint: String? = nil) -> some View {
         let isSelected = isDriveItemSelected(file.path)
         let hoverKey = "row:\(file.path)"
         let isHovered = hoveredDriveItemID == hoverKey
         let accent = filter.accentColor
         let kindPill = driveFileKindPill(file)
+        let cleanSub = cleanedDriveSubtitle(file)
+        let locationHint = disambiguationHint ?? driveFileLocationHint(file)
+        let secondaryDetail: String = {
+            if let disambiguationHint {
+                return "\(disambiguationHint) · \(cleanSub)"
+            }
+            if let locationHint, !cleanSub.contains(locationHint) {
+                return "\(cleanSub) · \(locationHint)"
+            }
+            return cleanSub
+        }()
 
-        return HStack(spacing: 13) {
-            // Option 4: bare luminous line icon fused organically into the row (no boxed column)
+        return HStack(spacing: 12) {
             Image(systemName: file.icon)
-                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? accent : accent.opacity(isHovered ? 0.98 : 0.84))
-                .shadow(color: accent.opacity(isSelected ? 0.55 : (isHovered ? 0.35 : 0.16)), radius: isSelected ? 6 : 4)
+                .font(QMXTypography.body)
+                .foregroundStyle(isSelected ? accent : QMXTheme.textSecondary)
                 .frame(width: 20, alignment: .center)
 
-            Text(file.title)
-                .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(QMXTheme.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(file.title)
+                        .font(QMXTypography.rowTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-            if file.isLocked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(QMXTheme.warning)
-                    .help("已锁定 / 私密保护")
+                    if file.isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.warning)
+                            .help("已锁定 / 私密保护")
+                    }
+                    if file.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(accent)
+                    }
+                }
+                Text(secondaryDetail)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            if file.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(accent)
-            }
-
-            Spacer(minLength: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if let badge = file.badge, !badge.isEmpty {
                 Text(badge)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
                     .padding(.horizontal, 7)
                     .frame(height: 19)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(QMXTheme.driveGlassTrack)
+                            .fill(QMXTheme.surfaceMuted)
                     )
                     .lineLimit(1)
+                    .fixedSize()
             }
 
-            Text(kindPill)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isSelected ? accent : QMXTheme.textSecondary)
-                .padding(.horizontal, 7)
-                .frame(height: 19)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(isSelected ? accent.opacity(0.16) : QMXTheme.driveGlassTrack)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(isSelected ? accent.opacity(0.32) : QMXTheme.driveGlassBorder, lineWidth: 0.6)
-                )
+            if let kindPill {
+                Text(kindPill)
+                    .font(QMXTypography.monoLabel)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: 19)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(QMXTheme.surfaceMuted)
+                    )
+                    .fixedSize()
+            }
 
-            Text(file.updatedAt.map { dateLabel($0) } ?? "智能表")
-                .font(.system(size: 11.5, design: .monospaced))
+            Text(driveFileTimestamp(file.updatedAt))
+                .font(QMXTypography.caption)
                 .foregroundStyle(isSelected ? QMXTheme.textSecondary : QMXTheme.textTertiary)
                 .monospacedDigit()
-                .frame(width: 88, alignment: .trailing)
+                .frame(width: 96, alignment: .trailing)
+                .fixedSize()
         }
         .padding(.horizontal, 16)
-        .frame(height: 48)
+        .frame(height: 54)
         .background {
             if isSelected {
                 LinearGradient(
@@ -2648,5 +2666,52 @@ extension WorkspaceRootView {
             store.clearSheet()
             showDriveBrowser = true
         }
+    }
+}
+
+/// Computes the shortest distinguishing path segment for same-name files (C3).
+enum DriveFileDisambiguator {
+    static func distinctPathHints(for files: [(title: String, path: String)]) -> [String: String] {
+        let grouped = Dictionary(grouping: files) {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var hints: [String: String] = [:]
+        for (_, group) in grouped where group.count > 1 {
+            let splitPaths: [(path: String, parts: [String])] = group.map { item in
+                let raw = item.path.trimmingCharacters(in: .whitespacesAndNewlines)
+                let parts = raw.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+                return (raw, parts)
+            }
+            var commonPrefix = 0
+            if let first = splitPaths.first?.parts {
+                while commonPrefix < first.count
+                        && splitPaths.allSatisfy({ $0.parts.count > commonPrefix && $0.parts[commonPrefix] == first[commonPrefix] }) {
+                    commonPrefix += 1
+                }
+            }
+            var commonSuffix = 0
+            if let first = splitPaths.first?.parts {
+                let firstRem = first.count - commonPrefix
+                while commonSuffix < firstRem
+                        && splitPaths.allSatisfy({ item in
+                            let rem = item.parts.count - commonPrefix
+                            return rem > commonSuffix
+                                && item.parts[item.parts.count - 1 - commonSuffix] == first[first.count - 1 - commonSuffix]
+                        }) {
+                    commonSuffix += 1
+                }
+            }
+
+            for item in splitPaths {
+                let start = min(commonPrefix, item.parts.count)
+                let end = max(start, item.parts.count - commonSuffix)
+                let distinct = Array(item.parts[start..<end])
+                if !distinct.isEmpty {
+                    let segment = distinct.joined(separator: "/")
+                    hints[item.path] = commonSuffix > 1 ? "\(segment) / …" : segment
+                }
+            }
+        }
+        return hints
     }
 }
