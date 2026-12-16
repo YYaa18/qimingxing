@@ -183,9 +183,48 @@ struct PluginConfigSchema: Equatable, Sendable {
     }
 }
 
+struct PluginContributesSummary: Equatable, Sendable {
+    var tools: Int = 0
+    var commands: Int = 0
+    var skills: Int = 0
+    var workers: Int = 0
+    var connectors: Int = 0
+    var hooks: Int = 0
+    var cards: Int = 0
+
+    static let empty = PluginContributesSummary()
+
+    var badges: [String] {
+        var items: [String] = []
+        if tools > 0 { items.append("\(tools) 工具") }
+        if commands > 0 { items.append("\(commands) 指令") }
+        if skills > 0 { items.append("\(skills) 技能") }
+        if workers > 0 { items.append("\(workers) 助手") }
+        if connectors > 0 { items.append("\(connectors) 连接器") }
+        if hooks > 0 { items.append("\(hooks) Hook") }
+        if cards > 0 { items.append("\(cards) 卡片") }
+        return items
+    }
+
+    static func parse(_ raw: [String: Any]?) -> PluginContributesSummary {
+        guard let raw else { return .empty }
+        return PluginContributesSummary(
+            tools: (raw["tools"] as? Int) ?? 0,
+            commands: (raw["commands"] as? Int) ?? 0,
+            skills: (raw["skills"] as? Int) ?? 0,
+            workers: (raw["workers"] as? Int) ?? 0,
+            connectors: (raw["connectors"] as? Int) ?? 0,
+            hooks: (raw["hooks"] as? Int) ?? 0,
+            cards: (raw["cards"] as? Int) ?? 0
+        )
+    }
+}
+
 struct PluginListItem: Identifiable, Equatable, Sendable {
     let pluginId: String
     let name: String
+    let title: String
+    let summary: String
     let version: String
     let generation: String
     let generationHash: String
@@ -202,9 +241,60 @@ struct PluginListItem: Identifiable, Equatable, Sendable {
     let hostVersion: String
     let error: String
     let cards: [String]
+    let contributesSummary: PluginContributesSummary
+
+    init(
+        pluginId: String,
+        name: String,
+        title: String = "",
+        summary: String = "",
+        version: String,
+        generation: String,
+        generationHash: String,
+        previousDigest: String?,
+        trustTier: String,
+        status: String,
+        enabled: Bool,
+        config: [String: PluginConfigValue],
+        configSchema: PluginConfigSchema,
+        configEpoch: Int,
+        revision: Int,
+        permissions: [String: PluginConfigValue],
+        owner: String,
+        hostVersion: String,
+        error: String,
+        cards: [String],
+        contributesSummary: PluginContributesSummary = .empty
+    ) {
+        self.pluginId = pluginId
+        self.name = name
+        self.title = title
+        self.summary = summary
+        self.version = version
+        self.generation = generation
+        self.generationHash = generationHash
+        self.previousDigest = previousDigest
+        self.trustTier = trustTier
+        self.status = status
+        self.enabled = enabled
+        self.config = config
+        self.configSchema = configSchema
+        self.configEpoch = configEpoch
+        self.revision = revision
+        self.permissions = permissions
+        self.owner = owner
+        self.hostVersion = hostVersion
+        self.error = error
+        self.cards = cards
+        self.contributesSummary = contributesSummary
+    }
 
     var id: String { pluginId }
-    var displayName: String { name.isEmpty ? pluginId : name }
+    var displayName: String {
+        if !title.isEmpty { return title }
+        return name.isEmpty ? pluginId : name
+    }
+    var hasConfigurableFields: Bool { !configSchema.fields.isEmpty }
     var canRollback: Bool { previousDigest?.isEmpty == false }
     var isQuarantined: Bool { status == "quarantined" }
     var isDegraded: Bool { status == "degraded" }
@@ -240,6 +330,8 @@ struct PluginListItem: Identifiable, Equatable, Sendable {
         return PluginListItem(
             pluginId: id,
             name: raw["name"] as? String ?? id,
+            title: raw["title"] as? String ?? "",
+            summary: raw["summary"] as? String ?? "",
             version: raw["version"] as? String ?? "",
             generation: raw["generation"] as? String ?? "",
             generationHash: raw["generation_hash"] as? String ?? raw["digest"] as? String ?? "",
@@ -257,7 +349,8 @@ struct PluginListItem: Identifiable, Equatable, Sendable {
             owner: raw["owner"] as? String ?? "",
             hostVersion: raw["host_version"] as? String ?? "",
             error: BrainClient.redactedPluginMessage(raw["error"] as? String ?? ""),
-            cards: raw["cards"] as? [String] ?? []
+            cards: raw["cards"] as? [String] ?? [],
+            contributesSummary: PluginContributesSummary.parse(raw["contributes_summary"] as? [String: Any])
         )
     }
 }

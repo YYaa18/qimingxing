@@ -11,6 +11,18 @@ enum QuickEntryPromoteMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum QuickEntrySlashItem: Equatable, Identifiable {
+    case quickCommand(PluginCommandItem)
+    case skill(DiscoverableSkill)
+
+    var id: String {
+        switch self {
+        case let .quickCommand(command): return "command:\(command.id)"
+        case let .skill(skill): return "skill:\(skill.skillId)"
+        }
+    }
+}
+
 struct QuickEntryRootView: View {
     @ObservedObject var brainClient: BrainClient
     let desktopActions: DesktopActions
@@ -71,9 +83,10 @@ struct QuickEntryRootView: View {
     @State private var contextPickerKeyMonitor: Any?
     @FocusState private var isPaletteSearchFocused: Bool
 
-    // / Skill drawer state
+    // / Skill & 0-Token Quick Command drawer state
     @State private var skillQuery = ""
     @State private var skillCandidates: [DiscoverableSkill] = []
+    @State private var pluginCommands: [PluginCommandItem] = []
     @State private var skillSelectedIndex = 0
     @State private var isLoadingSkills = false
 
@@ -433,7 +446,23 @@ struct QuickEntryRootView: View {
                 ),
             ]
         }
-        if previewShowSkillDrawer && skillCandidates.isEmpty {
+        if previewShowSkillDrawer && skillCandidates.isEmpty && pluginCommands.isEmpty {
+            pluginCommands = [
+                PluginCommandItem(
+                    name: "daily-brief",
+                    description: "汇总今日日程、待办与关键信号",
+                    inputHint: "[日期]",
+                    pluginId: "feishu-suite",
+                    core: false
+                ),
+                PluginCommandItem(
+                    name: "port-scan",
+                    description: "检查本机监听端口与占用进程",
+                    inputHint: "<端口号>",
+                    pluginId: "dev-tools",
+                    core: false
+                ),
+            ]
             skillCandidates = [
                 DiscoverableSkill(
                     skillId: "code-review",
@@ -674,7 +703,7 @@ struct QuickEntryRootView: View {
                     count: inputState.selectedSkillIDs.count,
                     isActive: isSkillDrawerVisible,
                     isHovered: isSkillButtonHovered,
-                    help: "选择并挂载技能 (/)"
+                    help: "运行快捷指令或挂载技能 (/)"
                 ) {
                     if isSkillDrawerVisible { closeActiveDrawer() } else { openSkillDrawer() }
                 }
@@ -1054,7 +1083,7 @@ struct QuickEntryRootView: View {
         )
     }
 
-    // MARK: - / Skill Drawer
+    // MARK: - / Skill & 0-Token Plugin Command Drawer
 
     private var filteredSkills: [DiscoverableSkill] {
         ComposerPaletteModel.skills(skillCandidates, query: skillQuery)
@@ -1064,17 +1093,26 @@ struct QuickEntryRootView: View {
         ComposerPaletteModel.orderedSkills(filteredSkills)
     }
 
+    private var filteredPluginCommands: [PluginCommandItem] {
+        ComposerPaletteModel.pluginCommands(pluginCommands, query: skillQuery)
+    }
+
+    private var orderedSlashItems: [QuickEntrySlashItem] {
+        filteredPluginCommands.map { .quickCommand($0) } + orderedSkills.map { .skill($0) }
+    }
+
     private var skillDrawer: some View {
+        let commands = filteredPluginCommands
         let groups = ComposerPaletteModel.skillGroups(filteredSkills)
-        let highlightedID = orderedSkills.indices.contains(skillSelectedIndex)
-            ? orderedSkills[skillSelectedIndex].skillId
+        let highlightedID = orderedSlashItems.indices.contains(skillSelectedIndex)
+            ? orderedSlashItems[skillSelectedIndex].id
             : nil
 
         return VStack(spacing: 0) {
             drawerHeader(
                 icon: "sparkles",
-                title: "/ 使用技能",
-                hint: "↑↓ 选择 · ↵ 挂载 · 已选 \(inputState.selectedSkillIDs.count)",
+                title: "/ 快捷指令与技能",
+                hint: "↑↓ 选择 · ↵ 执行或挂载 · 已选 \(inputState.selectedSkillIDs.count)",
                 trailingAction: {
                     Button {
                         Task { await loadSkills(forceRefresh: true) }
@@ -1086,15 +1124,15 @@ struct QuickEntryRootView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("刷新技能列表")
+                    .help("刷新技能与快捷指令列表")
                 },
                 onClose: { closeActiveDrawer() }
             )
 
             paletteSearchField(
-                placeholder: "搜索技能、用途或来源…",
+                placeholder: "搜索快捷指令、技能用途或来源…",
                 text: $skillQuery,
-                onSubmit: { acceptHighlightedSkill() }
+                onSubmit: { acceptHighlightedSlashItem() }
             )
             .onChange(of: skillQuery) { _ in skillSelectedIndex = 0 }
 
@@ -1103,8 +1141,8 @@ struct QuickEntryRootView: View {
                     .controlSize(.small)
                     .padding(.vertical, QMXSpacing.lg)
                 Spacer(minLength: 0)
-            } else if groups.isEmpty {
-                Text("没有匹配的可调用技能")
+            } else if commands.isEmpty && groups.isEmpty {
+                Text("没有匹配的快捷指令或可调用技能")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
                     .padding(.vertical, QMXSpacing.lg)
@@ -1113,11 +1151,21 @@ struct QuickEntryRootView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
+                            if !commands.isEmpty {
+                                drawerSectionLabel(ComposerPaletteModel.pluginCommandGroupTitle)
+                                ForEach(commands) { command in
+                                    let rowID = QuickEntrySlashItem.quickCommand(command).id
+                                    pluginCommandRow(command, isHighlighted: highlightedID == rowID)
+                                        .id(rowID)
+                                }
+                            }
+
                             ForEach(groups, id: \.source) { group in
                                 drawerSectionLabel(group.source)
                                 ForEach(group.items) { skill in
-                                    skillDrawerRow(skill, isHighlighted: highlightedID == skill.skillId)
-                                        .id(skill.skillId)
+                                    let rowID = QuickEntrySlashItem.skill(skill).id
+                                    skillDrawerRow(skill, isHighlighted: highlightedID == rowID)
+                                        .id(rowID)
                                 }
                             }
                         }
@@ -1134,7 +1182,7 @@ struct QuickEntryRootView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    if orderedSkills.count > 4 {
+                    if orderedSlashItems.count > 4 {
                         drawerBottomFade(color: QMXTheme.quickEntryStripSurface)
                     }
                 }
@@ -1147,8 +1195,67 @@ struct QuickEntryRootView: View {
         }
     }
 
+    private func pluginCommandRow(_ command: PluginCommandItem, isHighlighted: Bool) -> some View {
+        let rowID = QuickEntrySlashItem.quickCommand(command).id
+        let isHovered = hoveredSlashItemId == rowID
+        return Button {
+            acceptPluginCommand(command)
+        } label: {
+            HStack(spacing: QMXSpacing.sm) {
+                Image(systemName: "bolt.fill")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.warning)
+                    .frame(width: 16)
+
+                Text(command.invocationText)
+                    .font(QMXTypography.bodyMono)
+                    .fontWeight(.medium)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+
+                Text(command.description.isEmpty ? "插件 \(command.pluginId ?? "")" : command.description)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: QMXSpacing.sm)
+
+                if !command.inputHint.isEmpty {
+                    Text(command.inputHint)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
+                }
+
+                Text("即时")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.success)
+
+                if isHighlighted {
+                    returnKeycap
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill((isHighlighted || isHovered) ? QMXTheme.quickEntryRowHover : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredSlashItemId = rowID
+            } else if hoveredSlashItemId == rowID {
+                hoveredSlashItemId = nil
+            }
+        }
+    }
+
     private func skillDrawerRow(_ skill: DiscoverableSkill, isHighlighted: Bool) -> some View {
-        let rowID = skill.skillId
+        let rowID = QuickEntrySlashItem.skill(skill).id
         let selected = inputState.selectedSkillIDs.contains(skill.skillId)
         let isHovered = hoveredSlashItemId == rowID
         return Button {
@@ -1232,17 +1339,37 @@ struct QuickEntryRootView: View {
     }
 
     private func loadSkills(forceRefresh: Bool = false) async {
-        if !forceRefresh && !skillCandidates.isEmpty { return }
+        if !forceRefresh && (!skillCandidates.isEmpty || !pluginCommands.isEmpty) { return }
         isLoadingSkills = true
         defer { isLoadingSkills = false }
-        skillCandidates = await brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
+        async let skills = brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
+        async let commands = brainClient.fetchPluginCommands()
+        skillCandidates = await skills
+        pluginCommands = await commands
     }
 
-    private func acceptHighlightedSkill() {
-        let items = orderedSkills
+    private func acceptHighlightedSlashItem() {
+        let items = orderedSlashItems
         guard !items.isEmpty else { return }
         let clamped = min(max(0, skillSelectedIndex), items.count - 1)
-        toggleSkill(items[clamped])
+        switch items[clamped] {
+        case let .quickCommand(command):
+            acceptPluginCommand(command)
+        case let .skill(skill):
+            toggleSkill(skill)
+        }
+    }
+
+    private func acceptPluginCommand(_ command: PluginCommandItem) {
+        let insertion = command.invocationText + " "
+        let trimmed = inputState.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            inputState.text = insertion
+        } else {
+            let needsSpace = inputState.text.last?.isWhitespace == false
+            inputState.text += (needsSpace ? " " : "") + insertion
+        }
+        closeActiveDrawer(restoreInputFocus: true)
     }
 
     private func toggleSkill(_ skill: DiscoverableSkill) {
@@ -1528,11 +1655,11 @@ struct QuickEntryRootView: View {
             switch key {
             case .up, .down:
                 skillSelectedIndex = ComposerPaletteModel.movedHighlight(
-                    skillSelectedIndex, delta: key == .up ? -1 : 1, count: orderedSkills.count
+                    skillSelectedIndex, delta: key == .up ? -1 : 1, count: orderedSlashItems.count
                 )
                 return true
             case .enter:
-                acceptHighlightedSkill()
+                acceptHighlightedSlashItem()
                 return true
             case .escape:
                 closeActiveDrawer()

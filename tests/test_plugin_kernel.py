@@ -396,3 +396,38 @@ async def test_worker_ephemeral_registration_is_reversible_and_nonpersistent(tmp
     assert not (store.root / "plugin_worker" / "worker.yaml").exists()
     store.unregister_ephemeral("plugin_worker", expected=registered)
     assert store.exists("plugin_worker") is False
+
+
+async def test_public_view_includes_locale_metadata_and_contributes_summary(kernel, tmp_path) -> None:
+    source = write_package(
+        tmp_path / "localized",
+        plugin_id="localized_demo",
+        commands=[{"name": "ping", "description": "Ping"}],
+        cards=["cards/hello.html"],
+    )
+    locale_dir = source / "locale"
+    locale_dir.mkdir(parents=True, exist_ok=True)
+    (locale_dir / "zh.json").write_text(
+        json.dumps(
+            {
+                "title": "本地化演示插件",
+                "summary": "用于验证摘要、中文标题和贡献计数。",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    await install(kernel, source)
+    views = {view["plugin_id"]: view for view in await kernel.list_plugins()}
+    view = views["localized_demo"]
+    assert view["title"] == "本地化演示插件"
+    assert view["summary"] == "用于验证摘要、中文标题和贡献计数。"
+    assert view["contributes_summary"] == {
+        "tools": 0,
+        "commands": 1,
+        "skills": 0,
+        "workers": 0,
+        "connectors": 0,
+        "hooks": 0,
+        "cards": 1,
+    }

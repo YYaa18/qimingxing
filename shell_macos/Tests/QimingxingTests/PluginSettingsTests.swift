@@ -167,4 +167,34 @@ final class PluginSettingsTests: XCTestCase {
         XCTAssertTrue(PluginAPIError(statusCode: 409, message: "conflict").isConflict)
         XCTAssertFalse(PluginAPIError(statusCode: 400, message: "bad request").isConflict)
     }
+
+    func testPluginListItemMetadataAndContributesSummary() throws {
+        var payload = pluginJSON()
+        payload["title"] = "邮件智能摘要"
+        payload["summary"] = "自动汇总每日未读邮件并推送关键行动项。"
+        payload["contributes_summary"] = [
+            "tools": 2,
+            "commands": 1,
+            "skills": 1,
+            "workers": 0,
+            "connectors": 0,
+            "hooks": 0,
+            "cards": 1,
+        ]
+        let plugin = try XCTUnwrap(PluginListItem.parse(payload))
+        XCTAssertEqual(plugin.displayName, "邮件智能摘要")
+        XCTAssertEqual(plugin.summary, "自动汇总每日未读邮件并推送关键行动项。")
+        XCTAssertTrue(plugin.hasConfigurableFields)
+        XCTAssertEqual(plugin.contributesSummary.badges, ["2 工具", "1 指令", "1 技能", "1 卡片"])
+
+        var minimal = pluginJSON()
+        minimal["config_schema"] = [:]
+        minimal["title"] = ""
+        minimal["summary"] = ""
+        minimal["contributes_summary"] = nil
+        let noConfigPlugin = try XCTUnwrap(PluginListItem.parse(minimal))
+        XCTAssertEqual(noConfigPlugin.displayName, "邮件摘要")
+        XCTAssertFalse(noConfigPlugin.hasConfigurableFields)
+        XCTAssertTrue(noConfigPlugin.contributesSummary.badges.isEmpty)
+    }
 }

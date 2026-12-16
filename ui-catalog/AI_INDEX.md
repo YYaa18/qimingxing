@@ -72,9 +72,8 @@
 - Variants: string, integer, number, boolean, enumeration, secret-stored, secret-clear, unsupported-fields
 - Dependencies: PluginConfigFormDraft, PluginConfigSchema, PluginSchemaField, QMXInputField, QMXButtonStyle
 - Accessibility: 必填字段同时使用星号与校验错误文本; 密钥输入使用 SecureField 和明确的安全输入标签; 已安全存储、保存后清除与未存储均有可朗读文本
-- Preview (reference): `shell_macos/Sources/QimingxingUI/Preview/UIPreviewDumper.swift` — plugin_config_form.png headless fixture；含长文案与密钥遮罩态
+- Preview (headless): `ui-catalog/previews/swift-plugin-config-form.png` — Schema 配置表单深色预览（含密钥已安全存储态、长说明与枚举/开关控件）
 - Note: --dump-ui 仅验证原生布局；Schema 保存、Keychain 遮罩/清除需安装版真机验收。
-- Note: 尚未登记独立预览图片；reference 表示可复查 fixture 源码，不代表视觉验收。
 
 ## swift.plugins-settings-pane — 插件安装、配置与生命周期管理面板
 
@@ -86,12 +85,12 @@
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.space.md`
 - States: loading, empty, populated, online-store-loading, online-store-offline, online-store-error, online-store-empty, install-preparing, update-available, mutating, feedback-success, feedback-error, version-conflict, quarantined
 - Variants: populated, expanded-config, online-store-list, empty, loading, load-error, offline-cached, conflict-409, degraded, quarantined
-- Dependencies: BrainClient, PluginListItem, PluginStoreCatalogModel, PluginStorePlugin, PluginConfigFormView, QMXSegmentedControl, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
+- Dependencies: BrainClient, PluginListItem, PluginContributesSummary, PluginStoreCatalogModel, PluginStorePlugin, PluginConfigFormView, QMXSegmentedControl, QMXSearchField, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
 - Accessibility: 插件启停开关带插件名称语义标签; 运行、降级、隔离状态同时使用文字与颜色; 配置请求期间禁用重复操作，错误与 409 冲突提供可读反馈
-- Preview (reference): `shell_macos/Sources/QimingxingUI/Preview/UIPreviewDumper.swift` — 组件源码参考；空态由 QMXPageStateView 承载，尚无独立截图
+- Preview (headless): `ui-catalog/previews/swift-plugins-settings.png` — 已安装插件列表与展开操作栏深色预览（含摘要、贡献徽章与配置入口）
 - Note: 安装审批不由面板自行判定，必须消费服务端一次性 challenge。
-- Note: 在线目录通过已安装 / 在线商店分段切换；目录刷新、离线缓存与在线安装更新由插件设置面板承载。
-- Note: 尚未登记独立预览图片；真实热启停与 Keychain 操作需安装版验收。
+- Note: 在线目录通过已安装 / 在线商店分段切换；目录刷新、搜索筛选、离线缓存与在线安装更新由插件设置面板承载。
+- Note: 预览图来自 --dump-ui headless fixture；真实热启停与 Keychain 操作需安装版验收。
 
 ## swift.plugin-store-list — DSH 在线插件商店卡片列表
 
@@ -101,14 +100,14 @@
 - Do not use when: 绕过 BrainClient 直接请求上游 URL、自行下载或校验插件包，或脱离服务端一次性安装审批。
 - Example: `PluginStoreCatalogModel.receive(catalog)；卡片安装复用 PluginsSettingsPane.onPrepareInstall/onCommitInstall。`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.space.md`
-- States: loading, empty, offline, offline-cached, error, feedback-success, feedback-error, install-preparing, update-available
+- States: loading, empty, no-results, offline, offline-cached, error, feedback-success, feedback-error, install-preparing, update-available
 - Variants: install, update, installed, cached-catalog, install-preparing
-- Dependencies: PluginStoreCatalogModel, PluginStorePlugin, BrainClient, QMXPageStateView, QMXInlineStatusBanner, QMXButtonStyle, View.qmxCard
+- Dependencies: PluginStoreCatalogModel, PluginStorePlugin, BrainClient, QMXSearchField, QMXPageStateView, QMXInlineStatusBanner, QMXButtonStyle, View.qmxCard
 - Accessibility: 安装、更新与已安装状态同时提供文字与明确语义标签; 兼容性、信任等级与已安装版本为可读文本，不只依赖颜色; 准备安装期间禁用重复操作；离线与错误状态提供重试入口; 上游仓库与图标 URL 仅作元数据展示，不创建任意网络请求
-- Preview (reference): `shell_macos/Sources/QimingxingUI/Features/Settings/PluginsSettingsPane.swift` — 组件源码参考；当前没有独立截图或 headless fixture
+- Preview (headless): `ui-catalog/previews/swift-plugin-store.png` — DSH 在线插件商店深色预览（含关键词搜索栏、可更新卡片与安装卡片）
 - Note: 下载、完整性校验与 refresh 由本机 Brain 服务完成；Swift 不请求 source.repository 或 icon_url。
 - Note: 安装与更新均调用 POST /api/plugin-store/prepare，随后复用现有 BrainClient commit 与审批回调。
-- Note: 离线时若已有目录则保留卡片，并显示可关闭错误提示；静态源码参考不代表视觉或联网验收。
+- Note: 离线时若已有目录则保留卡片，并显示可关闭错误提示；预览图来自 --dump-ui headless fixture，不代表联网验收。
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 

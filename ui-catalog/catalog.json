@@ -407,10 +407,10 @@
       ],
       "previews": [
         {
-          "path": "shell_macos/Sources/QimingxingUI/Preview/UIPreviewDumper.swift",
-          "label": "plugin_config_form.png headless fixture；含长文案与密钥遮罩态",
-          "appearance": "both",
-          "fidelity": "reference"
+          "path": "ui-catalog/previews/swift-plugin-config-form.png",
+          "label": "Schema 配置表单深色预览（含密钥已安全存储态、长说明与枚举/开关控件）",
+          "appearance": "dark",
+          "fidelity": "headless"
         }
       ],
       "related": [
@@ -419,10 +419,9 @@
         "swift.approval-sheet"
       ],
       "notes": [
-        "--dump-ui 仅验证原生布局；Schema 保存、Keychain 遮罩/清除需安装版真机验收。",
-        "尚未登记独立预览图片；reference 表示可复查 fixture 源码，不代表视觉验收。"
+        "--dump-ui 仅验证原生布局；Schema 保存、Keychain 遮罩/清除需安装版真机验收。"
       ],
-      "verifiedAt": "2026-12-10"
+      "verifiedAt": "2026-12-16"
     },
     {
       "id": "swift.plugins-settings-pane",
@@ -483,10 +482,12 @@
       "dependencies": [
         "BrainClient",
         "PluginListItem",
+        "PluginContributesSummary",
         "PluginStoreCatalogModel",
         "PluginStorePlugin",
         "PluginConfigFormView",
         "QMXSegmentedControl",
+        "QMXSearchField",
         "QMXInlineStatusBanner",
         "QMXPageStateView",
         "QMXButtonStyle",
@@ -499,10 +500,10 @@
       ],
       "previews": [
         {
-          "path": "shell_macos/Sources/QimingxingUI/Preview/UIPreviewDumper.swift",
-          "label": "组件源码参考；空态由 QMXPageStateView 承载，尚无独立截图",
-          "appearance": "both",
-          "fidelity": "reference"
+          "path": "ui-catalog/previews/swift-plugins-settings.png",
+          "label": "已安装插件列表与展开操作栏深色预览（含摘要、贡献徽章与配置入口）",
+          "appearance": "dark",
+          "fidelity": "headless"
         }
       ],
       "related": [
@@ -513,10 +514,10 @@
       ],
       "notes": [
         "安装审批不由面板自行判定，必须消费服务端一次性 challenge。",
-        "在线目录通过已安装 / 在线商店分段切换；目录刷新、离线缓存与在线安装更新由插件设置面板承载。",
-        "尚未登记独立预览图片；真实热启停与 Keychain 操作需安装版验收。"
+        "在线目录通过已安装 / 在线商店分段切换；目录刷新、搜索筛选、离线缓存与在线安装更新由插件设置面板承载。",
+        "预览图来自 --dump-ui headless fixture；真实热启停与 Keychain 操作需安装版验收。"
       ],
-      "verifiedAt": "2026-12-10"
+      "verifiedAt": "2026-12-16"
     },
     {
       "id": "swift.plugin-store-list",
@@ -556,6 +557,7 @@
       "states": [
         "loading",
         "empty",
+        "no-results",
         "offline",
         "offline-cached",
         "error",
@@ -568,6 +570,7 @@
         "PluginStoreCatalogModel",
         "PluginStorePlugin",
         "BrainClient",
+        "QMXSearchField",
         "QMXPageStateView",
         "QMXInlineStatusBanner",
         "QMXButtonStyle",
@@ -581,10 +584,10 @@
       ],
       "previews": [
         {
-          "path": "shell_macos/Sources/QimingxingUI/Features/Settings/PluginsSettingsPane.swift",
-          "label": "组件源码参考；当前没有独立截图或 headless fixture",
-          "appearance": "both",
-          "fidelity": "reference"
+          "path": "ui-catalog/previews/swift-plugin-store.png",
+          "label": "DSH 在线插件商店深色预览（含关键词搜索栏、可更新卡片与安装卡片）",
+          "appearance": "dark",
+          "fidelity": "headless"
         }
       ],
       "related": [
@@ -595,9 +598,9 @@
       "notes": [
         "下载、完整性校验与 refresh 由本机 Brain 服务完成；Swift 不请求 source.repository 或 icon_url。",
         "安装与更新均调用 POST /api/plugin-store/prepare，随后复用现有 BrainClient commit 与审批回调。",
-        "离线时若已有目录则保留卡片，并显示可关闭错误提示；静态源码参考不代表视觉或联网验收。"
+        "离线时若已有目录则保留卡片，并显示可关闭错误提示；预览图来自 --dump-ui headless fixture，不代表联网验收。"
       ],
-      "verifiedAt": "2026-12-10"
+      "verifiedAt": "2026-12-16"
     },
     {
       "id": "swift.design-system",

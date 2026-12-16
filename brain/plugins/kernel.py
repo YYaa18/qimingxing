@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import shutil
 from dataclasses import dataclass, field
@@ -1226,6 +1227,27 @@ class PluginKernel:
         runtime.error = ""
         self._bump_catalog()
 
+    @staticmethod
+    def _static_locale_metadata(runtime: _Runtime) -> tuple[str, str]:
+        root = runtime.generation.path.resolve()
+        for rel in ("locale/zh.json", "locale/en.json"):
+            candidate = (root / rel).resolve()
+            if not candidate.is_relative_to(root) or not candidate.is_file():
+                continue
+            try:
+                if candidate.stat().st_size > 32 * 1024:
+                    continue
+                parsed = json.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(parsed, dict):
+                continue
+            title = str(parsed.get("title") or "").strip()
+            summary = str(parsed.get("summary") or "").strip()
+            if title or summary:
+                return title, summary
+        return "", ""
+
     def _public_view(self, runtime: _Runtime) -> dict[str, Any]:
         manifest = runtime.manifest
         if manifest is not None:
@@ -1233,11 +1255,33 @@ class PluginKernel:
                 config = self.patch_store.public_config(manifest)
             except Exception:
                 config = {}
+            contributes = manifest.contributes
+            contributes_summary = {
+                "tools": len(contributes.tools),
+                "commands": len(contributes.commands),
+                "skills": len(contributes.skills),
+                "workers": len(contributes.workers),
+                "connectors": len(contributes.connectors),
+                "hooks": len(contributes.hooks),
+                "cards": len(runtime.card_assets),
+            }
         else:
             config = {}
+            contributes_summary = {
+                "tools": 0,
+                "commands": 0,
+                "skills": 0,
+                "workers": 0,
+                "connectors": 0,
+                "hooks": 0,
+                "cards": len(runtime.card_assets),
+            }
+        locale_title, locale_summary = self._static_locale_metadata(runtime)
         return {
             "plugin_id": runtime.plugin_id,
             "name": manifest.id if manifest is not None else runtime.plugin_id,
+            "title": locale_title,
+            "summary": locale_summary,
             "version": manifest.version if manifest is not None else "",
             "generation": runtime.generation.generation_id,
             "generation_hash": runtime.generation.digest,
@@ -1256,6 +1300,7 @@ class PluginKernel:
             "error": runtime.error,
             "legacy": runtime.legacy,
             "cards": sorted(runtime.card_assets),
+            "contributes_summary": contributes_summary,
         }
 
     async def list_plugins(self) -> list[dict[str, Any]]:

@@ -3,16 +3,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PluginsSettingsPane: View {
-    private enum Section: Hashable {
+    enum Section: Hashable {
         case installed
         case onlineStore
-        case desktopControl
     }
 
     @ObservedObject var brainClient: BrainClient
     var onPrepareInstall: ((PluginPreparation) -> Void)? = nil
     var onCommitInstall: ((PluginPreparation) -> Void)? = nil
     var refreshTrigger: Int = 0
+    var previewPlugins: [PluginListItem]? = nil
+    var previewStoreCatalog: PluginStoreCatalog? = nil
+    var previewSection: Section? = nil
+    var previewExpandedPluginId: String? = nil
 
     @StateObject private var store = PluginStoreCatalogModel()
     @State private var section: Section = .installed
@@ -30,26 +33,61 @@ struct PluginsSettingsPane: View {
     @State private var isRefreshingStore = false
     @State private var busyStorePluginId: String?
     @State private var isPreparingStoreInstall = false
+    @State private var storeSearchQuery = ""
+
+    private var activeSection: Section {
+        previewSection ?? section
+    }
+
+    private var displayedPlugins: [PluginListItem] {
+        previewPlugins ?? plugins
+    }
+
+    private var filteredStorePlugins: [PluginStorePlugin] {
+        let all = previewStoreCatalog?.plugins ?? store.plugins
+        let needle = storeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return all }
+        return all.filter { plugin in
+            plugin.displayName.lowercased().contains(needle)
+                || plugin.pluginId.lowercased().contains(needle)
+                || plugin.summary.lowercased().contains(needle)
+                || plugin.category.lowercased().contains(needle)
+                || plugin.tags.contains { $0.lowercased().contains(needle) }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.md) {
             QMXSegmentedControl(
                 options: [
                     (value: Section.installed, title: "已安装"),
-                    (value: Section.onlineStore, title: "在线商店"),
-                    (value: Section.desktopControl, title: "桌面控制")
+                    (value: Section.onlineStore, title: "在线商店")
                 ],
-                selection: $section
+                selection: Binding(
+                    get: { activeSection },
+                    set: { section = $0 }
+                )
             )
 
-            switch section {
+            switch activeSection {
             case .installed: installedSection
             case .onlineStore: onlineStoreSection
-            case .desktopControl: CuaDriverSettingsView()
             }
         }
-        .task { await reloadPlugins() }
+        .onAppear {
+            if let previewExpandedPluginId, expandedPluginId == nil {
+                expandedPluginId = previewExpandedPluginId
+            }
+            if let previewStoreCatalog, store.catalog == nil {
+                store.receive(previewStoreCatalog)
+            }
+        }
+        .task {
+            guard previewPlugins == nil && previewStoreCatalog == nil else { return }
+            await reloadPlugins()
+        }
         .onChange(of: refreshTrigger) { _ in
+            guard previewPlugins == nil && previewStoreCatalog == nil else { return }
             Task {
                 await reloadPlugins()
                 if store.catalog != nil { await reloadPluginStore() }
@@ -85,21 +123,21 @@ struct PluginsSettingsPane: View {
                     .disabled(isInstalling)
             }
             feedbackBanners
-            if plugins.contains(where: \.isQuarantined) {
+            if displayedPlugins.contains(where: \.isQuarantined) {
                 QMXInlineStatusBanner(
                     message: "有插件因完整性校验失败被隔离，其能力已撤销。可重载验证或回滚到上一代。",
                     isError: true
                 ) { }
-            } else if plugins.contains(where: \.isDegraded) {
+            } else if displayedPlugins.contains(where: \.isDegraded) {
                 QMXInlineStatusBanner(
                     message: "有插件运行异常并被降级；可重载以重新校验并恢复。",
                     isError: true
                 ) { }
             }
 
-            if isLoading && plugins.isEmpty {
+            if isLoading && displayedPlugins.isEmpty {
                 QMXPageStateView(style: .loading, title: "正在加载插件…")
-            } else if let loadError, plugins.isEmpty {
+            } else if let loadError, displayedPlugins.isEmpty {
                 QMXPageStateView(
                     style: .error,
                     title: "无法加载插件",
@@ -108,7 +146,7 @@ struct PluginsSettingsPane: View {
                 ) {
                     Task { await reloadPlugins() }
                 }
-            } else if plugins.isEmpty {
+            } else if displayedPlugins.isEmpty {
                 QMXPageStateView(
                     style: .empty,
                     title: "尚未安装插件",
@@ -118,7 +156,7 @@ struct PluginsSettingsPane: View {
                     choosePluginPackage()
                 }
             } else {
-                ForEach(plugins) { plugin in
+                ForEach(displayedPlugins) { plugin in
                     pluginCard(plugin)
                 }
             }
@@ -129,7 +167,7 @@ struct PluginsSettingsPane: View {
         VStack(alignment: .leading, spacing: QMXSpacing.md) {
             HStack(alignment: .center, spacing: QMXSpacing.sm) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(store.catalog?.store.displayTitle ?? "DSH 在线商店")
+                    Text((previewStoreCatalog ?? store.catalog)?.store.displayTitle ?? "DSH 在线商店")
                         .font(QMXTypography.cardTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
                     Text(storeMetadata)
@@ -137,6 +175,8 @@ struct PluginsSettingsPane: View {
                         .foregroundStyle(QMXTheme.textSecondary)
                 }
                 Spacer(minLength: QMXSpacing.sm)
+                QMXSearchField(text: $storeSearchQuery, placeholder: "搜索插件名称、分类或标签…")
+                    .frame(width: 220)
                 Button(isRefreshingStore ? "刷新中…" : "刷新目录") {
                     Task { await reloadPluginStore(forceRefresh: true) }
                 }
@@ -146,8 +186,8 @@ struct PluginsSettingsPane: View {
             feedbackBanners
             storeContent
         }
-        .task(id: section) {
-            guard section == .onlineStore, store.catalog == nil else { return }
+        .task(id: activeSection) {
+            guard previewStoreCatalog == nil, activeSection == .onlineStore, store.catalog == nil else { return }
             await reloadPluginStore()
         }
     }
@@ -164,7 +204,7 @@ struct PluginsSettingsPane: View {
     }
 
     private var storeMetadata: String {
-        guard let catalog = store.catalog else { return "浏览经服务端校验的插件；下载与安装始终由本机 Brain 服务完成。" }
+        guard let catalog = previewStoreCatalog ?? store.catalog else { return "浏览经服务端校验的插件；下载与安装始终由本机 Brain 服务完成。" }
         var details = ["\(catalog.plugins.count) 个插件"]
         if !catalog.store.catalogRevision.isEmpty { details.append("目录 \(catalog.store.catalogRevision)") }
         if !catalog.store.publishedAt.isEmpty { details.append("发布于 \(catalog.store.publishedAt)") }
@@ -174,38 +214,66 @@ struct PluginsSettingsPane: View {
 
     @ViewBuilder
     private var storeContent: some View {
-        switch store.phase {
-        case .idle, .loading:
-            if store.plugins.isEmpty {
-                QMXPageStateView(style: .loading, title: "正在加载在线商店…")
-            } else {
-                storeList(store.plugins)
-            }
-        case .loaded:
-            storeList(store.plugins)
-        case .empty:
-            QMXPageStateView(
-                style: .empty,
-                title: "在线商店暂无插件",
-                message: "目录已经是最新状态，可以稍后刷新。"
-            )
-        case .offline, .error:
-            if store.plugins.isEmpty {
+        if let previewStoreCatalog {
+            if previewStoreCatalog.plugins.isEmpty {
                 QMXPageStateView(
-                    style: .error,
-                    title: "无法加载在线商店",
-                    message: storeErrorMessage,
-                    actionTitle: "重试"
-                ) {
-                    Task { await reloadPluginStore(forceRefresh: true) }
-                }
+                    style: .empty,
+                    title: "在线商店暂无插件",
+                    message: "目录已经是最新状态，可以稍后刷新。"
+                )
             } else {
-                QMXInlineStatusBanner(
-                    message: "\(storeErrorMessage)；当前展示上次成功加载的目录。",
-                    isError: true
-                ) { }
-                storeList(store.plugins)
+                filteredStoreListView
             }
+        } else {
+            switch store.phase {
+            case .idle, .loading:
+                if store.plugins.isEmpty {
+                    QMXPageStateView(style: .loading, title: "正在加载在线商店…")
+                } else {
+                    filteredStoreListView
+                }
+            case .loaded:
+                filteredStoreListView
+            case .empty:
+                QMXPageStateView(
+                    style: .empty,
+                    title: "在线商店暂无插件",
+                    message: "目录已经是最新状态，可以稍后刷新。"
+                )
+            case .offline, .error:
+                if store.plugins.isEmpty {
+                    QMXPageStateView(
+                        style: .error,
+                        title: "无法加载在线商店",
+                        message: storeErrorMessage,
+                        actionTitle: "重试"
+                    ) {
+                        Task { await reloadPluginStore(forceRefresh: true) }
+                    }
+                } else {
+                    QMXInlineStatusBanner(
+                        message: "\(storeErrorMessage)；当前展示上次成功加载的目录。",
+                        isError: true
+                    ) { }
+                    filteredStoreListView
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var filteredStoreListView: some View {
+        if filteredStorePlugins.isEmpty {
+            QMXPageStateView(
+                style: .noResults,
+                title: "没有匹配的商店插件",
+                message: "清空搜索关键词后可查看全部在线插件。",
+                actionTitle: "清空搜索"
+            ) {
+                storeSearchQuery = ""
+            }
+        } else {
+            storeList(filteredStorePlugins)
         }
     }
 
@@ -379,6 +447,19 @@ struct PluginsSettingsPane: View {
                 .accessibilityLabel(expanded ? "收起配置" : "展开配置")
             }
 
+            if !plugin.summary.isEmpty {
+                Text(plugin.summary)
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !plugin.contributesSummary.badges.isEmpty {
+                Text(plugin.contributesSummary.badges.joined(separator: " · "))
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+
             if plugin.isQuarantined || plugin.isDegraded || !plugin.error.isEmpty {
                 Label(
                     plugin.error.isEmpty
@@ -405,7 +486,12 @@ struct PluginsSettingsPane: View {
                         .buttonStyle(.qmxDestructive)
                         .disabled(busy)
                 }
-                if let current = draft, current.plugin.pluginId == plugin.pluginId {
+                if !plugin.hasConfigurableFields {
+                    Text("此插件无需额外配置。")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .padding(.top, QMXSpacing.xs)
+                } else if let current = draft, current.plugin.pluginId == plugin.pluginId {
                     PluginConfigFormView(draft: current, isSaving: busy) { update in
                         Task { await save(plugin, update: update) }
                     } onCancel: {
@@ -452,6 +538,7 @@ struct PluginsSettingsPane: View {
         do {
             let importRoot = FileManager.default.temporaryDirectory
                 .appendingPathComponent("qmx-plugin-import-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: importRoot) }
             try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
             let copiedURL = importRoot.appendingPathComponent(url.lastPathComponent)
             try FileManager.default.copyItem(at: url, to: copiedURL)
@@ -461,9 +548,8 @@ struct PluginsSettingsPane: View {
             )
             onPrepareInstall?(prepared)
             if let onCommitInstall {
-                // Approval surface owns the commit decision and consumes the
-                // exact binding exposed by approvalPayload. The imported copy
-                // remains available until the sheet completes.
+                // Backend staging already captured an immutable copy during prepare,
+                // so the temporary import directory is safely cleaned up on return.
                 onCommitInstall(prepared)
             } else {
                 guard prepared.trustTier == "declarative" else {
@@ -473,7 +559,6 @@ struct PluginsSettingsPane: View {
                     )
                 }
                 let installed = try await brainClient.commitPluginInstall(prepared)
-                try? FileManager.default.removeItem(at: importRoot)
                 await reloadPlugins()
                 expandedPluginId = installed.pluginId
                 feedbackMessage = "已安装 \(installed.displayName)"
