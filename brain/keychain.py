@@ -114,7 +114,10 @@ class MacOSKeychainBackend:
             )
         except (OSError, subprocess.TimeoutExpired):
             return False
-        return proc.returncode == 0
+        # 44 is macOS Security framework's errSecItemNotFound; deleting an
+        # already-absent item must be idempotent (matching Windows DPAPI), so
+        # uninstalling plugins with unconfigured secret fields succeeds cleanly.
+        return proc.returncode in (0, 44)
 
 
 class NoopKeychainBackend:
