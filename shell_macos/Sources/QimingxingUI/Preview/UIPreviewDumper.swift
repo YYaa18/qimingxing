@@ -171,7 +171,13 @@ enum UIPreviewDumper {
 
         let inputStateContext = QuickEntryInputState()
         inputStateContext.isExpanded = false
+        inputStateContext.targetWorkerSlug = "doc_secretary"
+        inputStateContext.targetWorkerDisplayName = "办公文档秘书"
         inputStateContext.selectedSkillIDs = ["code-review"]
+        inputStateContext.stagedAttachments = [
+            StagedAttachment(artifactId: "art_1", filename: "Q4_budget_v3.xlsx", kind: "file"),
+            StagedAttachment(artifactId: "art_2", filename: "architecture_notes.pdf", kind: "pdf"),
+        ]
         inputStateContext.contextRefs = [
             QuickEntryContextRef(
                 kind: "live_sheet",
@@ -201,8 +207,22 @@ enum UIPreviewDumper {
         )
         render(
             qeContext,
-            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + 36),
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + QuickEntryLayout.contextStripHeight),
             to: outputDir.appendingPathComponent("quick_entry_context_refs.png")
+        )
+
+        let qeFilesDrawer = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputStateContext,
+            onClose: {},
+            previewShowFilesDrawer: true
+        )
+        render(
+            qeFilesDrawer,
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + QuickEntryLayout.contextStripHeight + 168),
+            to: outputDir.appendingPathComponent("quick_entry_files_drawer.png")
         )
 
         let inputStatePicker = QuickEntryInputState()
@@ -217,8 +237,25 @@ enum UIPreviewDumper {
         )
         render(
             qeContextPicker,
-            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + 236),
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + 272),
             to: outputDir.appendingPathComponent("quick_entry_context_picker.png")
+        )
+
+        let inputStateSkill = QuickEntryInputState()
+        inputStateSkill.isExpanded = false
+        inputStateSkill.selectedSkillIDs = ["code-review"]
+        let qeSkillDrawer = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputStateSkill,
+            onClose: {},
+            previewShowSkillDrawer: true
+        )
+        render(
+            qeSkillDrawer,
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: QuickEntryLayout.idleHeight + QuickEntryLayout.contextStripHeight + 256),
+            to: outputDir.appendingPathComponent("quick_entry_skill_drawer.png")
         )
 
         // 1b. Quick Entry Model Picker Drawer (Stitch Screen 17)
@@ -282,6 +319,18 @@ enum UIPreviewDumper {
         render(makeChat(), size: CGSize(width: QuickEntryLayout.chatWidth, height: 520), to: outputDir.appendingPathComponent("quick_entry_chat.png"))
         let chatHeight = measuredChatHeight > 0 ? measuredChatHeight : 430
         render(makeChat(), size: CGSize(width: QuickEntryLayout.chatWidth, height: chatHeight), to: outputDir.appendingPathComponent("quick_entry_chat.png"))
+
+        // 2a-promote. Promote drawer over completed answer with Markdown table
+        client.isGenerating = false
+        let qePromote = QuickEntryRootView(
+            brainClient: client,
+            desktopActions: desktop,
+            workspaceStore: workspaceStore,
+            inputState: inputState2,
+            onClose: {},
+            previewShowPromoteDrawer: true
+        )
+        render(qePromote, size: CGSize(width: QuickEntryLayout.chatWidth, height: 560), to: outputDir.appendingPathComponent("quick_entry_promote_drawer.png"))
 
         // 2b. Card-only answer: no spoken text, no media. The card is the answer.
         client.messages = [
@@ -1464,8 +1513,8 @@ enum UIPreviewDumper {
         audio: AudioStreamPlayer
     ) {
         let panelClient = BrainClient(
-            httpBase: "http://127.0.0.1:18790",
-            wsURLString: "ws://127.0.0.1:18790/ws",
+            httpBase: "http://127.0.0.1:1",
+            wsURLString: "ws://127.0.0.1:1/ws",
             appVersion: "2.0.0",
             desktopActions: desktop,
             audioPlayer: audio
@@ -1579,7 +1628,7 @@ enum UIPreviewDumper {
         }
         capturePanel(panel, to: outputDir.appendingPathComponent("panel_2_after_qa.png"))
 
-        panelClient.clearHistory()
+        _ = panelWorkspaceStore.startNewBrainThread()
         pump(0.25)
         let collapsedFrame = panel.frame
         assertZeroSafeArea(panel, phase: "after_new_chat")

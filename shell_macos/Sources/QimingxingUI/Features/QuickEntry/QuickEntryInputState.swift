@@ -120,6 +120,7 @@ final class QuickEntryInputState: ObservableObject {
     @Published var contextRefs: [QuickEntryContextRef] = []
     @Published var selectedSkillIDs: [String] = []
     @Published var targetWorkerSlug: String? = nil
+    @Published var targetWorkerDisplayName: String? = nil
     @Published var insertedWorkerMention: String? = nil
     @Published var insertedWorkerMentionLength: Int? = nil
     @Published var suppressWorkerMentionFallback = false
@@ -137,6 +138,26 @@ final class QuickEntryInputState: ObservableObject {
     @Published var auxiliaryTab: AuxiliaryWingTab = .workspace
     @Published var layoutToken: UUID = UUID()
 
+    var totalAttachedFileCount: Int {
+        stagedAttachments.count + uploadingNames.count
+    }
+
+    var showsInsertChip: Bool {
+        activeTurnMode == .insert && sourceContext != nil
+    }
+
+    /// Single source of truth for whether the silent context strip is visible.
+    /// Shared by `QuickEntryController.idleContentHeight` and `QuickEntryRootView`.
+    var hasVisibleContextStrip: Bool {
+        !contextRefs.isEmpty
+            || !selectedSkillIDs.isEmpty
+            || (targetWorkerSlug?.isEmpty == false)
+            || linkedLiveDoc != nil
+            || capturedSelection != nil
+            || showsInsertChip
+            || totalAttachedFileCount > 0
+    }
+
     func resetForNewMessage() {
         text = ""
         stagedAttachments = []
@@ -144,5 +165,10 @@ final class QuickEntryInputState: ObservableObject {
         linkedLiveDoc = nil
         contextRefs = []
         selectedSkillIDs = []
+        targetWorkerSlug = nil
+        targetWorkerDisplayName = nil
+        insertedWorkerMention = nil
+        insertedWorkerMentionLength = nil
+        suppressWorkerMentionFallback = false
     }
 }

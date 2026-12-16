@@ -88,7 +88,7 @@ final class QMXTextView: NSTextView {
     private var caretVisible = false
 
     private var caretLineHeight: CGFloat {
-        ceil((font ?? NSFont.systemFont(ofSize: 22)).boundingRectForFont.height)
+        ceil((font ?? NSFont.systemFont(ofSize: 17)).boundingRectForFont.height)
     }
 
     /// AppKit's insertion rect for a multi-line composer can point at the
@@ -222,7 +222,7 @@ final class QMXTextView: NSTextView {
         super.draw(dirtyRect)
         if string.isEmpty, !placeholder.isEmpty {
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: font ?? NSFont.systemFont(ofSize: 22),
+                .font: font ?? NSFont.systemFont(ofSize: 17),
                 .foregroundColor: NSColor.tertiaryLabelColor
             ]
             // The text container inset is what centers an empty single-line
