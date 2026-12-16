@@ -130,6 +130,7 @@ let aiFilterActive = false;
 let aiFilterLabel = "";
 let altSelectedRowId = "";
 let lineageOpen = true;
+let dashboardShowAllGroups = false;
 let dirty = false;
 let readOnly = false;
 let activeDrawer: DrawerKind | null = null;
@@ -1053,7 +1054,12 @@ function renderDashboard(model: DashboardModel): string {
       </article>`
     )
     .join("");
-  const distribution = model.distribution
+  const hasOverflowGroups = model.totalGroupCount > model.distribution.length;
+  const activeBars =
+    hasOverflowGroups && dashboardShowAllGroups
+      ? model.allDistribution
+      : model.distribution;
+  const distribution = activeBars
     .map(
       (item) => `<div class="dash-bar-row">
         <div class="dash-bar-label">
@@ -1066,10 +1072,19 @@ function renderDashboard(model: DashboardModel): string {
             2
           )}%"></div>
         </div>
-        <span class="dash-bar-value">${escapeText(item.value)} · ${item.sharePct}%</span>
+        <span class="dash-bar-value">${escapeText(item.value)}${
+          model.hasValidShare ? ` · ${escapeText(item.shareLabel)}` : " · 占比 —"
+        }</span>
       </div>`
     )
     .join("");
+  const toggleGroupsButton = hasOverflowGroups
+    ? `<button class="dash-panel-meta" type="button" data-toggle-dashboard-all-groups="1" style="cursor:pointer;background:none;border:0;color:inherit;text-decoration:underline;">${
+        dashboardShowAllGroups
+          ? `收起（共 ${model.totalGroupCount} 组）`
+          : `共 ${model.totalGroupCount} 组 · 查看全部`
+      }</button>`
+    : `<span class="dash-panel-meta">${model.totalGroupCount} 组</span>`;
   const topRows = model.topRows
     .map(
       (row) => `<button class="dash-top-row" type="button" data-row-id="${escapeAttr(
@@ -1093,9 +1108,9 @@ function renderDashboard(model: DashboardModel): string {
         <header class="dash-panel-header">
           <div>
             <h2>${escapeText(model.groupColumn?.name ?? "分组")}分布</h2>
-            <p>按${escapeText(model.measureColumn?.name ?? "记录数")}对比（相对最高组）</p>
+            <p>${escapeText(model.denominatorLabel)}</p>
           </div>
-          <span class="dash-panel-meta">${model.distribution.length} 组</span>
+          ${toggleGroupsButton}
         </header>
         <div class="dash-bars">${
           distribution || '<div class="alt-inline-empty">没有可统计的分组。</div>'
@@ -3590,6 +3605,11 @@ function bindToolbar(): void {
     const target = event.target as HTMLElement;
     if (target.closest("[data-toggle-lineage]")) {
       lineageOpen = !lineageOpen;
+      renderAltView();
+      return;
+    }
+    if (target.closest("[data-toggle-dashboard-all-groups]")) {
+      dashboardShowAllGroups = !dashboardShowAllGroups;
       renderAltView();
       return;
     }

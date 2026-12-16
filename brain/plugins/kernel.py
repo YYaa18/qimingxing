@@ -690,16 +690,41 @@ class PluginKernel:
                     self._validate_tier_zero(manifest, current.path)
                     if self.patch_store.approved(manifest.id) not in (None, current.digest):
                         raise PluginValidationError("installed digest is not the approved generation")
+                    patch_record = self._patch_record(manifest.id)
+                    saved_permissions = (
+                        getattr(patch_record, "approved_permissions", None)
+                        if patch_record is not None
+                        else None
+                    )
+                    manifest_perms = manifest.permissions.model_dump(mode="json")
+                    has_declared_perms = bool(
+                        manifest_perms.get("readable_paths")
+                        or manifest_perms.get("writable_paths")
+                        or manifest_perms.get("allow_network")
+                        or manifest_perms.get("allowed_domains")
+                        or manifest_perms.get("host_capabilities")
+                    )
+                    startup_error = ""
+                    if saved_permissions is not None:
+                        restored_permissions = self._effective_permissions(manifest, saved_permissions)
+                    elif has_declared_perms:
+                        # Fail closed on legacy records missing persisted approved_permissions:
+                        # never widen a previously narrowed grant to the manifest ceiling.
+                        restored_permissions = {}
+                        startup_error = "历史授权记录缺失，请重新确认插件可访问范围"
+                    else:
+                        restored_permissions = {}
                     runtime = _Runtime(
                         plugin_id=manifest.id,
                         generation=current.generation,
                         manifest=manifest,
-                        permissions={},
+                        permissions=restored_permissions,
                         owner="startup",
                         host_version=self.host_version,
                         fiber=PluginFiber(manifest.id),
                         config={},
                         previous_digest=current.previous_digest,
+                        error=startup_error,
                     )
                     await self._apply_patch(runtime, epoch=runtime.config_epoch)
                     if runtime.enabled:
@@ -1384,6 +1409,7 @@ class PluginKernel:
                     expected_revision=self.revision,
                     enabled=True,
                     approved_sha256=generation.digest,
+                    approved_permissions=effective_permissions,
                     manifest=manifest,
                 )
                 runtime.revision = patch_update.revision

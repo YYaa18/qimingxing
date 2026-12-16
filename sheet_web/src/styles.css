@@ -3647,7 +3647,7 @@ html[data-theme="dark"] .render-mode.is-active {
 
 .dash-bar-row {
   display: grid;
-  grid-template-columns: minmax(108px, 148px) minmax(60px, 1fr) 118px;
+  grid-template-columns: minmax(108px, 148px) minmax(60px, 1fr) minmax(118px, 148px);
   align-items: center;
   gap: 10px;
   font-size: 12.5px;
@@ -3707,6 +3707,9 @@ html[data-theme="dark"] .render-mode.is-active {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dash-top-rows {

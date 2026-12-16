@@ -275,7 +275,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.quickEntryController.show()
+                let hasVisible = NSApp.windows.contains {
+                    $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey
+                }
+                self?.presentVisibleEntryPreservingDraft(hasVisibleWindows: hasVisible)
             }
         }
         // Automation hook: open the cursor-insert entry without navigating the
@@ -562,6 +565,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         }
+    }
+
+    public func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        presentVisibleEntryPreservingDraft(hasVisibleWindows: flag)
+        return true
+    }
+
+    private func presentVisibleEntryPreservingDraft(hasVisibleWindows: Bool) {
+        if hasVisibleWindows {
+            let visibleWindows = NSApp.windows.filter { window in
+                window.isVisible && !window.isMiniaturized && window.canBecomeKey
+            }
+            if let existing = visibleWindows.first {
+                NSApp.activate(ignoringOtherApps: true)
+                existing.makeKeyAndOrderFront(nil)
+                return
+            }
+        }
+        // Resident in menu bar with no visible window: open QuickEntry while preserving any existing draft.
+        quickEntryController.show()
     }
 
     private func registerHotkeys() {

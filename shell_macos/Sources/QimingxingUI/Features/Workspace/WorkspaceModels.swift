@@ -51,18 +51,24 @@ struct WorkspaceItem: Identifiable, Codable, Equatable, Sendable {
     var sandboxUsed: Bool? = nil
     var blockReason: String? = nil
     var watchdogReason: String? = nil
+    var verificationStatus: String? = nil
+    var verificationIssues: [String]? = nil
     var origin: String? = nil
     var threadId: String? = nil
 
     var effectiveOrigin: String {
-        if let origin, origin == "user" || origin == "ai" {
+        if let origin, origin == "user" || origin == "ai" || origin == "system" {
             return origin
         }
         return kind == .note ? "user" : "ai"
     }
 
     var originLabel: String {
-        effectiveOrigin == "user" ? "人工创建" : "AI 产出"
+        switch effectiveOrigin {
+        case "user": return "人工创建"
+        case "system": return "系统命令"
+        default: return "AI 产出"
+        }
     }
 
     var isAIOrigin: Bool {
@@ -84,11 +90,15 @@ struct WikiPageSummary: Identifiable, Equatable, Sendable {
     var id: String { path }
 
     var originLabel: String {
-        origin == "user" ? "人工创建" : "AI 产出"
+        switch origin {
+        case "user": return "人工创建"
+        case "system": return "系统命令"
+        default: return "AI 产出"
+        }
     }
 
     var isAIOrigin: Bool {
-        origin != "user"
+        origin == "ai"
     }
 
     init(
@@ -105,7 +115,7 @@ struct WikiPageSummary: Identifiable, Equatable, Sendable {
         self.path = path
         self.title = title
         self.kind = kind
-        if let origin, origin == "user" || origin == "ai" {
+        if let origin, origin == "user" || origin == "ai" || origin == "system" {
             self.origin = origin
         } else {
             self.origin = path.hasPrefix("docs/") ? "user" : "ai"
@@ -174,11 +184,15 @@ struct WikiPageDetail: Equatable, Sendable {
     let pitfalls: [WikiNeighborItem]
 
     var originLabel: String {
-        origin == "user" ? "人工创建" : "AI 产出"
+        switch origin {
+        case "user": return "人工创建"
+        case "system": return "系统命令"
+        default: return "AI 产出"
+        }
     }
 
     var isAIOrigin: Bool {
-        origin != "user"
+        origin == "ai"
     }
 
     init(
@@ -199,7 +213,7 @@ struct WikiPageDetail: Equatable, Sendable {
         self.path = path
         self.title = title
         self.kind = kind
-        if let origin, origin == "user" || origin == "ai" {
+        if let origin, origin == "user" || origin == "ai" || origin == "system" {
             self.origin = origin
         } else {
             self.origin = path.hasPrefix("docs/") ? "user" : "ai"

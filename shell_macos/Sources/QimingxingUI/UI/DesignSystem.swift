@@ -170,7 +170,7 @@ enum QMXTheme {
     )
     static let textPrimary = dynamic(light: hex(0x111113), dark: hex(0xF5F5F7))
     static let textSecondary = dynamic(light: hex(0x3F3F46), dark: hex(0xB4B4BC))
-    static let textTertiary = dynamic(light: hex(0x686873), dark: hex(0x82828C))
+    static let textTertiary = dynamic(light: hex(0x686873), dark: hex(0x8C8C96))
 
     // MARK: Primary action inversion
 
@@ -246,6 +246,7 @@ enum QMXTypography {
     static let sectionTitle = Font.system(size: 16, weight: .semibold)
     static let rowTitle = Font.system(size: 14, weight: .semibold)
     static let cardTitle = Font.system(size: 13.5, weight: .semibold)
+    static let readingBody = Font.system(size: 15)
     static let body = Font.system(size: 13)
     static let bodyMono = Font.system(size: 13, design: .monospaced)
     static let label = Font.system(size: 12, weight: .medium)

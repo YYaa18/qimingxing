@@ -1147,7 +1147,7 @@ enum UIPreviewDumper {
             )
             render(
                 ApprovalModalView(item: pluginApproval) { _, _, _ in },
-                size: CGSize(width: 440, height: 760),
+                size: CGSize(width: 480, height: 496),
                 to: outputDir.appendingPathComponent(filename)
             )
         }

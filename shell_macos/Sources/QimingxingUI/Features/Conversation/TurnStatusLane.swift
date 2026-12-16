@@ -76,52 +76,58 @@ struct TurnStatusLane: View {
         onReasoningExpandedChange?(next)
     }
 
+    @ViewBuilder
     private var liveRow: some View {
-        Button {
-            guard hasReasoning else { return }
-            toggleReasoning()
-        } label: {
-            HStack(spacing: QMXSpacing.sm) {
-                QMXRingSpinner(size: compact ? 12 : 13, lineWidth: 1.75, color: QMXTheme.accent)
-                Text(activeLabel)
-                    .font(compact ? QMXTypography.label : QMXTypography.body)
-                    .foregroundStyle(QMXTheme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        let rowContent = HStack(spacing: QMXSpacing.sm) {
+            QMXRingSpinner(size: compact ? 12 : 13, lineWidth: 1.75, color: QMXTheme.accent)
+            Text(activeLabel)
+                .font(compact ? QMXTypography.label : QMXTypography.body)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
-                Spacer(minLength: QMXSpacing.sm)
+            Spacer(minLength: QMXSpacing.sm)
 
-                if hasReasoning {
-                    HStack(spacing: QMXSpacing.xs) {
-                        Text("思考过程 \(elapsedLabel)")
-                            .font(QMXTypography.label)
-                            .monospacedDigit()
-                        Image(systemName: showReasoningDetail ? "chevron.up" : "chevron.down")
-                            .font(QMXTypography.caption)
-                    }
-                    .foregroundStyle(
-                        showReasoningDetail
-                            ? QMXTheme.accent
-                            : (isReasoningHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary)
-                    )
-                    .padding(.horizontal, QMXSpacing.sm)
-                    .frame(height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
-                            .fill(
-                                showReasoningDetail
-                                    ? QMXTheme.accentSoft
-                                    : (isReasoningHovered ? QMXTheme.quickEntryRowHover : .clear)
-                            )
-                    )
-                    .fixedSize()
+            if hasReasoning {
+                HStack(spacing: QMXSpacing.xs) {
+                    Text("思考过程 \(elapsedLabel)")
+                        .font(QMXTypography.label)
+                        .monospacedDigit()
+                    Image(systemName: showReasoningDetail ? "chevron.up" : "chevron.down")
+                        .font(QMXTypography.caption)
                 }
+                .foregroundStyle(
+                    showReasoningDetail
+                        ? QMXTheme.accent
+                        : (isReasoningHovered ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                )
+                .padding(.horizontal, QMXSpacing.sm)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                        .fill(
+                            showReasoningDetail
+                                ? QMXTheme.accentSoft
+                                : (isReasoningHovered ? QMXTheme.quickEntryRowHover : .clear)
+                        )
+                )
+                .fixedSize()
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!hasReasoning)
-        .onHover { isReasoningHovered = $0 }
+        .contentShape(Rectangle())
+
+        if hasReasoning {
+            Button {
+                toggleReasoning()
+            } label: {
+                rowContent
+            }
+            .buttonStyle(.plain)
+            .onHover { isReasoningHovered = $0 }
+        } else {
+            // Do not wrap in a disabled Button — macOS dims disabled button labels below 4.5:1 contrast.
+            rowContent
+        }
     }
 
     @ViewBuilder

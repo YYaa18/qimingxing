@@ -24,7 +24,7 @@ struct QMXOutputCardView: View {
                 cardBodyContent
             }
 
-            if !isCollapsed, !card.actions.isEmpty {
+            if !isCollapsed, (!card.actions.isEmpty || isPluginCard) {
                 actionRow
             }
         }
@@ -100,6 +100,17 @@ struct QMXOutputCardView: View {
                     .background(QMXTheme.surfaceMuted.opacity(disabled ? 0.58 : 0.78), in: Capsule())
                     .disabled(disabled)
             }
+            if isPluginCard, !card.actions.contains(where: { $0.id == "open_plugins" || $0.id == "manage_plugins" }) {
+                Button("管理插件") {
+                    NotificationCenter.default.post(name: .qmxOpenSettings, object: "plugins")
+                }
+                .buttonStyle(QMXReadablePlainButtonStyle())
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(QMXTheme.accent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(QMXTheme.accentSoft, in: Capsule())
+            }
             Spacer(minLength: 0)
         }
     }
@@ -156,6 +167,11 @@ struct QMXOutputCardView: View {
         )
     }
 
+    private var isPluginCard: Bool {
+        let lower = card.cardType.lowercased()
+        return lower == "plugin" || lower == "plugin_list"
+    }
+
     private var badgeLabel: String {
         if card.isInteractiveHTML { return "交互组件" }
         switch card.cardType.lowercased() {
@@ -164,13 +180,18 @@ struct QMXOutputCardView: View {
         case "timeline": return "时间线"
         case "comparison": return "对比"
         case "interactive_html": return "交互组件"
+        case "plugin": return "插件结果"
+        case "plugin_list": return "插件列表"
         case "markdown": return "卡片"
         default: return card.cardType.isEmpty ? "卡片" : card.cardType
         }
     }
 
     private func isActionDisabled(_ action: CardActionItem) -> Bool {
-        guard action.id != "dismiss", action.id != "copy" else { return false }
+        guard action.id != "dismiss",
+              action.id != "copy",
+              action.id != "open_plugins",
+              action.id != "manage_plugins" else { return false }
         return isBusy || pendingActionId != nil
     }
 
@@ -191,6 +212,10 @@ struct QMXOutputCardView: View {
         }
         if action.id == "copy", let onCopy {
             onCopy(card.contentMarkdown)
+            return
+        }
+        if action.id == "open_plugins" || action.id == "manage_plugins" {
+            NotificationCenter.default.post(name: .qmxOpenSettings, object: "plugins")
             return
         }
         guard pendingActionId == nil, !isBusy else { return }

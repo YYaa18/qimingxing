@@ -7,7 +7,11 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from brain.sheet.base_store import SheetNotFoundError, SheetPathError, SheetStoreError
-from brain.sheet.converter import record_to_workbook, workbook_range_to_record
+from brain.sheet.converter import (
+    preview_workbook_to_record,
+    record_to_workbook,
+    workbook_range_to_record,
+)
 from brain.sheet.lineage import build_doc_lineage, build_sheet_lineage
 from brain.sheet.store import SheetStore
 from brain.sheet.workbook_store import WorkbookStore
@@ -27,6 +31,33 @@ def handle_sheet_convert(wiki_root: Path, body: Dict[str, Any]) -> JSONResponse:
 
     try:
         if direction == "workbook_to_record":
+            raw_header = body.get("header_row")
+            parsed_header = int(raw_header) if raw_header is not None and str(raw_header).strip() != "" else None
+            raw_grid_header = body.get("grid_header_row")
+            parsed_grid_header = (
+                int(raw_grid_header)
+                if raw_grid_header is not None and str(raw_grid_header).strip() != ""
+                else None
+            )
+            exclude_summary = bool(body.get("exclude_summary_rows", True))
+            raw_excluded = body.get("excluded_rows")
+            parsed_excluded = (
+                [int(r) for r in raw_excluded if str(r).strip().isdigit()]
+                if isinstance(raw_excluded, list)
+                else None
+            )
+            if bool(body.get("preview", False)):
+                preview_data = preview_workbook_to_record(
+                    wb_store,
+                    workbook_path=source_path,
+                    sheet_ref=str(body.get("sheet") or "").strip(),
+                    range_expr=str(body.get("range") or "").strip(),
+                    header_row=parsed_header,
+                    grid_header_row=parsed_grid_header,
+                    exclude_summary_rows=exclude_summary,
+                    excluded_rows=parsed_excluded,
+                )
+                return JSONResponse(preview_data, status_code=200)
             table = workbook_range_to_record(
                 wb_store,
                 record_store,
@@ -34,7 +65,10 @@ def handle_sheet_convert(wiki_root: Path, body: Dict[str, Any]) -> JSONResponse:
                 sheet_ref=str(body.get("sheet") or "").strip(),
                 range_expr=str(body.get("range") or "").strip(),
                 title=title,
-                header_row=int(body.get("header_row") or 0),
+                header_row=parsed_header,
+                grid_header_row=parsed_grid_header,
+                exclude_summary_rows=exclude_summary,
+                excluded_rows=parsed_excluded,
             )
             return JSONResponse(
                 {

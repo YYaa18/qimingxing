@@ -1224,6 +1224,87 @@ extension WorkspaceRootView {
         sheet: String = "",
         range: String = ""
     ) async {
+        var effectiveRange = range
+        var effectiveGridHeaderRow: Int? = nil
+        var excludeSummaryRows = true
+
+        if direction == "workbook_to_record" && range.isEmpty {
+            var currentPreview = await brainClient.previewWorkbookToRecord(
+                sourcePath: sourcePath,
+                sheet: sheet
+            )
+            if currentPreview.ok && !currentPreview.warnings.isEmpty {
+                while true {
+                    let decision = confirmWorkbookExtractPreview(
+                        currentPreview,
+                        excludeSummaryDefault: excludeSummaryRows
+                    )
+                    switch decision {
+                    case .cancel:
+                        return
+                    case .refresh(let nextRange, let nextGridHeader, let nextExclude):
+                        excludeSummaryRows = nextExclude
+                        let refreshed = await brainClient.previewWorkbookToRecord(
+                            sourcePath: sourcePath,
+                            sheet: sheet,
+                            range: nextRange,
+                            gridHeaderRow: nextGridHeader,
+                            excludeSummaryRows: nextExclude
+                        )
+                        if refreshed.ok {
+                            currentPreview = refreshed
+                            effectiveRange = refreshed.detectedRange
+                            effectiveGridHeaderRow = refreshed.gridHeaderRow
+                            continue
+                        } else {
+                            showSheetTransfer(
+                                refreshed.message.isEmpty ? "预览刷新失败" : refreshed.message,
+                                isError: true
+                            )
+                            return
+                        }
+                    case .confirm(let nextRange, let nextGridHeader, let nextExclude, let rangeChanged):
+                        excludeSummaryRows = nextExclude
+                        if rangeChanged {
+                            // Re-preview after range edits so header detection and preview stay 100% aligned.
+                            let refreshed = await brainClient.previewWorkbookToRecord(
+                                sourcePath: sourcePath,
+                                sheet: sheet,
+                                range: nextRange,
+                                gridHeaderRow: nextGridHeader,
+                                excludeSummaryRows: nextExclude
+                            )
+                            if !refreshed.ok {
+                                showSheetTransfer(
+                                    refreshed.message.isEmpty ? "提取范围无效" : refreshed.message,
+                                    isError: true
+                                )
+                                return
+                            }
+                            let previewChanged =
+                                refreshed.gridHeaderRow != currentPreview.gridHeaderRow
+                                || refreshed.rowCount != currentPreview.rowCount
+                                || refreshed.columns.map(\.name) != currentPreview.columns.map(\.name)
+                                || (nextGridHeader != nil && refreshed.gridHeaderRow != nextGridHeader)
+                            if previewChanged {
+                                currentPreview = refreshed
+                                effectiveRange = refreshed.detectedRange
+                                effectiveGridHeaderRow = refreshed.gridHeaderRow
+                                continue
+                            }
+                            effectiveRange = refreshed.detectedRange
+                            effectiveGridHeaderRow = refreshed.gridHeaderRow
+                        } else {
+                            effectiveRange = nextRange
+                            effectiveGridHeaderRow = nextGridHeader
+                        }
+                        break
+                    }
+                    break
+                }
+            }
+        }
+
         showSheetTransfer(
             direction == "workbook_to_record" ? "正在提取为结构化智能表…" : "正在转为自由电子表格…",
             isError: false
@@ -1232,7 +1313,9 @@ extension WorkspaceRootView {
             direction: direction,
             sourcePath: sourcePath,
             sheet: sheet,
-            range: range
+            range: effectiveRange,
+            gridHeaderRow: effectiveGridHeaderRow,
+            excludeSummaryRows: excludeSummaryRows
         )
         guard result.ok, !result.path.isEmpty else {
             showSheetTransfer(result.message.isEmpty ? "转换失败" : result.message, isError: true)
@@ -1244,6 +1327,115 @@ extension WorkspaceRootView {
         await store.loadSheet(path: result.path)
         syncActiveTab()
         showSheetTransfer("已生成「\(result.title.isEmpty ? result.path : result.title)」", isError: false)
+    }
+
+    private enum WorkbookExtractDecision {
+        case confirm(range: String, gridHeaderRow: Int?, excludeSummaryRows: Bool, rangeChanged: Bool)
+        case refresh(range: String, gridHeaderRow: Int?, excludeSummaryRows: Bool)
+        case cancel
+    }
+
+    private static func localizedColumnType(_ rawType: String) -> String {
+        switch rawType.lowercased() {
+        case "text", "long_text": return "文本"
+        case "number": return "数字"
+        case "currency": return "货币"
+        case "date": return "日期"
+        case "checkbox": return "复选框"
+        case "wikilink": return "文档链接"
+        case "select": return "单选"
+        case "multi_select": return "多选"
+        default: return rawType
+        }
+    }
+
+    @MainActor
+    private func confirmWorkbookExtractPreview(
+        _ preview: SheetConvertPreview,
+        excludeSummaryDefault: Bool = true
+    ) -> WorkbookExtractDecision {
+        let alert = NSAlert()
+        alert.messageText = "确认提取为结构化智能表"
+        let colSummary = preview.columns
+            .prefix(6)
+            .map { "\($0.name)（\(Self.localizedColumnType($0.type))）" }
+            .joined(separator: "、")
+        var lines = [
+            "检测到 \(preview.rowCount) 条明细（表头为工作表第 \(preview.gridHeaderRow) 行），字段：\(colSummary.isEmpty ? "自动识别" : colSummary)。",
+            "原自由报表文件会保留，本次操作将新建一张结构化智能表。"
+        ]
+        if !preview.warnings.isEmpty {
+            lines.append("")
+            lines.append(contentsOf: preview.warnings.map { "• \($0)" })
+        }
+        alert.informativeText = lines.joined(separator: "\n")
+
+        let accessory = NSStackView()
+        accessory.orientation = .vertical
+        accessory.alignment = .leading
+        accessory.spacing = 8
+        accessory.frame = NSRect(x: 0, y: 0, width: 356, height: 84)
+
+        let rangeRow = NSStackView()
+        rangeRow.orientation = .horizontal
+        rangeRow.spacing = 8
+        let rangeLabel = NSTextField(labelWithString: "提取范围：")
+        let rangeField = NSTextField(string: preview.detectedRange)
+        rangeField.placeholderString = "例如 A2:B5（留空则自动）"
+        rangeField.frame = NSRect(x: 0, y: 0, width: 224, height: 22)
+        rangeRow.addArrangedSubview(rangeLabel)
+        rangeRow.addArrangedSubview(rangeField)
+
+        let headerRow = NSStackView()
+        headerRow.orientation = .horizontal
+        headerRow.spacing = 8
+        let headerLabel = NSTextField(labelWithString: "表头所在行：")
+        let headerField = NSTextField(string: String(preview.gridHeaderRow))
+        headerField.placeholderString = "工作表行号（如 2，留空自动识别）"
+        headerField.frame = NSRect(x: 0, y: 0, width: 224, height: 22)
+        headerRow.addArrangedSubview(headerLabel)
+        headerRow.addArrangedSubview(headerField)
+
+        let excludeToggle = NSButton(
+            checkboxWithTitle: "自动排除检测到的汇总/合计行",
+            target: nil,
+            action: nil
+        )
+        excludeToggle.state = excludeSummaryDefault ? .on : .off
+
+        accessory.addArrangedSubview(rangeRow)
+        accessory.addArrangedSubview(headerRow)
+        accessory.addArrangedSubview(excludeToggle)
+        alert.accessoryView = accessory
+        alert.addButton(withTitle: "确认提取")
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "刷新预览")
+
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn || response == .alertThirdButtonReturn else {
+            return .cancel
+        }
+
+        let editedRange = rangeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rangeChanged = !editedRange.isEmpty && editedRange.caseInsensitiveCompare(preview.detectedRange) != .orderedSame
+        let effectiveRange = editedRange.isEmpty ? "" : editedRange
+        let editedHeaderText = headerField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedGridHeader = editedHeaderText.isEmpty ? nil : Int(editedHeaderText)
+        let exclude = excludeToggle.state == .on
+
+        if response == .alertThirdButtonReturn {
+            return .refresh(
+                range: effectiveRange,
+                gridHeaderRow: parsedGridHeader,
+                excludeSummaryRows: exclude
+            )
+        }
+        return .confirm(
+            range: effectiveRange,
+            gridHeaderRow: parsedGridHeader,
+            excludeSummaryRows: exclude,
+            rangeChanged: rangeChanged
+        )
     }
 
     @MainActor

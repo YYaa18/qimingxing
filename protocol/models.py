@@ -578,9 +578,13 @@ class TaskStatusPayload(ProtocolModel):
     result_media: List[MediaItem] = Field(default_factory=list)
     wiki_topic_path: str = ""
     wiki_topic_title: str = ""
+    verification_status: str = ""
+    verification_issues: List[str] = Field(default_factory=list)
     rework_count: int = 0
     sandbox_used: bool = False
     error_message: str = ""
+    verification_status: str = ""
+    verification_issues: List[str] = Field(default_factory=list)
 
 
 class TaskStateChangedPayload(ProtocolModel):
@@ -599,6 +603,8 @@ class TaskStateChangedPayload(ProtocolModel):
     result_media: List[MediaItem] = Field(default_factory=list)
     wiki_topic_path: str = ""
     wiki_topic_title: str = ""
+    verification_status: str = ""
+    verification_issues: List[str] = Field(default_factory=list)
 
 
 class TaskFollowupAckedPayload(ProtocolModel):

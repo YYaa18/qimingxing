@@ -137,6 +137,40 @@ def _serialize_plugin_scope(value: Any) -> list[dict[str, Any]]:
     return serialized
 
 
+def extract_task_verification(rec: Any) -> tuple[str, list[str]]:
+    """Single source of truth for task verification status & issues shared by
+    live WS events (`_emit_status`) and HTTP task list (`_task_payload`)."""
+    checkpoint = rec.checkpoint if isinstance(getattr(rec, "checkpoint", None), dict) else {}
+    watchdog = rec.watchdog_state if isinstance(getattr(rec, "watchdog_state", None), dict) else {}
+    verification = checkpoint.get("verification") if isinstance(checkpoint.get("verification"), dict) else {}
+
+    ver_status = str(
+        verification.get("status")
+        or checkpoint.get("verification_status")
+        or ""
+    ).strip().lower()
+    raw_issues = verification.get("issues")
+    if not isinstance(raw_issues, list):
+        raw_issues = checkpoint.get("verification_issues")
+    ver_issues: list[str] = (
+        [str(item).strip() for item in raw_issues if str(item).strip()]
+        if isinstance(raw_issues, list)
+        else []
+    )
+    if not ver_status:
+        step_text = str(getattr(rec, "current_step", "") or "")
+        err_text = str(getattr(rec, "error_message", "") or "")
+        if (
+            "验收未通过" in step_text
+            or "验收未通过" in err_text
+            or "verifier_rejected" in str(watchdog.get("last_reason") or "")
+        ):
+            ver_status = "failed"
+        elif str(getattr(rec, "status", "") or "") == "completed":
+            ver_status = "passed"
+    return ver_status, ver_issues
+
+
 class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
     """Lightweight asyncio pool for non-blocking, isolated multi-step background tasks."""
 
@@ -949,6 +983,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         wiki_topic_title = str(checkpoint.get("wiki_topic_title") or "")
         rework_count = max(0, int(checkpoint.get("rework_count") or 0))
         sandbox_used = bool(checkpoint.get("sandbox_used"))
+        ver_status, ver_issues = extract_task_verification(rec)
         if self.on_task_status is not None:
             payload = TaskStatusPayload(
                 task_id=rec.task_id,
@@ -968,6 +1003,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 rework_count=rework_count,
                 sandbox_used=sandbox_used,
                 error_message=rec.error_message,
+                verification_status=ver_status,
+                verification_issues=ver_issues,
             )
             try:
                 await self.on_task_status(payload)
@@ -1002,6 +1039,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                         result_media=result_media,
                         wiki_topic_path=wiki_topic_path,
                         wiki_topic_title=wiki_topic_title,
+                        verification_status=ver_status,
+                        verification_issues=ver_issues,
                     )
                 )
             except Exception:

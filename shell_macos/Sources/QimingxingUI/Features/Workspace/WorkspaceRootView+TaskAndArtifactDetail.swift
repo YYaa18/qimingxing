@@ -20,14 +20,16 @@ private struct TaskDeliverableRowItem: Identifiable, Equatable {
 extension WorkspaceRootView {
     func itemDetail(_ item: WorkspaceItem) -> some View {
         let dirTarget = (item.bundlePath?.isEmpty == false) ? (item.bundlePath ?? "") : item.path
+        let deliverables = item.kind == .task ? TaskDeliverablesResolver.resolve(for: item) : []
+        let assessment = item.kind == .task ? TaskDeliveryAssessment.assess(item, deliverableCount: deliverables.count) : nil
         return VStack(spacing: 0) {
             QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
                 HStack(spacing: QMXSpacing.sm) {
                     focusModeToggleButton
-                    if item.kind == .task {
-                        StatusDot(color: taskStatusColor(item.status), size: 7)
+                    if let assessment {
+                        StatusDot(color: assessment.statusColor, size: 7)
                     }
-                    Text("\(item.kind == .task ? "后台任务" : item.kind.label) · \(dateLabel(item.updatedAt))")
+                    Text("\(item.kind == .task ? (assessment?.statusLabel ?? "后台任务") : item.kind.label) · \(dateLabel(item.updatedAt))")
                         .font(QMXTypography.monoLabel)
                         .foregroundStyle(QMXTheme.textTertiary)
                         .monospacedDigit()
@@ -39,7 +41,15 @@ extension WorkspaceRootView {
                     }
                     Spacer(minLength: QMXSpacing.sm)
                     if item.kind == .task, !item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        TaskCopyConclusionButton(text: item.body, compact: widthClass == .compact)
+                        let copyText = TaskDeliveryAssessment.copyableConclusionText(
+                            for: item,
+                            deliverableCount: deliverables.count
+                        )
+                        TaskCopyConclusionButton(
+                            text: copyText,
+                            isDraft: assessment?.isDraft ?? false,
+                            compact: widthClass == .compact
+                        )
                     }
                     if (item.kind == .task || item.kind == .artifact), !dirTarget.isEmpty {
                         if widthClass == .compact {
@@ -66,10 +76,10 @@ extension WorkspaceRootView {
             Divider().opacity(0.6)
 
             if item.kind == .task {
+                let resolvedAssessment = assessment ?? TaskDeliveryAssessment.assess(item, deliverableCount: deliverables.count)
                 TaskResultEditorialView(
                     item: item,
-                    statusLabel: statusLabel(item.status),
-                    statusColor: taskStatusColor(item.status),
+                    assessment: resolvedAssessment,
                     interceptionReason: taskInterceptionReason(item),
                     brainClient: brainClient,
                     onOpenTable: { table in
@@ -173,7 +183,8 @@ extension WorkspaceRootView {
     func taskStatusColor(_ status: String) -> Color {
         switch status {
         case "completed": return QMXTheme.success
-        case "failed", "stalled", "cancelled": return QMXTheme.danger
+        case "failed", "stalled": return QMXTheme.danger
+        case "cancelled": return QMXTheme.textTertiary
         case "waiting_approval", "waiting_input": return QMXTheme.warning
         case "verifying": return QMXTheme.accent
         default: return QMXTheme.accent
@@ -210,7 +221,7 @@ extension WorkspaceRootView {
         case "waiting_input": return "已拦截 · 待处理"
         case "verifying": return "验收中"
         case "completed": return "已完成"
-        case "failed": return "已中止"
+        case "failed": return "执行失败"
         case "cancelled": return "已取消"
         case "interrupted": return "已中断"
         case "stalled": return "已停滞"
@@ -226,6 +237,7 @@ extension WorkspaceRootView {
 
 private struct TaskCopyConclusionButton: View {
     let text: String
+    var isDraft: Bool = false
     let compact: Bool
     @State private var copied = false
 
@@ -243,7 +255,7 @@ private struct TaskCopyConclusionButton: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(QMXTypography.label)
             } else {
-                Text(copied ? "已复制" : "复制结论")
+                Text(copied ? "已复制" : (isDraft ? "复制草稿（含警示）" : "复制结论"))
                     .font(QMXTypography.label)
                     .foregroundStyle(copied ? QMXTheme.success : QMXTheme.textSecondary)
                     .padding(.horizontal, QMXSpacing.sm)
@@ -251,8 +263,8 @@ private struct TaskCopyConclusionButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help("复制任务结论正文")
-        .accessibilityLabel(copied ? "已复制任务结论" : "复制结论")
+        .help(isDraft ? "复制草稿正文并自动附带未通过验收警示" : "复制任务结论正文")
+        .accessibilityLabel(copied ? "已复制任务结论" : (isDraft ? "复制草稿（含警示）" : "复制结论"))
     }
 }
 
@@ -260,14 +272,20 @@ private struct TaskCopyConclusionButton: View {
 
 private struct TaskResultEditorialView: View {
     let item: WorkspaceItem
-    let statusLabel: String
-    let statusColor: Color
+    let assessment: TaskDeliveryAssessment
     let interceptionReason: String?
     @ObservedObject var brainClient: BrainClient
     let onOpenTable: (QMXMarkdownTable) -> Void
     let onOpenWikiTopic: (String) -> Void
 
     @State private var compactSection: TaskResultSectionTab = .brief
+    @State private var showOriginalRequest = false
+    @State private var showTechnicalTrajectory = false
+
+    private var statusLabel: String { assessment.statusLabel }
+    private var statusColor: Color { assessment.statusColor }
+    private var shortResultTitle: String { TaskPresentationFormatter.shortResultTitle(for: item) }
+    private var expandableOriginalRequest: String? { TaskPresentationFormatter.expandableOriginalRequest(for: item) }
 
     private var isActiveTask: Bool {
         ["queued", "planning", "running", "verifying"].contains(item.status)
@@ -299,7 +317,7 @@ private struct TaskResultEditorialView: View {
             parts.append("进度 \(item.progress)%")
         }
         if !deliverables.isEmpty {
-            parts.append("\(deliverables.count) 份交付文件")
+            parts.append(assessment.isDraft ? "\(deliverables.count) 份草稿文件" : "\(deliverables.count) 份交付文件")
         }
         if let rework = item.reworkCount, rework > 0 {
             parts.append("自动修正 ×\(rework)")
@@ -345,7 +363,7 @@ private struct TaskResultEditorialView: View {
                         }
                         .scrollIndicators(.hidden)
                         .frame(width: 292)
-                        .background(QMXTheme.listSurface)
+                        .background(QMXTheme.surface)
                     }
                 } else {
                     ScrollView {
@@ -376,6 +394,11 @@ private struct TaskResultEditorialView: View {
         }
         .onChange(of: item.id) { _ in
             compactSection = .brief
+            showOriginalRequest = false
+            showTechnicalTrajectory = isActiveTask
+        }
+        .onAppear {
+            showTechnicalTrajectory = isActiveTask
         }
     }
 
@@ -394,10 +417,44 @@ private struct TaskResultEditorialView: View {
 
     private var briefHeaderBlock: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.ms) {
-            Text(item.title)
+            Text(shortResultTitle)
                 .font(QMXTypography.documentTitle)
                 .foregroundStyle(QMXTheme.textPrimary)
+                .lineLimit(2)
+                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if let original = expandableOriginalRequest {
+                VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showOriginalRequest.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showOriginalRequest ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(showOriginalRequest ? "收起原请求" : "展开原请求")
+                                .font(QMXTypography.caption)
+                        }
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+
+                    if showOriginalRequest {
+                        Text(original)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(QMXTheme.hairline)
+                                    .frame(width: 1.5)
+                            }
+                    }
+                }
+            }
 
             QMXFlowLayout(spacing: QMXSpacing.ms, lineSpacing: QMXSpacing.xs) {
                 HStack(spacing: QMXSpacing.xs) {
@@ -449,10 +506,11 @@ private struct TaskResultEditorialView: View {
     }
 
     private var compactTabBar: some View {
-        let filesTitle = deliverables.isEmpty ? "交付文件" : "交付文件 (\(deliverables.count))"
+        let baseTitle = assessment.isDraft ? "草稿文件" : "交付文件"
+        let filesTitle = deliverables.isEmpty ? baseTitle : "\(baseTitle) (\(deliverables.count))"
         return QMXSegmentedControl(
             options: [
-                (.brief, "结论报告"),
+                (.brief, assessment.isDraft ? "草稿报告" : "结论报告"),
                 (.deliverables, filesTitle),
                 (.trajectory, "执行过程"),
             ],
@@ -462,13 +520,19 @@ private struct TaskResultEditorialView: View {
 
     @ViewBuilder
     private var briefReportBlocks: some View {
-        if let reason = interceptionReason {
+        if assessment.isDraft {
+            draftStatusCallout
+        } else if let reason = interceptionReason {
             interceptionCallout(reason)
         }
 
         if showsBodyContent {
             VStack(alignment: .leading, spacing: QMXSpacing.ms) {
-                if interceptionReason != nil {
+                if assessment.isDraft {
+                    Text(assessment.category == .verificationFailed ? "草稿正文（未通过验收）" : "中止前进展（草稿）")
+                        .font(QMXTypography.sectionTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                } else if interceptionReason != nil {
                     Text("中止前进展")
                         .font(QMXTypography.sectionTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
@@ -485,7 +549,7 @@ private struct TaskResultEditorialView: View {
                     onOpenTable: onOpenTable
                 )
             }
-        } else if interceptionReason == nil {
+        } else if !assessment.isDraft && interceptionReason == nil {
             Text(isActiveTask ? "任务正在后台推进，阶段性结果将实时更新。" : "任务已完成，暂无正文摘要，请在交付文件中查看详细产物。")
                 .font(QMXTypography.body)
                 .foregroundStyle(QMXTheme.textSecondary)
@@ -514,6 +578,68 @@ private struct TaskResultEditorialView: View {
                 }
             }
             .padding(.top, QMXSpacing.sm)
+        }
+    }
+
+    private var draftStatusCallout: some View {
+        let ruleColor = assessment.category == .cancelled ? QMXTheme.textTertiary : QMXTheme.danger
+        return VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+            HStack(spacing: QMXSpacing.xs) {
+                StatusDot(color: assessment.statusColor, size: 7)
+                Text(assessment.draftBannerTitle)
+                    .font(QMXTypography.rowTitle)
+                    .foregroundStyle(QMXTheme.textPrimary)
+            }
+
+            VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                Text("可用部分：\(assessment.usablePartsSummary)")
+                    .font(QMXTypography.body)
+                    .foregroundStyle(QMXTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !assessment.failureReasons.isEmpty {
+                    Text(assessment.category == .verificationFailed ? "未通过要求：" : "中止/取消说明：")
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .padding(.top, 2)
+                    ForEach(assessment.failureReasons, id: \.self) { reason in
+                        Text("• \(reason)")
+                            .font(QMXTypography.body)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if !assessment.nextStepGuidance.isEmpty {
+                    Text("下一步：\(assessment.nextStepGuidance)")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                }
+            }
+
+            HStack(spacing: QMXSpacing.sm) {
+                Button("基于原稿补充重试") {
+                    let retryText = TaskDeliveryAssessment.retryPrompt(
+                        for: item,
+                        deliverableCount: deliverables.count
+                    )
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(retryText, forType: .string)
+                    NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                }
+                .buttonStyle(.qmxProminent)
+                .help("已将保留原稿且避免重复写入的重试提示复制到剪贴板，并打开快问")
+            }
+        }
+        .padding(.leading, QMXSpacing.md)
+        .padding(.vertical, QMXSpacing.xs)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(ruleColor)
+                .frame(width: 2)
         }
     }
 
@@ -554,12 +680,44 @@ private struct TaskResultEditorialView: View {
         }
     }
 
-    // MARK: - Quiet Right Inspector Rail
+    // MARK: - Quiet Right Inspector Rail (Verification Conclusion First, Trajectory Collapsible)
 
     private var inspectorRailContent: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.lg) {
+            verificationSummarySection
+            Divider().opacity(0.55)
             deliverablesAndGitSection(showFullPath: false)
+            Divider().opacity(0.55)
             trajectorySection
+        }
+    }
+
+    private var verificationSummarySection: some View {
+        VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+            Text("检查结论")
+                .font(QMXTypography.sectionTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+
+            HStack(spacing: QMXSpacing.xs) {
+                StatusDot(color: assessment.statusColor, size: 7)
+                Text(assessment.statusLabel)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(QMXTheme.textPrimary)
+            }
+
+            Text(assessment.usablePartsSummary)
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !assessment.failureReasons.isEmpty {
+                ForEach(assessment.failureReasons.prefix(2), id: \.self) { reason in
+                    Text("• \(reason)")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -568,7 +726,7 @@ private struct TaskResultEditorialView: View {
         VStack(alignment: .leading, spacing: QMXSpacing.lg) {
             VStack(alignment: .leading, spacing: QMXSpacing.sm) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("交付文件")
+                    Text(assessment.deliverablesTitle)
                         .font(QMXTypography.sectionTitle)
                         .foregroundStyle(QMXTheme.textPrimary)
                     Spacer()
@@ -599,16 +757,71 @@ private struct TaskResultEditorialView: View {
 
     private var trajectorySection: some View {
         VStack(alignment: .leading, spacing: QMXSpacing.sm) {
-            Text("执行过程")
-                .font(QMXTypography.sectionTitle)
-                .foregroundStyle(QMXTheme.textPrimary)
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showTechnicalTrajectory.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showTechnicalTrajectory ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text("技术轨迹")
+                        .font(QMXTypography.sectionTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Spacer()
+                    Text(showTechnicalTrajectory ? "收起" : "展开")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
-            TaskTraceXRayView(
-                taskId: item.id,
-                taskStatus: item.status,
-                brainClient: brainClient
-            )
+            if showTechnicalTrajectory {
+                TaskTraceXRayView(
+                    taskId: item.id,
+                    taskStatus: item.status,
+                    brainClient: brainClient
+                )
+            }
         }
+    }
+}
+
+/// Pure formatter for concise task result titles and expandable original requests (C3).
+enum TaskPresentationFormatter {
+    static func shortResultTitle(for item: WorkspaceItem, maxLength: Int = 28) -> String {
+        var raw = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty {
+            raw = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if raw.isEmpty { return "未命名任务" }
+        // Take first line and strip noisy conversational request prefixes when overly long.
+        let firstLine = raw.components(separatedBy: .newlines).first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? raw
+        var cleaned = firstLine
+        for prefix in ["请帮我", "帮我", "麻烦帮我", "麻烦", "请你", "请"] {
+            if cleaned.hasPrefix(prefix), cleaned.count > prefix.count + 4 {
+                cleaned = String(cleaned.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        if cleaned.count <= maxLength {
+            return cleaned
+        }
+        let endIdx = cleaned.index(cleaned.startIndex, offsetBy: maxLength)
+        return String(cleaned[..<endIdx]).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    static func expandableOriginalRequest(for item: WorkspaceItem) -> String? {
+        let prompt = item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let full = prompt.isEmpty ? title : prompt
+        let short = shortResultTitle(for: item)
+        guard !full.isEmpty, full != short else { return nil }
+        return full
     }
 }
 

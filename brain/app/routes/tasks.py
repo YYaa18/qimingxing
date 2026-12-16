@@ -11,12 +11,18 @@ from brain.rich_content import collect_media
 
 
 def _task_payload(t: Any) -> Dict[str, Any]:
+    from brain.task_runner import extract_task_verification
+
     checkpoint = t.checkpoint if isinstance(t.checkpoint, dict) else {}
-    watchdog = t.watchdog_state if isinstance(t.watchdog_state, dict) else {}
+    ver_status, ver_issues = extract_task_verification(t)
+    is_draft = ver_status == "failed" or t.status in ("failed", "cancelled", "stalled", "interrupted")
     return {
         "task_id": t.task_id,
         "title": t.title,
         "status": t.status,
+        "verification_status": ver_status,
+        "verification_issues": ver_issues,
+        "is_draft": is_draft,
         "progress_pct": t.progress_pct,
         "current_step": t.current_step,
         "result_summary": t.result_summary,

@@ -503,10 +503,11 @@ extension WorkspaceRootView {
         } label: {
             Group {
                 if case .item(let item) = entry, item.kind == .task {
+                    let assessment = TaskDeliveryAssessment.assess(item)
                     // Stitch Screen 04: 6px status dot + full-width title + mono status/time
                     HStack(alignment: .top, spacing: 9) {
                         Circle()
-                            .fill(taskStatusColor(item.status))
+                            .fill(assessment.statusColor)
                             .frame(width: 6, height: 6)
                             .padding(.top, 6)
                         VStack(alignment: .leading, spacing: 4) {
@@ -516,9 +517,9 @@ extension WorkspaceRootView {
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(
-                                item.status == "completed"
-                                    ? "已完成 · \(timeLabel(item.updatedAt))"
-                                    : "\(statusLabel(item.status)) · \(item.progress)%"
+                                assessment.category == .active
+                                    ? "\(assessment.statusLabel) · \(item.progress)%"
+                                    : "\(assessment.statusLabel) · \(timeLabel(item.updatedAt))"
                             )
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(QMXTheme.textTertiary)

@@ -97,23 +97,42 @@ def build_plugins_router(*, deps: RouteDeps) -> APIRouter:
     async def list_plugins(request: Request) -> JSONResponse:
         _require_loopback(request)
         try:
+            from brain.hub.builtin_commands import (
+                BUILTIN_COMMAND_SPECS,
+                list_builtin_command_payloads,
+            )
+
             kernel = _kernel()
             plugins = await kernel.list_plugins()
-            commands = []
+            commands: list[dict[str, Any]] = []
+            seen_names: set[str] = set()
             list_commands = getattr(getattr(kernel, "commands", None), "list_commands", None)
             if callable(list_commands):
                 for resolved in list_commands():
                     spec = getattr(resolved, "spec", resolved)
+                    name = str(getattr(resolved, "name", getattr(spec, "name", "")) or "").strip().lower()
+                    if not name:
+                        continue
+                    is_core = bool(getattr(resolved, "core", False))
+                    fallback_spec = BUILTIN_COMMAND_SPECS.get(name, {}) if is_core else {}
+                    description = str(getattr(spec, "description", "") or fallback_spec.get("description") or "")
+                    input_hint = str(getattr(spec, "input_hint", "") or fallback_spec.get("input_hint") or "")
                     commands.append(
                         {
-                            "name": getattr(resolved, "name", getattr(spec, "name", "")),
-                            "description": getattr(spec, "description", ""),
-                            "input_hint": getattr(spec, "input_hint", ""),
-                            "risk": getattr(spec, "risk", "safe"),
+                            "name": name,
+                            "description": description,
+                            "input_hint": input_hint,
+                            "risk": getattr(spec, "risk", fallback_spec.get("risk", "safe")),
                             "plugin_id": getattr(resolved, "plugin_id", None),
-                            "core": bool(getattr(resolved, "core", False)),
+                            "core": is_core,
                         }
                     )
+                    seen_names.add(name)
+            for builtin in list_builtin_command_payloads():
+                if builtin["name"] not in seen_names:
+                    commands.append(builtin)
+                    seen_names.add(builtin["name"])
+            commands.sort(key=lambda item: (not bool(item.get("core")), str(item.get("name") or "")))
         except Exception as exc:
             _raise_http(exc)
         return JSONResponse({"status": "ok", "plugins": plugins, "commands": commands})

@@ -6,15 +6,14 @@ extension WorkspaceRootView {
     // MARK: Today Desk (Wide 2-Column Editorial Command Desk)
 
     var todayHubView: some View {
-        let allTasks = store.items
-            .filter { $0.kind == .task }
-            .sorted { $0.updatedAt > $1.updatedAt }
-        let runningTasks = allTasks.filter {
-            $0.status != "completed" && $0.status != "failed" && $0.status != "cancelled"
+        let parkedApprovals = brainClient.backgroundTasks.filter {
+            $0.status == "waiting_approval" && $0.pendingApproval != nil
         }
-        let recentFinishedTasks = allTasks.filter {
-            $0.status == "completed" || $0.status == "failed" || $0.status == "cancelled"
-        }
+        let snapshot = TodayDeskSnapshot.build(
+            items: store.items,
+            parkedApprovals: parkedApprovals
+        )
+        let runningTasks = snapshot.runningTasks
         let allThreadsToday = allThreads.filter { Calendar.current.isDateInToday($0.updatedAt) }
         let displayThreads = allThreadsToday.isEmpty ? Array(allThreads.prefix(4)) : Array(allThreadsToday.prefix(5))
         let todayArtifacts = store.items
@@ -128,28 +127,32 @@ extension WorkspaceRootView {
                         VStack(alignment: .leading, spacing: 18) {
                             // 1. Editorial Greeting Masthead + Architectural Date Block
                             todayDeskMasthead(
-                                runningCount: runningTasks.count,
+                                parkedApprovals: parkedApprovals,
+                                waitingActionTasks: snapshot.waitingActionTasks,
+                                runningTasks: runningTasks,
                                 todayThreadCount: allThreadsToday.count,
                                 latestDoc: recentDocs.first,
-                                latestThread: allThreadsToday.first
+                                latestThread: displayThreads.first,
+                                latestArtifact: displayArtifacts.first
                             )
 
                             // 2. Unified Precision Pulse Bar
                             todayTelemetryStrip(
-                                eventCount: todayEvents.count,
+                                parkedApprovalCount: parkedApprovals.count + snapshot.waitingActionTasks.count,
                                 runningCount: runningTasks.count,
-                                totalTaskCount: allTasks.count,
+                                deliverableCount: displayArtifacts.count + snapshot.recentDeliverableTasks.count,
                                 todayThreadCount: allThreadsToday.count,
                                 docCount: docCount,
-                                sheetCount: store.sheetSummaries.count
+                                sheetCount: store.sheetSummaries.count,
+                                eventCount: todayEvents.count
                             )
 
                             // 3. Asymmetric 2-Column Workbench Bento (>= 660pt) / Single Column (Narrow)
                             if isTwoColumn {
                                 HStack(alignment: .top, spacing: 16) {
                                     todayPrimaryFlowColumn(
-                                        runningTasks: runningTasks,
-                                        recentFinishedTasks: recentFinishedTasks,
+                                        parkedApprovals: parkedApprovals,
+                                        snapshot: snapshot,
                                         displayThreads: displayThreads,
                                         showingTodayThreadsOnly: !allThreadsToday.isEmpty,
                                         displayArtifacts: displayArtifacts,
@@ -165,8 +168,8 @@ extension WorkspaceRootView {
                             } else {
                                 VStack(alignment: .leading, spacing: 16) {
                                     todayPrimaryFlowColumn(
-                                        runningTasks: runningTasks,
-                                        recentFinishedTasks: recentFinishedTasks,
+                                        parkedApprovals: parkedApprovals,
+                                        snapshot: snapshot,
                                         displayThreads: displayThreads,
                                         showingTodayThreadsOnly: !allThreadsToday.isEmpty,
                                         displayArtifacts: displayArtifacts,
@@ -193,25 +196,41 @@ extension WorkspaceRootView {
     }
 
     private func todayDeskMasthead(
-        runningCount: Int,
+        parkedApprovals: [BackgroundTaskItem],
+        waitingActionTasks: [WorkspaceItem],
+        runningTasks: [WorkspaceItem],
         todayThreadCount: Int,
         latestDoc: WikiPageSummary?,
-        latestThread: WorkspaceThread?
+        latestThread: WorkspaceThread?,
+        latestArtifact: WorkspaceItem?
     ) -> some View {
+        let totalPendingAttention = parkedApprovals.count + waitingActionTasks.count
         let summaryLine: String = {
-            if runningCount > 0 && todayThreadCount > 0 {
-                return "今天已进行 \(todayThreadCount) 场对话，\(runningCount) 项后台任务正在推进中。"
+            if let firstApproval = parkedApprovals.first {
+                let extra = totalPendingAttention > 1 ? " 等 \(totalPendingAttention) 项" : ""
+                return "「\(firstApproval.title)」\(extra)正在等待你确认，处理后即可继续推进。"
             }
-            if runningCount > 0 {
-                return "当前有 \(runningCount) 项后台任务正在推进，结果会自动沉淀到工作区。"
+            if let firstWaiting = waitingActionTasks.first {
+                let extra = waitingActionTasks.count > 1 ? " 等 \(waitingActionTasks.count) 项" : ""
+                return "「\(firstWaiting.title)」\(extra)正在等待你补充或确认，处理后即可继续推进。"
+            }
+            if let firstRunning = runningTasks.first {
+                let extra = runningTasks.count > 1 ? " 等 \(runningTasks.count) 项任务" : ""
+                return "「\(firstRunning.title)」\(extra)正在推进中，完成后会自动沉淀到最新成果。"
             }
             if let doc = latestDoc {
-                return "最近编辑过「\(doc.title)」，可以继续完善，或随时按 ⌥Space 开启新对话。"
+                return "上次编辑了「\(doc.title)」，可以直接继续，或按 ⌥Space 开启新对话。"
+            }
+            if let artifact = latestArtifact {
+                return "最新成果「\(artifact.title)」已就绪，点击即可查看或继续完善。"
             }
             if let thread = latestThread {
-                return "今天已进行 \(thread.turnCount) 轮对话，随时可将关键结论沉淀为文档。"
+                return "上次对话「\(thread.displayTitle)」共 \(thread.turnCount) 轮，可随时继续或沉淀为文档。"
             }
-            return "记录今天的工作脉络与手记，随时按 ⌥Space 提问或键入 /ai 协同整理。"
+            if todayThreadCount > 0 {
+                return "今天已进行 \(todayThreadCount) 场对话，随时可将关键结论沉淀为文档。"
+            }
+            return "当前没有待处理事项，随时按 ⌥Space 快速提问，或新建文档与智能表开始。"
         }()
 
         return HStack(alignment: .bottom, spacing: 20) {
@@ -227,8 +246,37 @@ extension WorkspaceRootView {
                         .foregroundStyle(QMXTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let doc = latestDoc {
-                        Button("继续编辑 →") {
+                    if let firstApproval = parkedApprovals.first,
+                       let taskItem = store.items.first(where: {
+                           $0.kind == .task
+                               && TodayDeskSnapshot.canonicalTaskKey(for: $0)
+                                   == TodayDeskSnapshot.canonicalTaskID(firstApproval.taskId)
+                       }) {
+                        Button("查看待确认 →") {
+                            navigate(to: .tasks, selecting: WorkspaceEntry.item(taskItem).id)
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.warning)
+                        .fixedSize()
+                    } else if let firstWaiting = waitingActionTasks.first {
+                        Button("去处理 →") {
+                            navigate(to: .tasks, selecting: WorkspaceEntry.item(firstWaiting).id)
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.warning)
+                        .fixedSize()
+                    } else if let firstRunning = runningTasks.first {
+                        Button("查看进度 →") {
+                            navigate(to: .tasks, selecting: WorkspaceEntry.item(firstRunning).id)
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.accent)
+                        .fixedSize()
+                    } else if let doc = latestDoc {
+                        Button("继续上次 →") {
                             navigate(to: .docs, selecting: doc.path)
                             Task { await store.openWikiPage(doc.path) }
                         }
@@ -236,8 +284,16 @@ extension WorkspaceRootView {
                         .font(QMXTypography.label)
                         .foregroundStyle(QMXTheme.accent)
                         .fixedSize()
+                    } else if let artifact = latestArtifact {
+                        Button("查看成果 →") {
+                            navigate(to: .artifacts, selecting: WorkspaceEntry.item(artifact).id)
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.accent)
+                        .fixedSize()
                     } else if let thread = latestThread {
-                        Button("查看对话 →") {
+                        Button("继续上次 →") {
                             navigate(to: .conversations, selecting: WorkspaceEntry.thread(thread).id)
                         }
                         .buttonStyle(.plain)
@@ -266,17 +322,21 @@ extension WorkspaceRootView {
     }
 
     private func todayPrimaryFlowColumn(
-        runningTasks: [WorkspaceItem],
-        recentFinishedTasks: [WorkspaceItem],
+        parkedApprovals: [BackgroundTaskItem],
+        snapshot: TodayDeskSnapshot,
         displayThreads: [WorkspaceThread],
         showingTodayThreadsOnly: Bool,
         displayArtifacts: [WorkspaceItem],
         showingTodayArtifactsOnly: Bool
     ) -> some View {
-        let parkedApprovals = brainClient.backgroundTasks.filter {
-            $0.status == "waiting_approval" && $0.pendingApproval != nil
-        }
+        let waitingActionTasks = snapshot.waitingActionTasks
+        let runningTasks = snapshot.runningTasks
+        let recentDeliverables = snapshot.recentDeliverableTasks
+        let demotedHistory = snapshot.demotedHistoryTasks
+        let hasDeliverables = !displayArtifacts.isEmpty || !recentDeliverables.isEmpty
+
         return VStack(alignment: .leading, spacing: 16) {
+            // 1. 待确认（最高优先级：待审批 + 待补充输入）
             if !parkedApprovals.isEmpty {
                 TodayAsyncApprovalCard(
                     brainClient: brainClient,
@@ -284,31 +344,16 @@ extension WorkspaceRootView {
                 )
             }
 
-            // Card A: Active & Recent Tasks
-            TodaySurfaceCard(
-                title: runningTasks.isEmpty ? "后台任务" : "正在推进",
-                subtitle: runningTasks.isEmpty ? nil : "\(runningTasks.count) 项运行中",
-                trailingActionTitle: (runningTasks.isEmpty && recentFinishedTasks.isEmpty) ? nil : "全部任务 →",
-                onTrailingAction: { filter = .tasks }
-            ) {
-                if runningTasks.isEmpty && recentFinishedTasks.isEmpty {
-                    TodayEmptyRow(
-                        message: "暂无后台任务，可在快速提问中发起深度研究或批量整理。",
-                        actionTitle: "发起任务 →"
-                    ) {
-                        NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
-                    }
-                } else {
+            if !waitingActionTasks.isEmpty {
+                TodaySurfaceCard(
+                    title: "待你处理",
+                    subtitle: "\(waitingActionTasks.count) 项待确认",
+                    trailingActionTitle: "全部任务 →",
+                    onTrailingAction: { filter = .tasks }
+                ) {
                     VStack(spacing: 0) {
-                        ForEach(Array(runningTasks.prefix(3).enumerated()), id: \.element.id) { idx, task in
+                        ForEach(Array(waitingActionTasks.prefix(4).enumerated()), id: \.element.id) { idx, task in
                             if idx > 0 {
-                                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
-                            }
-                            todayRunningTaskRow(task)
-                        }
-                        let remainingSlots = max(0, 4 - runningTasks.prefix(3).count)
-                        ForEach(Array(recentFinishedTasks.prefix(remainingSlots).enumerated()), id: \.element.id) { idx, task in
-                            if idx > 0 || !runningTasks.isEmpty {
                                 Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
                             }
                             todayFinishedTaskRow(task)
@@ -317,9 +362,67 @@ extension WorkspaceRootView {
                 }
             }
 
-            // Card B: Today's Conversations (reclaimed from removed middle column)
+            // 2. 正在推进（仅在有运行中任务，或完全无任务且无其他成果时展示）
+            if !runningTasks.isEmpty {
+                TodaySurfaceCard(
+                    title: "正在推进",
+                    subtitle: "\(runningTasks.count) 项运行中",
+                    trailingActionTitle: "全部任务 →",
+                    onTrailingAction: { filter = .tasks }
+                ) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(runningTasks.prefix(3).enumerated()), id: \.element.id) { idx, task in
+                            if idx > 0 {
+                                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                            }
+                            todayRunningTaskRow(task)
+                        }
+                    }
+                }
+            } else if parkedApprovals.isEmpty && waitingActionTasks.isEmpty && !hasDeliverables && displayThreads.isEmpty {
+                TodaySurfaceCard(
+                    title: "开始今天的工作",
+                    subtitle: nil,
+                    trailingActionTitle: nil,
+                    onTrailingAction: nil
+                ) {
+                    TodayEmptyRow(
+                        message: "暂无待处理任务或记录，可在快速提问中直接发起研究、整理或生成文档。",
+                        actionTitle: "快速提问 →"
+                    ) {
+                        NotificationCenter.default.post(name: .qmxOpenQuickEntry, object: nil)
+                    }
+                }
+            }
+
+            // 3. 最新成果（验收通过的交付物与最新产出）
+            if hasDeliverables {
+                TodaySurfaceCard(
+                    title: showingTodayArtifactsOnly ? "今日成果" : "最新成果",
+                    subtitle: "\(displayArtifacts.count + min(recentDeliverables.count, 3)) 项",
+                    trailingActionTitle: displayArtifacts.isEmpty ? "全部任务 →" : "全部产物 →",
+                    onTrailingAction: { filter = displayArtifacts.isEmpty ? .tasks : .artifacts }
+                ) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(displayArtifacts.enumerated()), id: \.element.id) { idx, artifact in
+                            if idx > 0 {
+                                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                            }
+                            todayArtifactRow(artifact)
+                        }
+                        ForEach(Array(recentDeliverables.prefix(3).enumerated()), id: \.element.id) { idx, task in
+                            if idx > 0 || !displayArtifacts.isEmpty {
+                                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                            }
+                            todayFinishedTaskRow(task)
+                        }
+                    }
+                }
+            }
+
+            // 4. 继续上次 · 最近对话
             TodaySurfaceCard(
-                title: showingTodayThreadsOnly ? "今日对话" : "最近对话",
+                title: showingTodayThreadsOnly ? "今日对话" : "继续上次",
                 subtitle: displayThreads.isEmpty ? nil : "\(displayThreads.count) 场",
                 trailingActionTitle: allThreads.isEmpty ? nil : "全部对话 →",
                 onTrailingAction: { filter = .conversations }
@@ -343,57 +446,31 @@ extension WorkspaceRootView {
                 }
             }
 
-            // Card C: Today's Artifacts / Deliverables (shown when artifacts exist)
-            if !displayArtifacts.isEmpty {
-                TodaySurfaceCard(
-                    title: showingTodayArtifactsOnly ? "今日产出" : "最近产出",
-                    subtitle: "\(displayArtifacts.count) 份",
-                    trailingActionTitle: "全部产物 →",
-                    onTrailingAction: { filter = .artifacts }
-                ) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(displayArtifacts.enumerated()), id: \.element.id) { idx, artifact in
-                            if idx > 0 {
-                                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
-                            }
-                            todayArtifactRow(artifact)
-                        }
-                    }
-                }
+            // 5. 降级区：历史失败 / 未通过验收 / 已取消任务（默认收起，不挤占首屏主动作）
+            if !demotedHistory.isEmpty {
+                TodayDemotedHistorySection(
+                    tasks: demotedHistory,
+                    failedOrDraftCount: snapshot.failedOrDraftHistoryCount,
+                    onSelectTask: { task in
+                        navigate(to: .tasks, selecting: WorkspaceEntry.item(task).id)
+                    },
+                    onOpenAllTasks: { filter = .tasks }
+                )
             }
         }
     }
 
     private func todayContextRailColumn(totalDocCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Card 1: Today Schedule (EventKit)
-            TodaySurfaceCard(
-                title: "今日日程",
-                subtitle: calendarAuthorized ? (todayEvents.isEmpty ? "今日空闲" : "\(todayEvents.count) 项") : "未授权",
-                trailingActionTitle: nil,
-                onTrailingAction: nil
-            ) {
-                if !calendarAuthorized {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("开启系统日历权限后，自动同步今日会议与一键会前简报。")
-                            .font(QMXTypography.body)
-                            .foregroundStyle(QMXTheme.textSecondary)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("前往设置授权") {
-                            NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
-                        }
-                        .buttonStyle(.qmxSecondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                } else if todayEvents.isEmpty {
-                    TodayEmptyRow(
-                        message: "今天暂无日程安排，留出整块专注时间。",
-                        actionTitle: nil,
-                        action: nil
-                    )
-                } else {
+        let hasActiveEvents = calendarAuthorized && !todayEvents.isEmpty
+        return VStack(alignment: .leading, spacing: 16) {
+            // 有日程时置顶展示；空日程或未授权时降级到底部紧凑一行，不占主区域
+            if hasActiveEvents {
+                TodaySurfaceCard(
+                    title: "今日日程",
+                    subtitle: "\(todayEvents.count) 项",
+                    trailingActionTitle: nil,
+                    onTrailingAction: nil
+                ) {
                     VStack(spacing: 0) {
                         ForEach(Array(todayEvents.enumerated()), id: \.element.id) { idx, event in
                             if idx > 0 {
@@ -517,6 +594,37 @@ extension WorkspaceRootView {
                     }
                 }
             }
+
+            // 空日程或日历未授权时收进底部紧凑一行，不占主区域
+            if !hasActiveEvents {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Text(calendarAuthorized ? "今日暂无日程" : "日历未授权")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.textTertiary)
+                    Spacer(minLength: 6)
+                    if !calendarAuthorized {
+                        Button("去设置授权 →") {
+                            NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
+                        }
+                        .buttonStyle(.plain)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(QMXTheme.accent)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .fill(QMXTheme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                        .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
+                )
+            }
         }
     }
 
@@ -572,13 +680,13 @@ extension WorkspaceRootView {
     }
 
     private func todayFinishedTaskRow(_ task: WorkspaceItem) -> some View {
-        let isFailed = task.status == "failed"
+        let assessment = TaskDeliveryAssessment.assess(task)
         return TodayHoverRow {
             navigate(to: .tasks, selecting: WorkspaceEntry.item(task).id)
         } content: {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(isFailed ? QMXTheme.danger : QMXTheme.success)
+                    .fill(assessment.statusColor)
                     .frame(width: 6, height: 6)
                 Text(task.title)
                     .font(QMXTypography.body)
@@ -586,6 +694,10 @@ extension WorkspaceRootView {
                     .foregroundStyle(QMXTheme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
+                Text(assessment.shortBadgeLabel)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(assessment.isDraft && assessment.category != .cancelled ? QMXTheme.danger : QMXTheme.textTertiary)
+                    .fixedSize()
                 Text(dateLabel(task.updatedAt))
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
@@ -864,36 +976,48 @@ extension WorkspaceRootView {
     }
 
     func todayTelemetryStrip(
-        eventCount: Int,
+        parkedApprovalCount: Int,
         runningCount: Int,
-        totalTaskCount: Int,
+        deliverableCount: Int,
         todayThreadCount: Int,
         docCount: Int,
-        sheetCount: Int
+        sheetCount: Int,
+        eventCount: Int
     ) -> some View {
+        let primaryActionMetric: (label: String, value: String, detail: String, dotColor: Color, action: () -> Void) = {
+            if parkedApprovalCount > 0 {
+                return (
+                    label: "待确认",
+                    value: "\(parkedApprovalCount)",
+                    detail: "需立即处理",
+                    dotColor: QMXTheme.warning,
+                    action: { filter = .tasks }
+                )
+            }
+            if runningCount > 0 {
+                return (
+                    label: "正在推进",
+                    value: "\(runningCount)",
+                    detail: "运行中",
+                    dotColor: QMXTheme.success,
+                    action: { filter = .tasks }
+                )
+            }
+            return (
+                label: "最新成果",
+                value: "\(deliverableCount)",
+                detail: deliverableCount > 0 ? "可查看" : "暂无",
+                dotColor: deliverableCount > 0 ? QMXTheme.spaceArtifacts : QMXTheme.textTertiary,
+                action: { filter = .artifacts }
+            )
+        }()
+
         let items: [(label: String, value: String, detail: String, dotColor: Color, action: () -> Void)] = [
-            (
-                label: "今日日程",
-                value: "\(eventCount)",
-                detail: calendarAuthorized ? "已同步" : "去授权",
-                dotColor: calendarAuthorized ? QMXTheme.spaceToday : QMXTheme.textTertiary,
-                action: {
-                    if !calendarAuthorized {
-                        NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
-                    }
-                }
-            ),
-            (
-                label: "后台任务",
-                value: runningCount > 0 ? "\(runningCount)" : "\(totalTaskCount)",
-                detail: runningCount > 0 ? "运行中" : "累计记录",
-                dotColor: runningCount > 0 ? QMXTheme.success : QMXTheme.textTertiary,
-                action: { filter = .tasks }
-            ),
+            primaryActionMetric,
             (
                 label: "今日对话",
                 value: "\(todayThreadCount)",
-                detail: "⌘4 切换",
+                detail: "⌘5 切换",
                 dotColor: QMXTheme.spaceConversations,
                 action: { filter = .conversations }
             ),
@@ -903,6 +1027,17 @@ extension WorkspaceRootView {
                 detail: "\(docCount) 篇 · \(sheetCount) 张",
                 dotColor: QMXTheme.spaceDocs,
                 action: { filter = .docs }
+            ),
+            (
+                label: "今日日程",
+                value: calendarAuthorized ? "\(eventCount)" : "—",
+                detail: calendarAuthorized ? (eventCount > 0 ? "已同步" : "今日空闲") : "未授权",
+                dotColor: (calendarAuthorized && eventCount > 0) ? QMXTheme.spaceToday : QMXTheme.textTertiary,
+                action: {
+                    if !calendarAuthorized {
+                        NotificationCenter.default.post(name: .qmxOpenSettings, object: "general")
+                    }
+                }
             ),
         ]
 
@@ -1208,5 +1343,165 @@ private struct TodayEmptyRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+    }
+}
+
+/// Pure prioritization & deduplication model for the Today desk (B3).
+struct TodayDeskSnapshot: Equatable {
+    let parkedApprovalTaskIds: Set<String>
+    let waitingActionTasks: [WorkspaceItem]
+    let runningTasks: [WorkspaceItem]
+    let recentDeliverableTasks: [WorkspaceItem]
+    let demotedHistoryTasks: [WorkspaceItem]
+    let failedOrDraftHistoryCount: Int
+
+    static func build(
+        items: [WorkspaceItem],
+        parkedApprovals: [BackgroundTaskItem]
+    ) -> TodayDeskSnapshot {
+        let rawTasks = items
+            .filter { $0.kind == .task }
+            .sorted { $0.updatedAt > $1.updatedAt }
+
+        var seenKeys: Set<String> = []
+        var uniqueTasks: [WorkspaceItem] = []
+        for task in rawTasks {
+            let key = canonicalTaskKey(for: task)
+            if seenKeys.insert(key).inserted {
+                uniqueTasks.append(task)
+            }
+        }
+
+        let parkedIds = Set(parkedApprovals.map { canonicalTaskID($0.taskId) })
+        let nonParkedTasks = uniqueTasks.filter { !parkedIds.contains(canonicalTaskKey(for: $0)) }
+        // B3 + A4: Share the exact same TaskDeliveryAssessment classification across Sidebar and Today.
+        let waitingAction = nonParkedTasks.filter {
+            TaskDeliveryAssessment.assess($0).category == .waitingAction
+        }
+        let running = nonParkedTasks.filter {
+            TaskDeliveryAssessment.assess($0).category == .active
+        }
+        let deliverables = nonParkedTasks.filter {
+            TaskDeliveryAssessment.assess($0).category == .verifiedSuccess
+        }
+        let demoted = nonParkedTasks.filter {
+            let cat = TaskDeliveryAssessment.assess($0).category
+            return cat == .failed || cat == .verificationFailed || cat == .cancelled
+        }
+        let failedOrDraftCount = demoted.filter {
+            let cat = TaskDeliveryAssessment.assess($0).category
+            return cat == .failed || cat == .verificationFailed
+        }.count
+
+        return TodayDeskSnapshot(
+            parkedApprovalTaskIds: parkedIds,
+            waitingActionTasks: waitingAction,
+            runningTasks: running,
+            recentDeliverableTasks: deliverables,
+            demotedHistoryTasks: demoted,
+            failedOrDraftHistoryCount: failedOrDraftCount
+        )
+    }
+
+    static func canonicalTaskID(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("task:") {
+            return String(trimmed.dropFirst("task:".count))
+        }
+        if trimmed.hasPrefix("task_") {
+            return String(trimmed.dropFirst("task_".count))
+        }
+        return trimmed
+    }
+
+    static func canonicalTaskKey(for item: WorkspaceItem) -> String {
+        canonicalTaskID(item.id)
+    }
+}
+
+/// Demoted collapsible section for failed, unverified-draft, or cancelled tasks.
+private struct TodayDemotedHistorySection: View {
+    let tasks: [WorkspaceItem]
+    let failedOrDraftCount: Int
+    let onSelectTask: (WorkspaceItem) -> Void
+    let onOpenAllTasks: () -> Void
+
+    @State private var isExpanded = false
+
+    private var summaryLabel: String {
+        if failedOrDraftCount > 0 {
+            return "近期记录 · \(tasks.count) 项（含 \(failedOrDraftCount) 项未通过或失败）"
+        }
+        return "近期记录 · \(tasks.count) 项已取消或草稿"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(QMXTheme.textTertiary)
+                        Text(summaryLabel)
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 8)
+
+                Button("全部任务 →", action: onOpenAllTasks)
+                    .buttonStyle(.plain)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            if isExpanded {
+                Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                VStack(spacing: 0) {
+                    ForEach(Array(tasks.prefix(6).enumerated()), id: \.element.id) { idx, task in
+                        if idx > 0 {
+                            Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                        }
+                        let assessment = TaskDeliveryAssessment.assess(task)
+                        TodayHoverRow {
+                            onSelectTask(task)
+                        } content: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(assessment.statusColor)
+                                    .frame(width: 6, height: 6)
+                                Text(task.title)
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.textSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(assessment.shortBadgeLabel)
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(assessment.category == .cancelled ? QMXTheme.textTertiary : QMXTheme.danger)
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                .fill(QMXTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: QMXTheme.cardRadius, style: .continuous)
+                .strokeBorder(QMXTheme.hairline, lineWidth: 0.75)
+        )
     }
 }

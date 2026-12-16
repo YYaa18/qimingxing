@@ -132,14 +132,60 @@ final class QuickEntryInputState: ObservableObject {
     @Published var activeSourceText: String? = nil
     @Published var activeSourceAt: Date? = nil
     @Published var focusRequestToken: UUID = UUID()
+    @Published var isPaletteDrawerOpen: Bool = false
     @Published var isExpanded: Bool = false
     @Published var forceExpanded: Bool = false
     @Published var isWorkspaceWingOpen: Bool = false
     @Published var auxiliaryTab: AuxiliaryWingTab = .workspace
     @Published var layoutToken: UUID = UUID()
 
+    var readyAttachmentCount: Int {
+        stagedAttachments.count
+    }
+
+    var uploadingAttachmentCount: Int {
+        uploadingNames.count
+    }
+
+    var isUploadingAttachments: Bool {
+        !uploadingNames.isEmpty
+    }
+
     var totalAttachedFileCount: Int {
         stagedAttachments.count + uploadingNames.count
+    }
+
+    var attachmentContextSummary: String {
+        if uploadingAttachmentCount > 0 && readyAttachmentCount == 0 {
+            return "正在上传 \(uploadingAttachmentCount) 个文件，上传完成后可发送"
+        }
+        if uploadingAttachmentCount > 0 && readyAttachmentCount > 0 {
+            return "已就绪 \(readyAttachmentCount) 个 · 正在上传 \(uploadingAttachmentCount) 个"
+        }
+        if readyAttachmentCount > 0 {
+            return "已附加本地文件上下文"
+        }
+        return ""
+    }
+
+    var attachmentButtonBadge: String {
+        if uploadingAttachmentCount > 0 && readyAttachmentCount == 0 {
+            return "正在上传 \(uploadingAttachmentCount) 个"
+        }
+        if uploadingAttachmentCount > 0 && readyAttachmentCount > 0 {
+            return "\(readyAttachmentCount) 就绪 · \(uploadingAttachmentCount) 上传中"
+        }
+        return "\(readyAttachmentCount) 个文件"
+    }
+
+    var filesDrawerHeaderTitle: String {
+        if uploadingAttachmentCount > 0 && readyAttachmentCount == 0 {
+            return "正在上传 \(uploadingAttachmentCount) 个文件"
+        }
+        if uploadingAttachmentCount > 0 && readyAttachmentCount > 0 {
+            return "已就绪 \(readyAttachmentCount) 个 · 正在上传 \(uploadingAttachmentCount) 个"
+        }
+        return "已附加 \(readyAttachmentCount) 个文件"
     }
 
     var showsInsertChip: Bool {

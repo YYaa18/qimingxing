@@ -891,6 +891,8 @@ final class WorkspaceStore: ObservableObject {
             let watchdogReason = task.watchdogReason.isEmpty ? nil : task.watchdogReason
             let reworkCount = task.reworkCount > 0 ? task.reworkCount : nil
             let sandboxUsed: Bool? = task.sandboxUsed ? true : nil
+            let verificationStatus = task.verificationStatus.isEmpty ? nil : task.verificationStatus
+            let verificationIssues = task.verificationIssues.isEmpty ? nil : task.verificationIssues
             if let existing,
                existing.title == task.title,
                existing.body == body,
@@ -904,6 +906,8 @@ final class WorkspaceStore: ObservableObject {
                existing.wikiTopicTitle == (task.wikiTopicTitle.isEmpty ? nil : task.wikiTopicTitle),
                existing.blockReason == blockReason,
                existing.watchdogReason == watchdogReason,
+               existing.verificationStatus == verificationStatus,
+               existing.verificationIssues == verificationIssues,
                existing.reworkCount == reworkCount,
                existing.sandboxUsed == sandboxUsed {
                 continue
@@ -927,7 +931,9 @@ final class WorkspaceStore: ObservableObject {
                 reworkCount: reworkCount,
                 sandboxUsed: sandboxUsed,
                 blockReason: blockReason,
-                watchdogReason: watchdogReason
+                watchdogReason: watchdogReason,
+                verificationStatus: verificationStatus,
+                verificationIssues: verificationIssues
             ))
         }
     }

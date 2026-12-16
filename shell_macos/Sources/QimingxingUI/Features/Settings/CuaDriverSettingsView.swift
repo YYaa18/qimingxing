@@ -8,9 +8,16 @@ struct CuaDriverSettingsView: View {
     @State private var confirmInstall = false
     @State private var confirmForceReinstall = false
     @State private var confirmUninstall = false
+    @State private var accessibilityGranted = false
+    @State private var screenRecordingGranted = false
 
     init(manager: CuaDriverManager? = nil) {
         _manager = StateObject(wrappedValue: manager ?? CuaDriverManager())
+    }
+
+    private func refreshPermissionStatus() {
+        accessibilityGranted = PermissionGuideHelper.isGranted(.accessibility)
+        screenRecordingGranted = PermissionGuideHelper.isGranted(.screenRecording)
     }
 
     var body: some View {
@@ -27,6 +34,7 @@ struct CuaDriverSettingsView: View {
         .task {
             manager.loadPin()
             await manager.refresh()
+            refreshPermissionStatus()
         }
         .alert("安装桌面驱动？", isPresented: $confirmInstall) {
             Button("安装") {
@@ -59,9 +67,14 @@ struct CuaDriverSettingsView: View {
                     .foregroundStyle(QMXTheme.textSecondary)
             }
             Spacer(minLength: QMXSpacing.sm)
-            Button("重新检测") { Task { await manager.refresh() } }
-                .buttonStyle(.qmxSecondary)
-                .disabled(manager.isBusy)
+            Button("重新检测") {
+                Task {
+                    await manager.refresh()
+                    refreshPermissionStatus()
+                }
+            }
+            .buttonStyle(.qmxSecondary)
+            .disabled(manager.isBusy)
         }
     }
 
@@ -82,6 +95,20 @@ struct CuaDriverSettingsView: View {
                 }
                 Spacer(minLength: QMXSpacing.sm)
                 actionButtons
+            }
+            if case .ready = manager.status {
+                HStack(spacing: QMXSpacing.sm) {
+                    statusPill(
+                        label: "驱动：已就绪",
+                        color: QMXTheme.success
+                    )
+                    statusPill(
+                        label: (accessibilityGranted && screenRecordingGranted)
+                            ? "系统权限：已授予"
+                            : "系统权限：待授权（辅助功能\(accessibilityGranted ? "已授" : "未授") · 屏幕录制\(screenRecordingGranted ? "已授" : "未授")）",
+                        color: (accessibilityGranted && screenRecordingGranted) ? QMXTheme.success : QMXTheme.warning
+                    )
+                }
             }
             if case .failed(let message) = manager.status {
                 QMXInlineStatusBanner(message: message, isError: true) {
@@ -126,12 +153,14 @@ struct CuaDriverSettingsView: View {
             permissionRow(
                 title: "辅助功能",
                 detail: "用于点击、输入与读取控件树",
+                granted: accessibilityGranted,
                 action: "打开辅助功能设置",
                 url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             )
             permissionRow(
                 title: "屏幕录制",
                 detail: "仅用于需要视觉兜底时截取目标窗口",
+                granted: screenRecordingGranted,
                 action: "打开屏幕录制设置",
                 url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
             )
@@ -140,12 +169,34 @@ struct CuaDriverSettingsView: View {
         .qmxCard()
     }
 
-    private func permissionRow(title: String, detail: String, action: String, url: String) -> some View {
+    private func statusPill(label: String, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(label)
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textPrimary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private func permissionRow(title: String, detail: String, granted: Bool, action: String, url: String) -> some View {
         HStack(alignment: .center, spacing: QMXSpacing.sm) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(QMXTypography.label)
-                    .foregroundStyle(QMXTheme.textPrimary)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(QMXTypography.label)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                    Text(granted ? "已授予" : "未授予")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(granted ? QMXTheme.success : QMXTheme.warning)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background((granted ? QMXTheme.success : QMXTheme.warning).opacity(0.12), in: Capsule())
+                }
                 Text(detail)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
@@ -215,7 +266,7 @@ struct CuaDriverSettingsView: View {
         switch manager.status {
         case .unsupported: return "当前系统不支持"
         case .notInstalled: return "未安装"
-        case .ready(let version, _, _, _): return "已就绪 · v\(version)"
+        case .ready(let version, _, _, _): return "驱动已就绪 · v\(version)"
         case .failed: return "驱动异常"
         }
     }

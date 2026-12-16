@@ -107,7 +107,10 @@ export interface DashboardBar {
   value: string;
   percent: number;
   sharePct: number;
+  shareLabel: string;
   tone: ViewTone;
+  isOther?: boolean;
+  hiddenGroupCount?: number;
 }
 
 export interface DashboardTopRow {
@@ -122,10 +125,15 @@ export interface DashboardTopRow {
 export interface DashboardModel {
   kpis: DashboardKpi[];
   distribution: DashboardBar[];
+  allDistribution: DashboardBar[];
   topRows: DashboardTopRow[];
   groupColumn?: SheetColumn;
   measureColumn?: SheetColumn;
   totalRows: number;
+  totalGroupCount: number;
+  totalMeasure: number;
+  hasValidShare: boolean;
+  denominatorLabel: string;
   emptyReason: string;
 }
 
@@ -288,6 +296,16 @@ export function formatMetricValue(
   }
   if (column.type === "checkbox") return value ? "已勾选" : "未勾选";
   return formatCellValue(value, column) || "—";
+}
+
+function normalizeMeasureTotal(total: number, column?: SheetColumn): number {
+  if (!Number.isFinite(total)) return 0;
+  if (column?.type === "currency") {
+    const cents = Math.round(total * 100);
+    return cents === 0 ? 0 : cents / 100;
+  }
+  const rounded = Math.round(total * 1_000_000) / 1_000_000;
+  return Math.abs(rounded) < 1e-9 ? 0 : rounded;
 }
 
 function formatSum(value: number, column: SheetColumn): string {
@@ -792,9 +810,10 @@ export function buildDashboardModel(
       .filter((value): value is number => value !== null);
     if (values.length === 0) continue;
     const useSum = column.type === "currency";
-    const value = useSum
+    const rawValue = useSum
       ? values.reduce((total, item) => total + item, 0)
       : values.reduce((total, item) => total + item, 0) / values.length;
+    const value = useSum ? normalizeMeasureTotal(rawValue, column) : rawValue;
     kpis.push({
       label: `${column.name} ${useSum ? "合计" : "平均"}`,
       value: formatSum(value, column),
@@ -826,35 +845,116 @@ export function buildDashboardModel(
       });
     }
   }
-  const lanes = laneLabels(rows.slice(0, MAX_ALT_ROWS), groupColumn).slice(0, MAX_LANES);
-  const laneStats = lanes.map((lane) => {
-    const laneRows = rows.filter(
-      (row) => groupKey(groupValue(row, groupColumn), groupColumn) === lane.key
-    );
-    const count = laneRows.length;
-    const measureTotal = measureColumn ? sumForRows(laneRows, measureColumn) : count;
-    return { lane, count, measureTotal };
-  });
-  const totalMeasure = laneStats.reduce((sum, item) => sum + item.measureTotal, 0);
-  const maxMeasure = Math.max(1, ...laneStats.map((item) => item.measureTotal));
-  const distribution = laneStats.map(({ lane, count, measureTotal }) => {
-    const sharePct =
-      totalMeasure > 0 ? Math.round((measureTotal / totalMeasure) * 100) : 0;
+  interface RawGroupStat {
+    key: string;
+    label: string;
+    count: number;
+    measureTotal: number;
+    tone: ViewTone;
+    isOther?: boolean;
+    hiddenGroupCount?: number;
+  }
+
+  let allStats: RawGroupStat[] = [];
+  if (rows.length > 0) {
+    const groupCounts = new Map<string, number>();
+    const groupMeasures = new Map<string, number>();
+    for (const row of rows) {
+      const label = groupValue(row, groupColumn);
+      const key = groupKey(label, groupColumn);
+      groupCounts.set(key, (groupCounts.get(key) ?? 0) + 1);
+      if (measureColumn) {
+        const num = numericValue(row[measureColumn.column_id]);
+        if (num !== null) {
+          groupMeasures.set(key, (groupMeasures.get(key) ?? 0) + num);
+        }
+      }
+    }
+    const allLanes = laneLabels(rows, groupColumn);
+    allStats = allLanes.map((lane) => {
+      const count = groupCounts.get(lane.key) ?? 0;
+      const measureTotal = measureColumn
+        ? normalizeMeasureTotal(groupMeasures.get(lane.key) ?? 0, measureColumn)
+        : count;
+      return {
+        key: lane.key,
+        label: lane.label,
+        count,
+        measureTotal,
+        tone: laneTone(lane.label, groupColumn),
+      };
+    });
+  }
+
+  const totalMeasure = normalizeMeasureTotal(
+    allStats.reduce((sum, item) => sum + item.measureTotal, 0),
+    measureColumn
+  );
+  const hasValidShare = rows.length > 0 && totalMeasure > 0;
+
+  const toDashboardBar = (item: RawGroupStat, maxMeasure: number): DashboardBar => {
+    const sharePct = hasValidShare ? Math.round((item.measureTotal / totalMeasure) * 100) : 0;
+    const shareLabel = hasValidShare ? `${sharePct}%` : "—";
+    const percent =
+      maxMeasure > 0 && item.measureTotal > 0
+        ? clampPercent((item.measureTotal / maxMeasure) * 100)
+        : 0;
     return {
-      key: lane.key,
-      label: lane.label,
-      count,
+      key: item.key,
+      label: item.label,
+      count: item.count,
       value: measureColumn
-        ? formatSum(measureTotal, measureColumn)
-        : `${count} 条`,
-      percent: clampPercent((measureTotal / maxMeasure) * 100),
+        ? formatSum(item.measureTotal, measureColumn)
+        : `${item.count} 条`,
+      percent,
       sharePct,
-      tone: laneTone(lane.label, groupColumn),
+      shareLabel,
+      tone: item.tone,
+      ...(item.isOther ? { isOther: true, hiddenGroupCount: item.hiddenGroupCount } : {}),
     };
-  });
+  };
+
+  const allMaxMeasure = Math.max(0, ...allStats.map((item) => item.measureTotal));
+  const allDistribution = allStats.map((item) => toDashboardBar(item, allMaxMeasure));
+
+  let visibleStats: RawGroupStat[];
+  if (allStats.length > MAX_LANES) {
+    const keepCount = Math.max(1, MAX_LANES - 1);
+    const head = allStats.slice(0, keepCount);
+    const tail = allStats.slice(keepCount);
+    const otherCount = tail.reduce((sum, item) => sum + item.count, 0);
+    const otherMeasure = normalizeMeasureTotal(
+      tail.reduce((sum, item) => sum + item.measureTotal, 0),
+      measureColumn
+    );
+    visibleStats = [
+      ...head,
+      {
+        key: "__other__",
+        label: `其他（${tail.length} 组）`,
+        count: otherCount,
+        measureTotal: otherMeasure,
+        tone: "neutral",
+        isOther: true,
+        hiddenGroupCount: tail.length,
+      },
+    ];
+  } else {
+    visibleStats = allStats;
+  }
+  const visibleMaxMeasure = Math.max(0, ...visibleStats.map((item) => item.measureTotal));
+  const distribution = visibleStats.map((item) => toDashboardBar(item, visibleMaxMeasure));
+
+  const denominatorLabel =
+    rows.length === 0
+      ? "当前视图没有匹配的记录"
+      : measureColumn
+      ? hasValidShare
+        ? `按「${measureColumn.name}」统计 · 分母为全部 ${rows.length.toLocaleString("zh-CN")} 条筛选记录合计 ${formatSum(totalMeasure, measureColumn)}`
+        : `按「${measureColumn.name}」统计 · 当前合计为 ${formatSum(totalMeasure, measureColumn)}，暂不计算占比`
+      : `按记录数统计 · 分母为全部 ${rows.length.toLocaleString("zh-CN")} 条筛选记录`;
   const topRows: DashboardTopRow[] = [];
   if (measureColumn) {
-    const allMeasureTotal = sumForRows(rows, measureColumn);
     const sorted = [...rows]
       .filter((row) => numericValue(row[measureColumn.column_id]) !== null)
       .sort(
@@ -864,14 +964,18 @@ export function buildDashboardModel(
       )
       .slice(0, 6);
     const max = Math.max(
-      1,
+      0,
       ...sorted.map((row) => numericValue(row[measureColumn.column_id]) ?? 0)
     );
     const secondary = numeric.find((column) => column.column_id !== measureColumn.column_id);
     for (const row of sorted) {
-      const value = numericValue(row[measureColumn.column_id]) ?? 0;
-      const shareText =
-        allMeasureTotal > 0 ? `占比 ${((value / allMeasureTotal) * 100).toFixed(1)}%` : "";
+      const value = normalizeMeasureTotal(
+        numericValue(row[measureColumn.column_id]) ?? 0,
+        measureColumn
+      );
+      const shareText = hasValidShare
+        ? `占比 ${((value / totalMeasure) * 100).toFixed(1)}%`
+        : "";
       const extraText = secondary
         ? `${secondary.name} ${formatMetricValue(
             row[secondary.column_id],
@@ -888,7 +992,7 @@ export function buildDashboardModel(
           payload.relation_targets
         ),
         secondary: [shareText, extraText].filter(Boolean).join(" · "),
-        percent: clampPercent((value / max) * 100),
+        percent: max > 0 && value > 0 ? clampPercent((value / max) * 100) : 0,
         tone: normalizeTone(groupValue(row, groupColumn)),
       });
     }
@@ -896,10 +1000,15 @@ export function buildDashboardModel(
   return {
     kpis,
     distribution,
+    allDistribution,
     topRows,
     groupColumn,
     measureColumn,
     totalRows: rows.length,
+    totalGroupCount: allStats.length,
+    totalMeasure,
+    hasValidShare,
+    denominatorLabel,
     emptyReason: rows.length === 0 ? "当前视图没有匹配的记录。" : "",
   };
 }

@@ -135,6 +135,52 @@ final class ComposerPaletteTests: XCTestCase {
         XCTAssertTrue(state.selectedSkillIDs.isEmpty)
     }
 
+    func testBuiltinCommandsSearchMatchesChineseEnglishAndSlashPrefix() {
+        let items = [
+            PluginCommandItem(
+                name: "plugins",
+                description: "查看已安装插件",
+                inputHint: "",
+                risk: "safe",
+                pluginId: nil,
+                core: true
+            ),
+            PluginCommandItem(
+                name: "compact",
+                description: "压缩当前对话历史（0 Token）",
+                inputHint: "",
+                risk: "safe",
+                pluginId: nil,
+                core: true
+            ),
+            PluginCommandItem(
+                name: "find-files",
+                description: "搜索本地文件",
+                inputHint: "关键词",
+                risk: "safe",
+                pluginId: "file-search",
+                core: false
+            ),
+        ]
+
+        XCTAssertEqual(ComposerPaletteModel.builtinCommandGroupTitle, "内置命令")
+        for query in ["插件", "plugins", "/plugins", "PLUGINS"] {
+            let matched = ComposerPaletteModel.builtinCommands(items, query: query)
+            XCTAssertEqual(matched.map(\.name), ["plugins"], "query=\(query)")
+        }
+        // Core commands stay separated from plugin commands.
+        XCTAssertEqual(ComposerPaletteModel.pluginCommands(items, query: "").map(\.name), ["find-files"])
+        XCTAssertEqual(ComposerPaletteModel.pluginCommands(items, query: "/find").map(\.name), ["find-files"])
+    }
+
+    func testPrimarySidebarSpacesShortcutsAlignWithSheetsAndConversations() {
+        let spaces = WorkspaceFilter.primarySidebarSpaces
+        XCTAssertGreaterThanOrEqual(spaces.count, 5)
+        // ⌘4 = 表格 (.sheets), ⌘5 = 对话 (.conversations)
+        XCTAssertEqual(spaces[3], .sheets)
+        XCTAssertEqual(spaces[4], .conversations)
+    }
+
     private func skill(
         _ id: String,
         source: String,

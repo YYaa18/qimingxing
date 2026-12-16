@@ -199,7 +199,7 @@ def _kind_for_path(rel: str) -> str:
 
 def _origin(meta: Dict[str, Any], rel: str) -> str:
     raw = str((meta or {}).get("origin") or "").strip().lower()
-    if raw in ("user", "ai"):
+    if raw in ("user", "ai", "system"):
         return raw
     return "user" if rel.startswith("docs/") else "ai"
 
@@ -755,7 +755,7 @@ class WikiStore:
         if clean_kind not in ("doc", "topic", "journal", "source"):
             raise ValueError(f"Unsupported wiki kind: {clean_kind}")
         clean_origin = str(origin or "").strip().lower()
-        if clean_origin not in ("user", "ai"):
+        if clean_origin not in ("user", "ai", "system"):
             clean_origin = "user" if clean_kind == "doc" else "ai"
 
         clean_title = str(title or "").strip()
