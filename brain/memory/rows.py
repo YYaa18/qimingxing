@@ -23,6 +23,7 @@ def _row_to_session(row: Any) -> SessionRecord:
         updated_at=float(row["updated_at"]),
         rolling_summary=str(row["rolling_summary"] or ""),
         last_summarized_msg_id=int(row["last_summarized_msg_id"] or 0),
+        compacted_up_to_msg_id=int(row["compacted_up_to_msg_id"] or 0) if "compacted_up_to_msg_id" in keys else 0,
         status=row["status"],  # type: ignore[arg-type]
         title=str(row["title"] or "") if "title" in keys else "",
     )

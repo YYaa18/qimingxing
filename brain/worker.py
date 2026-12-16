@@ -45,6 +45,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "task_dispatch",
     "task_followup",
     "task_inspect",
+    "tool_expand",
     "trace_inspect",
     "trigger_manage",
     "web_image_search",
@@ -73,6 +74,7 @@ ROUTER_BUCKET_QUICK: Set[str] = {
     "task_dispatch",
     "task_followup",
     "task_inspect",
+    "tool_expand",
     "web_search",
     "wiki_read",
     "wiki_search",
@@ -354,9 +356,9 @@ def build_router_registry(
     for tool in full.list_tools():
         name = tool.name
         if name in allowed:
-            registry.register(tool)
+            registry.register(tool, deferred=full.is_deferred(name))
         elif include_mcp and name.startswith("mcp__"):
-            registry.register(tool)
+            registry.register(tool, deferred=full.is_deferred(name))
     return registry
 
 
@@ -424,6 +426,16 @@ def build_worker_registry(
                     if tool.name.startswith(f"mcp__{server}__")
                 )
             continue
+        if pack_name.startswith("plugin:"):
+            plugin_id = pack_name[7:].strip()
+            if plugin_id:
+                allowed.update(
+                    tool.name
+                    for tool in full.list_tools()
+                    if getattr(tool, "plugin_id", None) == plugin_id
+                    or tool.name.startswith(f"{plugin_id}__")
+                )
+            continue
         allowed.update(WORKER_PACK_TOOLS.get(pack_name, set()))
     registry = ToolRegistry()
     for tool in full.list_tools():
@@ -468,6 +480,7 @@ class WorkerMandate:
     require_approval_risks: List[str] = field(default_factory=lambda: ["high", "destructive"])
     disallow_tools: List[str] = field(default_factory=list)
     max_approval_requests: int = 10
+    allowed_plugins: List[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "WorkerMandate":
@@ -510,7 +523,8 @@ class WorkerMandate:
             profile_id=str(data.get("profile_id") or "").strip()[:80],
             require_approval_risks=_strs("require_approval_risks") or ["high", "destructive"],
             disallow_tools=_strs("disallow_tools"),
-            max_approval_requests=max(0, min(50, int(data.get("max_approval_requests", 10)))),
+            max_approval_requests=max(0, min(50, int(data.get("max_approval_requests") or 10))),
+            allowed_plugins=_strs("allowed_plugins"),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -536,6 +550,7 @@ class WorkerMandate:
             "require_approval_risks": list(self.require_approval_risks),
             "disallow_tools": list(self.disallow_tools),
             "max_approval_requests": self.max_approval_requests,
+            "allowed_plugins": list(self.allowed_plugins),
         }
 
     def resource_keys(self) -> List[str]:

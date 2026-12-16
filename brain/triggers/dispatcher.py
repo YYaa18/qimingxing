@@ -129,9 +129,11 @@ class EventDispatcher:
         cfg = rule.action_config or {}
         effective_tier = event.trust_tier or rule.trust_tier or "untrusted_external"
         allowed_domains = cfg.get("allowed_domains")
+        allowed_plugins = cfg.get("allowed_plugins")
         policy = EventMandatePolicy.for_trust_tier(
             effective_tier,  # type: ignore[arg-type]
             allowed_domains=allowed_domains if isinstance(allowed_domains, list) else None,
+            allowed_plugins=allowed_plugins if isinstance(allowed_plugins, list) else None,
         )
         requested_packs = cfg.get("packs")
         writable_paths = cfg.get("writable_paths")

@@ -25,6 +25,7 @@ from brain.config_models import (
     ImageGenToolConfig,
     PythonSandboxConfig,
     ExternalSkillsConfig,
+    PluginStoreConfig,
     WorkerProfilesConfig,
     DataRSIConfig,
     DecisionConfig,
@@ -314,6 +315,9 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     external_raw = tools_raw.get("external_skills") or {}
     if not isinstance(external_raw, dict):
         external_raw = {}
+    plugin_store_raw = tools_raw.get("plugin_store") or {}
+    if not isinstance(plugin_store_raw, dict):
+        plugin_store_raw = {}
     worker_profiles_raw = tools_raw.get("worker_profiles") or {}
     if not isinstance(worker_profiles_raw, dict):
         worker_profiles_raw = {}
@@ -490,6 +494,18 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
             ),
             max_overlay_items=max(
                 1, min(10, int(external_raw.get("max_overlay_items", 5)))
+            ),
+        ),
+        plugin_store=PluginStoreConfig(
+            enabled=bool(plugin_store_raw.get("enabled", True)),
+            cache_ttl_sec=max(0, int(plugin_store_raw.get("cache_ttl_sec", 3600))),
+            max_catalog_bytes=max(
+                1024,
+                min(16 * 1024 * 1024, int(plugin_store_raw.get("max_catalog_bytes", 1024 * 1024))),
+            ),
+            max_package_bytes=max(
+                4096,
+                min(128 * 1024 * 1024, int(plugin_store_raw.get("max_package_bytes", 64 * 1024 * 1024))),
             ),
         ),
         worker_profiles=WorkerProfilesConfig(
@@ -1159,6 +1175,12 @@ def get_sanitized_settings(cfg: AppConfig) -> Dict[str, Any]:
             "extra_readonly_roots": list(cfg.tools.compat_skills.extra_readonly_roots),
             "disabled_skill_ids": list(cfg.tools.compat_skills.disabled_skill_ids),
         },
+        "plugin_store": {
+            "enabled": cfg.tools.plugin_store.enabled,
+            "cache_ttl_sec": cfg.tools.plugin_store.cache_ttl_sec,
+            "max_catalog_bytes": cfg.tools.plugin_store.max_catalog_bytes,
+            "max_package_bytes": cfg.tools.plugin_store.max_package_bytes,
+        },
         "external_skills": {
             "enabled": cfg.tools.external_skills.enabled,
             "root_dir": cfg.tools.external_skills.root_dir,
@@ -1771,6 +1793,23 @@ def save_settings_to_yaml(
                             if str(item).strip()
                         )
                     )
+
+    plugin_store_up = updates.get("plugin_store")
+    if isinstance(plugin_store_up, dict):
+        tools_sec = raw.setdefault("tools", {})
+        if isinstance(tools_sec, dict):
+            store_sec = tools_sec.setdefault("plugin_store", {})
+            if isinstance(store_sec, dict):
+                if "enabled" in plugin_store_up:
+                    store_sec["enabled"] = bool(plugin_store_up["enabled"])
+                for key, floor, ceiling in (
+                    ("cache_ttl_sec", 0, None),
+                    ("max_catalog_bytes", 1024, 16 * 1024 * 1024),
+                    ("max_package_bytes", 4096, 128 * 1024 * 1024),
+                ):
+                    if key in plugin_store_up and plugin_store_up[key] is not None:
+                        value = max(floor, int(plugin_store_up[key]))
+                        store_sec[key] = value if ceiling is None else min(ceiling, value)
 
     external_up = updates.get("external_skills")
     if isinstance(external_up, dict):

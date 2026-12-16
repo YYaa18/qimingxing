@@ -174,6 +174,7 @@ class SessionRecord:
     last_summarized_msg_id: int = 0
     status: SessionStatus = "active"
     title: str = ""
+    compacted_up_to_msg_id: int = 0
 
 
 @dataclass

@@ -5,7 +5,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Literal, Optional, Type, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 PROTOCOL_VERSION = "1.0"
 
@@ -254,6 +254,8 @@ class InputTextPayload(ProtocolModel):
 class InputActionPayload(ProtocolModel):
     action: str
     card_id: Optional[str] = None
+    # Additive server-issued capability for deterministic plugin card actions.
+    capability_token: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
     context_refs: List[WorkspaceContextRef] = Field(default_factory=list)
     worker_slug: Optional[str] = None
@@ -408,6 +410,19 @@ class OutputProactiveNoticePayload(ProtocolModel):
 RiskLevel = Literal["safe", "confirm", "blocked"]
 
 
+class PluginInstallScanPayload(ProtocolModel):
+    """Server-issued binding for a one-time plugin installation approval."""
+
+    plugin_id: str = Field(min_length=1)
+    staging_id: str = Field(min_length=1)
+    pkg_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    trust_tier: Literal["declarative", "sandboxed", "in_process_trusted"]
+    permissions: Dict[str, Any]
+    host_version: str = Field(min_length=1)
+    challenge: str = Field(min_length=1)
+    expires_at: int = Field(gt=0, description="Unix timestamp in milliseconds")
+
+
 class ToolApprovalRequestPayload(ProtocolModel):
     approval_id: str
     turn_id: str
@@ -416,6 +431,9 @@ class ToolApprovalRequestPayload(ProtocolModel):
     summary: str
     details: Dict[str, Any] = Field(default_factory=dict)
     timeout_sec: int = 60
+    # Additive, ignored by older clients. Existing approval requests leave this
+    # empty; plugin installation supplies the staging challenge binding.
+    plugin_install_scan: Optional[PluginInstallScanPayload] = None
 
 
 class ToolApprovalResponsePayload(ProtocolModel):
@@ -431,6 +449,31 @@ class CardAction(ProtocolModel):
     label: str
     kind: Literal["prompt", "copy", "dismiss"] = "prompt"
     prompt: str = ""
+    # Additive deterministic plugin-action capability. Legacy actions leave all
+    # capability fields empty and retain their existing kind/prompt behavior.
+    handler: Optional[Literal["plugin_action"]] = None
+    # Opaque, single-use server capability. Binding fields remain optional for
+    # wire compatibility; Hub always verifies this token for plugin handlers.
+    capability_token: Optional[str] = Field(default=None, min_length=1)
+    card_id: Optional[str] = Field(default=None, min_length=1)
+    thread_id: Optional[str] = Field(default=None, min_length=1)
+    plugin_id: Optional[str] = Field(default=None, min_length=1)
+    action_id: Optional[str] = Field(default=None, min_length=1)
+    expires_at: Optional[int] = Field(default=None, gt=0, description="Unix timestamp in milliseconds")
+    args: Dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_plugin_action_binding(self) -> CardAction:
+        binding = (self.card_id, self.thread_id, self.plugin_id, self.action_id, self.expires_at)
+        if self.handler is None:
+            if self.capability_token is not None:
+                raise ValueError("plugin action capability requires handler='plugin_action'")
+            if any(value is not None for value in binding) or self.args:
+                raise ValueError("plugin action binding requires handler='plugin_action'")
+            return self
+        if any(value is None for value in binding):
+            raise ValueError("plugin_action requires card_id, thread_id, plugin_id, action_id, and expires_at")
+        return self
 
 
 class OutputCardPayload(ProtocolModel):

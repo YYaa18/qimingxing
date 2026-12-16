@@ -1082,6 +1082,18 @@ final class BrainClient: ObservableObject {
         for (k, v) in detailsRaw {
             detailStrings[k] = JSONHelper.stringified(v)
         }
+        if let scan = payload["plugin_install_scan"] as? [String: Any] {
+            for (key, value) in scan {
+                detailStrings[key] = JSONHelper.stringified(value)
+            }
+            if let permissions = scan["permissions"] as? [String: Any] {
+                for key in ["readable_paths", "writable_paths", "allowed_domains", "host_capabilities"] {
+                    if let value = permissions[key] {
+                        detailStrings[key] = JSONHelper.stringified(value)
+                    }
+                }
+            }
+        }
         let isClarify = ((payload["tool_name"] as? String) == "ask_user") || ((detailsRaw["kind"] as? String) == "clarification")
         let opts = (detailsRaw["options"] as? [String]) ?? []
         let allowRemember = (detailsRaw["allow_remember"] as? Bool) ?? true
@@ -2818,6 +2830,31 @@ final class BrainClient: ObservableObject {
             )
         } catch {
             return nil
+        }
+    }
+
+    func fetchPluginCommands() async -> [PluginCommandItem] {
+        guard let url = URL(string: "\(httpBase)/api/plugins") else { return [] }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let object = JSONHelper.dict(from: data),
+                  let rawCommands = object["commands"] as? [[String: Any]] else {
+                return []
+            }
+            return rawCommands.compactMap { raw in
+                guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
+                return PluginCommandItem(
+                    name: name,
+                    description: raw["description"] as? String ?? "",
+                    inputHint: raw["input_hint"] as? String ?? "",
+                    risk: raw["risk"] as? String ?? "safe",
+                    pluginId: raw["plugin_id"] as? String,
+                    core: raw["core"] as? Bool ?? false
+                )
+            }
+        } catch {
+            return []
         }
     }
 

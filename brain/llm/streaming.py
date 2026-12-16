@@ -452,6 +452,7 @@ class OpenAIStreamMixin:
         on_server_tool_event: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         on_search_status: Optional[Callable[[str], Awaitable[None]]] = None,
         thinking_effort: Optional[str] = None,
+        on_request_error: Optional[Callable[[Dict[str, Any], int, str], Awaitable[Any]]] = None,
     ) -> LLMCompletionResult:
         """Execute a single chat completion round with retry backoff and slot failover."""
         candidates = self._resolve_failover_candidates(profile_name)
@@ -506,6 +507,21 @@ class OpenAIStreamMixin:
                         # Never replay or fail over once partial tokens reached the caller.
                         if emitted_any_delta:
                             raise
+                        recovery_hint = None
+                        if on_request_error is not None:
+                            try:
+                                recovery_hint = await on_request_error(
+                                    {
+                                        "code": exc.code,
+                                        "message": self._config.redact_secrets(exc.message),
+                                        "profile": profile.name,
+                                        "model": profile.model,
+                                    },
+                                    attempt,
+                                    profile.name,
+                                )
+                            except Exception:
+                                recovery_hint = None
                         # If a slow timeout already burned >=15s and a healthy fallback exists,
                         # fail over immediately instead of stacking multiple slow retries.
                         skip_retry_for_slow_timeout = (
@@ -519,6 +535,9 @@ class OpenAIStreamMixin:
                             and attempt < max_retries
                         ):
                             delay = min(max_delay, base_delay * (2 ** attempt))
+                            retry_after_ms = getattr(recovery_hint, "retry_after_ms", 0)
+                            if isinstance(retry_after_ms, int) and retry_after_ms > 0:
+                                delay = max(delay, min(max_delay, retry_after_ms / 1000.0))
                             attempt += 1
                             logger.warning(
                                 "Retrying LLM call after %s (profile=%s model=%s attempt=%d/%d delay=%.2fs)",

@@ -50,6 +50,30 @@ def mark_mcp_tools_deferred(
     return True
 
 
+def mark_plugin_tools_deferred(
+    registry: ToolRegistry,
+    *,
+    threshold: int = 6,
+) -> bool:
+    """Defer each plugin's tools behind tool_expand at the configured threshold."""
+    grouped: dict[str, list[str]] = {}
+    for tool in registry.list_tools():
+        plugin_id = str(getattr(tool, "plugin_id", "") or "")
+        if not plugin_id and "__" in tool.name and not tool.name.startswith("mcp__"):
+            plugin_id = tool.name.split("__", 1)[0]
+        if plugin_id:
+            grouped.setdefault(plugin_id, []).append(tool.name)
+    changed = False
+    for names in grouped.values():
+        if len(names) < max(1, int(threshold)):
+            continue
+        for name in names:
+            changed = registry.set_deferred(name, True) or changed
+    if changed and registry.get(ToolExpandTool.name) is None:
+        registry.register(ToolExpandTool(registry))
+    return changed
+
+
 _LEGACY_BULK_DEFERRED_PREFIXES = (
     "browser_",
     "macos_",

@@ -32,3 +32,4 @@ class RouteDeps:
     trigger_engine: Any = None
     webhook_adapter: Any = None
     webhook_secret_store: Any = None
+    plugin_kernel: Any = None

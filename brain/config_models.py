@@ -448,6 +448,26 @@ class TelemetryConfig:
 
 
 @dataclass
+class PluginStoreConfig:
+    """Official online DSH store bounds; the remote URL is intentionally fixed."""
+
+    enabled: bool = True
+    cache_ttl_sec: int = 3600
+    max_catalog_bytes: int = 1024 * 1024
+    max_package_bytes: int = 64 * 1024 * 1024
+
+    def __post_init__(self) -> None:
+        for name in ("cache_ttl_sec", "max_catalog_bytes", "max_package_bytes"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0 or (name != "cache_ttl_sec" and value == 0):
+                raise ValueError(f"tools.plugin_store.{name} must be positive")
+        if self.max_catalog_bytes > 16 * 1024 * 1024:
+            raise ValueError("tools.plugin_store.max_catalog_bytes is outside the supported range")
+        if self.max_package_bytes > 128 * 1024 * 1024:
+            raise ValueError("tools.plugin_store.max_package_bytes is outside the supported range")
+
+
+@dataclass
 class ToolsConfig:
     enabled: bool = True
     max_tool_steps: int = 8
@@ -462,6 +482,7 @@ class ToolsConfig:
     external_skills: ExternalSkillsConfig = field(
         default_factory=ExternalSkillsConfig
     )
+    plugin_store: PluginStoreConfig = field(default_factory=PluginStoreConfig)
     worker_profiles: WorkerProfilesConfig = field(
         default_factory=WorkerProfilesConfig
     )

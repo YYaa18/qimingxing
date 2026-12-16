@@ -33,6 +33,9 @@
 | :--- | :--- | :--- | :--- |
 | [当前架构](current/architecture.md) | Reference | current | 模块边界、数据流与权威优先级 |
 | [统一对话内核规格](current/unified-conversation-kernel-spec.md) | Spec | current | QuickEntry 与 Workspace 双密度投影、`thread_id == session_id` 与 `/api/threads` 契约 |
+| [插件系统架构与改造规格](current/plugin-system-spec.md) | Spec | current | 可逆插件宿主、三级沙箱信任分层、Hook 总线、Python PTC 与原生管理面 |
+| [插件系统实施计划与验收证据](current/plugin-system-implementation-plan.md) | Plan | current | Phase 0–5 已完成；实施边界、Review 修正项与真实验收门禁 |
+| [DSH 兼容插件商店](https://github.com/YYaa18/qmx-plugin-store) | Store | current | 独立 Public 仓库，分发经审核的 DSH 兼容包与不可变 Release Asset |
 | [Worker / Trace 当前行为](current/workers-and-trace.md) | Reference | current | Worker v2、Trace、Evolution 的当前契约 |
 | [长任务商业标准评测与产出质量体系](current/long-task-commercial-benchmark-standard.md) | Reference | current | 对标 DeepResearch Bench / GAIA / BrowseComp / GDPval 的 QMX-LTQ 评分体系与 L3 评测规范 |
 | [脉络（Veins）设计与架构](current/vein_workspace_design_spec.md) | Reference | current | 脉络库、多标签空间画布与全局检索 1-Hop 扩散契约 |
@@ -45,8 +48,17 @@
 | [Provider-Agnostic Voice](adr/0004-provider-agnostic-voice.md) | ADR | accepted | 公共语音会话分层、Google Live 适配边界与语音体验增强方案 |
 | [Connector Catalog & Event Triggers](adr/0005-connector-catalog-and-event-driven-triggers.md) | ADR | proposed | 声明式连接器目录、事件驱动引擎与不可信来源降权审批契约 |
 | [Unified Conversation Kernel](adr/0006-unified-conversation-kernel.md) | ADR | accepted | 统一对话内核（`thread_id == session_id`）、双表面投影与 `/api/threads` 契约 |
+| [Plugin Host & Sandboxed Trust Tiers](adr/0008-plugin-host-and-sandboxed-trust-tiers.md) | ADR | accepted | 可逆插件宿主、三级信任分层、不可变代际与单调安全执行契约 |
 
 协议字段以 `protocol/models.py` 与生成的 `protocol.schema.json` 为事实源；文档解释契约，不另造第二份 Schema。
+
+## 规划与设计草案（尚未实施）
+
+> 以下文档处于 `status: draft` 设计冻结阶段，尚未进入生产代码；AI 与开发者不得将其误读为当前已上线行为。
+
+| 文档 | 类型 | 状态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| [脉络级可观测性与自查框架规范](current/meridian-observability-framework-spec.md) | Spec | draft | `ComponentManifest`、`health_probe()` 与任务级脉络自查草案 |
 
 ## 历史与档案
 

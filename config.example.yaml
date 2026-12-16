@@ -232,6 +232,11 @@ tools:
     min_score: 0.05
     # 按 Worker Pack 亲和标签过滤，避免表格任务召回浏览器技能
     pack_filter_enabled: true
+  plugin_store:
+    enabled: true
+    cache_ttl_sec: 3600
+    max_catalog_bytes: 1048576
+    max_package_bytes: 67108864
   external_skills:
     enabled: true
     root_dir: "data/external_skills"

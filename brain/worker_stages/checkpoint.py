@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from brain.llm.message_sanitizer import sanitize_messages_for_llm
 from brain.llm.models import LLMUsage
 
-CHECKPOINT_VERSION = 1
+CHECKPOINT_VERSION = 2
 DEFAULT_MAX_CHECKPOINT_MESSAGES = 60
 DEFAULT_MAX_MSG_CHARS = 12_000
 
@@ -23,6 +23,11 @@ class DurableCheckpointState:
     worktree_branch: str = ""
     worktree_path: str = ""
     saved_at: float = 0.0
+    plugin_scope: Dict[str, Any] = field(default_factory=dict)
+    expanded_tools: List[str] = field(default_factory=list)
+    ptc_remaining: Optional[int] = None
+    observation_next_seq: int = 1
+    in_flight_side_effect: Dict[str, Any] = field(default_factory=dict)
 
 
 def serialize_usage_ledger(usages: Iterable[Any]) -> List[Dict[str, Any]]:
@@ -129,6 +134,11 @@ def build_durable_checkpoint_snapshot(
     worktree_path: str = "",
     max_messages: int = DEFAULT_MAX_CHECKPOINT_MESSAGES,
     max_msg_chars: int = DEFAULT_MAX_MSG_CHARS,
+    plugin_scope: Optional[Dict[str, Any]] = None,
+    expanded_tools: Optional[List[str]] = None,
+    ptc_remaining: Optional[int] = None,
+    observation_next_seq: int = 1,
+    in_flight_side_effect: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build an atomic, JSON-serializable step-N checkpoint payload."""
     return {
@@ -142,6 +152,11 @@ def build_durable_checkpoint_snapshot(
         "usage_ledger": serialize_usage_ledger(usages),
         "worktree_branch": str(worktree_branch or ""),
         "worktree_path": str(worktree_path or ""),
+        "plugin_scope": copy.deepcopy(plugin_scope or {}),
+        "expanded_tools": sorted({str(name) for name in (expanded_tools or []) if str(name)}),
+        "ptc_remaining": ptc_remaining,
+        "observation_next_seq": max(1, int(observation_next_seq or 1)),
+        "in_flight_side_effect": copy.deepcopy(in_flight_side_effect or {}),
         "saved_at": time.time(),
     }
 
@@ -155,7 +170,7 @@ def restore_durable_checkpoint(
     raw = checkpoint.get("durable_state")
     if not isinstance(raw, dict):
         return None
-    if int(raw.get("version") or 0) != CHECKPOINT_VERSION:
+    if int(raw.get("version") or 0) not in {1, CHECKPOINT_VERSION}:
         return None
     next_step = int(raw.get("next_step") or 0)
     if next_step < 2:
@@ -179,4 +194,9 @@ def restore_durable_checkpoint(
         worktree_branch=str(raw.get("worktree_branch") or checkpoint.get("branch_name") or ""),
         worktree_path=str(raw.get("worktree_path") or checkpoint.get("worktree_path") or ""),
         saved_at=float(raw.get("saved_at") or 0.0),
+        plugin_scope=copy.deepcopy(raw.get("plugin_scope") or {}),
+        expanded_tools=[str(name) for name in (raw.get("expanded_tools") or []) if str(name)],
+        ptc_remaining=(int(raw["ptc_remaining"]) if raw.get("ptc_remaining") is not None else None),
+        observation_next_seq=max(1, int(raw.get("observation_next_seq") or 1)),
+        in_flight_side_effect=copy.deepcopy(raw.get("in_flight_side_effect") or {}),
     )

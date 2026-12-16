@@ -249,6 +249,8 @@ class BatchMapTool(Tool):
                     injected_skill_ids=list(ctx.injected_skill_ids),
                     parent_span_id=parent_span,
                     subagent_depth=int(getattr(ctx, "subagent_depth", 0)) + 1,
+                    plugin_scope=getattr(ctx, "plugin_scope", None),
+                    plugin_hook_bus=getattr(ctx, "plugin_hook_bus", None),
                 )
                 user_prompt = (
                     f"【处理指令】\n{instruction}\n\n"

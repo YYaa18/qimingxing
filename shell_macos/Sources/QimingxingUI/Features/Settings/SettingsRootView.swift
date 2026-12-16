@@ -38,6 +38,10 @@ struct SettingsRootView: View {
     @State private var diagnosticsCopied = false
     @State private var backupExporting = false
     @State private var backupStatusMessage = ""
+    @State private var pluginPreparation: PluginPreparation?
+    @State private var isInstallingPlugin = false
+    @State private var pluginInstallError = ""
+    @State private var pluginRefreshTrigger = 0
 
     var body: some View {
         // Stitch Screen 18 (Settings.html): Standalone macOS Preferences Window
@@ -85,6 +89,30 @@ struct SettingsRootView: View {
                 Task { await saveAll() }
             }
         }
+        .sheet(item: $pluginPreparation) { preparation in
+            if let scan = PluginInstallScan.parse(details: preparation.approvalPayload.mapValues(JSONHelper.stringified)) {
+                PluginInstallApprovalView(
+                    scan: scan,
+                    isBusy: isInstallingPlugin,
+                    errorMessage: pluginInstallError
+                ) {
+                    commitPreparedPlugin(preparation)
+                } onCancel: {
+                    guard !isInstallingPlugin else { return }
+                    pluginPreparation = nil
+                    pluginInstallError = ""
+                }
+            } else {
+                QMXPageStateView(
+                    style: .error,
+                    title: "无法展示安装审批",
+                    message: "预检结果缺少必要的信任信息，请刷新后重新安装。",
+                    actionTitle: "关闭"
+                ) {
+                    pluginPreparation = nil
+                }
+            }
+        }
         .alert("移除自定义厂商？", isPresented: removalAlertBinding) {
             Button("移除", role: .destructive) {
                 if let pid = providerPendingRemoval {
@@ -96,6 +124,26 @@ struct SettingsRootView: View {
             }
         } message: {
             Text("会同时清除该厂商的 Key 与关联路由，并立即生效。")
+        }
+    }
+
+    private func commitPreparedPlugin(_ preparation: PluginPreparation) {
+        guard !isInstallingPlugin else { return }
+        isInstallingPlugin = true
+        pluginInstallError = ""
+        Task { @MainActor in
+            defer { isInstallingPlugin = false }
+            do {
+                _ = try await brainClient.commitPluginInstall(preparation)
+                pluginPreparation = nil
+                pluginRefreshTrigger += 1
+            } catch let error as PluginAPIError {
+                pluginInstallError = error.isConflict
+                    ? "安装状态已变化，请取消审批并重新安装。"
+                    : error.message
+            } catch {
+                pluginInstallError = "插件安装失败，请稍后重试。"
+            }
         }
     }
 
@@ -171,6 +219,7 @@ struct SettingsRootView: View {
         ("知识与后台", .knowledge),
         ("技能与定时", .skills),
         ("连接器与自动化", .connectors),
+        ("插件", .plugins),
         ("浏览器", .browser),
         ("MCP 扩展", .mcp),
     ]
@@ -181,7 +230,7 @@ struct SettingsRootView: View {
         case .routing: return "模型与服务"
         case .shortcuts: return "快捷键"
         case .voicePrivacy: return "语音与隐私"
-        case .knowledge, .skills, .connectors, .browser, .mcp: return "知识与扩展"
+        case .knowledge, .skills, .connectors, .plugins, .browser, .mcp: return "知识与扩展"
         case .experimental: return "实验性"
         }
     }
@@ -272,7 +321,7 @@ struct SettingsRootView: View {
     @ViewBuilder
     private var detailBody: some View {
         switch store.selectedSection {
-        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .connectors, .routing, .browser, .experimental:
+        case .general, .knowledge, .voicePrivacy, .shortcuts, .mcp, .connectors, .plugins, .routing, .browser, .experimental:
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     switch store.selectedSection {
@@ -282,6 +331,15 @@ struct SettingsRootView: View {
                     case .shortcuts: shortcutsEditorialPane
                     case .mcp: mcpEditorialPane
                     case .connectors: ConnectorsSettingsPane(brainClient: brainClient)
+                    case .plugins:
+                        PluginsSettingsPane(
+                            brainClient: brainClient,
+                            onCommitInstall: { preparation in
+                                pluginInstallError = ""
+                                pluginPreparation = preparation
+                            },
+                            refreshTrigger: pluginRefreshTrigger
+                        )
                     case .routing: routingPane
                     case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
                     case .experimental: experimentalPane

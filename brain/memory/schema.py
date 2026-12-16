@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     updated_at REAL NOT NULL,
     rolling_summary TEXT NOT NULL DEFAULT '',
     last_summarized_msg_id INTEGER NOT NULL DEFAULT 0,
+    compacted_up_to_msg_id INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active'
 );
 

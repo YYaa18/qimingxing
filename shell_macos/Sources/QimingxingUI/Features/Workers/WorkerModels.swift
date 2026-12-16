@@ -423,8 +423,18 @@ struct WorkerOptions: Equatable, Sendable {
     )
 
     static func parse(_ raw: [String: Any]) -> WorkerOptions {
-        WorkerOptions(
-            packs: (raw["packs"] as? [String]) ?? fallback.packs,
+        let rawPluginIDs = (raw["plugins"] as? [String] ?? [])
+            + (raw["plugin_ids"] as? [String] ?? [])
+        let pluginPacks = rawPluginIDs.compactMap { id -> String? in
+            let normalized = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !normalized.isEmpty else { return nil }
+            return normalized.hasPrefix("plugin:") ? normalized : "plugin:\(normalized)"
+        }
+        let packs = ((raw["packs"] as? [String]) ?? fallback.packs) + pluginPacks
+        return WorkerOptions(
+            packs: packs.reduce(into: [String]()) { result, pack in
+                if !result.contains(pack) { result.append(pack) }
+            },
             tools: (raw["tools"] as? [String]) ?? fallback.tools,
             thinkingEfforts: (raw["thinking_efforts"] as? [String]) ?? fallback.thinkingEfforts,
             shellPolicies: (raw["shell_policies"] as? [String]) ?? fallback.shellPolicies,
@@ -447,7 +457,12 @@ struct WorkerOptions: Equatable, Sendable {
         case "macos_office": return "macOS 办公"
         case "media_studio": return "多媒体"
         case "external_skills": return "外部技能"
-        default: return pack
+        default:
+            if pack.hasPrefix("plugin:") {
+                let pluginId = String(pack.dropFirst("plugin:".count))
+                return pluginId.isEmpty ? "插件" : "插件 · \(pluginId)"
+            }
+            return pack
         }
     }
 }

@@ -260,6 +260,19 @@ def _direct_members(
             if close_paren < 0:
                 continue
             cursor = close_paren + 1
+        else:
+            line_end = code.find("\n", cursor, body_end)
+            if line_end < 0:
+                line_end = body_end
+            next_brace = code.find("{", cursor, body_end)
+            next_equals = code.find("=", cursor, line_end)
+            if next_brace < 0 or next_brace > line_end:
+                # Stored properties have no same-line computed body. Without
+                # this guard the scanner attributes the next View's braces to a
+                # @State property and expands an exponential false mount graph.
+                continue
+            if next_equals >= 0 and next_equals < next_brace:
+                continue
         body_open = code.find("{", cursor, body_end)
         if body_open < 0:
             continue

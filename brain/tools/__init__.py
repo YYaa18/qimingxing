@@ -5,6 +5,7 @@ from typing import Optional
 from brain.config import AppConfig
 from brain.tools.ask_user import AskUserTool
 from brain.tools.base import Tool, ToolExecutionContext, ToolResult, ToolTraceStep
+from brain.tools.registry import ToolExpandTool
 from brain.tools.bg_task_tools import (
     BgTaskCancelTool,
     BgTaskInspectTool,
@@ -134,6 +135,7 @@ def build_default_tool_registry(
     if not config.tools.enabled:
         return registry
 
+    registry.register(ToolExpandTool(registry))
     if config.tools.web_search.enabled:
         provider = search_provider or build_search_provider(config.tools.web_search)
         registry.register(WebSearchTool(config.tools.web_search, provider=provider))

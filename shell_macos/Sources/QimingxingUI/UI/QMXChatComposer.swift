@@ -41,6 +41,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     @State private var showSkillPopover = false
     @State private var skillQuery = ""
     @State private var skillCandidates: [DiscoverableSkill] = []
+    @State private var pluginCommands: [PluginCommandItem] = []
     @State private var skillSelectedIndex = 0
     @State private var isLoadingSkills = false
     @State private var activePaletteMode: ComposerPaletteMode?
@@ -81,6 +82,26 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
     private var orderedSkills: [DiscoverableSkill] {
         ComposerPaletteModel.orderedSkills(filteredSkills)
+    }
+
+    private var filteredPluginCommands: [PluginCommandItem] {
+        ComposerPaletteModel.pluginCommands(pluginCommands, query: skillQuery)
+    }
+
+    private var orderedPaletteItems: [ComposerPaletteItem] {
+        filteredPluginCommands.map { .quickCommand($0) } + orderedSkills.map { .skill($0) }
+    }
+
+    private enum ComposerPaletteItem: Equatable {
+        case quickCommand(PluginCommandItem)
+        case skill(DiscoverableSkill)
+
+        var id: String {
+            switch self {
+            case let .quickCommand(command): return "command:\(command.id)"
+            case let .skill(skill): return "skill:\(skill.skillId)"
+            }
+        }
     }
 
     private func categoryCount(_ key: String) -> Int {
@@ -920,7 +941,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 15))
                     .foregroundStyle(QMXTheme.accent)
-                Text("使用技能")
+                Text("技能与快捷指令")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Spacer()
@@ -944,7 +965,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textTertiary)
-                TextField("搜索技能、用途或来源…", text: $skillQuery)
+                TextField("搜索技能、快捷指令、用途或来源…", text: $skillQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(QMXTheme.textPrimary)
@@ -974,7 +995,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                             .foregroundStyle(QMXTheme.textSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if groups.isEmpty {
+                } else if groups.isEmpty && filteredPluginCommands.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "sparkles.magnifyingglass")
                             .font(.system(size: 20))
@@ -988,6 +1009,17 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 4) {
+                                if !filteredPluginCommands.isEmpty {
+                                    Text(ComposerPaletteModel.pluginCommandGroupTitle)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(QMXTheme.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.top, 6)
+                                    ForEach(filteredPluginCommands) { command in
+                                        pluginCommandRow(command)
+                                            .id("command:\(command.id)")
+                                    }
+                                }
                                 ForEach(groups, id: \.source) { group in
                                     Text(group.source)
                                         .font(.system(size: 11, weight: .semibold))
@@ -1005,8 +1037,8 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onChange(of: skillSelectedIndex) { nextIndex in
-                            guard orderedSkills.indices.contains(nextIndex) else { return }
-                            proxy.scrollTo(orderedSkills[nextIndex].skillId, anchor: .center)
+                            guard orderedPaletteItems.indices.contains(nextIndex) else { return }
+                            proxy.scrollTo(orderedPaletteItems[nextIndex].id, anchor: .center)
                         }
                     }
                 }
@@ -1014,7 +1046,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
 
             Divider().opacity(0.55)
             HStack(spacing: 8) {
-                Text("↑↓ 选择 · ↵ 使用 · 可多选")
+                Text("↑↓ 选择 · ↵ 使用 · 技能可多选")
                     .font(.system(size: 11.5))
                     .foregroundStyle(QMXTheme.textTertiary)
                 Spacer()
@@ -1033,6 +1065,57 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         .background(QMXTheme.surface)
         .onAppear { installPaletteKeyMonitor() }
         .onDisappear { removePaletteKeyMonitor() }
+    }
+
+    private func pluginCommandRow(_ command: PluginCommandItem) -> some View {
+        let highlighted = orderedPaletteItems.indices.contains(skillSelectedIndex)
+            && orderedPaletteItems[skillSelectedIndex] == .quickCommand(command)
+        return Button {
+            acceptPluginCommand(command)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(QMXTheme.warning)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(QMXTheme.warning.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(command.invocationText)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("0-Token")
+                            .font(.system(size: 10))
+                            .foregroundStyle(QMXTheme.success)
+                    }
+                    Text(command.description.isEmpty
+                         ? "来自插件 \(command.pluginId ?? "")"
+                         : command.description)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(QMXTheme.textTertiary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if !command.inputHint.isEmpty {
+                    Text(command.inputHint)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(QMXTheme.textTertiary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 90)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 44)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous)
+                    .fill(highlighted ? QMXTheme.quickEntryRowHover : .clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius + 2, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(command.invocationText)，\(command.description)，即时执行快捷指令")
+        .accessibilityHint(command.inputHint.isEmpty ? "插入指令" : "需要输入：\(command.inputHint)")
     }
 
     private func skillCandidateRow(_ skill: DiscoverableSkill) -> some View {
@@ -1096,7 +1179,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         showSkillPopover = true
         if forceRefresh || skillCandidates.isEmpty {
             isLoadingSkills = true
-            skillCandidates = await brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
+            async let skills = brainClient.fetchDiscoverableSkills(forceRefresh: forceRefresh)
+            async let commands = brainClient.fetchPluginCommands()
+            skillCandidates = await skills
+            pluginCommands = await commands
             isLoadingSkills = false
         }
     }
@@ -1105,7 +1191,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         guard skillCandidates.isEmpty else { return }
         isLoadingSkills = true
         defer { isLoadingSkills = false }
-        skillCandidates = await brainClient.fetchDiscoverableSkills()
+        async let skills = brainClient.fetchDiscoverableSkills()
+        async let commands = brainClient.fetchPluginCommands()
+        skillCandidates = await skills
+        pluginCommands = await commands
     }
 
     private func updatePalette(for value: String) {
@@ -1156,7 +1245,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         let isResources = showRefPopover && activePaletteMode == .resourceMention
         let isSkills = showSkillPopover && activePaletteMode == .skillInvocation
         guard isResources || isSkills else { return false }
-        let count = isResources ? filteredCandidates.count : orderedSkills.count
+        let count = isResources ? filteredCandidates.count : orderedPaletteItems.count
         switch key {
         case .up, .down:
             let index = isResources ? refSelectedIndex : skillSelectedIndex
@@ -1168,7 +1257,10 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
             if isResources {
                 if count > 0 { toggleCandidate(filteredCandidates[min(refSelectedIndex, count - 1)]) }
             } else if count > 0 {
-                toggleSkill(orderedSkills[min(skillSelectedIndex, count - 1)])
+                switch orderedPaletteItems[min(skillSelectedIndex, count - 1)] {
+                case let .quickCommand(command): acceptPluginCommand(command)
+                case let .skill(skill): toggleSkill(skill)
+                }
             }
             return true
         case .escape:
@@ -1202,6 +1294,23 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
         } else {
             selectedSkillIDs.append(skill.skillId)
         }
+    }
+
+    private func acceptPluginCommand(_ command: PluginCommandItem) {
+        let insertion = command.invocationText + " "
+        if let trigger = activePaletteTrigger,
+           let range = Range(trigger.range, in: text),
+           String(text[range]) == trigger.rawToken {
+            text.replaceSubrange(range, with: insertion)
+        } else if text.isEmpty {
+            text = insertion
+        } else {
+            text += (text.last?.isWhitespace == true ? "" : " ") + insertion
+        }
+        activePaletteTrigger = nil
+        activePaletteMode = nil
+        showSkillPopover = false
+        dismissedPaletteToken = nil
     }
 
     private func acceptHighlightedSkill() {

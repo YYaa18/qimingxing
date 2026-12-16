@@ -956,6 +956,60 @@ enum UIPreviewDumper {
         let customSheet = CustomProviderSheet { _ in }
         render(customSheet, size: CGSize(width: 480, height: 460), to: outputDir.appendingPathComponent("custom_provider_sheet.png"))
 
+        // 4b. Plugin settings, online store, and schema-driven configuration form.
+        let pluginForm = pluginConfigFormPreview()
+        render(
+            ScrollView {
+                PluginConfigFormView(draft: pluginForm, isSaving: false, onSave: { _ in }, onCancel: {})
+                    .padding(QMXSpacing.lg)
+            }
+            .background(QMXTheme.surface),
+            size: CGSize(width: 620, height: 560),
+            to: outputDir.appendingPathComponent("plugin_config_form.png")
+        )
+        let pluginFormClear = pluginConfigFormPreview()
+        if let secretField = pluginFormClear.plugin.configSchema.fields.first(where: { $0.name == "api_token" }) {
+            pluginFormClear.clearStoredSecret(secretField)
+        }
+        render(
+            ScrollView {
+                PluginConfigFormView(draft: pluginFormClear, isSaving: false, onSave: { _ in }, onCancel: {})
+                    .padding(QMXSpacing.lg)
+            }
+            .background(QMXTheme.surface),
+            size: CGSize(width: 620, height: 560),
+            to: outputDir.appendingPathComponent("plugin_config_form_clear.png")
+        )
+        let previewPluginItems = pluginsSettingsPreviewItems()
+        render(
+            ScrollView {
+                PluginsSettingsPane(
+                    brainClient: client,
+                    previewPlugins: previewPluginItems,
+                    previewSection: .installed,
+                    previewExpandedPluginId: "jira_assistant"
+                )
+                .padding(QMXSpacing.lg)
+            }
+            .background(QMXTheme.surface),
+            size: CGSize(width: 680, height: 620),
+            to: outputDir.appendingPathComponent("plugins_settings_pane.png")
+        )
+        render(
+            ScrollView {
+                PluginsSettingsPane(
+                    brainClient: client,
+                    previewPlugins: previewPluginItems,
+                    previewStoreCatalog: pluginStorePreviewCatalog(),
+                    previewSection: .onlineStore
+                )
+                .padding(QMXSpacing.lg)
+            }
+            .background(QMXTheme.surface),
+            size: CGSize(width: 680, height: 620),
+            to: outputDir.appendingPathComponent("plugin_store_list.png")
+        )
+
         // 5. Approval Modal
         let aprItem = PendingApprovalItem(
             approvalId: "apr_demo",
@@ -1024,6 +1078,42 @@ enum UIPreviewDumper {
             queueTotal: 1
         ) { _, _, _ in }
         render(aprScanView, size: CGSize(width: 440, height: 420), to: outputDir.appendingPathComponent("approval_modal_skill_scan.png"))
+
+        for (tier, risk, filename) in [
+            ("declarative", "safe", "approval_modal_plugin_t0.png"),
+            ("sandboxed", "high", "approval_modal_plugin_t1.png"),
+        ] {
+            let pluginApproval = PendingApprovalItem(
+                approvalId: "apr-plugin-\(tier)",
+                turnId: "turn-plugin",
+                toolName: "plugin_install",
+                riskLevel: risk,
+                summary: "安装插件「jira_assistant」并授予其声明的本机能力",
+                details: [
+                    "plugin_id": "jira_assistant",
+                    "staging_id": "staging_preview",
+                    "pkg_sha256": String(repeating: "a", count: 64),
+                    "trust_tier": tier,
+                    "host_version": "2.4.0",
+                    "permissions": "{\"allow_network\":true,\"allowed_domains\":[\"api.atlassian.com\"]}",
+                    "challenge": "one-time-preview-challenge",
+                    "expires_at": "2026-12-10 18:00:00 +0000",
+                    "readable_paths": "$WORKSPACE",
+                    "writable_paths": "$PLUGIN_DATA",
+                    "allowed_domains": "api.atlassian.com",
+                    "hooks": "tools/post_execute",
+                ],
+                options: [],
+                isClarification: false,
+                allowRemember: false,
+                timeoutSec: 60
+            )
+            render(
+                ApprovalModalView(item: pluginApproval) { _, _, _ in },
+                size: CGSize(width: 440, height: 760),
+                to: outputDir.appendingPathComponent(filename)
+            )
+        }
 
         // 5a. Drop Shelf (Scheme C: 3 states)
         let pocketController = DropPocketController(brainClient: client)
@@ -1810,6 +1900,169 @@ enum UIPreviewDumper {
             evidenceTraceIDs: ["trc_preview"],
             createdAt: 1_700_000_000,
             updatedAt: 1_700_000_000
+        )
+    }
+
+    @MainActor
+    private static func pluginConfigFormPreview() -> PluginConfigFormDraft {
+        let schema = PluginConfigSchema(json: [
+            "type": "object",
+            "required": ["base_url", "max_items"],
+            "properties": [
+                "base_url": [
+                    "type": "string",
+                    "title": "Jira 服务地址",
+                    "description": "插件仅允许访问此处配置的 HTTPS 服务；保存后会重新校验整包权限与网络域名白名单。",
+                    "default": "https://api.atlassian.com",
+                ],
+                "api_token": [
+                    "type": "string",
+                    "title": "API Token",
+                    "description": "密钥只保存在系统钥匙串中；列表、日志和预览均不会显示明文。",
+                    "x-qmx-secret": true,
+                ],
+                "max_items": [
+                    "type": "integer",
+                    "title": "单次拉取上限",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 100,
+                ],
+                "sync_enabled": ["type": "boolean", "title": "自动同步", "default": true],
+                "project": [
+                    "type": "string",
+                    "title": "默认项目",
+                    "enum": ["QMX", "DESIGN", "PLATFORM"],
+                    "default": "QMX",
+                ],
+            ],
+        ])
+        let plugin = PluginListItem(
+            pluginId: "jira_assistant",
+            name: "Jira Assistant",
+            title: "Jira 研发助手",
+            summary: "同步 Jira 冲刺任务并支持在对话中通过斜杠指令快速检索与更新工单。",
+            version: "1.2.0",
+            generation: "1.2.0+abcdef123456",
+            generationHash: "abcdef123456",
+            previousDigest: "123456abcdef",
+            trustTier: "sandboxed",
+            status: "active",
+            enabled: true,
+            config: [
+                "base_url": .string("https://api.atlassian.com"),
+                "api_token": .string(PluginConfigValue.maskedSecret),
+                "max_items": .integer(20),
+                "sync_enabled": .boolean(true),
+                "project": .string("QMX"),
+            ],
+            configSchema: schema,
+            configEpoch: 3,
+            revision: 7,
+            permissions: [:],
+            owner: "local-preview",
+            hostVersion: "2.4.0",
+            error: "",
+            cards: ["cards/issue_table.html"],
+            contributesSummary: PluginContributesSummary(tools: 3, commands: 2, skills: 1, workers: 0, connectors: 0, hooks: 0, cards: 1)
+        )
+        return PluginConfigFormDraft(plugin: plugin)
+    }
+
+    private static func pluginsSettingsPreviewItems() -> [PluginListItem] {
+        let jira = pluginConfigFormPreview().plugin
+        let fsSearch = PluginListItem(
+            pluginId: "dsh_fs_search",
+            name: "dsh_fs_search",
+            title: "本地文件检索（DSH）",
+            summary: "在授权目录内按文件名与内容快速检索本地文档与代码，无需联网。",
+            version: "0.1.1",
+            generation: "0.1.1+987654fedcba",
+            generationHash: "987654fedcba",
+            previousDigest: nil,
+            trustTier: "declarative",
+            status: "active",
+            enabled: true,
+            config: [:],
+            configSchema: PluginConfigSchema(json: [:]),
+            configEpoch: 0,
+            revision: 7,
+            permissions: ["allow_network": .boolean(false)],
+            owner: "local",
+            hostVersion: "2.4.0",
+            error: "",
+            cards: [],
+            contributesSummary: PluginContributesSummary(tools: 0, commands: 1, skills: 1, workers: 0, connectors: 0, hooks: 0, cards: 0)
+        )
+        return [fsSearch, jira]
+    }
+
+    private static func pluginStorePreviewCatalog() -> PluginStoreCatalog {
+        PluginStoreCatalog(
+            store: PluginStoreMetadata(
+                id: "qmx-dsh-official",
+                displayName: "启明星 DSH 官方插件商店",
+                catalogRevision: "3",
+                publishedAt: "2026-12-10T08:00:00Z",
+                fromCache: false,
+                fetchedAt: "2026-12-10T08:05:00Z"
+            ),
+            plugins: [
+                PluginStorePlugin(
+                    pluginId: "dsh_fs_search",
+                    name: "本地文件检索（DSH）",
+                    summary: "在授权目录内按文件名与内容快速检索本地文档与代码，离线声明式运行。",
+                    version: "0.1.2",
+                    category: "productivity",
+                    tags: ["search", "local", "files"],
+                    trustTier: "declarative",
+                    compatibility: "启明星 >= 2.4.0",
+                    license: "MIT",
+                    source: PluginStoreSource(
+                        kind: "github",
+                        package: "YYaa18/qmx-plugin-store",
+                        version: "0.1.2",
+                        repository: "https://github.com/YYaa18/qmx-plugin-store",
+                        commit: "a1b2c3d",
+                        path: "plugins/dsh_fs_search"
+                    ),
+                    engines: ["qimingxing": ">=2.4.0"],
+                    platforms: ["macos"],
+                    iconURL: "",
+                    archiveSize: 18432,
+                    archiveSHA256: String(repeating: "a", count: 64),
+                    treeSHA256: String(repeating: "b", count: 64),
+                    installedVersion: "0.1.1",
+                    updateAvailable: true
+                ),
+                PluginStorePlugin(
+                    pluginId: "dsh_markdown_notes",
+                    name: "Markdown 知识卡片",
+                    summary: "将常用 Markdown 笔记目录映射为只读知识技能与斜杠指令，支持全文摘要。",
+                    version: "0.2.0",
+                    category: "knowledge",
+                    tags: ["markdown", "notes", "knowledge"],
+                    trustTier: "declarative",
+                    compatibility: "启明星 >= 2.4.0",
+                    license: "Apache-2.0",
+                    source: PluginStoreSource(
+                        kind: "github",
+                        package: "YYaa18/qmx-plugin-store",
+                        version: "0.2.0",
+                        repository: "https://github.com/YYaa18/qmx-plugin-store",
+                        commit: "d4e5f6a",
+                        path: "plugins/dsh_markdown_notes"
+                    ),
+                    engines: ["qimingxing": ">=2.4.0"],
+                    platforms: ["macos"],
+                    iconURL: "",
+                    archiveSize: 24576,
+                    archiveSHA256: String(repeating: "c", count: 64),
+                    treeSHA256: String(repeating: "d", count: 64),
+                    installedVersion: nil,
+                    updateAvailable: false
+                ),
+            ]
         )
     }
 

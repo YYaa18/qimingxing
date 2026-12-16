@@ -41,6 +41,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case browser = "浏览器自动化"
     case mcp = "MCP 服务"
     case connectors = "连接器与自动化"
+    case plugins = "插件"
     case experimental = "实验性功能"
 
     var id: Self { self }
@@ -57,6 +58,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .browser: return "safari"
         case .mcp: return "puzzlepiece.extension"
         case .connectors: return "bolt.horizontal.circle"
+        case .plugins: return "puzzlepiece.extension"
         case .experimental: return "flask"
         }
     }
@@ -73,7 +75,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .routing: return .routing
         case .shortcuts: return .shortcuts
         case .voicePrivacy: return .voicePrivacy
-        case .knowledge, .skills, .browser, .mcp, .connectors:
+        case .knowledge, .skills, .browser, .mcp, .connectors, .plugins:
             return .knowledge
         case .experimental: return .experimental
         }
@@ -89,6 +91,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .routing: return "服务商池与模型路由"
         case .voicePrivacy: return "隐私模式与语音播报"
         case .knowledge: return "知识库、技能、浏览器与 MCP 扩展"
+        case .plugins: return "本地插件安装、配置、启停与版本回滚"
         case .skills: return "避坑经验、外部技能与定时任务"
         case .shortcuts: return "全局与壳内快捷键"
         case .browser: return "隔离浏览器与实时接管"

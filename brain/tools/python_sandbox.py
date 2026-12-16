@@ -22,8 +22,27 @@ from brain.platform.sandbox import (
     default_denied_paths,
     resolve_sandbox_provider,
 )
-from brain.tools.base import Tool, ToolExecutionContext, ToolResult
+from brain.platform.sandbox.macos_seatbelt import MacOSSeatbeltSandbox
+from brain.tools.base import Tool, ToolExecutionContext, ToolResult, current_tool_trace
+from brain.tools.ptc_ipc import (
+    DEFAULT_MAX_PTC_CALLS,
+    PTCEndpoint,
+    PTCLimits,
+    PTCError,
+    PTCProtocolError,
+    PTCServer,
+    RUNTIME_SOURCE,
+    create_endpoint,
+)
 from protocol.models import RiskLevel
+
+_PTC_RECURSIVE_TOOLS = frozenset({
+    "python_sandbox", "shell_exec", "task_dispatch", "subagent_explore", "batch_map",
+    "bg_task_submit",
+    # This built-in directly instantiates PythonSandboxTool and would otherwise
+    # provide an indirect recursive sandbox path.
+    "sheet_run_script",
+})
 
 _BLOCKED_IMPORTS = {
     "socket",
@@ -248,6 +267,7 @@ def _seatbelt_profile(
     work_dir: Path,
     output_dir: Path,
     input_paths: Sequence[Path],
+    ptc_socket: Optional[str] = None,
 ) -> str:
     policy = SandboxPolicy(
         cwd=str(work_dir),
@@ -262,7 +282,50 @@ def _seatbelt_profile(
         denied_paths=default_denied_paths(),
         allow_network=False,
     )
-    return compile_sbpl_profile(policy)
+    profile = compile_sbpl_profile(policy)
+    if ptc_socket:
+        if "\n" in ptc_socket or '"' in ptc_socket or "\\" in ptc_socket:
+            raise ValueError("invalid PTC socket path")
+        # Later rules override earlier ones in SBPL. This grants only the one
+        # random AF_UNIX endpoint; TCP, UDP and loopback remain denied.
+        profile += (
+            '\n(allow network-outbound (remote unix-socket '
+            f'(path-literal "{ptc_socket}")))\n'
+        )
+    return profile
+
+
+class _PTCSeatbeltSandbox(MacOSSeatbeltSandbox):
+    """Seatbelt provider with the single private AF_UNIX exception."""
+
+    def __init__(self, *, work_dir: Path, output_dir: Path, input_paths: Sequence[Path], socket_path: str) -> None:
+        super().__init__()
+        self._work_dir = work_dir
+        self._output_dir = output_dir
+        self._input_paths = input_paths
+        self._socket_path = socket_path
+
+    async def execute_argv(self, argv: Sequence[str], policy: SandboxPolicy) -> Any:
+        profile = _seatbelt_profile(
+            work_dir=self._work_dir,
+            output_dir=self._output_dir,
+            input_paths=self._input_paths,
+            ptc_socket=self._socket_path,
+        )
+        wrapped = ["/usr/bin/sandbox-exec", "-p", profile, *[str(arg) for arg in argv]]
+        return await self._run(wrapped, policy)
+
+
+def _uses_ptc(code: str) -> bool:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    return any(
+        (isinstance(node, ast.Import) and any(alias.name == "qmx_runtime" for alias in node.names))
+        or (isinstance(node, ast.ImportFrom) and node.module == "qmx_runtime")
+        for node in ast.walk(tree)
+    )
 
 
 class PythonSandboxTool(Tool):
@@ -288,18 +351,120 @@ class PythonSandboxTool(Tool):
                 "minimum": 1,
                 "maximum": 60,
             },
+            "max_ptc_calls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": DEFAULT_MAX_PTC_CALLS,
+                "description": "单次脚本通过 qmx_runtime.call_tool 调用宿主工具的最大次数（默认 25）",
+            },
         },
         "required": ["code"],
     }
 
-    def __init__(self, config: PythonSandboxConfig) -> None:
+    def __init__(
+        self,
+        config: PythonSandboxConfig,
+        *,
+        executor: Any = None,
+        registry: Any = None,
+    ) -> None:
         self.config = config
+        # Explicit binding is preferred. ToolExecutionContext may also carry
+        # the exact in-flight executor/registry pair as private attributes.
+        self._runtime_executor = executor
+        self._runtime_registry = registry
         available = _available_modules()
         if available:
             self.description = (
                 "在受控 Python 分析沙箱中执行脚本（AST 预检 + 断网 + 文件隔离），"
-                "可读取授权输入并输出分析产物。可用库：" + ", ".join(available)
+                "可读取授权输入并输出分析产物；可用 qmx_runtime.call_tool(name, args) "
+                "批量调用宿主工具。可用库：" + ", ".join(available)
             )
+
+    def bind_runtime(self, *, executor: Any, registry: Any) -> None:
+        """Bind the host single-call pipeline used by this tool instance."""
+        if not callable(getattr(executor, "execute_tool_call", None)):
+            raise ValueError("executor must provide execute_tool_call")
+        if not callable(getattr(registry, "get", None)):
+            raise ValueError("registry must provide get")
+        self._runtime_executor = executor
+        self._runtime_registry = registry
+
+    def _runtime_for(self, ctx: ToolExecutionContext) -> tuple[Any, Any]:
+        executor = getattr(ctx, "_ptc_executor", None) or self._runtime_executor or getattr(ctx, "tool_executor", None)
+        registry = getattr(ctx, "_ptc_registry", None) or self._runtime_registry or getattr(ctx, "tool_registry", None)
+        if (
+            callable(getattr(executor, "execute_tool_call", None))
+            and callable(getattr(registry, "get", None))
+        ):
+            return executor, registry
+        raise PTCProtocolError("PTC host executor/registry is not bound; refusing a bypass pipeline")
+
+    @staticmethod
+    def _is_recursive_tool(name: str) -> bool:
+        if name in _PTC_RECURSIVE_TOOLS:
+            return True
+        short = name.rsplit("__", 1)[-1]
+        return short in _PTC_RECURSIVE_TOOLS
+
+    async def _dispatch_ptc(
+        self,
+        name: str,
+        args: Dict[str, Any],
+        ordinal: int,
+        *,
+        executor: Any,
+        registry: Any,
+        ctx: ToolExecutionContext,
+        parent_span_id: str,
+        response_limit: int,
+    ) -> Any:
+        if self._is_recursive_tool(name):
+            raise PTCError(f"BLOCKED: recursive PTC tool `{name}` is forbidden")
+        from brain.llm.models import ToolCallRequest
+
+        call = ToolCallRequest(
+            id=f"ptc_{ordinal}_{id(self):x}",
+            name=name,
+            arguments_json=json.dumps(args, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+        )
+        result = await executor.execute_tool_call(
+            call,
+            registry=registry,
+            ctx=ctx,
+            step_idx=ordinal,
+            limit=DEFAULT_MAX_PTC_CALLS,
+            parent_span_id=parent_span_id,
+        )
+        if not result.ok:
+            status = result.status if result.status in {"blocked", "denied", "cancelled"} else "error"
+            output = ctx.config.redact_secrets(result.output or result.summary or "tool call failed")
+            if output.upper().startswith(f"{status.upper()}:"):
+                raise PTCError(output)
+            raise PTCError(f"{status.upper()}: {output}")
+        value = result.structured_value
+        # Preserve schema validation even on cache hits and for non-plugin
+        # tools that expose a private validator. Redact before the final JSON
+        # validation so a secret cannot escape through the structured channel.
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise PTCError(f"structured_value is not strict JSON: {type(exc).__name__}") from exc
+        redacted = ctx.config.redact_secrets(encoded)
+        try:
+            value = json.loads(redacted)
+        except ValueError as exc:
+            raise PTCError("structured_value redaction produced invalid JSON") from exc
+        validator = getattr(getattr(registry.get(name), "_spec", None), "validate_structured_output", None)
+        if callable(validator) and value is not None:
+            try:
+                value = validator(value)
+            except Exception as exc:
+                raise PTCError("structured_value failed output_schema validation") from exc
+        size = len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        if size > response_limit:
+            raise PTCError("structured_value response exceeds PTC response limit")
+        return value
 
     def format_status_label(self, arguments: Dict[str, Any]) -> str:
         return "正在受控 Python 沙箱中分析数据…"
@@ -417,6 +582,18 @@ class PythonSandboxTool(Tool):
                 summary="Seatbelt 不可用，已拒绝执行",
                 status="blocked",
             )
+        ptc_required = _uses_ptc(code)
+        if ptc_required and (
+            sys.platform != "darwin"
+            or not self.config.use_seatbelt
+            or not _SANDBOX_EXEC.exists()
+        ):
+            return ToolResult(
+                ok=False,
+                output="BLOCKED: PTC requires macOS Seatbelt hard isolation; refusing fallback execution.",
+                summary="PTC 硬沙箱不可用，已拒绝执行",
+                status="blocked",
+            )
         try:
             input_paths, work_dir, output_dir = self._resolve_paths(arguments, ctx)
         except Exception as exc:
@@ -427,91 +604,196 @@ class PythonSandboxTool(Tool):
                 status="blocked",
             )
 
-        timeout = min(
-            int(self.config.max_timeout_sec),
-            max(1, int(arguments.get("timeout_sec") or self.config.timeout_sec)),
-        )
-        script = work_dir / "analysis.py"
-        script.write_text(code, encoding="utf-8")
-        before = _snapshot(output_dir)
-        links_before = _symlinks(output_dir)
-        stdout_path: Optional[str] = None
-
-        def _cleanup_work_dir() -> None:
-            """Remove the temp script/inputs while preserving real products.
-
-            When the caller did not provide output_dir, products live inside
-            work_dir/out and that directory must survive. A spilled stdout file
-            is also kept because the tool returns its path as a debug pointer.
-            """
-            keep_output = output_dir == work_dir or work_dir in output_dir.parents
-            keep_stdout = Path(stdout_path).resolve() if stdout_path else None
-            try:
-                children = list(work_dir.iterdir())
-            except OSError:
-                return
-            for child in children:
-                try:
-                    resolved = child.resolve()
-                except OSError:
-                    continue
-                if keep_output and (
-                    resolved == output_dir or resolved in output_dir.parents
-                ):
-                    continue
-                if keep_stdout is not None and resolved == keep_stdout:
-                    continue
-                if child.is_dir():
-                    shutil.rmtree(child, ignore_errors=True)
-                else:
-                    child.unlink(missing_ok=True)
-            if not keep_output and keep_stdout is None:
-                shutil.rmtree(work_dir, ignore_errors=True)
-
-        read_cap = max(
-            64 * 1024,
-            min(
-                int(self.config.max_output_bytes),
-                int(self.config.max_stdout_chars) * 4 + 8192,
-            ),
-        )
-        env_overrides = (
-            ("PATH", os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")),
-            ("HOME", str(work_dir)),
-            ("TMPDIR", str(work_dir)),
-            ("PYTHONDONTWRITEBYTECODE", "1"),
-            ("MPLBACKEND", "Agg"),
-            ("QMX_OUT_DIR", str(output_dir)),
-            ("QMX_INPUT_PATHS", json.dumps([str(p) for p in input_paths])),
-        )
-        strict_os = bool(self.config.use_seatbelt and sys.platform == "darwin")
-        policy = SandboxPolicy(
-            cwd=str(work_dir),
-            mode="strict_exec",
-            executable_path=str(_sandbox_python().resolve()),
-            readable_paths=_python_sandbox_reads(
-                work_dir=work_dir,
-                output_dir=output_dir,
-                input_paths=input_paths,
-            ),
-            writable_paths=(str(work_dir), str(output_dir)),
-            denied_paths=default_denied_paths(),
-            allow_network=False,
-            env_overrides=env_overrides,
-            timeout_sec=timeout,
-            max_output_bytes=read_cap,
-            max_memory_mb=max(64, int(self.config.max_memory_mb)),
-            max_fsize_bytes=max(1024, int(self.config.max_output_bytes)),
-            strict_enforcement=strict_os,
-            merge_stderr=False,
-        )
+        ptc_server: Optional[PTCServer] = None
+        endpoint: Optional[PTCEndpoint] = None
         try:
-            provider = resolve_sandbox_provider(
-                policy,
-                allow_soft_fallback=not strict_os,
+            timeout = min(
+                int(self.config.max_timeout_sec),
+                max(1, int(arguments.get("timeout_sec") or self.config.timeout_sec)),
             )
+            ptc_limits = PTCLimits(
+                max_calls=min(DEFAULT_MAX_PTC_CALLS, int(arguments.get("max_ptc_calls") or DEFAULT_MAX_PTC_CALLS)),
+                rpc_timeout_sec=min(300, max(1, timeout)),
+            )
+        except Exception as exc:
+            # _resolve_paths has already created the private workdir. Invalid
+            # coercions/limits must not leak it before IPC setup begins.
+            shutil.rmtree(work_dir, ignore_errors=True)
+            return ToolResult(
+                ok=False,
+                output=f"沙箱参数校验失败: {exc}",
+                summary="沙箱参数无效",
+                status="blocked",
+            )
+        ptc_dispatch_lock = asyncio.Lock()
+        if ptc_required:
+            try:
+                executor, registry = self._runtime_for(ctx)
+                endpoint = create_endpoint(work_dir, ptc_limits)
+                parent_span_id = str(current_tool_trace().get("parent_span_id") or ctx.parent_span_id or "")
+                async def _serialized_dispatch(name: str, args: Dict[str, Any], ordinal: int) -> Any:
+                    # The normal model loop dispatches confirm/write tools
+                    # serially. PTC must not become a concurrency bypass.
+                    async with ptc_dispatch_lock:
+                        return await self._dispatch_ptc(
+                            name, args, ordinal,
+                            executor=executor, registry=registry, ctx=ctx,
+                            parent_span_id=parent_span_id,
+                            response_limit=ptc_limits.max_response_bytes,
+                        )
+
+                ptc_server = PTCServer(
+                    endpoint,
+                    _serialized_dispatch,
+                    cancelled=ctx.cancel_event,
+                )
+            except asyncio.CancelledError:
+                if ptc_server is not None:
+                    await ptc_server.aclose()
+                shutil.rmtree(work_dir, ignore_errors=True)
+                raise
+            except Exception as exc:
+                if ptc_server is not None:
+                    await ptc_server.aclose()
+                shutil.rmtree(work_dir, ignore_errors=True)
+                return ToolResult(
+                    ok=False,
+                    output=f"BLOCKED: PTC IPC 初始化失败: {ctx.config.redact_secrets(str(exc))}",
+                    summary="PTC IPC 初始化失败",
+                    status="blocked",
+                )
+
+        try:
+            script = work_dir / "analysis.py"
+            script.write_text(code, encoding="utf-8")
+            launch_script = script
+            if ptc_required:
+                launch_script = work_dir / "qmx_bootstrap.py"
+                # Source is embedded, not imported from a writable sys.path entry.
+                # The SDK module is registered before user code starts, including
+                # under python -I where the script directory is absent from sys.path.
+                launch_script.write_text(
+                    "import sys, types\n"
+                    f"_runtime = types.ModuleType('qmx_runtime')\n"
+                    f"exec(compile({RUNTIME_SOURCE!r}, '<qmx_runtime>', 'exec'), _runtime.__dict__)\n"
+                    "sys.modules['qmx_runtime'] = _runtime\n"
+                    f"exec(compile(open({str(script)!r}, encoding='utf-8').read(), {str(script)!r}, 'exec'), "
+                    "{'__name__': '__main__', '__file__': " + repr(str(script)) + "})\n",
+                    encoding="utf-8",
+                )
+            before = _snapshot(output_dir)
+            links_before = _symlinks(output_dir)
+            stdout_path: Optional[str] = None
+
+            def _cleanup_work_dir() -> None:
+                """Remove the temp script/inputs while preserving real products.
+
+                When the caller did not provide output_dir, products live inside
+                work_dir/out and that directory must survive. A spilled stdout file
+                is also kept because the tool returns its path as a debug pointer.
+                """
+                keep_output = output_dir == work_dir or work_dir in output_dir.parents
+                keep_stdout = Path(stdout_path).resolve() if stdout_path else None
+                try:
+                    children = list(work_dir.iterdir())
+                except OSError:
+                    return
+                for child in children:
+                    try:
+                        resolved = child.resolve()
+                    except OSError:
+                        continue
+                    if keep_output and (
+                        resolved == output_dir or resolved in output_dir.parents
+                    ):
+                        continue
+                    if keep_stdout is not None and resolved == keep_stdout:
+                        continue
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                if not keep_output and keep_stdout is None:
+                    shutil.rmtree(work_dir, ignore_errors=True)
+
+            read_cap = max(
+                64 * 1024,
+                min(
+                    int(self.config.max_output_bytes),
+                    int(self.config.max_stdout_chars) * 4 + 8192,
+                ),
+            )
+            env_overrides = (
+                ("PATH", os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")),
+                ("HOME", str(work_dir)),
+                ("TMPDIR", str(work_dir)),
+                ("PYTHONDONTWRITEBYTECODE", "1"),
+                ("MPLBACKEND", "Agg"),
+                ("QMX_OUT_DIR", str(output_dir)),
+                ("QMX_INPUT_PATHS", json.dumps([str(p) for p in input_paths])),
+            )
+            if endpoint is not None:
+                env_overrides += (
+                    ("QMX_PTC_SOCKET", endpoint.path),
+                    ("QMX_PTC_TOKEN", endpoint.token),
+                    ("QMX_PTC_MAX_FRAME", str(endpoint.limits.max_frame_bytes)),
+                    ("QMX_PTC_MAX_ARGS", str(endpoint.limits.max_args_bytes)),
+                    ("QMX_PTC_RPC_TIMEOUT", str(endpoint.limits.rpc_timeout_sec)),
+                )
+            strict_os = bool(self.config.use_seatbelt and sys.platform == "darwin")
+            policy = SandboxPolicy(
+                cwd=str(work_dir),
+                mode="strict_exec",
+                executable_path=str(_sandbox_python().resolve()),
+                readable_paths=_python_sandbox_reads(
+                    work_dir=work_dir,
+                    output_dir=output_dir,
+                    input_paths=input_paths,
+                ),
+                writable_paths=(str(work_dir), str(output_dir)),
+                denied_paths=default_denied_paths(),
+                allow_network=False,
+                env_overrides=env_overrides,
+                timeout_sec=timeout,
+                max_output_bytes=read_cap,
+                max_memory_mb=max(64, int(self.config.max_memory_mb)),
+                max_fsize_bytes=max(1024, int(self.config.max_output_bytes)),
+                strict_enforcement=strict_os,
+                merge_stderr=False,
+            )
+        except BaseException:
+            # No process has started and the server is not listening yet, but
+            # the private endpoint/workdir must still be removed on write or
+            # setup failure (including cancellation).
+            if ptc_server is not None:
+                await ptc_server.aclose()
+            elif endpoint is not None and endpoint.owns_private_dir:
+                Path(endpoint.path).unlink(missing_ok=True)
+                try:
+                    Path(endpoint.private_dir).rmdir()
+                except OSError:
+                    pass
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise
+        try:
+            # Start only after all fallible script/bootstrap/policy setup, so
+            # there is no post-start setup window that could leak the socket.
+            if ptc_server is not None:
+                await ptc_server.start()
+            if endpoint is not None:
+                provider = _PTCSeatbeltSandbox(
+                    work_dir=work_dir,
+                    output_dir=output_dir,
+                    input_paths=input_paths,
+                    socket_path=endpoint.path,
+                )
+            else:
+                provider = resolve_sandbox_provider(
+                    policy,
+                    allow_soft_fallback=not strict_os,
+                )
             exec_res = await provider.execute_argv(
-                [str(_sandbox_python()), "-I", str(script)],
+                [str(_sandbox_python()), "-I", str(launch_script)],
                 policy,
             )
         except SandboxUnavailableError as exc:
@@ -533,6 +815,9 @@ class PythonSandboxTool(Tool):
                 summary="沙箱启动失败",
                 status="error",
             )
+        finally:
+            if ptc_server is not None:
+                await ptc_server.aclose()
 
         if exec_res.timed_out:
             _cleanup_work_dir()

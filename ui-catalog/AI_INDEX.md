@@ -16,6 +16,9 @@
 
 | ID | 组件 | 实现 | 状态 | 用途 |
 | --- | --- | --- | --- | --- |
+| `swift.plugin-config-form` | 插件 JSON Schema 原生配置表单 | swiftui | experimental | 在插件设置详情中投影后端受控 JSON Schema 子集，编辑 string/integer/number/boolean/enum 配置并保存或撤销。 |
+| `swift.plugins-settings-pane` | 插件安装、配置与生命周期管理面板 | swiftui | experimental | 在设置窗口的知识与扩展区域安装、启停、重新加载、回滚、卸载插件并编辑配置。 |
+| `swift.plugin-store-list` | DSH 在线插件商店卡片列表 | swiftui | experimental | 在插件设置的在线商店页签展示 DSH 上游来源、兼容性、信任等级、版本与安装或更新操作。 |
 | `swift.design-system` | 原生设计系统（QMXTheme / 按钮 / 卡片） | swiftui | stable | 搭建任何原生界面时，统一获取颜色、圆角、间距、动效、按钮与卡片表面。 |
 | `swift.page-scaffold` | 原生页面与分栏骨架 | swiftui | stable | 搭建原生工作区页面、双栏工作室的 pane header，或固定尺寸的模块编辑 Sheet。 |
 | `swift.responsive-toolbar` | 响应式顶栏与折叠避让原语 | swiftui | stable | 构建 44pt 详情顶栏或 52pt 浏览工具栏，需要在 820pt 最小窗体下按 wide/medium/compact 三档降级并自动避让折叠态红绿灯。 |
@@ -56,6 +59,55 @@
 | `swift.turn-status-lane` | 统一对话轮次状态轨道 | swiftui | experimental | 在 QuickEntry 浮条或 Workspace 对话详情中呈现单轮对话的排队、思考（含可折叠推理链）、工具调用、流式输出、完成摘要或取消/错误状态。 |
 | `swift.turn-action-bar` | 统一对话轮次操作栏 | swiftui | experimental | 在 QuickEntry 底部栏或 Workspace 回答下方提供统一的复制、沉淀为文档/表格、赞踩反馈、时间戳与打开工作区操作。 |
 | `swift.turn-renderer` | 统一对话回答渲染器 | swiftui | experimental | 在 QuickEntry（含展开历史）与 Workspace 对话流中以同一管线渲染 Markdown、代码围栏、图表/Mermaid 与行内表格。 |
+
+## swift.plugin-config-form — 插件 JSON Schema 原生配置表单
+
+- Category: `input` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Settings/PluginConfigFormView.swift:PluginConfigFormView`
+- Use when: 在插件设置详情中投影后端受控 JSON Schema 子集，编辑 string/integer/number/boolean/enum 配置并保存或撤销。
+- Do not use when: 任意 JSON 编辑器、远程 Schema 表单，或展示/回显已存储密钥明文。
+- Example: `PluginConfigFormView(draft: PluginConfigFormDraft(plugin: plugin), isSaving: false, onSave: save, onCancel: cancel)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.accent.default`, `semantic.dark.accent.default`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.control`, `primitive.space.md`
+- States: default, dirty, validation-error, saving, secret-masked, secret-clear-pending
+- Variants: string, integer, number, boolean, enumeration, secret-stored, secret-clear, unsupported-fields
+- Dependencies: PluginConfigFormDraft, PluginConfigSchema, PluginSchemaField, QMXInputField, QMXButtonStyle
+- Accessibility: 必填字段同时使用星号与校验错误文本; 密钥输入使用 SecureField 和明确的安全输入标签; 已安全存储、保存后清除与未存储均有可朗读文本
+- Preview (headless): `ui-catalog/previews/swift-plugin-config-form.png` — Schema 配置表单深色预览（含密钥已安全存储态、长说明与枚举/开关控件）
+- Note: --dump-ui 仅验证原生布局；Schema 保存、Keychain 遮罩/清除需安装版真机验收。
+
+## swift.plugins-settings-pane — 插件安装、配置与生命周期管理面板
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Settings/PluginsSettingsPane.swift:PluginsSettingsPane`
+- Use when: 在设置窗口的知识与扩展区域安装、启停、重新加载、回滚、卸载插件并编辑配置。
+- Do not use when: 工作区主详情页、脱离 BrainClient 插件 API 的通用设置列表，或直接执行安装审批。
+- Example: `PluginsSettingsPane(brainClient: brainClient, onPrepareInstall: prepare, onCommitInstall: commit)`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.space.md`
+- States: loading, empty, populated, online-store-loading, online-store-offline, online-store-error, online-store-empty, install-preparing, update-available, mutating, feedback-success, feedback-error, version-conflict, quarantined
+- Variants: populated, expanded-config, online-store-list, empty, loading, load-error, offline-cached, conflict-409, degraded, quarantined
+- Dependencies: BrainClient, PluginListItem, PluginContributesSummary, PluginStoreCatalogModel, PluginStorePlugin, PluginConfigFormView, QMXSegmentedControl, QMXSearchField, QMXInlineStatusBanner, QMXPageStateView, QMXButtonStyle, View.qmxCard
+- Accessibility: 插件启停开关带插件名称语义标签; 运行、降级、隔离状态同时使用文字与颜色; 配置请求期间禁用重复操作，错误与 409 冲突提供可读反馈
+- Preview (headless): `ui-catalog/previews/swift-plugins-settings.png` — 已安装插件列表与展开操作栏深色预览（含摘要、贡献徽章与配置入口）
+- Note: 安装审批不由面板自行判定，必须消费服务端一次性 challenge。
+- Note: 在线目录通过已安装 / 在线商店分段切换；目录刷新、搜索筛选、离线缓存与在线安装更新由插件设置面板承载。
+- Note: 预览图来自 --dump-ui headless fixture；真实热启停与 Keychain 操作需安装版验收。
+
+## swift.plugin-store-list — DSH 在线插件商店卡片列表
+
+- Category: `workspace` / `component`
+- Source: `shell_macos/Sources/QimingxingUI/Features/Settings/PluginsSettingsPane.swift:PluginsSettingsPane / storeCard / storeActionButton`
+- Use when: 在插件设置的在线商店页签展示 DSH 上游来源、兼容性、信任等级、版本与安装或更新操作。
+- Do not use when: 绕过 BrainClient 直接请求上游 URL、自行下载或校验插件包，或脱离服务端一次性安装审批。
+- Example: `PluginStoreCatalogModel.receive(catalog)；卡片安装复用 PluginsSettingsPane.onPrepareInstall/onCommitInstall。`
+- Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.success`, `semantic.dark.status.success`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`, `primitive.radius.card`, `primitive.space.md`
+- States: loading, empty, no-results, offline, offline-cached, error, feedback-success, feedback-error, install-preparing, update-available
+- Variants: install, update, installed, cached-catalog, install-preparing
+- Dependencies: PluginStoreCatalogModel, PluginStorePlugin, BrainClient, QMXSearchField, QMXPageStateView, QMXInlineStatusBanner, QMXButtonStyle, View.qmxCard
+- Accessibility: 安装、更新与已安装状态同时提供文字与明确语义标签; 兼容性、信任等级与已安装版本为可读文本，不只依赖颜色; 准备安装期间禁用重复操作；离线与错误状态提供重试入口; 上游仓库与图标 URL 仅作元数据展示，不创建任意网络请求
+- Preview (headless): `ui-catalog/previews/swift-plugin-store.png` — DSH 在线插件商店深色预览（含关键词搜索栏、可更新卡片与安装卡片）
+- Note: 下载、完整性校验与 refresh 由本机 Brain 服务完成；Swift 不请求 source.repository 或 icon_url。
+- Note: 安装与更新均调用 POST /api/plugin-store/prepare，随后复用现有 BrainClient commit 与审批回调。
+- Note: 离线时若已有目录则保留卡片，并显示可关闭错误提示；预览图来自 --dump-ui headless fixture，不代表联网验收。
 
 ## swift.design-system — 原生设计系统（QMXTheme / 按钮 / 卡片）
 
@@ -458,11 +510,12 @@ content.qmxCard()
 - Do not use when: 通用设置 sheet 或普通确认框；item 模型、风险规则和响应协议均绑定审批系统。
 - Example: `ApprovalModalView(item: item, queueIndex: index, queueTotal: total, onRespond: respond)`
 - Tokens: `semantic.light.surface.elevated`, `semantic.dark.surface.elevated`, `semantic.light.status.warning`, `semantic.dark.status.warning`, `semantic.light.status.error`, `semantic.dark.status.error`
-- States: awaiting-input, option-selection, holding, cooldown, queue-navigation
-- Variants: clarify, normal, high-risk-hold, skill-scan, queue
+- States: awaiting-input, option-selection, holding, cooldown, queue-navigation, plugin-challenge-pending, plugin-challenge-expired
+- Variants: clarify, normal, high-risk-hold, skill-scan, plugin-install-t0, plugin-install-t1, plugin-install-t2, queue
 - Dependencies: PendingApprovalItem, DisplayLink, BrainClient, WindowCoordinator, 键盘 monitor
 - Accessibility: 高危操作不能只依赖长按，提供 reduce motion 替代; 审批范围与风险可朗读; 队列位置有文本说明
 - Preview (headless): `ui-catalog/previews/swift-approval.png` — 真实场景：工具操作审批
+- Preview (reference): `shell_macos/Sources/QimingxingUI/Preview/UIPreviewDumper.swift` — approval_modal_plugin_t0.png 与 approval_modal_plugin_t1.png fixture
 - Note: 高危操作需长按 0.45 秒；reduce motion 下点击并带 0.40 秒 cooldown。
 
 ## swift.drop-pocket — 拖放口袋

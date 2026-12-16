@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
+import json
 import logging
 import os
 import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -68,6 +71,7 @@ from brain.tools import (
 )
 from brain.tools.base import ToolTraceStep
 from brain.tools.desktop_io import AttachPathsResult
+from brain.tools.observation_store import ObservationStore, ReadObservationTool
 from brain.utils import get_app_version
 from brain.hub.connection import ClientConnection
 from brain.hub.approvals import ApprovalMixin
@@ -165,6 +169,8 @@ _DANGEROUS_OPEN_EXTENSIONS = {
     ".ps1",
     ".workflow",
 }
+_OBSERVATION_STORE_CACHE_LIMIT = 32
+
 
 
 @dataclass
@@ -206,6 +212,7 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         tts_provider: Optional[TTSProvider] = None,
         batch_path_store: Optional[BatchPathContextStore] = None,
         task_runner: Optional[Any] = None,
+        plugin_kernel: Optional[Any] = None,
         local_platform_adapter: Optional[LocalPlatformAdapter] = None,
         capture_timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS,
     ) -> None:
@@ -251,7 +258,9 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             else build_default_tool_registry(self.config)
         )
         self.router_include_mcp = False
-        self.router_extra_tool_names: Set[str] = set()
+        self.router_extra_tool_names: Set[str] = {ReadObservationTool.name}
+        if self.tool_registry.get(ReadObservationTool.name) is None:
+            self.tool_registry.register(ReadObservationTool())
         self.router_tool_registry = build_router_registry(
             self.tool_registry,
             extra_tool_names=self.router_extra_tool_names,
@@ -266,8 +275,18 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             except Exception:
                 cache_file = None
         self.tool_result_cache = ToolResultCache(persist_path=cache_file)
+        observation_base = (
+            cache_file.parent
+            if cache_file is not None
+            else Path(sqlite_path or "data/qimingxing_memory.db").expanduser().resolve().parent
+        )
+        self.observation_root = observation_base / "observations" / "sessions"
+        self._observation_store_cache_limit = _OBSERVATION_STORE_CACHE_LIMIT
+        self._observation_stores: OrderedDict[str, ObservationStore] = OrderedDict()
         self.tool_executor = tool_executor or ToolExecutor(
-            llm_router, result_cache=self.tool_result_cache
+            llm_router,
+            result_cache=self.tool_result_cache,
+            observation_store_factory=self._observation_store_for_context,
         )
         if skill_manager is not None:
             self.skill_manager: Optional[SkillManager] = skill_manager
@@ -289,6 +308,18 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             batch_path_store or BatchPathContextStore()
         )
         self.task_runner: Optional[Any] = task_runner
+        self.plugin_kernel = plugin_kernel
+        from brain.plugins.card_actions import get_card_action_registry
+
+        self._card_action_registry = (
+            getattr(self.plugin_kernel, "card_actions", None)
+            or getattr(self.plugin_kernel, "card_action_registry", None)
+            or get_card_action_registry()
+        )
+        if self.plugin_kernel is not None and hasattr(self.plugin_kernel, "register_core_command"):
+            from brain.hub.builtin_commands import register_builtin_commands
+
+            register_builtin_commands(self.plugin_kernel)
         self.wiki_organizer = wiki_organizer
         self.capture_timeout_seconds = capture_timeout_seconds
 
@@ -315,6 +346,9 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self._conn_aliases: Dict[str, ClientConnection] = {}
         self._turn_cancel_events: Dict[str, asyncio.Event] = {}
         self._turn_end_sent: Set[str] = set()
+        self._turn_finalizers: Dict[str, Any] = {}
+        self._turn_start_locks: Dict[str, asyncio.Lock] = {}
+        self._turn_task_ids: Dict[int, str] = {}
         self._active_audio_inputs: Dict[str, _AudioInputBuffer] = {}
         self._latest_audio_turn_by_client: Dict[str, str] = {}
         self._tts_tasks: Dict[str, asyncio.Task[None]] = {}
@@ -326,6 +360,29 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self._card_action_prompts: Dict[str, Dict[str, str]] = {}
         self._card_action_limit = 200
         self.last_build_stats: Optional[BuildStats] = None
+
+    def _observation_store_for_context(self, ctx: ToolExecutionContext) -> ObservationStore:
+        """Return a session-private store from a bounded, lazy LRU cache."""
+        stores = getattr(self, "_observation_stores", None)
+        if not isinstance(stores, OrderedDict):
+            stores = OrderedDict(stores or ())
+            self._observation_stores = stores
+        session_key = str(ctx.session_id or "session")
+        store = stores.get(session_key)
+        if store is not None:
+            stores.move_to_end(session_key)
+            return store
+
+        root = ObservationStore.scoped_root(self.observation_root, session_key)
+        store = ObservationStore(root_dir=root, redactor=ctx.config.redact_secrets)
+        stores[session_key] = store
+        limit = max(
+            1,
+            int(getattr(self, "_observation_store_cache_limit", _OBSERVATION_STORE_CACHE_LIMIT)),
+        )
+        while len(stores) > limit:
+            stores.popitem(last=False)
+        return store
 
     def register(self, websocket: WebSocket) -> ClientConnection:
         self._conn_seq += 1
@@ -862,6 +919,10 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             )
             return
 
+        if payload.capability_token is not None:
+            await self._handle_plugin_card_action(conn, env, payload)
+            return
+
         if payload.action == "more_hint":
             prompt_text = "请基于刚才的防剧透提示，给出更进一步的第 2 级提示（依然尽量避免直接剧透结局）。"
         else:
@@ -898,6 +959,117 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             thinking_mode=payload.thinking_mode,
             thread_id=payload.thread_id,
         )
+
+    async def _handle_plugin_card_action(
+        self,
+        conn: ClientConnection,
+        env: Envelope,
+        payload: InputActionPayload,
+    ) -> None:
+        """Consume a server capability and dispatch without starting an LLM turn."""
+        from brain.hub.turn_finalizer import TurnFinalizer
+        from brain.plugins.card_actions import CardActionCapabilityError
+
+        turn_id = env.turn_id or new_turn_id()
+        thread_id = normalize_thread_id(payload.thread_id)
+        data = payload.data if isinstance(payload.data, dict) else {}
+        finalizer = TurnFinalizer(self, conn, turn_id, "", thread_id)
+        self._turn_finalizers[turn_id] = finalizer
+        trace_handle = None
+        from brain.tools.base import finish_trace_span, resolve_trace_emitter, start_trace_span
+
+        trace_emitter = resolve_trace_emitter(self)
+        invocation = None
+        try:
+            if trace_emitter is not None:
+                trace_handle = start_trace_span(
+                    trace_emitter,
+                    self.config,
+                    trace_id=f"trc_{turn_id}",
+                    turn_id=turn_id,
+                    origin_turn_id=turn_id,
+                    session_id=thread_id,
+                    phase="execute",
+                    component=f"card_action:{payload.action}",
+                    summary=f"确定性卡片动作 {payload.action}",
+                )
+                finalizer.bind_trace(trace_handle)
+            invocation = self._card_action_registry.consume(
+                payload.capability_token or "",
+                card_id=str(payload.card_id or ""),
+                thread_id=thread_id,
+                plugin_id=str(data.get("plugin_id") or "") or None,
+                action_id=payload.action,
+                data=data,
+            )
+            handler = self._card_action_registry.handler_for(
+                invocation.plugin_id, invocation.action_id
+            )
+            await finalizer.start(command=True)
+            result = handler(invocation)
+            if inspect.isawaitable(result):
+                result = await result
+            if result is None:
+                answer = "已完成。"
+                card = None
+            elif isinstance(result, str):
+                answer = result
+                card = None
+            elif isinstance(result, dict):
+                if result.get("ok") is False:
+                    await finalizer.fail(
+                        code="card_action_failed",
+                        message=self.config.redact_secrets(
+                            str(result.get("error") or result.get("output") or "卡片动作执行失败。")
+                        ),
+                    )
+                    return
+                answer = str(result.get("text") or result.get("output") or "")
+                card = result.get("card")
+            else:
+                answer = json.dumps(result, ensure_ascii=False, default=str)
+                card = None
+            answer = self.config.redact_secrets(answer)
+            if answer:
+                await finalizer.emit_text(answer)
+                await finalizer.finish_text()
+            history_cards = []
+            if isinstance(card, dict):
+                card = {"card_id": card.get("card_id") or f"card_{turn_id}", **card}
+                await finalizer.emit_card(card)
+                history_cards.append(card)
+            elif card is not None:
+                await finalizer.emit_card(card)
+                history_cards.append(
+                    card.model_dump() if hasattr(card, "model_dump") else dict(card)
+                )
+            persist_task = asyncio.create_task(
+                finalizer.persist_history(answer, card_payloads=history_cards)
+            )
+            await finalizer.complete()
+            await asyncio.shield(persist_task)
+        except CardActionCapabilityError as exc:
+            logger.info("Rejected card action %s: %s", payload.action, exc.code)
+            await conn.send_envelope(
+                make_envelope(
+                    "brain",
+                    "system.error",
+                    SystemErrorPayload(code=exc.code, message=exc.args[0], recoverable=True),
+                    turn_id=turn_id,
+                )
+            )
+        except asyncio.CancelledError:
+            await finalizer.cancel()
+            raise
+        except Exception:
+            logger.warning("Card action handler failed: %s", payload.action, exc_info=True)
+            await finalizer.fail(
+                code="card_action_failed",
+                message="卡片动作执行失败，请稍后重试。",
+            )
+        finally:
+            finalizer.finish_trace()
+            finalizer.close()
 
     async def _send_welcome(self, conn: ClientConnection) -> None:
         welcome = SystemWelcomePayload(
@@ -981,14 +1153,36 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         notify: bool,
         target_turn_id: Optional[str] = None,
     ) -> None:
-        task = conn.active_task
-        old_turn_id = conn.active_turn_id
-        old_thread_id = getattr(conn, "active_thread_id", None) or ""
+        active_task = conn.active_task
+        await self._cancel_turn_task(
+            conn,
+            task=active_task,
+            old_turn_id=self._turn_task_ids.get(id(active_task), conn.active_turn_id) if active_task is not None else conn.active_turn_id,
+            old_thread_id=getattr(conn, "active_thread_id", None) or "",
+            notify=notify,
+            target_turn_id=target_turn_id,
+        )
+
+    async def _cancel_turn_task(
+        self,
+        conn: ClientConnection,
+        *,
+        task: Optional[asyncio.Task[None]],
+        old_turn_id: Optional[str],
+        old_thread_id: str,
+        notify: bool,
+        target_turn_id: Optional[str] = None,
+        preserve_reservation: bool = False,
+    ) -> None:
+        finalizer = self._turn_finalizers.get(old_turn_id or "")
         if task is None or task.done():
-            conn.active_task = None
-            conn.active_turn_id = None
-            if hasattr(conn, "active_thread_id"):
-                conn.active_thread_id = None
+            if task is not None:
+                self._turn_task_ids.pop(id(task), None)
+            if not preserve_reservation and conn.active_task is task:
+                conn.active_task = None
+                conn.active_turn_id = None
+                if hasattr(conn, "active_thread_id"):
+                    conn.active_thread_id = None
             if target_turn_id or old_turn_id:
                 await self._cancel_tts_for_turn(target_turn_id or old_turn_id)
             return
@@ -1013,29 +1207,33 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         except asyncio.CancelledError:
             pass
         finally:
-            if conn.active_task is task:
+            self._turn_task_ids.pop(id(task), None)
+            if not preserve_reservation and conn.active_task is task:
                 conn.active_task = None
                 conn.active_turn_id = None
                 if hasattr(conn, "active_thread_id"):
                     conn.active_thread_id = None
 
         if notify and old_turn_id and not end_already_sent:
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "output.turn_end",
-                    OutputTurnEndPayload(finish_reason="cancelled", thread_id=old_thread_id),
-                    turn_id=old_turn_id,
+            if finalizer is not None:
+                await finalizer.cancel()
+            else:
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.turn_end",
+                        OutputTurnEndPayload(finish_reason="cancelled", thread_id=old_thread_id),
+                        turn_id=old_turn_id,
+                    )
                 )
-            )
-            await conn.send_envelope(
-                make_envelope(
-                    "brain",
-                    "avatar.state",
-                    AvatarStatePayload(emotion="neutral", intensity=0.5, activity="idle"),
-                    turn_id=old_turn_id,
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "avatar.state",
+                        AvatarStatePayload(emotion="neutral", intensity=0.5, activity="idle"),
+                        turn_id=old_turn_id,
+                    )
                 )
-            )
 
     async def _send_shell_ui_action(
         self, action: str, args: Dict[str, Any]

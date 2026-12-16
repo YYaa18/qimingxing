@@ -210,6 +210,10 @@ class ContextBuilder:
             self._l1_snapshots.pop(key, None)
         self._recent_anchors.pop(session_id, None)
 
+    def reset_l2_anchor(self, session_id: str) -> None:
+        """Invalidate only the recent-history watermark, preserving the L1 profile."""
+        self._recent_anchors.pop(str(session_id or ""), None)
+
     def observe_prompt_usage(
         self,
         estimated_prompt_tokens: int,

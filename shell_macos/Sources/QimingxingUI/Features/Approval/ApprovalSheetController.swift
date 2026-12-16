@@ -1,6 +1,105 @@
 import AppKit
 import SwiftUI
 
+enum PluginInstallTrustTier: String, Equatable, Sendable {
+    case declarative
+    case sandboxed
+    case inProcessTrusted = "in_process_trusted"
+
+    var tierLabel: String {
+        switch self {
+        case .declarative: return "Tier 0 · 声明式"
+        case .sandboxed: return "Tier 1 · 沙箱隔离"
+        case .inProcessTrusted: return "Tier 2 · 进程内信任"
+        }
+    }
+
+    var requiresHold: Bool { self != .declarative }
+}
+
+/// Public projection of the server's digest-bound one-time plugin install approval.
+/// The challenge is retained for the commit flow but never rendered as selectable text.
+struct PluginInstallScan: Equatable, Sendable {
+    let pluginId: String
+    let stagingId: String
+    let digest: String
+    let trustTier: PluginInstallTrustTier
+    let hostVersion: String
+    let permissions: [String: String]
+    let challenge: String
+    let expiresAt: String
+    let readablePaths: [String]
+    let writablePaths: [String]
+    let allowedDomains: [String]
+    let hooks: [String]
+
+    var tierLabel: String { trustTier.tierLabel }
+
+    static func parse(details: [String: String]) -> PluginInstallScan? {
+        guard let pluginId = details["plugin_id"], !pluginId.isEmpty,
+              let tier = PluginInstallTrustTier(rawValue: details["trust_tier"] ?? "")
+        else { return nil }
+
+        let nested = jsonObject(details["permissions"])
+        func values(_ key: String) -> [String] {
+            if let direct = stringArray(details[key]) { return direct }
+            return stringArray(nested?[key]) ?? []
+        }
+
+        let permissions: [String: String] = nested?.mapValues { value in
+            JSONHelper.stringified(value)
+        } ?? [:]
+
+        return PluginInstallScan(
+            pluginId: pluginId,
+            stagingId: details["staging_id"] ?? "",
+            digest: details["pkg_sha256"] ?? "",
+            trustTier: tier,
+            hostVersion: details["host_version"] ?? "",
+            permissions: permissions,
+            challenge: details["challenge"] ?? "",
+            expiresAt: details["expires_at"] ?? "",
+            readablePaths: values("readable_paths"),
+            writablePaths: values("writable_paths"),
+            allowedDomains: values("allowed_domains"),
+            hooks: hookNames(details["hooks"] ?? nested?["hooks"])
+        )
+    }
+
+    private static func jsonObject(_ raw: String?) -> [String: Any]? {
+        guard let raw, let data = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func hookNames(_ value: Any?) -> [String] {
+        if let hooks = stringArray(value) { return hooks }
+        let objects: [[String: Any]]
+        if let raw = value as? [[String: Any]] {
+            objects = raw
+        } else if let raw = value as? String,
+                  let data = raw.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            objects = parsed
+        } else {
+            return []
+        }
+        return objects.compactMap { hook in
+            if let point = hook["point"] as? String { return point }
+            return nil
+        }
+    }
+
+    private static func stringArray(_ value: Any?) -> [String]? {
+        if let values = value as? [String] { return values }
+        if let raw = value as? String,
+           let data = raw.data(using: .utf8),
+           let values = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return values
+        }
+        return nil
+    }
+}
+
 struct HoldToApproveState: Equatable {
     static let requiredHoldSeconds: TimeInterval = 0.45
     static let reduceMotionCooldownSeconds: TimeInterval = 0.40
@@ -126,6 +225,13 @@ final class HoldToApproveDriver: ObservableObject {
         triggerApprove()
     }
 
+    /// VoiceOver activation replaces the physical 0.45s press, while retaining
+    /// the same short cooldown that protects Reduce Motion users from stray taps.
+    func triggerAccessibleApproval() {
+        guard state.canClickInReduceMotion() else { return }
+        triggerApprove()
+    }
+
     private func triggerApprove() {
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
         let action = onApprove
@@ -161,6 +267,11 @@ enum ApprovalDetailOrder {
     ) -> Bool {
         let risk = riskLevel.lowercased()
         let tool = toolName.lowercased()
+        if tool == "plugin_install" {
+            if let tier = PluginInstallTrustTier(rawValue: details["trust_tier"] ?? "") {
+                return tier.requiresHold
+            }
+        }
         if tool == "skill_install" {
             let scanText = [
                 details["risk_flags"] ?? "",
@@ -492,7 +603,7 @@ struct ApprovalModalView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(QMXTheme.textPrimary)
                 Text(sourceText)
-                    .font(.system(size: 12))
+                    .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
             }
 
@@ -548,6 +659,9 @@ struct ApprovalModalView: View {
                                 .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
                         )
                 }
+                if item.toolName == "plugin_install", let scan = PluginInstallScan.parse(details: item.details) {
+                    pluginInstallScanCard(scan)
+                }
                 if item.toolName == "skill_install" {
                     skillInstallScanCard
                 }
@@ -557,6 +671,10 @@ struct ApprovalModalView: View {
                             && (item.toolName != "skill_install"
                                 || !["scan_summary", "risk_flags", "source_tier", "writable_paths"]
                                     .contains($0))
+                            && (item.toolName != "plugin_install"
+                                || !["plugin_id", "staging_id", "pkg_sha256", "trust_tier", "host_version",
+                                     "permissions", "challenge", "expires_at", "readable_paths", "writable_paths",
+                                     "allowed_domains", "hooks"].contains($0))
                     },
                     id: \.self
                 ) { key in
@@ -604,6 +722,10 @@ struct ApprovalModalView: View {
             return (QMXTheme.warning, "需人工复核")
         }
         return (QMXTheme.success, "安全检查通过")
+    }
+
+    private func pluginInstallScanCard(_ scan: PluginInstallScan) -> some View {
+        PluginInstallScanCard(scan: scan)
     }
 
     private var skillInstallScanCard: some View {
@@ -655,7 +777,7 @@ struct ApprovalModalView: View {
     private var rememberRow: some View {
         if item.allowRemember {
             Toggle("允许本次相同操作", isOn: $rememberChoice)
-                .font(.system(size: 12))
+                .font(QMXTypography.caption)
                 .toggleStyle(.checkbox)
                 .foregroundStyle(QMXTheme.textSecondary)
                 .help("相同工具与参数会自动通过；换参数会重新确认")
@@ -749,6 +871,7 @@ struct ApprovalModalView: View {
         case "python_sandbox": return "允许在安全环境中运行数据分析？"
         case "screen_understand": return "允许读取当前屏幕并理解画面内容？"
         case "skill_install": return "允许安装外部领域技能？"
+        case "plugin_install": return "允许安装此插件？"
         case "skill_manage": return "允许修改或卸载技能配置？"
         default: return "允许执行这项操作？"
         }
@@ -763,6 +886,7 @@ struct ApprovalModalView: View {
         case "python_sandbox": return "来自本地数据分析"
         case "screen_understand": return "来自当前对话的主动看屏"
         case "skill_install": return "来自外部技能扩展"
+        case "plugin_install": return "来自插件扩展 · 提交前请核对扫描结果"
         case "skill_manage": return "来自启明星技能管理"
         default: return "来自启明星"
         }
@@ -811,6 +935,120 @@ struct ApprovalModalView: View {
     }
 }
 
+struct PluginInstallScanCard: View {
+    let scan: PluginInstallScan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "shippingbox.fill")
+                    .foregroundStyle(QMXTheme.accent)
+                Text(scan.pluginId)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(QMXTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text(scan.tierLabel)
+                    .font(QMXTypography.label)
+                    .foregroundStyle(scan.trustTier.requiresHold ? QMXTheme.warning : QMXTheme.success)
+            }
+            Text("安装前请核对信任等级、文件权限、外联域名与 Hook。确认后服务端将消费一次性挑战并锁定整包 SHA-256。")
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            row("包指纹", scan.digest.isEmpty ? "未提供" : scan.digest, monospaced: true)
+            if !scan.stagingId.isEmpty { row("暂存标识", scan.stagingId, monospaced: true) }
+            if !scan.hostVersion.isEmpty { row("宿主版本", scan.hostVersion) }
+            row("可读目录", scan.readablePaths.isEmpty ? "未声明额外读取权限" : scan.readablePaths.joined(separator: "\n"))
+            row("可写目录", scan.writablePaths.isEmpty ? "未声明额外写入权限" : scan.writablePaths.joined(separator: "\n"))
+            row("外联域名", scan.allowedDomains.isEmpty ? "禁止外联" : scan.allowedDomains.joined(separator: "\n"))
+            row("Hooks", scan.hooks.isEmpty ? "无" : scan.hooks.joined(separator: "\n"))
+            if !scan.expiresAt.isEmpty { row("挑战有效期", scan.expiresAt, monospaced: true) }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(QMXTheme.accentSoft.opacity(0.45))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(QMXTheme.borderSubtle, lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("插件安装扫描：\(scan.pluginId)，\(scan.tierLabel)")
+    }
+
+    private func row(_ title: String, _ value: String, monospaced: Bool = false) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(title)
+                .font(QMXTypography.label)
+                .foregroundStyle(QMXTheme.textTertiary)
+                .frame(width: 64, alignment: .leading)
+            Text(value)
+                .font(monospaced ? QMXTypography.monoLabel : QMXTypography.label)
+                .foregroundStyle(QMXTheme.textPrimary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Reusable Settings-pane approval for a prepared package. The server remains
+/// authoritative for the challenge, digest, permissions and one-time commit.
+struct PluginInstallApprovalView: View {
+    let scan: PluginInstallScan
+    var isBusy: Bool = false
+    var errorMessage: String = ""
+    let onApprove: () -> Void
+    let onCancel: () -> Void
+
+    @StateObject private var holdDriver = HoldToApproveDriver()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("确认安装 \(scan.pluginId)")
+                    .font(QMXTypography.sectionTitle)
+                .foregroundStyle(QMXTheme.textPrimary)
+            ScrollView {
+                PluginInstallScanCard(scan: scan)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 320)
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                ApprovalButton(title: "取消", isPrimary: false, haptic: .generic, action: onCancel)
+                    .disabled(isBusy)
+                Spacer()
+                if scan.trustTier.requiresHold {
+                    HoldToApproveButton(driver: holdDriver)
+                        .disabled(isBusy)
+                } else {
+                    ApprovalButton(title: "安装", isPrimary: true, haptic: .levelChange) {
+                        holdDriver.triggerImmediate()
+                    }
+                    .disabled(isBusy)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 460)
+        .onAppear {
+            holdDriver.reset()
+            holdDriver.onApprove = { if !isBusy { onApprove() } }
+        }
+        .onChange(of: isBusy) { busy in
+            holdDriver.onApprove = { if !busy { onApprove() } }
+        }
+    }
+}
+
 private struct HoldToApproveButton: View {
     @ObservedObject var driver: HoldToApproveDriver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -833,7 +1071,7 @@ private struct HoldToApproveButton: View {
 
             HStack(spacing: 6) {
                 Text(label)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(QMXTypography.cardTitle)
             }
             .foregroundStyle(QMXTheme.primaryText)
             .padding(.horizontal, 18)
@@ -867,7 +1105,20 @@ private struct HoldToApproveButton: View {
                 }
         )
         .opacity(reduceMotion && !driver.cooldownReady ? 0.65 : 1.0)
-        .help("长按 0.45 秒以确认高危操作")
+        .accessibilityLabel(reduceMotion ? "允许高危操作" : "长按允许")
+        .accessibilityHint(reduceMotion || driver.cooldownReady
+            ? "双击确认；键盘可使用 Command 加 Return"
+            : "请稍候片刻后双击确认；键盘可按住 Command 加 Return 0.45 秒")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) {
+            if reduceMotion {
+                driver.triggerInReduceMotion()
+            } else {
+                driver.triggerAccessibleApproval()
+            }
+        }
+        .accessibilityIdentifier("approval.holdToApprove")
+        .help("长按 0.45 秒以确认高危操作；Reduce Motion 或 VoiceOver 可双击确认")
     }
 }
 

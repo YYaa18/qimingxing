@@ -1,0 +1,21 @@
+name: Plugin Store Contract
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install host
+        run: uv pip install --system -e .
+      - name: Validate live official store
+        run: python scripts/check_plugin_store_contract.py

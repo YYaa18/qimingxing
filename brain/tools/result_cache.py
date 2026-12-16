@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -79,12 +80,15 @@ def _file_fingerprint(
 
 
 def _serialize_result(result: ToolResult) -> Dict[str, Any]:
+    # Every field crossing the cache boundary is detached from the producer.
     return {
         "ok": bool(result.ok),
         "output": str(result.output or ""),
         "summary": str(result.summary or ""),
         "status": str(result.status or "ok"),
-        "metadata": result.metadata if isinstance(result.metadata, dict) else {},
+        "metadata": copy.deepcopy(result.metadata) if isinstance(result.metadata, dict) else {},
+        "structured_value": copy.deepcopy(result.structured_value),
+        "card_intent": copy.deepcopy(result.card_intent),
     }
 
 
@@ -92,7 +96,7 @@ def _deserialize_result(data: Any) -> Optional[ToolResult]:
     try:
         if not isinstance(data, dict) or not data.get("ok"):
             return None
-        meta = dict(data.get("metadata") or {})
+        meta = copy.deepcopy(data.get("metadata") or {})
         meta["cache_hit"] = True
         return ToolResult(
             ok=True,
@@ -100,6 +104,8 @@ def _deserialize_result(data: Any) -> Optional[ToolResult]:
             summary=str(data.get("summary") or ""),
             status=str(data.get("status") or "ok"),
             metadata=meta,
+            structured_value=copy.deepcopy(data.get("structured_value")),
+            card_intent=copy.deepcopy(data.get("card_intent")),
         )
     except Exception:
         return None
@@ -133,8 +139,10 @@ class ToolResultCache:
             self._load_from_disk()
 
     @staticmethod
-    def is_cacheable(tool_name: str) -> bool:
-        return tool_name in _CACHEABLE_TOOLS
+    def is_cacheable(tool_name: str, *, plugin_id: Optional[str] = None) -> bool:
+        # Plugin results are accepted only for explicitly read-only/concurrency-safe
+        # tools by the executor; their generation/config identity is part of the key.
+        return tool_name in _CACHEABLE_TOOLS or bool(plugin_id)
 
     def _load_from_disk(self) -> None:
         if self._persist_path is None or not self._persist_path.is_file():
@@ -180,7 +188,7 @@ class ToolResultCache:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(
-                        {"version": 1, "entries": live_entries},
+                        {"version": 2, "entries": live_entries},
                         fh,
                         ensure_ascii=False,
                         default=str,
@@ -203,6 +211,9 @@ class ToolResultCache:
         *,
         domain: str,
         wiki_root: Optional[Path] = None,
+        plugin_id: Optional[str] = None,
+        generation_hash: str = "",
+        config_epoch: Any = 0,
     ) -> str:
         epoch = self._epochs.get(domain, 0)
         fp = _file_fingerprint(tool_name, arguments, wiki_root=wiki_root)
@@ -212,6 +223,10 @@ class ToolResultCache:
                 "args": arguments or {},
                 "fp": fp,
                 "epoch": epoch,
+                "cache_version": 2,
+                "plugin_id": plugin_id or "",
+                "generation_hash": str(generation_hash or ""),
+                "config_epoch": str(config_epoch if config_epoch is not None else 0),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -225,14 +240,23 @@ class ToolResultCache:
         arguments: Dict[str, Any],
         *,
         wiki_root: Optional[Path] = None,
+        plugin_id: Optional[str] = None,
+        generation_hash: str = "",
+        config_epoch: Any = 0,
     ) -> Optional[ToolResult]:
         spec = _CACHEABLE_TOOLS.get(tool_name)
         if spec is None:
-            return None
+            if not plugin_id:
+                return None
+            spec = (60.0, "fs")
         _ttl, domain = spec
         now = time.time()
         with self._lock:
-            key = self._build_key(tool_name, arguments, domain=domain, wiki_root=wiki_root)
+            key = self._build_key(
+                tool_name, arguments, domain=domain, wiki_root=wiki_root,
+                plugin_id=plugin_id, generation_hash=generation_hash,
+                config_epoch=config_epoch,
+            )
             mem_entry = self._mem.get(key)
             if mem_entry is None and self._persist_path is not None:
                 self._load_from_disk()
@@ -252,17 +276,26 @@ class ToolResultCache:
         result: ToolResult,
         *,
         wiki_root: Optional[Path] = None,
+        plugin_id: Optional[str] = None,
+        generation_hash: str = "",
+        config_epoch: Any = 0,
     ) -> None:
         if not result.ok:
             return
         spec = _CACHEABLE_TOOLS.get(tool_name)
         if spec is None:
-            return
+            if not plugin_id:
+                return
+            spec = (60.0, "fs")
         ttl, domain = spec
         exp = time.time() + ttl
         payload = _serialize_result(result)
         with self._lock:
-            key = self._build_key(tool_name, arguments, domain=domain, wiki_root=wiki_root)
+            key = self._build_key(
+                tool_name, arguments, domain=domain, wiki_root=wiki_root,
+                plugin_id=plugin_id, generation_hash=generation_hash,
+                config_epoch=config_epoch,
+            )
             self._put_mem(key, domain, exp, payload)
             self._flush_to_disk()
 
