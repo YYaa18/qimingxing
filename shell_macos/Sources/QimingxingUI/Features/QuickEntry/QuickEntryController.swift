@@ -268,10 +268,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
 
     private var idleContentHeight: CGFloat {
         let errorH: CGFloat = brainClient.errorBannerText.isEmpty ? 0 : 40
-        let showsInsert = inputState.activeTurnMode == .insert && inputState.sourceContext != nil
-        let hasFiles = !inputState.stagedAttachments.isEmpty || !inputState.uploadingNames.isEmpty
-        // 1A unified single-line 36pt silent context strip (merges selection/doc + files)
-        let contextStripH: CGFloat = (inputState.capturedSelection != nil || showsInsert || inputState.linkedLiveDoc != nil || hasFiles) ? 36 : 0
+        let contextStripH: CGFloat = inputState.hasVisibleContextStrip ? QuickEntryLayout.contextStripHeight : 0
         return QuickEntryLayout.idleHeight
             + contextStripH
             + errorH
@@ -340,6 +337,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
         show(prefillText: prefillText)
         inputState.suppressNextSourceCaptureOnce = false
         inputState.targetWorkerSlug = targetWorkerSlug
+        inputState.targetWorkerDisplayName = nil
         inputState.insertedWorkerMention = prefillText.split(whereSeparator: \.isWhitespace).first.map(String.init)
         inputState.insertedWorkerMentionLength = inputState.insertedWorkerMention?.count
         inputState.suppressWorkerMentionFallback = false
@@ -349,6 +347,7 @@ final class QuickEntryController: NSObject, NSWindowDelegate {
     func show(prefillText: String? = nil, linkedLiveDoc: LinkedLiveDocContext? = nil) {
         inputState.isWorkerTest = false
         inputState.targetWorkerSlug = nil
+        inputState.targetWorkerDisplayName = nil
         inputState.insertedWorkerMention = nil
         inputState.insertedWorkerMentionLength = nil
         inputState.suppressWorkerMentionFallback = false

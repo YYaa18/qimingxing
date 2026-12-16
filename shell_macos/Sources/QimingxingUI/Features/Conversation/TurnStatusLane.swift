@@ -11,8 +11,10 @@ struct TurnStatusLane: View {
     var foldedSummary: String? = nil
     var errorMessage: String? = nil
     var compact: Bool = false
+    var onReasoningExpandedChange: ((Bool) -> Void)? = nil
 
     @State private var showReasoningDetail = false
+    @State private var isReasoningHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasReasoning: Bool {
@@ -61,16 +63,23 @@ struct TurnStatusLane: View {
 
             if showReasoningDetail, hasReasoning {
                 reasoningBody
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -2)))
             }
         }
+    }
+
+    private func toggleReasoning() {
+        let next = !showReasoningDetail
+        withAnimation(QMXMotion.animation(next ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion)) {
+            showReasoningDetail = next
+        }
+        onReasoningExpandedChange?(next)
     }
 
     private var liveRow: some View {
         Button {
             guard hasReasoning else { return }
-            withAnimation(QMXMotion.animation(showReasoningDetail ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion)) {
-                showReasoningDetail.toggle()
-            }
+            toggleReasoning()
         } label: {
             HStack(spacing: QMXSpacing.sm) {
                 QMXRingSpinner(size: compact ? 12 : 13, lineWidth: 1.75, color: QMXTheme.accent)
@@ -83,16 +92,36 @@ struct TurnStatusLane: View {
                 Spacer(minLength: QMXSpacing.sm)
 
                 if hasReasoning {
-                    Text("思考过程 \(elapsedLabel) \(showReasoningDetail ? "▴" : "▾")")
-                        .font(QMXTypography.label)
-                        .foregroundStyle(showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
-                        .fixedSize()
+                    HStack(spacing: QMXSpacing.xs) {
+                        Text("思考过程 \(elapsedLabel)")
+                            .font(QMXTypography.label)
+                            .monospacedDigit()
+                        Image(systemName: showReasoningDetail ? "chevron.up" : "chevron.down")
+                            .font(QMXTypography.caption)
+                    }
+                    .foregroundStyle(
+                        showReasoningDetail
+                            ? QMXTheme.accent
+                            : (isReasoningHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary)
+                    )
+                    .padding(.horizontal, QMXSpacing.sm)
+                    .frame(height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                            .fill(
+                                showReasoningDetail
+                                    ? QMXTheme.accentSoft
+                                    : (isReasoningHovered ? QMXTheme.quickEntryRowHover : .clear)
+                            )
+                    )
+                    .fixedSize()
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!hasReasoning)
+        .onHover { isReasoningHovered = $0 }
     }
 
     @ViewBuilder
@@ -105,6 +134,7 @@ struct TurnStatusLane: View {
                 Text(summary)
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textTertiary)
+                    .monospacedDigit()
                     .lineLimit(1)
 
                 if hasReasoning {
@@ -119,21 +149,36 @@ struct TurnStatusLane: View {
 
     private var reasoningToggleChip: some View {
         Button {
-            withAnimation(QMXMotion.animation(showReasoningDetail ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion)) {
-                showReasoningDetail.toggle()
-            }
+            toggleReasoning()
         } label: {
             HStack(spacing: QMXSpacing.xs) {
                 Image(systemName: "brain")
                     .font(QMXTypography.label)
-                    .foregroundStyle(showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
-                Text("思考过程 · \(elapsedLabel) \(showReasoningDetail ? "▴" : "▾")")
+                Text("思考过程 · \(elapsedLabel)")
                     .font(QMXTypography.caption)
-                    .foregroundStyle(showReasoningDetail ? QMXTheme.accent : QMXTheme.textTertiary)
+                    .monospacedDigit()
+                Image(systemName: showReasoningDetail ? "chevron.up" : "chevron.down")
+                    .font(QMXTypography.caption)
             }
-            .contentShape(Rectangle())
+            .foregroundStyle(
+                showReasoningDetail
+                    ? QMXTheme.accent
+                    : (isReasoningHovered ? QMXTheme.textPrimary : QMXTheme.textTertiary)
+            )
+            .padding(.horizontal, QMXSpacing.sm)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous)
+                    .fill(
+                        showReasoningDetail
+                            ? QMXTheme.accentSoft
+                            : (isReasoningHovered ? QMXTheme.quickEntryRowHover : .clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: QMXTheme.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isReasoningHovered = $0 }
     }
 
     private func terminalRow(icon: String, color: Color, text: String) -> some View {
@@ -153,10 +198,11 @@ struct TurnStatusLane: View {
             Text(reasoningText)
                 .font(QMXTypography.caption)
                 .foregroundStyle(QMXTheme.textSecondary)
+                .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
-        .frame(maxHeight: compact ? 150 : 220)
+        .frame(maxHeight: compact ? 148 : 220)
         .padding(.horizontal, QMXSpacing.ms)
         .padding(.vertical, QMXSpacing.sm)
         .background(
