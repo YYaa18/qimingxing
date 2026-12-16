@@ -106,3 +106,36 @@ async def test_wiki_and_sheet_trash_list_restore_and_purge(tmp_path: Path) -> No
     sheets.delete_table(restored_sheet["path"])
     assert sheets.purge_trash()["purged"] == 1
     assert sheets.list_trash() == []
+
+
+def test_macos_keychain_delete_secret_is_idempotent_on_item_not_found(monkeypatch) -> None:
+    import subprocess
+    from brain.keychain import MacOSKeychainBackend
+
+    backend = MacOSKeychainBackend(service="com.qimingxing.plugin-secret")
+    monkeypatch.setattr(backend, "is_available", lambda: True)
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "", ""),
+    )
+    assert backend.delete_secret("demo:api_token") is True
+
+    # Exit code 44 = errSecItemNotFound (unconfigured secret field during plugin uninstall).
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0], 44, "", "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
+        ),
+    )
+    assert backend.delete_secret("demo:api_token") is True
+
+    # Genuine Keychain errors must still fail closed.
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 36, "", "security: Keychain locked"),
+    )
+    assert backend.delete_secret("demo:api_token") is False
