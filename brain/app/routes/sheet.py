@@ -158,6 +158,8 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         selection = body.get("selection") if isinstance(body.get("selection"), dict) else {}
+        data_scope = body.get("data_scope") if isinstance(body.get("data_scope"), dict) else {}
+        request_id = str(body.get("request_id") or "").strip()
         active_view = str(body.get("active_view") or "").strip()
         client_revision = str(body.get("base_revision") or "").strip()
         raw_history = body.get("history") if isinstance(body.get("history"), list) else []
@@ -176,6 +178,8 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
             selection=selection,
             active_view=active_view,
             client_revision=client_revision,
+            data_scope=data_scope,
+            request_id=request_id,
         )
         redact = getattr(deps.config, "redact_secrets", None)
         if callable(redact):
@@ -193,6 +197,7 @@ def build_sheet_router(*, deps: RouteDeps) -> APIRouter:
                 selected_text=selected_text,
                 instruction=prompt[:8000],
                 history=history,
+                request_id=request_id,
             ),
             media_type="text/event-stream",
             headers={

@@ -732,13 +732,21 @@ class WorkerRunMixin:
                     observation_store=observation_store,
                     result_cache=getattr(self, "tool_result_cache", None),
                 )
+                pre_lean_names = {tool.name for tool in sub_registry.list_tools()}
                 if harness_policy == "lean":
                     apply_lean_tool_policy(sub_registry, mandate.allowed_packs)
+                post_lean_names = {tool.name for tool in sub_registry.list_tools()}
+                lean_removed = sorted(pre_lean_names - post_lean_names)
                 await _checkpoint_with(
                     {
-                        "harness_visible_tools": sorted(
-                            tool.name for tool in sub_registry.list_tools()
-                        )
+                        "harness_visible_tools": sorted(post_lean_names),
+                        "harness_active_tools": sorted(
+                            tool.name for tool in sub_registry.list_active_tools()
+                        ),
+                        "harness_deferred_tools": sorted(
+                            tool.name for tool in sub_registry.list_deferred_tools()
+                        ),
+                        "harness_lean_removed_tools": lean_removed,
                     }
                 )
                 await self.backend.update_background_task(
@@ -1154,6 +1162,26 @@ class WorkerRunMixin:
                 )
                 messages = exec_input.messages
                 start_step = exec_input.start_step
+                from brain.autonomy_flags import prompt_mode, record_model_input_snapshot
+
+                record_model_input_snapshot(
+                    entrypoint="background_worker",
+                    messages=messages,
+                    prompt_version=f"worker:{prompt_mode()}:{getattr(worker_spec, 'pack', 'general')}",
+                    visible_tools=[t.name for t in sub_registry.list_active_tools()],
+                    deferred_tools=[t.name for t in sub_registry.list_deferred_tools()],
+                    budget={
+                        "start_step": start_step,
+                        "max_steps": getattr(worker_spec, "max_steps", None),
+                        "timeout_seconds": getattr(worker_spec, "timeout_seconds", None),
+                    },
+                    handoff_reason=str(getattr(record, "handoff_reason", "") or ""),
+                    metadata={
+                        "task_id": task_id,
+                        "pack": getattr(worker_spec, "pack", None),
+                        "resumed_from_checkpoint": exec_input.resumed_from_checkpoint,
+                    },
+                )
                 restored_plugin_state = restore_durable_checkpoint(context_checkpoint)
                 if restored_plugin_state is not None:
                     if observation_store is not None:

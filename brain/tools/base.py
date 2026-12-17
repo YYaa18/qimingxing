@@ -251,6 +251,7 @@ class ToolExecutionContext:
         plugin_kernel: Any = None,
         plugin_scope: Any = None,
         scoped_plugin_view: Any = None,
+        forbid_background_handoff: bool = False,
     ) -> None:
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
@@ -272,6 +273,7 @@ class ToolExecutionContext:
         self._on_emit_card = on_emit_card
         self._on_screen_understand = on_screen_understand
         self.permission_mode = normalize_permission_mode(permission_mode)
+        self.forbid_background_handoff = bool(forbid_background_handoff)
         self._default_host_broker: Optional[HostCapabilityBroker] = None
         self.usage_collector: List[LLMUsage] = (
             usage_collector if usage_collector is not None else []

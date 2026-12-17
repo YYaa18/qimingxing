@@ -1065,7 +1065,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             for tool in self.tool_registry.list_tools():
                 if tool.name in ("bg_task_submit", "task_dispatch", "screen_understand"):
                     continue
-                sub.register(tool)
+                sub.register(tool, deferred=self.tool_registry.is_deferred(tool.name))
         else:
             sub = build_worker_registry(self.tool_registry, mandate.allowed_packs)
         if (

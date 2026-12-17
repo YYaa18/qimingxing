@@ -78,8 +78,9 @@ class RenderUISurfaceTool(Tool):
 
     name = "render_ui_surface"
     description = (
-        "按需渲染断网沙箱交互界面卡片（计算器/清单/对比表/SVG原理图等；简单纯文本问答勿用）。"
-        "只输出 body 片段，用 var(--qmx-*) 主题色与 window.qmx（dataModel/saveState/sendAction/copy），禁外链网络请求。"
+        "在断网沙箱中渲染受控交互界面卡片（如计算器、滑块、可交互对比表或 SVG 原理图），"
+        "并附带纯文本兜底（fallback_markdown）。输入仅限自包含 HTML/SVG/JS body 片段，使用 var(--qmx-*) 主题变量与 "
+        "window.qmx（dataModel/saveState/sendAction/copy），禁止外链网络请求；纯静态文本足够清晰时无需调用。"
     )
     default_risk: RiskLevel = "safe"
     concurrency_safe = True

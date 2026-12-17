@@ -246,6 +246,7 @@ class ToolExecutor:
         profile_name_resolver: Optional[Callable[[int], Optional[str]]] = None,
         thinking_effort: Optional[str] = None,
         escalate_after_steps: Optional[int] = None,
+        escalate_budget_mode: bool = False,
         start_step: int = 1,
         on_checkpoint: Optional[Callable[[int, List[Dict[str, Any]]], Awaitable[None]]] = None,
     ) -> ToolLoopResult:
@@ -827,10 +828,12 @@ class ToolExecutor:
                         final_messages=[dict(m) for m in working_messages],
                     )
 
-            # Structural foreground-to-worker escalation gate: if the Router
-            # has already completed `escalate_after_steps` tool rounds and the
-            # model still requests another non-delegation tool call, hand off
-            # cleanly to a background Worker Ticket instead of blocking chat.
+            # Foreground-to-worker escalation gate.
+            # E3.3: In budget-aware mode (`escalate_budget_mode=True`), do NOT
+            # forcibly escalate lightweight read-only / tool_expand steps after
+            # 2 rounds; allow foreground completion up to the step budget, and
+            # preserve structured evidence + completed write receipts (E3.4).
+            should_escalate = False
             if (
                 escalate_after_steps is not None
                 and escalate_after_steps > 0
@@ -838,12 +841,48 @@ class ToolExecutor:
                 and not any(tc.name in _DELEGATION_TOOL_NAMES for tc in res.tool_calls)
                 and not any(name in _DELEGATION_TOOL_NAMES for name in called_tools)
             ):
-                obs_lines: List[str] = []
+                if not escalate_budget_mode:
+                    should_escalate = True
+                else:
+                    # In budget-aware mode, never count pure meta-discovery
+                    # (`tool_expand`) as a trigger to hand off; escalate once
+                    # the foreground step budget is genuinely exhausted.
+                    only_meta = all(tc.name == "tool_expand" for tc in res.tool_calls)
+                    should_escalate = not only_meta
+
+            if should_escalate:
+                from brain.worker import _WRITE_TOOLS
+
+                read_lines: List[str] = []
+                write_receipts: List[str] = []
                 for st in trace_steps:
                     preview = (st.output_preview or st.summary or "").strip().replace("\n", " ")[:220]
-                    obs_lines.append(f"- 第 {st.step} 步 `{st.tool_name}` ({st.status}): {preview}")
+                    line = f"- 第 {st.step} 步 `{st.tool_name}` ({st.status}): {preview}"
+                    tool_obj = registry.get(st.tool_name)
+                    is_write = (
+                        st.tool_name in _WRITE_TOOLS
+                        or (tool_obj is not None and getattr(tool_obj, "default_risk", "safe") != "safe")
+                    )
+                    if is_write and st.status == "ok":
+                        write_receipts.append(line)
+                    else:
+                        read_lines.append(line)
+
+                obs_sections: List[str] = []
+                if read_lines:
+                    obs_sections.append("【已完成证据与观测】\n" + "\n".join(read_lines))
+                if write_receipts:
+                    obs_sections.append(
+                        "【已完成写入回执（严禁重复执行或再次创建）】\n"
+                        + "\n".join(write_receipts)
+                    )
                 next_tools = ", ".join(tc.name for tc in res.tool_calls[:4])
-                obs_lines.append(f"- 第 {step_idx} 步模型拟继续调用: {next_tools}")
+                remaining_budget = max(0, limit - step_idx + 1)
+                obs_sections.append(
+                    f"【待继续步骤与剩余预算】\n"
+                    f"- 第 {step_idx} 步拟继续调用: {next_tools}\n"
+                    f"- 前台已执行 {len(trace_steps)} 步，剩余步数预算参考: {remaining_budget}"
+                )
                 return ToolLoopResult(
                     final_text="",
                     trace_steps=trace_steps,
@@ -851,7 +890,7 @@ class ToolExecutor:
                     stopped_reason="escalated",
                     called_tools=called_tools,
                     sources=list(res.annotations),
-                    escalation_context="\n".join(obs_lines),
+                    escalation_context="\n\n".join(obs_sections),
                     final_messages=[dict(m) for m in working_messages],
                 )
 

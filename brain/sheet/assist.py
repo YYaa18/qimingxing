@@ -28,31 +28,75 @@ def build_sheet_assist_context(
     selection: Optional[Dict[str, Any]] = None,
     active_view: str = "",
     client_revision: str = "",
+    data_scope: Optional[Dict[str, Any]] = None,
+    request_id: str = "",
 ) -> tuple[str, str]:
-    """Build a bounded, server-sourced sheet anchor for the in-sheet AI panel."""
+    """Build a bounded, server-sourced sheet anchor with explicit data scope (E4.1)."""
+    from brain.sheet.analytics import filter_table_rows
+
     selection = selection if isinstance(selection, dict) else {}
-    row_ids = [
-        str(item)
+    data_scope = data_scope if isinstance(data_scope, dict) else {}
+
+    # E4.1 / F1.2: Do not truncate explicit selection down to 4 rows/cols;
+    # if >500 rows are explicitly passed, cap for prompt safety and note it explicitly.
+    raw_sel_row_ids = [
+        str(item).strip()
         for item in (selection.get("row_ids") or [])
         if str(item).strip()
-    ][:4]
+    ]
+    row_ids = raw_sel_row_ids[:500]
+    selection_truncated = len(raw_sel_row_ids) > 500
     column_ids = [
-        str(item)
+        str(item).strip()
         for item in (selection.get("column_ids") or [])
         if str(item).strip()
-    ][:4]
-    rows_by_id = {
-        str(row.get("row_id") or ""): row
-        for row in (getattr(table, "rows", None) or [])
-        if isinstance(row, dict)
-    }
+    ][:60]
+
+    all_rows = [row for row in (getattr(table, "rows", None) or []) if isinstance(row, dict)]
+    rows_by_id = {str(row.get("row_id") or ""): row for row in all_rows}
     selected_rows = [rows_by_id[row_id] for row_id in row_ids if row_id in rows_by_id]
-    if not selected_rows:
-        selected_rows = [
-            row
-            for row in (getattr(table, "rows", None) or [])
-            if isinstance(row, dict)
-        ][:6]
+
+    scope_filters = data_scope.get("filters") if isinstance(data_scope.get("filters"), list) else []
+    scope_search = str(data_scope.get("search") or "").strip()
+    has_explicit_row_whitelist = isinstance(data_scope.get("row_ids"), list)
+    raw_scope_row_ids = (
+        [str(rid).strip() for rid in data_scope["row_ids"] if str(rid).strip()]
+        if has_explicit_row_whitelist
+        else []
+    )
+    scope_row_ids = raw_scope_row_ids[:500]
+    scope_row_ids_truncated = len(raw_scope_row_ids) > 500
+    scope_sort = data_scope.get("sort") if isinstance(data_scope.get("sort"), (dict, list)) else None
+    has_unsaved_edits = bool(data_scope.get("has_unsaved_edits", False))
+
+    filtered_rows = all_rows
+    filter_eval_error = ""
+    if scope_filters or scope_search or has_explicit_row_whitelist:
+        try:
+            filtered_rows = filter_table_rows(
+                table,
+                filters=scope_filters,
+                search=scope_search,
+                row_ids=scope_row_ids if has_explicit_row_whitelist else None,
+            )
+        except Exception as exc:
+            # F1.2: Never silently widen an invalid filter back to all_rows.
+            filter_eval_error = str(exc)
+            filtered_rows = []
+
+    filtered_row_id_set = {str(r.get("row_id") or "") for r in filtered_rows}
+    selection_in_filter_count = sum(1 for rid in row_ids if rid in filtered_row_id_set)
+    has_active_filter = bool(scope_filters or scope_search or has_explicit_row_whitelist)
+
+    if selected_rows:
+        scope_mode = "selection"
+    elif has_active_filter:
+        scope_mode = "filtered"
+    else:
+        scope_mode = "all"
+
+    # Choose preview rows from the active scope (up to 16 rows so an 8-row selection is fully visible)
+    preview_source = selected_rows if selected_rows else (filtered_rows if has_active_filter else all_rows)
 
     columns: List[Dict[str, Any]] = []
     for column in (getattr(table, "columns", None) or [])[:60]:
@@ -71,7 +115,7 @@ def build_sheet_assist_context(
         columns.append(item)
 
     sample_rows: List[Dict[str, Any]] = []
-    for row in selected_rows[:6]:
+    for row in preview_source[:16]:
         sample: Dict[str, Any] = {"row_id": str(row.get("row_id") or "")}
         for column in columns:
             key = column["column_id"]
@@ -100,15 +144,48 @@ def build_sheet_assist_context(
         if isinstance(item, dict)
     ][:20]
 
+    scope_descriptor: Dict[str, Any] = {
+        "mode": scope_mode,
+        "request_id": str(request_id or ""),
+        "revision": table.revision,
+        "total_rows": len(all_rows),
+        "filtered_rows": len(filtered_rows),
+        "selected_rows": len(selected_rows),
+        "has_active_filter": has_active_filter,
+        "filters": scope_filters,
+        "search": scope_search,
+        "sort": scope_sort,
+        "has_unsaved_edits": has_unsaved_edits,
+    }
+    if selected_rows and has_active_filter:
+        scope_descriptor["selection_in_filter_count"] = selection_in_filter_count
+        if selection_in_filter_count != len(selected_rows):
+            scope_descriptor["scope_conflict_note"] = (
+                f"当前显式选中 {len(selected_rows)} 行，其中 {selection_in_filter_count} 行在当前筛选条件（{len(filtered_rows)} 行）内；"
+                "回答时请明确说明按选区还是按筛选结果计算。"
+            )
+    if filter_eval_error:
+        scope_descriptor["filter_eval_error"] = filter_eval_error
+    if selection_truncated or scope_row_ids_truncated:
+        scope_descriptor["scope_truncated_note"] = (
+            f"行列表超过 500 条上下文预览上限（选区 {len(raw_sel_row_ids)} 条，白名单 {len(raw_scope_row_ids)} 条），"
+            "请通过筛选条件调用 `sheet_aggregate` 对全量行精确计算。"
+        )
+    if has_unsaved_edits:
+        scope_descriptor["unsaved_edits_note"] = (
+            f"客户端存在未保存修改；服务端工具与聚合当前基于磁盘版本 revision `{table.revision}` 计算，请向用户说明口径。"
+        )
+
     payload: Dict[str, Any] = {
         "sheet_path": table.path,
         "title": table.title,
         "revision": table.revision,
-        "row_count": len(getattr(table, "rows", None) or []),
+        "row_count": len(all_rows),
         "column_count": len(getattr(table, "columns", None) or []),
         "columns": columns,
         "views": views,
         "active_view": str(active_view or ""),
+        "data_scope": scope_descriptor,
         "selection": {
             "row_ids": row_ids,
             "column_ids": column_ids,
@@ -122,9 +199,11 @@ def build_sheet_assist_context(
             f"当前磁盘 revision 为 `{table.revision}`，生成提案必须使用后者。"
         )
     context = (
-        "以下是当前智能表的只读快照。临时筛选/排序/只展示指定行/切换视图时使用 `sheet_control_view`；"
-        "新建或保存持久化筛选视图时使用 `sheet_save_view`；"
-        "修改表格数据时使用 `sheet_propose_diff`；只读分析可调用 `sheet_read` / `sheet_query`。\n"
+        "以下是当前智能表的只读快照与本轮显式数据范围（data_scope）。"
+        "临时筛选/排序/只展示指定行/切换视图使用 `sheet_control_view`；"
+        "新建或保存持久化筛选视图使用 `sheet_save_view`；"
+        "修改表格数据使用 `sheet_propose_diff`；"
+        "全量精确统计/分组占比/期间环比优先调用 `sheet_aggregate`（不按单页截断），明细查询调用 `sheet_read` / `sheet_query`。\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"), indent=2)
     )
     if len(context) > 16000:
@@ -144,6 +223,7 @@ async def stream_sheet_assist_events(
     selected_text: str,
     instruction: str,
     history: List[Dict[str, str]],
+    request_id: str = "",
 ) -> AsyncIterator[str]:
     """Delegate to the shared inline-assist loop with sheet-specific prompting/tool detection."""
     async for event in stream_inline_assist_events(
@@ -160,5 +240,6 @@ async def stream_sheet_assist_events(
         surface_kind="sheet",
         surface_revision=sheet_revision,
         force_tools=True,
+        request_id=request_id,
     ):
         yield event

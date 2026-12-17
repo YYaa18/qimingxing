@@ -2,6 +2,8 @@ import "./styles.css";
 import "./workbook/styles.css";
 
 import { SheetHostBridge } from "./core/bridge";
+import { createPresentationView, isValidPresentation } from "./presentation";
+import type { SheetDataScope, SheetPresentationPayload } from "./types";
 import {
   canRunTaskStatus,
   canUserTransitionTaskStatus,
@@ -2359,8 +2361,8 @@ function openAiPanelWithPrefill(prefill?: string): void {
       type: "sheet.open_ai_drawer",
       prompt: prefill ?? "",
       toggle: false,
+      handled_locally: true,
     });
-    return;
   }
   if (!aiPanelEl.querySelector("#ai-input")) buildAiPanel();
   openDrawer("ai");
@@ -2433,7 +2435,33 @@ function startAssistantBubble(): void {
   aiStreamBuffer = "";
 }
 
-function finishAssistantBubble(message: string, ok: boolean, diffStaged = false): void {
+let lastPresentationSnapshot: { payload: SheetPresentationPayload; text: string } | null = null;
+let aiRequestScopeKey = "";
+let aiRequestSheetPath = "";
+
+function currentDataScope(): SheetDataScope {
+  return {
+    ...grid.getScopeState(),
+    has_unsaved_edits: dirty,
+  };
+}
+
+function scopeKeyFor(scope: SheetDataScope): string {
+  return JSON.stringify({
+    filters: scope.filters,
+    search: scope.search,
+    row_ids: scope.row_ids,
+    view: activeView,
+  });
+}
+
+function finishAssistantBubble(
+  message: string,
+  ok: boolean,
+  diffStaged = false,
+  presentation?: SheetPresentationPayload | null,
+  staleScope = false
+): void {
   if (!aiBubbleEl) startAssistantBubble();
   if (!aiBubbleEl) return;
   if (aiStatusEl) {
@@ -2441,7 +2469,54 @@ function finishAssistantBubble(message: string, ok: boolean, diffStaged = false)
     aiStatusEl = null;
   }
   const finalRaw = (message || aiStreamBuffer).trim();
-  if (aiStreamEl) {
+  if (staleScope && ok) {
+    const staleNotice = document.createElement("div");
+    staleNotice.className = "ai-pres-stale";
+    staleNotice.textContent = "筛选条件已变更，本轮结果为变更前口径；如需按当前筛选重算请重新提问。";
+    aiBubbleEl.appendChild(staleNotice);
+  }
+  if (ok && isValidPresentation(presentation)) {
+    if (aiStreamEl) {
+      aiStreamEl.textContent = "";
+      aiStreamEl.classList.add("hidden");
+    }
+    const viewEl = createPresentationView(
+      presentation,
+      finalRaw,
+      {
+        onFocusRows: (rowIds, label) => {
+          if (rowIds.length === 0) return;
+          if (aiRequestSheetPath && payload && payload.sheet_path !== aiRequestSheetPath) return;
+          grid.setRowIdFilter(rowIds);
+          aiFilterActive = true;
+          aiFilterLabel = label ? `${label}（${rowIds.length} 条）` : `已定位 ${rowIds.length} 条原行`;
+          updateStatus();
+          toast(`已定位 ${rowIds.length} 条原行`);
+        },
+        onFollowUpPrompt: (followPrompt) => {
+          const input = aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input");
+          if (input) {
+            input.value = followPrompt;
+            sendAiPrompt();
+          }
+        },
+        onCopyMarkdown: (md) => {
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(md).then(
+              () => toast("已复制到剪贴板"),
+              () => toast("复制失败")
+            );
+          } else {
+            toast("当前环境不支持剪贴板复制");
+          }
+        },
+        onToast: toast,
+      },
+      lastPresentationSnapshot
+    );
+    aiBubbleEl.appendChild(viewEl);
+    lastPresentationSnapshot = { payload: presentation, text: finalRaw };
+  } else if (aiStreamEl) {
     if (!finalRaw) {
       aiStreamEl.textContent = ok ? "已完成。" : "生成失败。";
     } else if (ok) {
@@ -2490,6 +2565,9 @@ function sendAiPrompt(): void {
   aiHistory.push({ role: "user", content: prompt });
   startAssistantBubble();
   setAiBusy(true);
+  const dataScope = currentDataScope();
+  aiRequestScopeKey = scopeKeyFor(dataScope);
+  aiRequestSheetPath = payload.sheet_path;
   postToHost({
     type: "sheet.ask_ai",
     request_id: aiRequestId,
@@ -2497,6 +2575,7 @@ function sendAiPrompt(): void {
     base_revision: payload.revision,
     prompt,
     selection: currentSelection(),
+    data_scope: dataScope,
     sample_rows: grid.getSampleRows(8),
     active_view: activeView,
     history,
@@ -3275,20 +3354,15 @@ function toggleFieldsDrawer(): void {
 
 function toggleAiPanel(): void {
   if (!payload) return;
-  if (hostAvailable) {
-    postToHost({
-      type: "sheet.open_ai_drawer",
-      prompt: "",
-      toggle: true,
-    });
-    return;
-  }
   if (activeDrawer === "ai") {
     closeDrawers();
     return;
   }
   if (!aiPanelEl.querySelector("#ai-input")) buildAiPanel();
   openDrawer("ai");
+  window.setTimeout(() => {
+    aiPanelEl.querySelector<HTMLTextAreaElement>("#ai-input")?.focus();
+  }, 40);
 }
 
 function hideToast(): void {
@@ -4620,6 +4694,14 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
   switch (message.type) {
     case "sheet.load": {
       const { type: _type, ...rest } = message;
+      const nextSheetPath = String((rest as { sheet_path?: string }).sheet_path ?? "");
+      if (aiRequestId && payload && nextSheetPath && nextSheetPath !== payload.sheet_path) {
+        postToHost({ type: "sheet.cancel_ai", request_id: aiRequestId });
+        aiRequestId = "";
+        aiRequestScopeKey = "";
+        aiRequestSheetPath = "";
+        setAiBusy(false);
+      }
       if (isWorkbookEnvelope(rest as unknown as Record<string, unknown>)) {
         mountWorkbookMode(rest as unknown as SheetEnvelope);
         break;
@@ -4628,6 +4710,9 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       loadPayload(rest as SheetPayload);
       break;
     }
+    case "sheet.toggle_ai_panel":
+      toggleAiPanel();
+      break;
     case "sheet.set_theme":
       setTheme(message.theme);
       break;
@@ -4855,10 +4940,14 @@ function handleHostMessage(message: IncomingBridgeMessage): void {
       if (message.request_id !== aiRequestId) break;
       const text = String(message.text || "").trim();
       const diffStaged = Boolean(message.diff_staged);
-      finishAssistantBubble(text, true, diffStaged);
+      const staleScope =
+        Boolean(aiRequestScopeKey) &&
+        scopeKeyFor(currentDataScope()) !== aiRequestScopeKey;
+      finishAssistantBubble(text, true, diffStaged, message.presentation ?? null, staleScope);
       aiHistory.push({ role: "assistant", content: text || "已完成。" });
       aiHistory = aiHistory.slice(-12);
       aiRequestId = "";
+      aiRequestScopeKey = "";
       setAiBusy(false);
       if (diffStaged) {
         toast("已生成智能表提案，可在 AI 提案中审阅");

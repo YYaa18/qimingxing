@@ -32,11 +32,10 @@ _RENDER_MODES = ("table", "kanban", "gantt", "dashboard", "gallery")
 class SheetControlViewTool(Tool):
     name = "sheet_control_view"
     description = (
-        "直接操作当前桌面端打开的 AI 智能表界面视图：支持打开指定表格（sheet_path）、按精确行 ID（row_ids）只展示指定数据、"
-        "按列条件（filters）筛选、关键词搜索（search）、列排序（sort）、切换已保存视图（view_id）、"
-        "切换呈现模式（table/kanban/gantt/dashboard/gallery）、聚焦某一行（focus_row_id）"
-        "以及一键清除筛选恢复全部行（action='clear_filter'）。"
-        "不会修改磁盘数据；当用户要求「只展示某些数据 / 筛选 / 过滤 / 排序 / 切换看板 / 恢复全部」时，必须直接调用此工具操作左侧表格。"
+        "临时控制桌面端当前打开的 AI 智能表界面状态：支持打开表格（sheet_path）、按行 ID（row_ids）过滤、"
+        "按列条件（filters）筛选、关键词搜索（search）、排序（sort）、切换已保存视图（view_id）、"
+        "切换呈现模式（table/kanban/gantt/dashboard/gallery）、聚焦行（focus_row_id）及清除筛选（clear_filter）。"
+        "后果：仅改变当前界面展示，不会修改磁盘文件或持久视图；仅询问概念/解释时无需调用，可与查询和分析工具组合使用。"
     )
     default_risk: RiskLevel = "safe"
     concurrency_safe = False
@@ -287,11 +286,9 @@ def _describe_filter_payload(payload: Dict[str, Any]) -> str:
 class SheetSaveViewTool(Tool):
     name = "sheet_save_view"
     description = (
-        "新建、更新或删除本地 AI 智能表（.qtable.json）的持久化筛选视图（如「已改签记录」「高优先级看板」），"
-        "写入表格 views 定义并自动在左侧打开的智能表中刷新且切换到该视图。"
-        "不会修改任何行数据或列结构，落盘前会自动保留快照。"
-        "当用户要求「保存为视图 / 新建一个筛选视图 / 以后方便直接看这些数据 / 删除某个视图」时调用此工具；"
-        "仅临时筛选查看时使用 sheet_control_view。"
+        "新建、更新或删除本地 AI 智能表（.qtable.json）的持久化筛选视图定义，并自动在界面中刷新切换。"
+        "后果：会写入表格的 views 配置（落盘前自动保留快照），不修改行数据或列结构；"
+        "仅需临时查看或用户明确要求「不要保存」时请使用 sheet_control_view。"
     )
     default_risk: RiskLevel = "safe"
     concurrency_safe = False

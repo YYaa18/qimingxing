@@ -90,7 +90,7 @@ final class LiveSheetSurfaceTests: XCTestCase {
             onFetchScripts: { _ in [:] },
             onRunScript: { _, _, _, _, _ in [:] },
             onPromoteScript: { _, _, _, _ in (true, "") },
-            onAskAI: { _, _, _, _, _, _, _ in },
+            onAskAI: { _, _, _, _, _, _, _, _ in },
             onSaveOps: { _, _, _ in (true, "", "r2") },
             onAIFill: { _, _, _, _, _ in (true, "", "p1", 0) },
             onApproveScript: { _, _, _ in (true, "") },

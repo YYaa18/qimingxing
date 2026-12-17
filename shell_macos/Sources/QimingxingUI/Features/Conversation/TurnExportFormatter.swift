@@ -59,9 +59,11 @@ enum TurnExportFormatter {
                 let isDuplicateOfBody = bodyBlockEntries.contains { entry in
                     guard entry.normalizedContent == normalizedCardBody else { return false }
                     if cardTitle.isEmpty { return true }
+                    // Named cards (e.g. "未付金额: 2000 元") must NOT be deduplicated against
+                    // an untitled body paragraph (e.g. "订单金额\n\n2000 元") whose business
+                    // meaning is unknown; only deduplicate when an explicit heading matches.
                     guard let heading = entry.precedingHeading, !heading.isEmpty else {
-                        // Untitled block in prose body (e.g. "摘要\n\n|...|") duplicates a summary card.
-                        return true
+                        return false
                     }
                     return heading.caseInsensitiveCompare(cardTitle) == .orderedSame
                 }

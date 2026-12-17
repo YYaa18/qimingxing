@@ -140,6 +140,25 @@ class SandboxedPluginTool:
 
         from brain.tools.base import ToolResult
 
+        # E2.4 / T13: Fail closed if the plugin was disabled, quarantined,
+        # uninstalled, or had its permissions/epoch changed after this adapter
+        # was captured by an in-flight session or callback.
+        if (
+            not getattr(self._runtime, "enabled", False)
+            or getattr(self._runtime, "status", "") != "active"
+            or getattr(self._runtime, "config_epoch", self.config_epoch) != self.config_epoch
+        ):
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"插件 `{self.plugin_id}` 已停用或授权已变更，"
+                    f"无法继续执行 `{self.name}`。"
+                ),
+                summary="插件已停用或授权已撤销",
+                status="unauthorized",
+                metadata={"error_kind": "unauthorized", "plugin_id": self.plugin_id},
+            )
+
         self._spec.validate_input(arguments)
         raw = await self._bridge.call_tool(self._spec.name, arguments)
         if isinstance(raw, ToolResult):
@@ -727,7 +746,12 @@ class PluginKernel:
                         error=startup_error,
                     )
                     await self._apply_patch(runtime, epoch=runtime.config_epoch)
-                    if runtime.enabled:
+                    if startup_error:
+                        # Legacy grant missing approved_permissions: fail closed and keep
+                        # the re-confirmation warning visible instead of mounting as active.
+                        runtime.status = "disabled"
+                        runtime.error = startup_error
+                    elif runtime.enabled:
                         await self._mount(runtime)
                     else:
                         runtime.status = "disabled"

@@ -79,6 +79,7 @@ typealias SheetAskAIHandler = @MainActor (
     _ baseRevision: String,
     _ prompt: String,
     _ selection: [String: Any],
+    _ dataScope: [String: Any],
     _ activeView: String,
     _ history: [[String: String]]
 ) async -> Void
@@ -251,6 +252,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.isDismantled = true
+        coordinator.aiAssistTask?.cancel()
+        coordinator.aiAssistTask = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "qmxSheet")
         coordinator.parent.bridge.detach(webView: webView)
     }
@@ -264,6 +267,8 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
         private var loadedPath = ""
         private var loadedRevision = ""
         private var appliedTheme = ""
+        var aiAssistTask: Task<Void, Never>? = nil
+        private var activeAIRequestId = ""
 
         init(parent: LiveSheetWebViewRepresentable) {
             self.parent = parent
@@ -341,6 +346,9 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
             case "sheet.toolbar_state":
                 parent.bridge.updateToolbarState(dict)
             case "sheet.open_ai_drawer":
+                if (dict["handled_locally"] as? Bool) == true {
+                    return
+                }
                 let prefill = (dict["prompt"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let toggle = (dict["toggle"] as? Bool) ?? false
@@ -377,13 +385,23 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !path.isEmpty, !rowId.isEmpty else { return }
                 parent.onCancelRowTask?(path, rowId)
+            case "sheet.cancel_ai":
+                let cancelReqId = (dict["request_id"] as? String) ?? ""
+                if cancelReqId.isEmpty || cancelReqId == activeAIRequestId {
+                    aiAssistTask?.cancel()
+                    aiAssistTask = nil
+                    activeAIRequestId = ""
+                }
             case "sheet.ask_ai":
                 let requestId = (dict["request_id"] as? String) ?? ""
                 let prompt = ((dict["prompt"] as? String) ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                let path = (parent.payload["sheet_path"] as? String) ?? ""
-                let revision = (parent.payload["revision"] as? String) ?? ""
+                let path = ((dict["sheet_path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (parent.payload["sheet_path"] as? String) ?? ""
+                let revision = ((dict["base_revision"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (parent.payload["revision"] as? String) ?? ""
                 let selection = (dict["selection"] as? [String: Any]) ?? [:]
+                let dataScope = (dict["data_scope"] as? [String: Any]) ?? [:]
                 let activeView = (dict["active_view"] as? String) ?? ""
                 let rawHistory = (dict["history"] as? [[String: Any]]) ?? []
                 let history: [[String: String]] = rawHistory.compactMap { entry in
@@ -395,7 +413,9 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                     return ["role": role, "content": content]
                 }
                 guard !requestId.isEmpty, !prompt.isEmpty, !path.isEmpty else { return }
-                Task { @MainActor [weak self] in
+                aiAssistTask?.cancel()
+                activeAIRequestId = requestId
+                aiAssistTask = Task { @MainActor [weak self] in
                     guard let self else { return }
                     await self.parent.onAskAI(
                         requestId,
@@ -403,9 +423,14 @@ private struct LiveSheetWebViewRepresentable: NSViewRepresentable {
                         revision,
                         prompt,
                         selection,
+                        dataScope,
                         activeView,
                         history
                     )
+                    if self.activeAIRequestId == requestId {
+                        self.aiAssistTask = nil
+                        self.activeAIRequestId = ""
+                    }
                 }
             case "sheet.refresh_proposals":
                 requestProposals()

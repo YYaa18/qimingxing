@@ -59,18 +59,11 @@ def compact_dispatch_goal(goal: str) -> str:
 class TaskDispatchTool(Tool):
     name = "task_dispatch"
     description = (
-        "把多步、跨工具、耗时的任务派发给隔离后台 Worker 执行，立即返回 task_id。"
-        "Router 不应直接执行 shell、整页抓取或多步写操作；复杂任务必须先走本工具。"
-        "办公文件任务（表格/PDF/Word 核对、按表格序号重命名文件、PDF 合并拆分、生成报告）"
-        "使用 doc_office 能力包；Worker 可使用 doc_match_rename 完成表格键值匹配重命名并生成 CSV 核对报告。"
-        "用户通常只描述业务意图：请从上下文/附件推断输入目录，packs 填 doc_office，"
-        "并把输入目录与期望输出目录一并放进 writable_paths（没有写入授权会被硬拒绝）。"
-        "浏览器自动化使用 browser_auto 能力包：用户说“试一下浏览器/打开网页/操作网页/抓取动态页面/登录后台”"
-        "就必须用它；默认 browser_mode=isolated，只有确实需要用户已登录的主浏览器时才用 live 并提供 allowed_domains。"
-        "用户只说“试一下浏览器”却没给网址时，默认打开 https://example.com 演示标题/截图，不要反问；"
-        "浏览器自动化不依赖看屏或屏幕录制权限，不要因为隐私窗口拒绝。"
-        "禁止用于：简单事实查询、单次联网搜索即可回答的问题、选中文本改写/解释/总结、"
-        "单步日历/提醒/备忘录/文档读取——这些必须在当前对话同步完成。"
+        "将需要后台执行、多步文件加工、本地 Shell（dev_ops）、办公文档批量处理（doc_office）"
+        "或浏览器自动化（browser_auto）的任务委派给隔离后台 Worker，并立即返回 task_id。"
+        "能力与边界：写入本地文件须在 writable_paths 声明允许写入的目录；"
+        "浏览器自动化默认 browser_mode=isolated，仅在需复用已登录主浏览器时使用 live 并指定 allowed_domains，"
+        "且不依赖屏幕录制权限。若用户明确要求留在当前对话且任务仅需前台已有能力，可直接在当前回合完成。"
     )
     default_risk: RiskLevel = "safe"
     parameters_schema = {
@@ -164,6 +157,18 @@ class TaskDispatchTool(Tool):
         }
 
     async def execute(self, arguments: Dict[str, Any], ctx: ToolExecutionContext) -> ToolResult:
+        if getattr(ctx, "forbid_background_handoff", False):
+            return ToolResult(
+                ok=False,
+                output=(
+                    "用户明确要求本轮留在当前对话、不要转后台，因此已阻止派发后台任务。"
+                    "请直接用当前前台已授权工具继续完成；若确需后台独有能力（如 Shell 或多文件批量处理），"
+                    "请向用户说明原因并等待用户确认后再派单。"
+                ),
+                summary="已按用户要求阻止后台派单",
+                status="blocked",
+                metadata={"error_kind": "blocked_by_user_constraint"},
+            )
         runner = _runner(ctx)
         if runner is None or not hasattr(runner, "submit"):
             return ToolResult(ok=False, output="后台 Worker 未就绪。", summary="Worker 未挂载", status="error")

@@ -12,8 +12,8 @@ BUNDLE_DIR = (
 )
 BUNDLE = BUNDLE_DIR / "index.html"
 # v2.4 Smart Sheet + Workbook single-file bundle. Keep a raw-byte ceiling so
-# generated assets cannot silently balloon; 336 KiB leaves modest headroom.
-MAX_RAW_BYTES = 336 * 1024
+# generated assets cannot silently balloon; 368 KiB leaves headroom for E4 presentation UI.
+MAX_RAW_BYTES = 368 * 1024
 
 
 def test_sheet_web_bundle_is_committed_and_under_raw_budget() -> None:

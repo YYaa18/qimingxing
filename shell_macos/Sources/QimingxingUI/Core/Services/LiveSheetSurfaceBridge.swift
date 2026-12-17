@@ -230,13 +230,26 @@ final class LiveSheetSurfaceBridge: ObservableObject {
         ])
     }
 
-    func sendAIDone(requestId: String, text: String, diffStaged: Bool) {
-        sendToSheet([
+    func sendAIDone(
+        requestId: String,
+        text: String,
+        diffStaged: Bool,
+        presentation: [String: Any]? = nil,
+        revision: String = ""
+    ) {
+        var payload: [String: Any] = [
             "type": "sheet.ai_done",
             "request_id": requestId,
             "text": text,
             "diff_staged": diffStaged,
-        ])
+        ]
+        if !revision.isEmpty {
+            payload["revision"] = revision
+        }
+        if let presentation {
+            payload["presentation"] = presentation
+        }
+        sendToSheet(payload)
     }
 
     func sendAIError(requestId: String, message: String) {
@@ -245,6 +258,10 @@ final class LiveSheetSurfaceBridge: ObservableObject {
             "request_id": requestId,
             "message": message,
         ])
+    }
+
+    func toggleAIPanel() {
+        sendToSheet(["type": "sheet.toggle_ai_panel"])
     }
 
     func sendSaveResult(ok: Bool, message: String, revision: String) {
