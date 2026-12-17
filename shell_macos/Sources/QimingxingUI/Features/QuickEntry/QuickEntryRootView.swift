@@ -139,7 +139,12 @@ struct QuickEntryRootView: View {
     private var isPromoteDrawerVisible: Bool { effectiveDrawer == .promote }
     private var isFilesDrawerVisible: Bool { effectiveDrawer == .files && inputState.totalAttachedFileCount > 0 }
 
-    var body: some View {
+    // Keep the lifecycle modifiers in their original nesting order. These
+    // opaque View boundaries keep older Swift compilers from inferring the
+    // entire surface and all observer closures as one generic expression.
+    var body: some View { panelWithDrawerObservers }
+
+    private var panelContent: some View {
         ZStack {
             QMXTheme.surface
 
@@ -168,221 +173,241 @@ struct QuickEntryRootView: View {
                 value: inputState.isWorkspaceWingOpen
             )
         }
-        .frame(
-            width: QuickEntryLayout.chatWidth + (inputState.isWorkspaceWingOpen ? QuickEntryLayout.wingWidth : 0)
-        )
-        .frame(maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous))
-        .overlay(alignment: .top) {
-            if colorScheme == .dark {
-                LinearGradient(
-                    colors: [QMXTheme.canvasTopHighlight, .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
+    }
+
+    private var panelChrome: some View {
+        panelContent
+            .frame(
+                width: QuickEntryLayout.chatWidth + (inputState.isWorkspaceWingOpen ? QuickEntryLayout.wingWidth : 0)
+            )
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous))
+            .overlay(alignment: .top) {
+                if colorScheme == .dark {
+                    LinearGradient(
+                        colors: [QMXTheme.canvasTopHighlight, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 1.5)
+                    .clipShape(RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous))
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(HairlineBorderOverlay(cornerRadius: QMXTheme.commandRadius))
+            .overlay(
+                AmbientRimLight(
+                    isActive: brainClient.isGenerating,
+                    cornerRadius: QMXTheme.commandRadius
                 )
-                .frame(height: 1.5)
-                .clipShape(RoundedRectangle(cornerRadius: QMXTheme.commandRadius, style: .continuous))
-                .allowsHitTesting(false)
-            }
-        }
-        .overlay(HairlineBorderOverlay(cornerRadius: QMXTheme.commandRadius))
-        .overlay(
-            AmbientRimLight(
-                isActive: brainClient.isGenerating,
-                cornerRadius: QMXTheme.commandRadius
             )
-        )
-        .overlay {
-            if isDropTargeted {
-                dropTargetOverlay
+            .overlay {
+                if isDropTargeted {
+                    dropTargetOverlay
+                }
             }
-        }
-        .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleFileDrop(providers)
-        }
-        .ignoresSafeArea()
-        .scaleEffect(appeared ? 1.0 : 0.96)
-        .opacity(appeared ? 1.0 : 0.0)
-        .onAppear { handleAppear() }
-        .onDisappear { removeContextPickerKeyMonitor() }
-        .onReceive(brainClient.$messages) { messages in
-            cachedLatestTurn = ConversationTurnProjection.latestTurn(
-                from: messages,
-                workspaceStore: workspaceStore,
-                currentThreadId: brainClient.currentThreadId
-            )
-            if hasAnswer && foldedStatusSummary == nil, let started = turnStartedAt {
-                let elapsed = max(0.1, Date().timeIntervalSince(started))
-                let summary = Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
-                if reduceMotion || QMXTheme.isHeadlessDump {
-                    foldedStatusSummary = summary
-                } else {
-                    withAnimation(.easeOut(duration: 0.16)) {
+            .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+                handleFileDrop(providers)
+            }
+            .ignoresSafeArea()
+            .scaleEffect(appeared ? 1.0 : 0.96)
+            .opacity(appeared ? 1.0 : 0.0)
+    }
+
+    private var panelWithConversationObservers: some View {
+        panelChrome
+            .onAppear { handleAppear() }
+            .onDisappear { removeContextPickerKeyMonitor() }
+            .onReceive(brainClient.$messages) { messages in
+                cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                    from: messages,
+                    workspaceStore: workspaceStore,
+                    currentThreadId: brainClient.currentThreadId
+                )
+                if hasAnswer && foldedStatusSummary == nil, let started = turnStartedAt {
+                    let elapsed = max(0.1, Date().timeIntervalSince(started))
+                    let summary = Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
+                    if reduceMotion || QMXTheme.isHeadlessDump {
                         foldedStatusSummary = summary
+                    } else {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            foldedStatusSummary = summary
+                        }
                     }
                 }
             }
-        }
-        .onChange(of: workspaceStore.activeBrainThreadID) { _ in
-            showEarlierTurnsDrawer = false
-            isReasoningExpanded = false
-            recalledHistoryCursor = nil
-            cachedLatestTurn = ConversationTurnProjection.latestTurn(
-                from: brainClient.messages,
-                workspaceStore: workspaceStore,
-                currentThreadId: brainClient.currentThreadId
-            )
-            syncDraftFromKernel()
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onReceive(brainClient.$currentThreadId) { _ in
-            cachedLatestTurn = ConversationTurnProjection.latestTurn(
-                from: brainClient.messages,
-                workspaceStore: workspaceStore,
-                currentThreadId: brainClient.currentThreadId
-            )
-        }
-        .onChange(of: workspaceStore.items) { _ in
-            cachedLatestTurn = ConversationTurnProjection.latestTurn(
-                from: brainClient.messages,
-                workspaceStore: workspaceStore,
-                currentThreadId: brainClient.currentThreadId
-            )
-        }
-        .onChange(of: workspaceStore.composerDrafts) { _ in
-            syncDraftFromKernel()
-        }
-        .onChange(of: brainClient.toolStatusText) { newStatus in
-            let trimmed = newStatus.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                lastToolLabel = trimmed
-            }
-        }
-        .onChange(of: chatHeight) { height in
-            onDesiredHeightChange(height, false)
-        }
-        .onChange(of: cardsContentHeight) { _ in
-            if !brainClient.isGenerating {
-                turnPeakHeight = naturalAnswerChatHeight
+            .onChange(of: workspaceStore.activeBrainThreadID) { _ in
+                showEarlierTurnsDrawer = false
+                isReasoningExpanded = false
+                recalledHistoryCursor = nil
+                cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                    from: brainClient.messages,
+                    workspaceStore: workspaceStore,
+                    currentThreadId: brainClient.currentThreadId
+                )
+                syncDraftFromKernel()
                 onDesiredHeightChange(chatHeight, true)
             }
-        }
-        .onChange(of: brainClient.isGenerating) { generating in
-            if generating {
-                answerRevealFinished = QMXTheme.isHeadlessDump
-                caughtUpAnswerCount = -1
-                if turnStartedAt == nil {
-                    turnStartedAt = Date()
-                }
-                if !hasAnswer {
-                    turnPeakHeight = 0
-                    foldedStatusSummary = nil
-                }
-                onDesiredHeightChange(chatHeight, false)
-            } else {
-                inputState.focusRequestToken = UUID()
+            .onReceive(brainClient.$currentThreadId) { _ in
+                cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                    from: brainClient.messages,
+                    workspaceStore: workspaceStore,
+                    currentThreadId: brainClient.currentThreadId
+                )
             }
-            if !inputState.isExpanded {
-                onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
-            } else if reduceMotion || QMXTheme.isHeadlessDump {
-                answerRevealFinished = true
-                if !generating {
+            .onChange(of: workspaceStore.items) { _ in
+                cachedLatestTurn = ConversationTurnProjection.latestTurn(
+                    from: brainClient.messages,
+                    workspaceStore: workspaceStore,
+                    currentThreadId: brainClient.currentThreadId
+                )
+            }
+            .onChange(of: workspaceStore.composerDrafts) { _ in
+                syncDraftFromKernel()
+            }
+    }
+
+    private var panelWithSizingObservers: some View {
+        panelWithConversationObservers
+            .onChange(of: brainClient.toolStatusText) { newStatus in
+                let trimmed = newStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    lastToolLabel = trimmed
+                }
+            }
+            .onChange(of: chatHeight) { height in
+                onDesiredHeightChange(height, false)
+            }
+            .onChange(of: cardsContentHeight) { _ in
+                if !brainClient.isGenerating {
                     turnPeakHeight = naturalAnswerChatHeight
+                    onDesiredHeightChange(chatHeight, true)
                 }
-                onDesiredHeightChange(chatHeight, !generating)
-            } else {
-                completeRevealIfReady()
             }
-        }
-        .onChange(of: inputState.isExpanded) { expanded in
-            if !expanded {
+            .onChange(of: brainClient.isGenerating) { generating in
+                if generating {
+                    answerRevealFinished = QMXTheme.isHeadlessDump
+                    caughtUpAnswerCount = -1
+                    if turnStartedAt == nil {
+                        turnStartedAt = Date()
+                    }
+                    if !hasAnswer {
+                        turnPeakHeight = 0
+                        foldedStatusSummary = nil
+                    }
+                    onDesiredHeightChange(chatHeight, false)
+                } else {
+                    inputState.focusRequestToken = UUID()
+                }
+                if !inputState.isExpanded {
+                    onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
+                } else if reduceMotion || QMXTheme.isHeadlessDump {
+                    answerRevealFinished = true
+                    if !generating {
+                        turnPeakHeight = naturalAnswerChatHeight
+                    }
+                    onDesiredHeightChange(chatHeight, !generating)
+                } else {
+                    completeRevealIfReady()
+                }
+            }
+            .onChange(of: inputState.isExpanded) { expanded in
+                if !expanded {
+                    turnPeakHeight = 0
+                    turnStartedAt = nil
+                    lastToolLabel = ""
+                    foldedStatusSummary = nil
+                    isReasoningExpanded = false
+                    onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
+                }
+            }
+    }
+
+    private var panelWithDraftObservers: some View {
+        panelWithSizingObservers
+            .onChange(of: inputState.layoutToken) { _ in
+                onDesiredHeightChange(chatHeight, false)
+            }
+            .onChange(of: latestTurn?.id) { _ in
+                answerContentHeight = 0
+                cardsContentHeight = 0
                 turnPeakHeight = 0
-                turnStartedAt = nil
+                answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
+                caughtUpAnswerCount = -1
+                copiedAnswer = false
+                promotedAnswer = false
+                showSourcesDrawer = false
+                isReasoningExpanded = false
+                answerRating = nil
+                turnStartedAt = brainClient.isGenerating ? Date() : nil
                 lastToolLabel = ""
                 foldedStatusSummary = nil
-                isReasoningExpanded = false
-                onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
+                scrollController.resetForNewTurn()
+                onDesiredHeightChange(chatHeight, false)
             }
-        }
-        .onChange(of: inputState.layoutToken) { _ in
-            onDesiredHeightChange(chatHeight, false)
-        }
-        .onChange(of: latestTurn?.id) { _ in
-            answerContentHeight = 0
-            cardsContentHeight = 0
-            turnPeakHeight = 0
-            answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
-            caughtUpAnswerCount = -1
-            copiedAnswer = false
-            promotedAnswer = false
-            showSourcesDrawer = false
-            isReasoningExpanded = false
-            answerRating = nil
-            turnStartedAt = brainClient.isGenerating ? Date() : nil
-            lastToolLabel = ""
-            foldedStatusSummary = nil
-            scrollController.resetForNewTurn()
-            onDesiredHeightChange(chatHeight, false)
-        }
-        .onChange(of: answerFontSize) { _ in
-            answerContentHeight = 0
-            cardsContentHeight = 0
-            turnPeakHeight = 0
-        }
-        .onChange(of: inputState.text) { _ in
-            if !isApplyingHistoryRecall {
-                recalledHistoryCursor = nil
+            .onChange(of: answerFontSize) { _ in
+                answerContentHeight = 0
+                cardsContentHeight = 0
+                turnPeakHeight = 0
             }
-            persistDraftToKernel()
-            onDesiredHeightChange(chatHeight, false)
-        }
-        .onChange(of: inputState.stagedAttachments) { _ in
-            if inputState.totalAttachedFileCount == 0 && activeDrawer == .files {
-                activeDrawer = .none
+            .onChange(of: inputState.text) { _ in
+                if !isApplyingHistoryRecall {
+                    recalledHistoryCursor = nil
+                }
+                persistDraftToKernel()
+                onDesiredHeightChange(chatHeight, false)
             }
-            persistDraftToKernel()
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: inputState.contextRefs) { _ in
-            persistDraftToKernel()
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: inputState.selectedSkillIDs) { _ in
-            persistDraftToKernel()
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: activeDrawer) { nextDrawer in
-            let isPalette = nextDrawer == .skill || nextDrawer == .contextPicker
-            inputState.isPaletteDrawerOpen = isPalette
-            if !isPalette { removeContextPickerKeyMonitor() }
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: showSourcesDrawer) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: showEarlierTurnsDrawer) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: isReasoningExpanded) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: inputState.linkedLiveDoc) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: inputState.uploadingNames.count) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: brainClient.errorBannerText) { _ in
-            onDesiredHeightChange(chatHeight, true)
-        }
-        .onChange(of: latestTurn?.media.map(\.mediaId)) { _ in
-            guard !MediaViewerWindowController.shared.isVisible else { return }
-            guard inputState.isWorkspaceWingOpen else { return }
-            guard let turn = latestTurn, !turn.media.isEmpty else { return }
-            let viewer = MediaViewerModel.shared
-            guard viewer.contextLabel == "本轮回答", !viewer.items.isEmpty else { return }
-            viewer.offerPending(items: turn.media, title: turn.prompt)
-        }
+            .onChange(of: inputState.stagedAttachments) { _ in
+                if inputState.totalAttachedFileCount == 0 && activeDrawer == .files {
+                    activeDrawer = .none
+                }
+                persistDraftToKernel()
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: inputState.contextRefs) { _ in
+                persistDraftToKernel()
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: inputState.selectedSkillIDs) { _ in
+                persistDraftToKernel()
+                onDesiredHeightChange(chatHeight, true)
+            }
+    }
+
+    private var panelWithDrawerObservers: some View {
+        panelWithDraftObservers
+            .onChange(of: activeDrawer) { nextDrawer in
+                let isPalette = nextDrawer == .skill || nextDrawer == .contextPicker
+                inputState.isPaletteDrawerOpen = isPalette
+                if !isPalette { removeContextPickerKeyMonitor() }
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: showSourcesDrawer) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: showEarlierTurnsDrawer) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: isReasoningExpanded) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: inputState.linkedLiveDoc) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: inputState.uploadingNames.count) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: brainClient.errorBannerText) { _ in
+                onDesiredHeightChange(chatHeight, true)
+            }
+            .onChange(of: latestTurn?.media.map(\.mediaId)) { _ in
+                guard !MediaViewerWindowController.shared.isVisible else { return }
+                guard inputState.isWorkspaceWingOpen else { return }
+                guard let turn = latestTurn, !turn.media.isEmpty else { return }
+                let viewer = MediaViewerModel.shared
+                guard viewer.contextLabel == "本轮回答", !viewer.items.isEmpty else { return }
+                viewer.offerPending(items: turn.media, title: turn.prompt)
+            }
     }
 
     // MARK: - Lifecycle & Drop

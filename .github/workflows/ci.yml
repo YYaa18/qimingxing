@@ -113,14 +113,20 @@ jobs:
       - name: Build debug shell
         run: swift build --package-path shell_macos
       - name: Render offscreen snapshots
+        id: snapshots
         run: |
-          mkdir -p /tmp/qmx-ui
-          ./shell_macos/.build/debug/Qimingxing --dump-ui /tmp/qmx-ui --no-panel-lifecycle
-          test "$(ls /tmp/qmx-ui/*.png | wc -l | tr -d ' ')" = "76"
+          set -euo pipefail
+          snapshot_dir="$(mktemp -d "$RUNNER_TEMP/qmx-ui.XXXXXX")"
+          printf 'directory=%s\n' "$snapshot_dir" >> "$GITHUB_OUTPUT"
+          ./shell_macos/.build/debug/Qimingxing --dump-ui "$snapshot_dir" --no-panel-lifecycle
+          find "$snapshot_dir" -maxdepth 1 -type f -name '*.png' -size +0c -exec basename {} \; \
+            | LC_ALL=C sort > "$RUNNER_TEMP/qmx-ui-actual.txt"
+          diff -u .github/workflows/ui-snapshot-filenames.txt "$RUNNER_TEMP/qmx-ui-actual.txt"
       - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.snapshots.outputs.directory != '' }}
         with:
           name: ui-snapshots
-          path: /tmp/qmx-ui/*.png
+          path: ${{ steps.snapshots.outputs.directory }}/*.png
 
   package-smoke:
     runs-on: macos-15
