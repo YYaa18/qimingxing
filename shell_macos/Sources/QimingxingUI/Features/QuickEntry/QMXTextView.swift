@@ -8,11 +8,64 @@ final class QMXTextView: NSTextView {
     var onEscape: (() -> Void)?
     var onKeyCommand: ((ComposerPaletteKey) -> Bool)?
     var onPasteImage: ((Data) -> Void)?
+    /// Fired only when the user explicitly types `@` or `/` at a valid word boundary
+    /// (never on paste, undo/redo, or programmatic text assignment).
+    var onExplicitPaletteTrigger: ((ComposerPaletteMode) -> Void)?
+    /// Fired when the user clicks the locked draft while a palette drawer is open.
+    var onLockedClick: (() -> Void)?
+    private var isPasting: Bool = false
+    /// When true (e.g. `/` or `@` drawer is open), block all focus, key, and paste routing
+    /// so the auxiliary search field is the sole input target.
+    var isInputLocked: Bool = false {
+        didSet {
+            isEditable = !isInputLocked
+            if isInputLocked, window?.firstResponder === self {
+                stopCaretBlink()
+                window?.makeFirstResponder(nil)
+            }
+            needsDisplay = true
+        }
+    }
     var placeholder: String = "" {
         didSet { needsDisplay = true }
     }
 
+    /// Determines whether an explicitly typed character should open the `@` or `/` palette.
+    /// Only single-character `@` or `/` at index 0 or immediately following whitespace triggers.
+    static func explicitPaletteTriggerMode(
+        forInsertedText inserted: String,
+        in currentText: String,
+        atUTF16Location location: Int
+    ) -> ComposerPaletteMode? {
+        let mode: ComposerPaletteMode
+        if inserted == "@" {
+            mode = .resourceMention
+        } else if inserted == "/" {
+            mode = .skillInvocation
+        } else {
+            return nil
+        }
+        guard location >= 0 else { return nil }
+        if location == 0 {
+            return mode
+        }
+        let utf16 = currentText.utf16
+        guard location <= utf16.count,
+              let endIdx = utf16.index(utf16.startIndex, offsetBy: location, limitedBy: utf16.endIndex),
+              let scalarEnd = endIdx.samePosition(in: currentText),
+              scalarEnd > currentText.startIndex
+        else {
+            return nil
+        }
+        let preceding = currentText[currentText.index(before: scalarEnd)]
+        guard preceding.isWhitespace else { return nil }
+        return mode
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isInputLocked, window?.firstResponder === self else {
+            return false
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.contains(.command),
               let key = event.charactersIgnoringModifiers?.lowercased()
@@ -45,6 +98,7 @@ final class QMXTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !isInputLocked else { return }
         if hasMarkedText() {
             super.keyDown(with: event)
             return
@@ -185,6 +239,7 @@ final class QMXTextView: NSTextView {
     }
 
     override func becomeFirstResponder() -> Bool {
+        guard !isInputLocked else { return false }
         let accepted = super.becomeFirstResponder()
         if accepted { startCaretBlink() }
         return accepted
@@ -196,6 +251,10 @@ final class QMXTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if isInputLocked {
+            onLockedClick?()
+            return
+        }
         super.mouseDown(with: event)
         startCaretBlink()
     }
@@ -243,7 +302,32 @@ final class QMXTextView: NSTextView {
         }
     }
 
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard !isInputLocked else { return }
+        if !isPasting,
+           !hasMarkedText(),
+           undoManager?.isUndoing != true,
+           undoManager?.isRedoing != true,
+           let raw = (string as? String) ?? (string as? NSAttributedString)?.string {
+            let location = replacementRange.location == NSNotFound
+                ? selectedRange().location
+                : replacementRange.location
+            if let mode = Self.explicitPaletteTriggerMode(
+                forInsertedText: raw,
+                in: self.string,
+                atUTF16Location: location
+            ) {
+                onExplicitPaletteTrigger?(mode)
+                return
+            }
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
     override func paste(_ sender: Any?) {
+        guard !isInputLocked, window?.firstResponder === self else { return }
+        isPasting = true
+        defer { isPasting = false }
         let pb = NSPasteboard.general
         if let img = NSImage(pasteboard: pb),
            let tiff = img.tiffRepresentation,
@@ -253,6 +337,14 @@ final class QMXTextView: NSTextView {
             return
         }
         super.paste(sender)
+        scrollRangeToVisible(selectedRange())
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard !isInputLocked, window?.firstResponder === self else { return }
+        isPasting = true
+        defer { isPasting = false }
+        super.pasteAsPlainText(sender)
         scrollRangeToVisible(selectedRange())
     }
 }

@@ -4,12 +4,23 @@ private struct QMXTopLeadingClearanceKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+private struct QMXBackgroundInputLockedKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
 extension EnvironmentValues {
     /// Leading inset injected by the window shell for whichever top bar sits in
     /// the top-left corner while the left sidebar is collapsed.
     var qmxTopLeadingClearance: CGFloat {
         get { self[QMXTopLeadingClearanceKey.self] }
         set { self[QMXTopLeadingClearanceKey.self] = newValue }
+    }
+
+    /// True while a modal overlay (e.g. Workspace ⌘K command palette) is presented
+    /// and background text composers must not accept focus, key equivalents, or paste.
+    var qmxBackgroundInputLocked: Bool {
+        get { self[QMXBackgroundInputLockedKey.self] }
+        set { self[QMXBackgroundInputLockedKey.self] = newValue }
     }
 }
 

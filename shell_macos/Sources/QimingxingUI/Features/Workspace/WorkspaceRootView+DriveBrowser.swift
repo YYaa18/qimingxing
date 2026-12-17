@@ -16,6 +16,22 @@ enum DriveSortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Search state is independent for every library, including subtabs of a space.
+struct WorkspaceDriveSearchState {
+    private var queries: [WorkspaceFilter: String] = [:]
+
+    subscript(library: WorkspaceFilter) -> String {
+        get { queries[library] ?? "" }
+        set {
+            if newValue.isEmpty {
+                queries.removeValue(forKey: library)
+            } else {
+                queries[library] = newValue
+            }
+        }
+    }
+}
+
 enum DriveFolderFilterPolicy {
     static func effectiveID(
         filter: WorkspaceFilter,
@@ -302,6 +318,16 @@ extension WorkspaceRootView {
                 isLocked: folderStore.isItemLocked(entry.id)
             )
         }
+    }
+
+    var driveSearch: String { driveSearchState[filter] }
+
+    private func driveSearchBinding(for library: WorkspaceFilter) -> Binding<String> {
+        // Capture the library value, not self.filter, for writes from outgoing views.
+        Binding(
+            get: { driveSearchState[library] },
+            set: { driveSearchState[library] = $0 }
+        )
     }
 
     var visibleDriveFolders: [VirtualFolder] {
@@ -667,6 +693,7 @@ extension WorkspaceRootView {
     var driveBrowserToolbar: some View {
         let crumbs = folderStore.breadcrumbs(for: currentDriveFolderID)
         let subTabs = driveSubTabsForCurrentSpace
+        let searchText = driveSearchBinding(for: filter)
 
         return QMXResponsiveBar(height: QMXTheme.topbarHeight, leadingBase: 20, trailingPadding: 20) { widthClass in
             HStack(spacing: widthClass == .compact ? 8 : 10) {
@@ -695,6 +722,14 @@ extension WorkspaceRootView {
                             Text(driveRootTitle)
                                 .font(.system(size: 13, weight: crumbs.isEmpty ? .semibold : .medium))
                                 .foregroundStyle(crumbs.isEmpty ? QMXTheme.textPrimary : QMXTheme.textSecondary)
+                            if filter == .sheets, crumbs.isEmpty,
+                               !searchText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                let matches = visibleDriveFolders.count + visibleDriveFiles.count
+                                Text("\(matches) 项匹配 · 共 \(countFor(.sheets))")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(matches == 0 ? QMXTheme.textSecondary : QMXTheme.accent)
+                                    .monospacedDigit()
+                            }
                         }
                         .padding(.horizontal, 8)
                         .frame(height: 26)
@@ -763,7 +798,7 @@ extension WorkspaceRootView {
             // Compact search popover sits beside the sort/view island when width < 440pt
             if widthClass == .compact {
                 QMXAdaptiveSearchControl(
-                    text: $driveSearch,
+                    text: searchText,
                     placeholder: "搜索…",
                     widthClass: .compact
                 )
@@ -777,19 +812,21 @@ extension WorkspaceRootView {
                         Image(systemName: "magnifyingglass")
                             .font(QMXTypography.caption)
                             .foregroundStyle(QMXTheme.textTertiary)
-                        TextField("搜索…", text: $driveSearch)
+                        TextField("搜索…", text: searchText)
                             .textFieldStyle(.plain)
                             .font(QMXTypography.body)
                             .foregroundStyle(QMXTheme.textPrimary)
-                        if !driveSearch.isEmpty {
+                        if !searchText.wrappedValue.isEmpty {
                             Button {
-                                driveSearch = ""
+                                searchText.wrappedValue = ""
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(QMXTypography.caption)
                                     .foregroundStyle(QMXTheme.textTertiary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("清除搜索")
+                            .help("清除搜索")
                         }
                     }
                     .padding(.leading, 10)
@@ -878,7 +915,8 @@ extension WorkspaceRootView {
                 .popover(isPresented: $showNewFolderPopover, arrowEdge: .bottom) {
                     newFolderPopoverContent
                 }
-                .help("新建文件或文件夹")
+                .accessibilityLabel(filter == .sheets ? "新建表格或文件夹" : "新建文件或文件夹")
+                .help(filter == .sheets ? "在当前目录新建表格或文件夹" : "在当前目录新建文件或文件夹")
             }
             }
         }
@@ -928,11 +966,20 @@ extension WorkspaceRootView {
                     .font(QMXTypography.label)
                     .fontWeight(active ? .semibold : .medium)
                     .foregroundStyle(active ? QMXTheme.textPrimary : (isHovered ? QMXTheme.textPrimary.opacity(0.88) : QMXTheme.textSecondary))
-                if showCount && active && count > 0 {
-                    Text("\(count)")
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .monospacedDigit()
+                let isSearching = !driveSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if showCount && active && (count > 0 || isSearching) {
+                    if isSearching {
+                        let matchCount = visibleDriveFolders.count + visibleDriveFiles.count
+                        Text("\(matchCount) 项匹配 · 共 \(count)")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(matchCount == 0 ? QMXTheme.textSecondary : QMXTheme.accent)
+                            .monospacedDigit()
+                    } else {
+                        Text("\(count)")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .monospacedDigit()
+                    }
                 }
             }
             .padding(.horizontal, 11)
@@ -1114,10 +1161,12 @@ extension WorkspaceRootView {
     }
 
     private var driveEmptyState: some View {
+        let searchText = driveSearchBinding(for: filter)
+        let isSearching = !searchText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let emptyTitle: String
         let emptyMessage: String
         let primaryAction: String
-        if !driveSearch.isEmpty {
+        if isSearching {
             emptyTitle = "没有匹配结果"
             emptyMessage = "试试更短的关键词，或清除搜索查看全部内容。"
             primaryAction = "清除搜索"
@@ -1150,9 +1199,9 @@ extension WorkspaceRootView {
                 .foregroundStyle(QMXTheme.textSecondary)
 
             HStack(spacing: 8) {
-                if !driveSearch.isEmpty {
+                if isSearching {
                     Button("清除搜索") {
-                        driveSearch = ""
+                        searchText.wrappedValue = ""
                     }
                     .buttonStyle(.qmxSecondary)
                 } else {

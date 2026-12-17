@@ -71,6 +71,141 @@ extension WorkspaceRootView {
         }.count
     }
 
+    var narrowSidebarOverlay: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    sidebarState.closeNarrowDrawer()
+                }
+                .accessibilityHidden(true)
+
+            filterSidebar
+                .padding(.leading, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+                .ignoresSafeArea(.container, edges: .top)
+                .transition(QMXMotion.drawerTransition(edge: .leading, reduceMotion: reduceMotion))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .clipped()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("工作区导航")
+    }
+
+    private func sidebarFocus(
+        _ target: WorkspaceSidebarFocusTarget,
+        label: String
+    ) -> WorkspaceSidebarFocusModifier {
+        WorkspaceSidebarFocusModifier(
+            active: isNarrowSidebarModalVisible,
+            target: target,
+            label: label,
+            selected: (narrowSidebarFocus ?? .space(filter.primarySpace)) == target,
+            enabled: narrowSidebarFocusOrder.contains(target),
+            onActivate: {
+                guard isNarrowSidebarModalVisible, !showQuickJump, !showShortcutCheatSheet,
+                      narrowSidebarFocusOrder.contains(target) else { return }
+                narrowSidebarFocus = target
+                activateNarrowSidebarTarget()
+            },
+            onNavigationKey: handleNarrowSidebarNavigationKey
+        )
+    }
+
+    private var narrowSidebarFocusOrder: [WorkspaceSidebarFocusTarget] {
+        WorkspaceSidebarFocusTarget.order(
+            canGoBack: canNavigateBack,
+            canGoForward: canNavigateForward,
+            taskIDs: recentAgentTasks.map(\.id)
+        )
+    }
+
+    func updateNarrowSidebarFocus(opened: Bool) {
+        if opened {
+            guard !showQuickJump, !showShortcutCheatSheet else {
+                sidebarState.closeNarrowDrawer()
+                return
+            }
+            if let window = sidebarState.narrowFocusOrigin?.window, window.isKeyWindow {
+                window.makeFirstResponder(nil)
+            }
+            narrowSidebarFocus = .space(filter.primarySpace)
+        } else {
+            narrowSidebarFocus = nil
+            let origin = sidebarState.narrowFocusOrigin
+            sidebarState.narrowFocusOrigin = nil
+            DispatchQueue.main.async {
+                guard !isNarrowSidebarModalVisible, !showQuickJump, !showShortcutCheatSheet else { return }
+                origin?.restore()
+            }
+        }
+    }
+
+    private func handleNarrowSidebarNavigationKey(_ event: NSEvent) -> Bool {
+        guard isNarrowSidebarModalVisible, !showQuickJump, !showShortcutCheatSheet else { return false }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch event.keyCode {
+        case 53 where flags.isEmpty: // Escape
+            sidebarState.closeNarrowDrawer()
+        case 48 where flags.isEmpty || flags == .shift: // Tab / Shift–Tab
+            narrowSidebarFocus = WorkspaceSidebarFocusTarget.advance(
+                from: narrowSidebarFocus ?? .space(filter.primarySpace),
+                in: narrowSidebarFocusOrder,
+                backwards: flags.contains(.shift)
+            )
+        case 36 where flags.isEmpty, 49 where flags.isEmpty, 76 where flags.isEmpty:
+            activateNarrowSidebarTarget()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func selectSidebarSpace(_ space: WorkspaceFilter) {
+        if space.usesDriveBrowser { showDriveBrowser = true }
+        if space == .workers { activeWorkerRoute = nil }
+        filter = space
+        sidebarState.closeNarrowDrawer()
+    }
+
+    private func selectSidebarTask(_ taskID: String) {
+        markAgentTaskSeen(taskID)
+        navigate(to: .tasks, selecting: taskID)
+        sidebarState.closeNarrowDrawer()
+    }
+
+    private func activateNarrowSidebarTarget() {
+        let order = narrowSidebarFocusOrder
+        let target = narrowSidebarFocus.flatMap { order.contains($0) ? $0 : nil } ?? .space(filter.primarySpace)
+        switch target {
+        case .back:
+            navigateBack()
+            sidebarState.closeNarrowDrawer()
+        case .forward:
+            navigateForward()
+            sidebarState.closeNarrowDrawer()
+        case .close:
+            sidebarState.closeNarrowDrawer()
+        case .quickJump:
+            Task { await openQuickJump() }
+        case let .space(space):
+            selectSidebarSpace(space)
+        case let .task(taskID):
+            selectSidebarTask(taskID)
+        case .settings:
+            sidebarState.closeNarrowDrawer()
+            NotificationCenter.default.post(name: .qmxOpenSettings, object: nil)
+        case .trash:
+            sidebarState.closeNarrowDrawer()
+            showTrashSheet = true
+            Task { await loadTrashItems() }
+        case .shortcuts:
+            showShortcutCheatSheet = true
+            sidebarState.closeNarrowDrawer()
+        }
+    }
+
     var filterSidebar: some View {
         let quickJumpHovered = hoveredSidebarItemID == "util:quickjump"
         let backHovered = hoveredSidebarItemID == "util:nav_back"
@@ -83,6 +218,7 @@ extension WorkspaceRootView {
 
                 Button {
                     navigateBack()
+                    sidebarState.closeNarrowDrawer()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12.5, weight: .semibold))
@@ -105,9 +241,11 @@ extension WorkspaceRootView {
                 }
                 .help("返回上一页 (⌘[)")
                 .accessibilityLabel("返回上一页")
+                .modifier(sidebarFocus(.back, label: "返回上一页"))
 
                 Button {
                     navigateForward()
+                    sidebarState.closeNarrowDrawer()
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12.5, weight: .semibold))
@@ -130,6 +268,23 @@ extension WorkspaceRootView {
                 }
                 .help("前进下一页 (⌘])")
                 .accessibilityLabel("前进下一页")
+                .modifier(sidebarFocus(.forward, label: "前进下一页"))
+
+                if isNarrowSidebarModalVisible {
+                    Button {
+                        sidebarState.closeNarrowDrawer()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭侧栏导航")
+                    .help("关闭侧栏导航 (Esc)")
+                    .modifier(sidebarFocus(.close, label: "关闭侧栏导航"))
+                }
             }
             .padding(.leading, max(QMXTheme.collapsedSidebarLeadingClearance, sidebarState.collapsedLeadingClearance) - 8)
             .padding(.trailing, 10)
@@ -182,74 +337,86 @@ extension WorkspaceRootView {
                 updateSidebarHover("util:quickjump", isHovered: inside)
             }
             .help("全局命令面板与跳转 (⌘K)")
+            .modifier(sidebarFocus(.quickJump, label: "快速跳转"))
             .padding(.horizontal, 10)
             .padding(.top, 10)
             .padding(.bottom, 6)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // Primary Daily Anchor (⌘1)
-                    filterRow(.today, shortcutIndex: 1)
-                        .padding(.top, 4)
+            ScrollViewReader { sidebarScroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Primary Daily Anchor (⌘1)
+                        filterRow(.today, shortcutIndex: 1)
+                            .padding(.top, 4)
 
-                    // Workspace Spaces (⌘2 – ⌘6)
-                    Text("工作空间")
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 14)
-                        .padding(.bottom, 5)
+                        // Workspace Spaces (⌘2 – ⌘6)
+                        Text("工作空间")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 14)
+                            .padding(.bottom, 5)
 
-                    VStack(spacing: 2) {
-                        filterRow(.veins, shortcutIndex: 2)
-                        filterRow(.docs, shortcutIndex: 3)
-                        filterRow(.sheets, shortcutIndex: 4)
-                        filterRow(.conversations, shortcutIndex: 5)
-                        filterRow(.artifacts, shortcutIndex: 6)
-                    }
+                        VStack(spacing: 2) {
+                            filterRow(.veins, shortcutIndex: 2)
+                            filterRow(.docs, shortcutIndex: 3)
+                            filterRow(.sheets, shortcutIndex: 4)
+                            filterRow(.conversations, shortcutIndex: 5)
+                            filterRow(.artifacts, shortcutIndex: 6)
+                        }
 
-                    // Agents & Autonomous Execution (⌘7 + Live Telemetry)
-                    Text("智能协作")
-                        .font(QMXTypography.caption)
-                        .foregroundStyle(QMXTheme.textTertiary)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 14)
-                        .padding(.bottom, 5)
+                        // Agents & Autonomous Execution (⌘7 + Live Telemetry)
+                        Text("智能协作")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .padding(.horizontal, 18)
+                            .padding(.top, 14)
+                            .padding(.bottom, 5)
 
-                    filterRow(.workers, shortcutIndex: 7)
+                        filterRow(.workers, shortcutIndex: 7)
 
-                    // Compact Live Background Tasks Stream
-                    if !recentAgentTasks.isEmpty {
-                        HStack(spacing: 6) {
-                            Text("后台任务")
-                                .font(QMXTypography.caption)
-                                .foregroundStyle(QMXTheme.textTertiary)
-                            Spacer(minLength: 4)
-                            if runningAgentCount > 0 {
-                                HStack(spacing: 5) {
-                                    QMXRingSpinner(size: 10, lineWidth: 1.5, color: QMXTheme.accent)
-                                    Text("\(runningAgentCount) 运行中")
-                                        .font(QMXTypography.caption)
-                                        .foregroundStyle(QMXTheme.accent)
-                                        .monospacedDigit()
+                        // Compact Live Background Tasks Stream
+                        if !recentAgentTasks.isEmpty {
+                            HStack(spacing: 6) {
+                                Text("后台任务")
+                                    .font(QMXTypography.caption)
+                                    .foregroundStyle(QMXTheme.textTertiary)
+                                Spacer(minLength: 4)
+                                if runningAgentCount > 0 {
+                                    HStack(spacing: 5) {
+                                        QMXRingSpinner(size: 10, lineWidth: 1.5, color: QMXTheme.accent)
+                                        Text("\(runningAgentCount) 运行中")
+                                            .font(QMXTypography.caption)
+                                            .foregroundStyle(QMXTheme.accent)
+                                            .monospacedDigit()
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.top, 14)
+                            .padding(.bottom, 5)
+
+                            VStack(spacing: 3) {
+                                ForEach(recentAgentTasks) { task in
+                                    agentTelemetryRow(task)
                                 }
                             }
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.top, 14)
-                        .padding(.bottom, 5)
-
-                        VStack(spacing: 3) {
-                            ForEach(recentAgentTasks) { task in
-                                agentTelemetryRow(task)
-                            }
-                        }
+                    }
+                    .padding(.bottom, 16)
+                }
+                .scrollIndicators(.hidden)
+                .clipped()
+                .onChange(of: narrowSidebarFocus) { target in
+                    guard let target else { return }
+                    switch target {
+                    case .space, .task:
+                        sidebarScroll.scrollTo(target, anchor: nil)
+                    default:
+                        break
                     }
                 }
-                .padding(.bottom, 16)
             }
-            .scrollIndicators(.hidden)
-            .clipped()
 
             Rectangle()
                 .fill(QMXTheme.hairline)
@@ -259,6 +426,7 @@ extension WorkspaceRootView {
             HStack(spacing: 4) {
                 let settingsHovered = hoveredSidebarItemID == "util:settings"
                 Button {
+                    sidebarState.closeNarrowDrawer()
                     NotificationCenter.default.post(name: .qmxOpenSettings, object: nil)
                 } label: {
                     HStack(spacing: 8) {
@@ -288,9 +456,11 @@ extension WorkspaceRootView {
                 .onHover { inside in
                     updateSidebarHover("util:settings", isHovered: inside)
                 }
+                .modifier(sidebarFocus(.settings, label: "设置"))
 
                 let trashHovered = hoveredSidebarItemID == "util:trash"
                 Button {
+                    sidebarState.closeNarrowDrawer()
                     showTrashSheet = true
                     Task { await loadTrashItems() }
                 } label: {
@@ -309,10 +479,12 @@ extension WorkspaceRootView {
                     updateSidebarHover("util:trash", isHovered: inside)
                 }
                 .help("回收站：恢复或清理已删除的文档与表格")
+                .modifier(sidebarFocus(.trash, label: "回收站"))
 
                 let shortcutsHovered = hoveredSidebarItemID == "util:shortcuts"
                 Button {
                     showShortcutCheatSheet.toggle()
+                    sidebarState.closeNarrowDrawer()
                 } label: {
                     Image(systemName: "keyboard")
                         .font(.system(size: 13, weight: .regular))
@@ -329,6 +501,7 @@ extension WorkspaceRootView {
                     updateSidebarHover("util:shortcuts", isHovered: inside)
                 }
                 .help("快捷键速查 (⌘/)")
+                .modifier(sidebarFocus(.shortcuts, label: "快捷键速查"))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -378,8 +551,7 @@ extension WorkspaceRootView {
         }()
 
         return Button {
-            markAgentTaskSeen(task.id)
-            navigate(to: .tasks, selecting: task.id)
+            selectSidebarTask(task.id)
         } label: {
             VStack(spacing: 0) {
                 HStack(alignment: .center, spacing: 8) {
@@ -457,6 +629,7 @@ extension WorkspaceRootView {
         .onHover { inside in
             updateSidebarHover(hoverKey, isHovered: inside)
         }
+        .modifier(sidebarFocus(.task(task.id), label: task.title))
         .padding(.horizontal, 10)
     }
 
@@ -605,10 +778,17 @@ extension WorkspaceRootView {
     }
 
     func openQuickJump() async {
+        guard !showQuickJump, let window = NSApp.keyWindow,
+              window.identifier == WorkspaceWindowController.windowIdentifier else { return }
+        quickJumpFocusOrigin = isNarrowSidebarModalVisible
+            ? sidebarState.narrowFocusOrigin
+            : WorkspaceModalFocusOrigin(window: window)
         quickJumpQuery = ""
         quickJumpSelectedIndex = 0
+        quickJumpSearchFocusToken = UUID()
         showQuickJump = true
-        isQuickJumpFocused = true
+        sidebarState.closeNarrowDrawer()
+        window.makeFirstResponder(nil)
         async let docs = brainClient.fetchWikiIndex(kind: "doc")
         async let topics = brainClient.fetchWikiIndex(kind: "topic")
         async let journal = brainClient.fetchWikiIndex(kind: "journal")
@@ -619,10 +799,27 @@ extension WorkspaceRootView {
         quickJumpSheetSummaries = sh
     }
 
+    func closeQuickJump(restoreFocus: Bool = true) {
+        let origin = restoreFocus ? quickJumpFocusOrigin : nil
+        quickJumpFocusOrigin = nil
+        showQuickJump = false
+        DispatchQueue.main.async {
+            guard !showQuickJump, !showShortcutCheatSheet, !isNarrowSidebarModalVisible else { return }
+            origin?.restore()
+        }
+    }
+
     func installQuickJumpKeyMonitor() {
         removeQuickJumpKeyMonitor()
         quickJumpKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard showQuickJump else { return event }
+            guard showQuickJump, let window = event.window, window.isKeyWindow,
+                  window.identifier == WorkspaceWindowController.windowIdentifier
+            else { return event }
+            let hasMarkedText = (window.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+            guard ComposerPaletteModel.shouldHandlePaletteKeyEvent(
+                hasMarkedText: hasMarkedText,
+                modifiers: event.modifierFlags
+            ) else { return event }
             let items = quickJumpTargets
             switch event.keyCode {
             case 125: // Down arrow
@@ -635,15 +832,14 @@ extension WorkspaceRootView {
                     quickJumpSelectedIndex = (quickJumpSelectedIndex - 1 + items.count) % items.count
                 }
                 return nil
-            case 36, 76: // Return / Enter
+            case 36, 76: // Return / Enter — consume even when empty so background controls never trigger
                 if !items.isEmpty {
                     let idx = min(max(quickJumpSelectedIndex, 0), items.count - 1)
                     jumpTo(items[idx])
-                    return nil
                 }
-                return event
+                return nil
             case 53: // Escape
-                showQuickJump = false
+                closeQuickJump(restoreFocus: true)
                 return nil
             default:
                 return event
@@ -664,14 +860,25 @@ extension WorkspaceRootView {
         removeWorkspaceKeyMonitor()
         workspaceKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard !showQuickJump,
-                  event.window?.identifier == WorkspaceWindowController.windowIdentifier else {
+                  let window = event.window ?? NSApp.keyWindow,
+                  window.isKeyWindow,
+                  window.identifier == WorkspaceWindowController.windowIdentifier else {
                 return event
             }
             if showShortcutCheatSheet && event.keyCode == 53 {
                 showShortcutCheatSheet = false
                 return nil
             }
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if isNarrowSidebarModalVisible && !showShortcutCheatSheet {
+                if handleNarrowSidebarNavigationKey(event) { return nil }
+                // Only explicitly supported navigation shortcuts can reach the route
+                // handler while the sidebar owns input. Never edit a masked field.
+                let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+                let navigationShortcut = flags == .command && ["k", "/", "[", "]", "1", "2", "3", "4", "5", "6", "7"].contains(key)
+                let drawerShortcut = flags == [.command, .option] && key == "s"
+                if !navigationShortcut && !drawerShortcut { return nil }
+            }
             guard let chars = event.charactersIgnoringModifiers?.lowercased() else {
                 return event
             }
@@ -695,25 +902,31 @@ extension WorkspaceRootView {
             case "[":
                 if canNavigateBack {
                     navigateBack()
+                    sidebarState.closeNarrowDrawer()
                     return nil
                 }
                 return event
             case "]":
                 if canNavigateForward {
                     navigateForward()
+                    sidebarState.closeNarrowDrawer()
                     return nil
                 }
                 return event
             case "/":
                 showShortcutCheatSheet.toggle()
+                sidebarState.closeNarrowDrawer()
                 return nil
-            case "1", "2", "3", "4", "5", "6":
+            case "k":
+                let composing = (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
+                if composing { return event }
+                showShortcutCheatSheet = false
+                Task { await openQuickJump() }
+                return nil
+            case "1", "2", "3", "4", "5", "6", "7":
                 if let idx = Int(chars), idx >= 1, idx <= WorkspaceFilter.primarySidebarSpaces.count {
                     let target = WorkspaceFilter.primarySidebarSpaces[idx - 1]
-                    if target.usesDriveBrowser {
-                        showDriveBrowser = true
-                    }
-                    filter = target
+                    selectSidebarSpace(target)
                     return nil
                 }
                 return event
@@ -750,7 +963,7 @@ extension WorkspaceRootView {
     }
 
     func jumpTo(_ target: QuickJumpTarget) {
-        showQuickJump = false
+        closeQuickJump(restoreFocus: false)
         quickJumpQuery = ""
         if let action = target.action {
             switch action {
@@ -796,7 +1009,7 @@ extension WorkspaceRootView {
             Color.black.opacity(0.32)
                 .ignoresSafeArea()
                 .onTapGesture {
-                    showQuickJump = false
+                    closeQuickJump(restoreFocus: true)
                 }
 
             VStack(spacing: 0) {
@@ -804,18 +1017,34 @@ extension WorkspaceRootView {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14, weight: .regular))
                         .foregroundStyle(QMXTheme.accent)
-                    TextField("搜索表格、文档、对话、任务或输入指令…", text: $quickJumpQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(QMXTheme.textPrimary)
-                        .focused($isQuickJumpFocused)
-                        .onSubmit {
-                            if !items.isEmpty {
-                                jumpTo(items[clampedIndex])
+                    QMXPaletteSearchField(
+                        placeholder: "搜索表格、文档、对话、任务或输入指令…",
+                        text: $quickJumpQuery,
+                        focusToken: quickJumpSearchFocusToken,
+                        onSubmit: {
+                            let currentItems = quickJumpTargets
+                            if !currentItems.isEmpty {
+                                let index = min(max(quickJumpSelectedIndex, 0), currentItems.count - 1)
+                                jumpTo(currentItems[index])
                             }
                         }
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22)
+                    if !quickJumpQuery.isEmpty {
+                        Button {
+                            quickJumpQuery = ""
+                            quickJumpSearchFocusToken = UUID()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(QMXTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜索")
+                        .help("清除搜索")
+                    }
                     Button {
-                        showQuickJump = false
+                        closeQuickJump(restoreFocus: true)
                     } label: {
                         Text("esc")
                             .font(.system(size: 11.5, design: .monospaced))
@@ -828,7 +1057,7 @@ extension WorkspaceRootView {
                             )
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.escape, modifiers: [])
+                    .accessibilityLabel("关闭命令面板")
                 }
                 .padding(.horizontal, 16)
                 .frame(height: 48)
@@ -836,13 +1065,21 @@ extension WorkspaceRootView {
                 Divider().opacity(0.6)
 
                 if items.isEmpty {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 8) {
                         Text("没有匹配的内容或指令")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(QMXTheme.textPrimary)
                         Text("试试换一个关键词，或按 Esc 关闭")
                             .font(.system(size: 12))
                             .foregroundStyle(QMXTheme.textTertiary)
+                        if !quickJumpQuery.isEmpty {
+                            Button("清除搜索") {
+                                quickJumpQuery = ""
+                                quickJumpSearchFocusToken = UUID()
+                            }
+                            .buttonStyle(.qmxSecondary)
+                            .padding(.top, 2)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
@@ -910,7 +1147,7 @@ extension WorkspaceRootView {
 
                 HStack {
                     Button {
-                        showQuickJump = false
+                        closeQuickJump(restoreFocus: false)
                         filter = .docs
                         Task { await createNewWikiDocument() }
                     } label: {
@@ -921,7 +1158,7 @@ extension WorkspaceRootView {
                     .buttonStyle(.plain)
 
                     Button {
-                        showQuickJump = false
+                        closeQuickJump(restoreFocus: false)
                         filter = .sheets
                         Task { @MainActor in await createSheetDirectly() }
                     } label: {
@@ -933,7 +1170,7 @@ extension WorkspaceRootView {
                     .padding(.leading, 12)
 
                     Spacer()
-                    Text("↑↓ 选择  ·  ↵ 执行  ·  Esc 关闭")
+                    Text(items.isEmpty ? "修改关键词  ·  Esc 关闭" : "↑↓ 选择  ·  ↵ 执行  ·  Esc 关闭")
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(QMXTheme.textTertiary)
                 }
@@ -998,13 +1235,7 @@ extension WorkspaceRootView {
         let isHovered = hoveredSidebarItemID == hoverKey
         let iconColor = item.accentColor
         return Button {
-            if item.usesDriveBrowser {
-                showDriveBrowser = true
-            }
-            if item == .workers {
-                activeWorkerRoute = nil
-            }
-            filter = item
+            selectSidebarSpace(item)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: item.icon)
@@ -1055,6 +1286,7 @@ extension WorkspaceRootView {
             updateSidebarHover(hoverKey, isHovered: inside)
         }
         .help(shortcutIndex.map { "\(item.rawValue) (⌘\($0))" } ?? item.rawValue)
+        .modifier(sidebarFocus(.space(item), label: item.rawValue))
         .padding(.horizontal, 10)
     }
 
@@ -1131,7 +1363,7 @@ extension WorkspaceRootView {
 
                     VStack(alignment: .leading, spacing: 14) {
                         shortcutGroup("工作台导航", items: [
-                            ("⌘1 – ⌘6", "切换工作区空间"),
+                            ("⌘1 – ⌘7", "切换工作区空间"),
                             ("⌘4 / ⌘5", "表格 / 对话"),
                             ("⌘K", "全局命令面板"),
                             ("⌘\\", "切换专注模式"),

@@ -531,200 +531,174 @@ extension WorkspaceRootView {
         _ turn: WorkspaceItem,
         isLatestTurn: Bool = false
     ) -> some View {
-        let isCopied = copiedTurnID == turn.id
-        let isPromoting = promotingTurnID == turn.id
-        let hasAnswer = !turn.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let rawTurnID = turn.id.hasPrefix("turn_") ? String(turn.id.dropFirst("turn_".count)) : turn.id
+        let liveEntry = brainClient.messages.last {
+            !$0.isUser && ConversationTurnID.isSame($0.turnId, turn.id)
+        }
+        let liveUserEntry = brainClient.messages.last {
+            $0.isUser && ConversationTurnID.isSame($0.turnId, turn.id)
+        }
+        let prompt = WorkspaceTranscriptPrompt(
+            recorded: turn.prompt,
+            liveUserText: liveUserEntry?.text
+        )
+        let cards = turn.cards ?? []
+        let sources = turn.sources ?? []
+        let visibleMedia = qmxMediaWithoutInlineTables(turn.media ?? [], answer: turn.body, cards: cards)
         let isStreamingThisTurn = turn.status == "streaming"
             || (isLatestTurn && brainClient.isGenerating && turn.status == "waiting" && !WorkspaceThread.isStaleWaiting(turn))
+        let toolStatus = isStreamingThisTurn ? brainClient.toolStatusText : ""
+        let reasoning = liveEntry?.reasoningText ?? ""
+        let phase = ConversationTurnPhase.resolve(
+            status: turn.status,
+            isLive: isStreamingThisTurn,
+            hasAnswer: !turn.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            hasCards: !cards.isEmpty,
+            isReasoning: liveEntry?.isReasoningStreaming ?? false,
+            toolStatusText: toolStatus,
+            isStale: WorkspaceThread.isStaleWaiting(turn)
+        )
+        let presentation = WorkspaceTranscriptTurnPresentation(
+            phase: phase,
+            isStreaming: isStreamingThisTurn,
+            hasAnswer: !turn.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            hasCards: !cards.isEmpty,
+            hasReasoning: !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
 
-        return VStack(alignment: .leading, spacing: 16) {
-            // 1. User Message: Right-aligned rounded bubble (Screenshot 2 style)
-            if !turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let parsedPrompt = qmxExtractUserPromptMetadata(turn.prompt)
-                HStack {
-                    Spacer(minLength: 72)
-                    VStack(alignment: .trailing, spacing: 6) {
-                        if !parsedPrompt.badges.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(parsedPrompt.badges) { badge in
-                                    HStack(spacing: 4) {
-                                        Image(systemName: badge.icon)
-                                            .font(.system(size: 10.5, weight: .medium))
-                                        Text(badge.label)
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    .foregroundStyle(QMXTheme.textSecondary)
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 22)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(QMXTheme.surfaceMuted.opacity(0.7))
-                                    )
-                                    .overlay(
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(QMXTheme.hairline, lineWidth: 0.5)
-                                    )
-                                }
-                            }
-                        }
-
-                        if !parsedPrompt.body.isEmpty {
-                            Text(parsedPrompt.body)
-                                .font(.system(size: 14.5, weight: .regular))
-                                .foregroundStyle(QMXTheme.textPrimary)
-                                .lineSpacing(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 11)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(QMXTheme.surfaceRaised)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .strokeBorder(QMXTheme.borderSubtle.opacity(0.65), lineWidth: 0.75)
-                                )
-                        }
-                    }
-                }
+        return VStack(alignment: .leading, spacing: QMXSpacing.ms) {
+            if prompt.isVisible {
+                WorkspaceTranscriptPromptHeader(prompt: prompt)
+                Divider().opacity(0.45)
             }
 
-            // 2. Assistant Message: Left-aligned clean full-width prose (shared TurnStatusLane + TurnRenderer + TurnActionBar)
-            let rawTurnID = turn.id.hasPrefix("turn_") ? String(turn.id.dropFirst("turn_".count)) : turn.id
-            let liveEntry = brainClient.messages.last(where: { !$0.isUser && $0.turnId == rawTurnID })
-            let turnPhase = ConversationTurnPhase.resolve(
-                status: turn.status,
-                isLive: isStreamingThisTurn,
-                hasAnswer: hasAnswer,
-                hasCards: !(turn.cards?.isEmpty ?? true),
-                isReasoning: liveEntry?.isReasoningStreaming ?? false,
-                toolStatusText: isStreamingThisTurn ? brainClient.toolStatusText : "",
-                isStale: WorkspaceThread.isStaleWaiting(turn)
-            )
-            VStack(alignment: .leading, spacing: 12) {
-                if turnPhase.isActive || !(liveEntry?.reasoningText.isEmpty ?? true) || turnPhase == .cancelled || turnPhase == .error {
-                    TurnStatusLane(
-                        phase: turnPhase,
-                        toolStatusText: isStreamingThisTurn ? brainClient.toolStatusText : "",
-                        reasoningText: liveEntry?.reasoningText ?? "",
-                        reasoningElapsedSec: liveEntry?.reasoningElapsedSec ?? 0,
-                        compact: false
-                    )
-                    .padding(.bottom, 2)
-                }
+            HStack(alignment: .top, spacing: QMXSpacing.sm) {
+                MorningStarMark(size: 16, color: QMXTheme.textSecondary)
+                    .frame(width: WorkspaceTranscriptPromptHeader.authorLaneWidth, height: 22)
 
-                if turn.body.isEmpty && (turn.cards?.isEmpty ?? true) {
-                    if !isStreamingThisTurn && turnPhase == .completed {
+                VStack(alignment: .leading, spacing: QMXSpacing.sm) {
+                    // The title occupies this row in every phase. Inline status can
+                    // fold away without taking the first line of the answer with it.
+                    HStack(alignment: .top, spacing: QMXSpacing.ms) {
+                        Text("启明星")
+                            .font(QMXTypography.label)
+                            .foregroundStyle(QMXTheme.textPrimary)
+                            .frame(minHeight: 22, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+
+                        if presentation.showsStatus {
+                            TurnStatusLane(
+                                phase: phase,
+                                toolStatusText: toolStatus,
+                                reasoningText: reasoning,
+                                reasoningElapsedSec: liveEntry?.reasoningElapsedSec ?? 0,
+                                compact: false
+                            )
+                            .frame(minHeight: 22, alignment: .leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Partial answers remain available on stop/failure. Only the
+                    // status changes; the renderer keeps its identity and position.
+                    if presentation.hasAnswer {
+                        workspaceTranscriptAnswer(turn, isStreaming: isStreamingThisTurn)
+                    }
+                    if presentation.showsCompletedFallback {
                         Text(statusLabel(turn.status))
                             .font(QMXTypography.body)
                             .foregroundStyle(QMXTheme.textTertiary)
                     }
-                } else {
-                    if !turn.body.isEmpty {
-                        let tableMedia = (turn.media ?? []).filter(\.isMarkdownTable)
-                        TurnRenderer(
-                            text: turn.body,
-                            turnID: turn.id,
-                            isStreaming: isStreamingThisTurn,
-                            settledOnly: !isStreamingThisTurn,
-                            density: .full,
-                            fontSize: 15,
-                            tableMedia: tableMedia,
-                            onOpenTable: { index, parsedTable in
-                                if tableMedia.indices.contains(index) {
-                                    let mediaItem = tableMedia[index]
-                                    MediaViewerLauncher.open(
-                                        items: [mediaItem],
-                                        selectedID: mediaItem.mediaId,
-                                        title: mediaItem.title.isEmpty ? "表格" : mediaItem.title,
-                                        contextLabel: "工作区",
-                                        prefersLargeWindow: true
-                                    )
-                                } else if let parsedTable {
-                                    store.openCardTable(
-                                        parsedTable,
-                                        media: turn.media,
-                                        contextTitle: "工作区"
-                                    )
-                                }
+
+                    ForEach(cards) { card in
+                        QMXOutputCardView(
+                            card: card,
+                            onOpenTable: { table in
+                                store.openCardTable(table, media: turn.media, contextTitle: "工作区")
+                            },
+                            onAction: { action in
+                                store.sendCardAction(card, action: action, turnItemID: turn.id)
                             }
-                        )
-                    }
-                    if let cards = turn.cards, !cards.isEmpty {
-                        ForEach(cards) { card in
-                            QMXOutputCardView(
-                                card: card,
-                                onOpenTable: { table in
-                                    store.openCardTable(
-                                        table,
-                                        media: turn.media,
-                                        contextTitle: "工作区"
-                                    )
-                                },
-                                onAction: { action in
-                                    store.sendCardAction(card, action: action, turnItemID: turn.id)
-                                }
-                            )
-                        }
-                    }
-                    let turnSources = turn.sources ?? []
-                    let turnStripMedia = qmxMediaWithoutInlineTables(
-                        turn.media ?? [], answer: turn.body, cards: turn.cards ?? []
-                    )
-                    if !turnSources.isEmpty || !turnStripMedia.isEmpty {
-                        threadTurnSourcesFold(
-                            turnID: turn.id,
-                            sources: turnSources,
-                            media: turnStripMedia
                         )
                     }
 
-                    // Unified TurnActionBar beneath assistant reply (supports text, card-only, and mixed turns)
-                    let hasExportableContent = hasAnswer || !(turn.cards?.isEmpty ?? true)
-                    if hasExportableContent && !isStreamingThisTurn {
-                        TurnActionBar(
-                            isCopied: isCopied,
-                            isPromoting: isPromoting,
-                            rating: turnRatings[turn.id],
-                            timestampText: timeLabel(turn.updatedAt),
-                            promoteLabel: "保存为文档",
-                            onCopy: {
-                                let exported = TurnExportFormatter.format(
-                                    prompt: turn.prompt,
-                                    body: turn.body,
-                                    cards: turn.cards ?? [],
-                                    sources: turn.sources ?? []
-                                )
-                                copyToPasteboard(exported.plainCopyText)
-                                copiedTurnID = turn.id
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                                    if copiedTurnID == turn.id { copiedTurnID = nil }
-                                }
-                            },
-                            onPromote: {
-                                Task { await promoteTurnToLiveDoc(turn) }
-                            },
-                            onRate: { rating in
-                                turnRatings[turn.id] = rating
-                                Task {
-                                    await brainClient.sendFeedback(
-                                        turnId: rawTurnID,
-                                        rating: rating,
-                                        prompt: turn.prompt,
-                                        answer: turn.body
-                                    )
-                                }
-                            }
-                        )
-                        .padding(.top, 2)
+                    if !sources.isEmpty || !visibleMedia.isEmpty {
+                        threadTurnSourcesFold(turnID: turn.id, sources: sources, media: visibleMedia)
+                    }
+
+                    if presentation.showsActions {
+                        workspaceTranscriptActions(turn, rawTurnID: rawTurnID)
+                            .padding(.top, QMXSpacing.xs)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func workspaceTranscriptAnswer(_ turn: WorkspaceItem, isStreaming: Bool) -> TurnRenderer {
+        let tableMedia = (turn.media ?? []).filter(\.isMarkdownTable)
+        return TurnRenderer(
+            text: turn.body,
+            turnID: turn.id,
+            isStreaming: isStreaming,
+            settledOnly: !isStreaming,
+            density: .full,
+            fontSize: 15,
+            tableMedia: tableMedia,
+            onOpenTable: { index, parsedTable in
+                if tableMedia.indices.contains(index) {
+                    let mediaItem = tableMedia[index]
+                    MediaViewerLauncher.open(
+                        items: [mediaItem],
+                        selectedID: mediaItem.mediaId,
+                        title: mediaItem.title.isEmpty ? "表格" : mediaItem.title,
+                        contextLabel: "工作区",
+                        prefersLargeWindow: true
+                    )
+                } else if let parsedTable {
+                    store.openCardTable(parsedTable, media: turn.media, contextTitle: "工作区")
+                }
+            }
+        )
+    }
+
+    private func workspaceTranscriptActions(_ turn: WorkspaceItem, rawTurnID: String) -> TurnActionBar {
+        TurnActionBar(
+            isCopied: copiedTurnID == turn.id,
+            isPromoting: promotingTurnID == turn.id,
+            rating: turnRatings[turn.id],
+            timestampText: timeLabel(turn.updatedAt),
+            promoteLabel: "保存为文档",
+            onCopy: {
+                let exported = TurnExportFormatter.format(
+                    prompt: turn.prompt,
+                    body: turn.body,
+                    cards: turn.cards ?? [],
+                    sources: turn.sources ?? []
+                )
+                copyToPasteboard(exported.plainCopyText)
+                copiedTurnID = turn.id
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    if copiedTurnID == turn.id { copiedTurnID = nil }
+                }
+            },
+            onPromote: {
+                Task { await promoteTurnToLiveDoc(turn) }
+            },
+            onRate: { rating in
+                turnRatings[turn.id] = rating
+                Task {
+                    await brainClient.sendFeedback(
+                        turnId: rawTurnID,
+                        rating: rating,
+                        prompt: turn.prompt,
+                        answer: turn.body
+                    )
+                }
+            }
+        )
     }
 
     func threadTurnSourcesFold(
@@ -754,15 +728,21 @@ extension WorkspaceRootView {
                         Image(systemName: "link")
                             .font(.system(size: 11.5, weight: .regular))
                             .foregroundStyle(QMXTheme.textTertiary)
-                        Text("\(summary) \(isOpen ? "▴" : "▾")")
-                            .font(.system(size: 12))
+                        Text(summary)
+                            .font(QMXTypography.caption)
                             .foregroundStyle(isOpen ? QMXTheme.accent : QMXTheme.textSecondary)
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(summary)
+                .accessibilityValue(isOpen ? "已展开" : "已折叠")
 
-                Spacer()
+                Spacer(minLength: QMXSpacing.xs)
 
                 if let firstMedia = media.first {
                     Button {
@@ -830,5 +810,170 @@ private struct ThreadBottomDistanceKey: PreferenceKey {
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+
+// MARK: - Workspace transcript presentation
+
+/// Display only leading metadata the existing transport actually recorded.
+/// Prefer the stored prompt for the user's words even if the live entry has an
+/// attachment prefix or backend-generated fallback text.
+struct WorkspaceTranscriptPrompt: Equatable {
+    let body: String
+    let badges: [QMXUserPromptBadge]
+
+    init(recorded: String, liveUserText: String? = nil) {
+        let stored = qmxExtractUserPromptMetadata(recorded)
+        body = stored.badges.isEmpty ? recorded : stored.body
+        if !stored.badges.isEmpty {
+            badges = stored.badges
+        } else if let liveUserText {
+            badges = qmxExtractUserPromptMetadata(liveUserText).badges
+        } else {
+            badges = []
+        }
+    }
+
+    var hasBody: Bool { !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isVisible: Bool { hasBody || !badges.isEmpty }
+}
+
+/// Answers and cards survive terminal states; only settled, exportable content
+/// receives the per-turn actions.
+struct WorkspaceTranscriptTurnPresentation: Equatable {
+    let phase: ConversationTurnPhase
+    let isStreaming: Bool
+    let hasAnswer: Bool
+    let hasCards: Bool
+    let hasReasoning: Bool
+
+    var showsStatus: Bool {
+        phase.isActive || phase == .cancelled || phase == .error || hasReasoning
+    }
+    var showsActions: Bool {
+        !phase.isActive && !isStreaming && (hasAnswer || hasCards)
+    }
+    var showsCompletedFallback: Bool {
+        phase == .completed && !isStreaming && !hasAnswer && !hasCards
+    }
+}
+
+private struct WorkspaceTranscriptPromptHeader: View {
+    static let authorLaneWidth: CGFloat = 22
+    let prompt: WorkspaceTranscriptPrompt
+
+    var body: some View {
+        HStack(alignment: .top, spacing: QMXSpacing.sm) {
+            Text("你")
+                .font(QMXTypography.label)
+                .foregroundStyle(QMXTheme.textTertiary)
+                .frame(width: Self.authorLaneWidth, height: 22, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: QMXSpacing.xs) {
+                if prompt.hasBody {
+                    Text(verbatim: prompt.body)
+                        .font(QMXTypography.rowTitle)
+                        .foregroundStyle(QMXTheme.textPrimary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                }
+
+                if !prompt.badges.isEmpty {
+                    HStack(alignment: .top, spacing: QMXSpacing.sm) {
+                        Text("本轮输入")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(QMXTheme.textTertiary)
+                            .fixedSize()
+                            .padding(.top, QMXSpacing.xs)
+                        WorkspaceTranscriptBadgeFlow {
+                            ForEach(prompt.badges) { badge in
+                                badgeView(badge)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("本轮输入")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func badgeView(_ badge: QMXUserPromptBadge) -> some View {
+        let accessibilityLabel = badge.icon == "paperclip" ? "附件：\(badge.label)" : badge.label
+        return HStack(alignment: .top, spacing: QMXSpacing.xs) {
+            Image(systemName: badge.icon)
+                .accessibilityHidden(true)
+            Text(verbatim: badge.label)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(QMXTypography.caption)
+        .foregroundStyle(QMXTheme.textSecondary)
+        .padding(.horizontal, QMXSpacing.sm)
+        .padding(.vertical, QMXSpacing.xs)
+        .background(QMXTheme.surfaceMuted.opacity(0.48), in: RoundedRectangle(cornerRadius: QMXTheme.controlRadius))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .help(badge.label)
+    }
+}
+
+
+/// Unlike the generic single-line chip layout, transcript inputs must be
+/// measured again after width is capped so line breaks reserve their real height.
+private struct WorkspaceTranscriptBadgeFlow: Layout {
+    private let spacing = QMXSpacing.xs
+    private let maxChipWidth: CGFloat = 216
+
+    private struct Chip {
+        let origin: CGPoint
+        let proposedWidth: CGFloat
+    }
+
+    private func layout(for proposedWidth: CGFloat?, subviews: Subviews) -> (size: CGSize, chips: [Chip]) {
+        let availableWidth = proposedWidth.flatMap { $0.isFinite ? max(1, $0) : nil }
+        let chipLimit = min(maxChipWidth, availableWidth ?? maxChipWidth)
+        var chips: [Chip] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var contentWidth: CGFloat = 0
+
+        for subview in subviews {
+            let natural = subview.sizeThatFits(.unspecified)
+            let width = min(chipLimit, max(1, ceil(natural.width)))
+            let proposal = ProposedViewSize(width: width, height: nil)
+            let height = ceil(subview.sizeThatFits(proposal).height)
+            if let availableWidth, x > 0, x + width > availableWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            chips.append(Chip(origin: CGPoint(x: x, y: y), proposedWidth: width))
+            contentWidth = max(contentWidth, x + width)
+            x += width + spacing
+            rowHeight = max(rowHeight, height)
+        }
+        return (CGSize(width: availableWidth ?? contentWidth, height: y + rowHeight), chips)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        layout(for: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        let chips = layout(for: bounds.width, subviews: subviews).chips
+        for (subview, chip) in zip(subviews, chips) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + chip.origin.x, y: bounds.minY + chip.origin.y),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: chip.proposedWidth, height: nil)
+            )
+        }
     }
 }
