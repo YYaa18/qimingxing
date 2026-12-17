@@ -25,6 +25,7 @@ _CACHEABLE_TOOLS: Dict[str, Tuple[float, str]] = {
     "wiki_neighbors": (60.0, "wiki"),
     "doc_inspect": (120.0, "fs"),
     "sheet_read": (60.0, "sheet"),
+    "sheet_aggregate": (60.0, "sheet"),
     "sheet_query": (60.0, "sheet"),
     "memory_search": (30.0, "memory"),
 }

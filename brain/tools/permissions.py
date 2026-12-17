@@ -37,6 +37,7 @@ _PLAN_ALLOWED_TOOLS = frozenset({
     "search_veins",
     "sheet_control_view",
     "sheet_propose_diff",
+    "sheet_aggregate",
     "sheet_query",
     "sheet_read",
     "workbook_highlight",

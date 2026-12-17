@@ -69,6 +69,11 @@ export interface SheetFilter {
   value?: unknown;
 }
 
+export interface SheetSort {
+  column: string;
+  direction: "asc" | "desc";
+}
+
 export interface SheetRow {
   row_id: string;
   [key: string]: unknown;
@@ -131,6 +136,7 @@ export type IncomingBridgeMessage =
       clear?: boolean;
     }
   | { type: "sheet.clear_filter" }
+  | { type: "sheet.toggle_ai_panel" }
   | { type: "sheet.set_render_mode"; render_mode: SheetRenderMode }
   | { type: "sheet.set_read_only"; read_only: boolean }
   | { type: "sheet.proposals"; proposals: SheetProposal[] }
@@ -168,6 +174,8 @@ export type IncomingBridgeMessage =
       request_id: string;
       text: string;
       diff_staged: boolean;
+      revision?: string;
+      presentation?: SheetPresentationPayload;
     }
   | { type: "sheet.ai_error"; request_id: string; message: string }
   | {
@@ -207,6 +215,75 @@ export type IncomingBridgeMessage =
       rows: SheetRow[];
     };
 
+export interface SheetDataScope {
+  filters: SheetFilter[];
+  search: string;
+  sort: SheetSort | null;
+  row_ids: string[] | null;
+  filtered_row_count: number;
+  has_unsaved_edits: boolean;
+}
+
+export interface SheetFact {
+  id: string;
+  metric: string;
+  label?: string;
+  row_ids?: string[];
+  denominator_row_ids?: string[];
+  numerator?: number | null;
+  denominator?: number | null;
+  value?: number | null;
+  ratio?: number | null;
+  percent?: string | null;
+  zero_denominator?: boolean;
+  unit?: string;
+  missing_count?: number;
+}
+
+export interface SheetPresentationBlock {
+  kind:
+    | "sentence"
+    | "callout"
+    | "metric_strip"
+    | "table"
+    | "bar_chart"
+    | "list"
+    | "timeline"
+    | "draft"
+    | "source"
+    | "actions";
+  title?: string;
+  text?: string;
+  label?: string;
+  fact_ref?: string;
+  fact?: SheetFact;
+  row_ids?: string[];
+  headers?: string[];
+  rows?: unknown[][];
+  items?: Array<{
+    label?: string;
+    text?: string;
+    value?: string | number | null;
+    display_value?: string | number | null;
+    sublabel?: string;
+    percent?: string | null;
+    date?: string;
+    badge?: string;
+    prompt?: string;
+    row_ids?: string[];
+  }>;
+}
+
+export interface SheetPresentationPayload {
+  schema_version: number;
+  request_id: string;
+  revision: string;
+  scope_ref: string;
+  scope_label?: string;
+  facts?: SheetFact[];
+  blocks: SheetPresentationBlock[];
+}
+
 export type OutgoingBridgeMessage =
   | { type: "sheet.ready" }
   | SheetContextMessage
@@ -217,10 +294,12 @@ export type OutgoingBridgeMessage =
       base_revision: string;
       prompt: string;
       selection: SheetSelection;
+      data_scope?: SheetDataScope;
       sample_rows: SheetRow[];
       active_view: string;
       history: Array<{ role: "user" | "assistant"; content: string }>;
     }
+  | { type: "sheet.cancel_ai"; request_id: string }
   | { type: "sheet.refresh_proposals"; sheet_path: string }
   | { type: "sheet.apply_proposal"; proposal_id: string }
   | { type: "sheet.reject_proposal"; proposal_id: string }
@@ -286,6 +365,7 @@ export type OutgoingBridgeMessage =
       type: "sheet.open_ai_drawer";
       prompt: string;
       toggle: boolean;
+      handled_locally?: boolean;
     }
   | {
       type: "sheet.open_attachment";

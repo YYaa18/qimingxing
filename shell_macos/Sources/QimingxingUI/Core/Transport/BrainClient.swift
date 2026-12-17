@@ -2584,12 +2584,14 @@ final class BrainClient: ObservableObject {
         baseRevision: String,
         prompt: String,
         selection: [String: Any],
+        dataScope: [String: Any] = [:],
+        requestId: String = "",
         activeView: String,
         history: [[String: String]],
         onMeta: (@MainActor (Int, Int, Int, Bool) -> Void)? = nil,
         onStatus: (@MainActor (String, String, String) -> Void)? = nil,
         onChunk: @escaping @MainActor (String) -> Void,
-        onDone: @escaping @MainActor (String, Bool) -> Void,
+        onDone: @escaping @MainActor (String, Bool, [String: Any]?, String) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) async {
         guard let url = URL(string: "\(httpBase)/api/sheet/assist") else {
@@ -2600,7 +2602,7 @@ final class BrainClient: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "path": sheetPath,
             "base_revision": baseRevision,
             "prompt": prompt,
@@ -2608,6 +2610,12 @@ final class BrainClient: ObservableObject {
             "active_view": activeView,
             "history": history,
         ]
+        if !requestId.isEmpty {
+            payload["request_id"] = requestId
+        }
+        if !dataScope.isEmpty {
+            payload["data_scope"] = dataScope
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         do {
@@ -2650,7 +2658,9 @@ final class BrainClient: ObservableObject {
                     finished = true
                     let finalText = (obj["text"] as? String) ?? accumulated
                     let diffStaged = (obj["diff_staged"] as? Bool) ?? false
-                    onDone(finalText, diffStaged)
+                    let presentation = obj["presentation"] as? [String: Any]
+                    let doneRevision = (obj["revision"] as? String) ?? baseRevision
+                    onDone(finalText, diffStaged, presentation, doneRevision)
                     return
                 case "error":
                     finished = true
@@ -2662,7 +2672,7 @@ final class BrainClient: ObservableObject {
                 }
             }
             if !finished && !Task.isCancelled {
-                onDone(accumulated, false)
+                onDone(accumulated, false, nil, baseRevision)
             }
         } catch is CancellationError {
             return

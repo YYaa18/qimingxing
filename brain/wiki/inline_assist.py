@@ -91,6 +91,7 @@ _TOOL_LABELS: Dict[str, str] = {
     "work_history_inspect": "正在查看历史任务记录…",
     "doc_propose_diff": "正在生成文档修订建议…",
     "sheet_read": "正在读取智能表…",
+    "sheet_aggregate": "正在汇总智能表数据…",
     "sheet_query": "正在查询智能表…",
     "sheet_control_view": "正在更新智能表筛选视图…",
     "sheet_save_view": "正在保存智能表视图…",
@@ -124,9 +125,9 @@ def build_inline_assist_registry(
     registry = ToolRegistry()
     for tool in full.list_tools():
         if tool.name in allowed:
-            registry.register(tool)
+            registry.register(tool, deferred=full.is_deferred(tool.name))
         elif include_mcp and tool.name.startswith("mcp__"):
-            registry.register(tool)
+            registry.register(tool, deferred=full.is_deferred(tool.name))
     return registry
 
 
@@ -171,6 +172,22 @@ def _find_body_conn(hub: Any) -> Optional[Any]:
 
 
 def _build_inline_system_prompt(*, has_selection: bool, tools_enabled: bool) -> str:
+    from brain.autonomy_flags import prompt_mode
+
+    if prompt_mode() == "autonomous":
+        parts = [
+            "你是启明星（Qimingxing）活文档编辑器内的写作与知识协作者。",
+            "原则：尊重用户明确指定的范围、风格、格式与是否修改原文的边界；不要输出 `[emotion:...]` 标签。",
+            "当结果用于直接替换选区或插入光标处时，只输出最终 Markdown 正文，不加寒暄前后缀或多余外层代码块。",
+        ]
+        if has_selection:
+            parts.append("当前有选中文本：若用户要求改写/润色，直接返回替换后的 Markdown；若是在提问，直接回答即可。")
+        else:
+            parts.append("当前未选中文本：续写/补充可直接输出 Markdown；跨段落修改已有内容且工具可用时，可调用 `doc_propose_diff` 提交修订提案。")
+        if tools_enabled:
+            parts.append("需要核对知识库、其他文档或外部事实时，按需调用可用工具（如 `wiki_search`、`wiki_read`、`web_search`），缺失依据请如实说明。")
+        return "\n".join(parts)
+
     parts = [
         "你是启明星（Qimingxing）活文档编辑器内的行内写作与知识协作者。",
         "你拥有与主对话一致的长期记忆（L1）、历史记忆召回（L2）、技能经验、近期主会话上下文以及完整知识库视图。",
@@ -194,6 +211,25 @@ def _build_inline_system_prompt(*, has_selection: bool, tools_enabled: bool) -> 
 
 
 def _build_sheet_system_prompt(*, tools_enabled: bool) -> str:
+    from brain.autonomy_flags import prompt_mode, sheet_presentation_mode
+
+    if prompt_mode() == "autonomous":
+        parts = [
+            "你是启明星（Qimingxing）AI 智能表内的分析与协作助手。",
+            "原则：先理解用户想做的判断或操作，尊重用户对口径、范围、输出形式和是否落盘的明确约束；不要输出 `[emotion:...]` 标签。",
+            "操作边界：`sheet_control_view` 仅做临时界面筛选/排序/切换模式（不写盘）；`sheet_save_view` 会持久化视图定义；修改单元格/行/列数据必须通过 `sheet_propose_diff`（携带当前 `sheet_path`、L3 中的 `base_revision` 及稳定的 `row_id`/`column_id`），不得伪造成功。",
+            "数据核对：全量统计、分组占比与期间环比优先调用 `sheet_aggregate`（不按单页截断）；明细查看或跨表/知识库证据可自主组合调用 `sheet_query`、`sheet_read`、`wiki_search`、`wiki_read` 等已授权工具；区分已知数据、推演线索与缺失信息，不把缺失或工具失败写成 0。",
+        ]
+        if sheet_presentation_mode() == "autonomous":
+            parts.append(
+                "可选结构化呈现：当结构化展示、可视化条图、可编辑草稿或原行溯源更有帮助时，可在正文末尾附加一个 "
+                "`<<<SHEET_PRESENTATION>>>` 与 `<<<END_SHEET_PRESENTATION>>>` 包裹的 JSON 对象"
+                "（字段：`scope_ref`, `scope_label`, `facts`, `blocks`，block 的 `kind` 可自由组合 "
+                "`sentence`/`callout`/`metric_strip`/`table`/`bar_chart`/`list`/`timeline`/`draft`/`source`/`actions`，"
+                "数值优先引用 `sheet_aggregate` 返回的 `facts`）。若用户要求纯文字、不用图或一句话就能说清，直接输出纯文本即可，无需附加呈现块。"
+            )
+        return "\n".join(parts)
+
     parts = [
         "你是启明星（Qimingxing）AI 智能表内的协作助手。",
         "你拥有与主对话一致的长期记忆（L1）、历史记忆召回（L2）、技能经验、近期主会话上下文以及完整知识库视图。",
@@ -207,6 +243,14 @@ def _build_sheet_system_prompt(*, tools_enabled: bool) -> str:
     if tools_enabled:
         parts.append(
             "5. 涉及历史资料、知识库、最新事实或外部来源时，先调用 `wiki_search`、`wiki_read`、`web_search` 等工具核实，再落笔或生成提案。"
+        )
+    if sheet_presentation_mode() == "autonomous":
+        parts.append(
+            "可选结构化呈现：当结构化展示、可视化条图、可编辑草稿或原行溯源更有帮助时，可在正文末尾附加一个 "
+            "`<<<SHEET_PRESENTATION>>>` 与 `<<<END_SHEET_PRESENTATION>>>` 包裹的 JSON 对象"
+            "（字段：`scope_ref`, `scope_label`, `facts`, `blocks`，block 的 `kind` 可自由组合 "
+            "`sentence`/`callout`/`metric_strip`/`table`/`bar_chart`/`list`/`timeline`/`draft`/`source`/`actions`，"
+            "数值优先引用 `sheet_aggregate` 返回的 `facts`）。若用户要求纯文字、不用图或一句话就能说清，直接输出纯文本即可，无需附加呈现块。"
         )
     return "\n".join(parts)
 
@@ -378,11 +422,18 @@ async def assemble_inline_assist_context(
             extra_tool_names=getattr(hub, "router_extra_tool_names", None),
         )
         if surface_kind == "sheet":
+            from brain.autonomy_flags import tool_discovery_mode
+
             tool_scope = _sheet_tool_scope(resolved_instruction)
-            if tool_scope:
-                inline_registry = ToolRegistry(
-                    tool for tool in inline_registry.list_tools() if tool.name in tool_scope
-                )
+            # E2.3: In autonomous mode, never drop authorized cross-surface tools
+            # (e.g. wiki_search/wiki_read) solely because the prompt contains a view
+            # keyword like "只看" or "排序". Legacy mode preserves 3-tool clipping for A/B.
+            if tool_scope and tool_discovery_mode() == "legacy":
+                clipped = ToolRegistry()
+                for tool in inline_registry.list_tools():
+                    if tool.name in tool_scope:
+                        clipped.register(tool, deferred=inline_registry.is_deferred(tool.name))
+                inline_registry = clipped
         provider_name = getattr(profile, "provider", "")
         if len(inline_registry) > 0 and (
             provider_name != "mock"
@@ -649,6 +700,24 @@ async def assemble_inline_assist_context(
             )
         extra_l3_sections.append("\n".join(image_lines))
 
+    if use_tools and inline_registry is not None:
+        from brain.autonomy_flags import tool_discovery_mode
+
+        if tool_discovery_mode() == "autonomous":
+            deferred_catalog = inline_registry.deferred_catalog_prompt()
+            if deferred_catalog:
+                extra_l3_sections.append(deferred_catalog)
+    elif wants_tools and not use_tools:
+        from brain.autonomy_flags import tool_discovery_mode
+
+        if tool_discovery_mode() == "autonomous":
+            tools_enabled_flag = bool(getattr(getattr(config, "tools", None), "enabled", False))
+            reason = "当前已关闭工具调用" if not tools_enabled_flag else "当前会话暂不可调用客户端工具"
+            extra_l3_sections.append(
+                f"【工具能力状态】当前行内助手无法调用外部/跨面工具（原因：{reason}）。"
+                "能基于已有上下文计算或回答的部分请继续给出，缺失依据请如实说明，不要把缺失数据写成 0。"
+            )
+
     system_prompt = (
         _build_sheet_system_prompt(tools_enabled=use_tools)
         if surface_kind == "sheet"
@@ -703,6 +772,39 @@ async def assemble_inline_assist_context(
             messages, _doc_image_parts(doc_images)
         )
 
+    from brain.autonomy_flags import prompt_mode, record_model_input_snapshot
+
+    entrypoint_name = (
+        "sheet_inline"
+        if surface_kind == "sheet"
+        else ("selection_rewrite" if (fast_path and bool(selected_text.strip())) else "doc_inline")
+    )
+    record_model_input_snapshot(
+        entrypoint=entrypoint_name,
+        messages=messages,
+        prompt_version=f"{entrypoint_name}:{prompt_mode()}",
+        visible_tools=(
+            [t.name for t in inline_registry.list_active_tools()]
+            if (use_tools and inline_registry is not None)
+            else []
+        ),
+        deferred_tools=(
+            [t.name for t in inline_registry.list_deferred_tools()]
+            if (use_tools and inline_registry is not None)
+            else []
+        ),
+        budget={
+            "max_context_tokens": max_context_tokens,
+            "use_tools": use_tools,
+            "fast_path": fast_path,
+        },
+        metadata={
+            "surface_kind": surface_kind,
+            "preset": preset,
+            "has_selection": bool(selected_text.strip()),
+        },
+    )
+
     pre_llm_ms = round((time.perf_counter() - started) * 1000.0, 2)
     return InlineAssistContextBundle(
         messages=messages,
@@ -718,6 +820,53 @@ async def assemble_inline_assist_context(
         pre_llm_ms=pre_llm_ms,
         fast_path=fast_path,
     )
+
+
+_SHEET_PRESENTATION_RE = re.compile(
+    r"<<<SHEET_PRESENTATION>>>\s*(.*?)\s*<<<END_SHEET_PRESENTATION>>>",
+    re.DOTALL,
+)
+
+
+def _extract_sheet_presentation(
+    raw_text: str,
+    *,
+    surface_kind: str,
+    request_id: str = "",
+    revision: str = "",
+    verified_facts: Optional[List[Dict[str, Any]]] = None,
+    valid_row_ids: Optional[Set[str]] = None,
+) -> tuple[str, Optional[Dict[str, Any]]]:
+    """Extract and validate an optional grounded presentation block from sheet assist text."""
+    text = str(raw_text or "").strip()
+    if surface_kind != "sheet" or "<<<SHEET_PRESENTATION>>>" not in text:
+        return text, None
+    match = _SHEET_PRESENTATION_RE.search(text)
+    if not match:
+        return text, None
+    clean_text = _SHEET_PRESENTATION_RE.sub("", text).strip()
+    from brain.autonomy_flags import sheet_presentation_mode
+
+    if sheet_presentation_mode() != "autonomous":
+        return clean_text, None
+    raw_json = match.group(1).strip()
+    if raw_json.startswith("```"):
+        raw_json = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw_json)
+        raw_json = re.sub(r"\s*```$", "", raw_json).strip()
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        return clean_text, None
+    from brain.sheet.analytics import validate_and_ground_presentation
+
+    validated = validate_and_ground_presentation(
+        parsed,
+        request_id=request_id,
+        revision=revision,
+        verified_facts=verified_facts,
+        valid_row_ids=valid_row_ids,
+    )
+    return clean_text, validated
 
 
 def _sse(payload: Dict[str, Any]) -> str:
@@ -739,6 +888,7 @@ async def stream_inline_assist_events(
     surface_kind: str = "doc",
     surface_revision: str = "",
     force_tools: bool = False,
+    request_id: str = "",
 ) -> AsyncIterator[str]:
     """Run full-context, tool-capable inline surface assist and yield SSE events."""
     llm_router = getattr(hub, "llm_router", None) if hub is not None else None
@@ -966,9 +1116,44 @@ async def stream_inline_assist_events(
             cancel_event=cancel_event,
         )
 
+    _PRES_MARKER = "<<<SHEET_PRESENTATION>>>"
+    stream_tail = ""
+    suppressing_protocol = False
+
     async def _on_text_delta(chunk: str) -> None:
-        if chunk:
+        nonlocal stream_tail, suppressing_protocol
+        if not chunk:
+            return
+        if surface_kind != "sheet":
             await queue.put({"type": "delta", "text": chunk})
+            return
+        if suppressing_protocol:
+            return
+        combined = stream_tail + chunk
+        marker_idx = combined.find(_PRES_MARKER)
+        if marker_idx >= 0:
+            safe_prefix = combined[:marker_idx]
+            if safe_prefix:
+                await queue.put({"type": "delta", "text": safe_prefix})
+            stream_tail = ""
+            suppressing_protocol = True
+            await queue.put(
+                {
+                    "type": "status",
+                    "status": "running",
+                    "tool": "sheet_presentation",
+                    "label": "正在整理结构化视图…",
+                }
+            )
+            return
+        hold = len(_PRES_MARKER) - 1
+        if len(combined) > hold:
+            emit = combined[:-hold]
+            stream_tail = combined[-hold:]
+            if emit:
+                await queue.put({"type": "delta", "text": emit})
+        else:
+            stream_tail = combined
 
     async def _producer() -> None:
         try:
@@ -977,6 +1162,8 @@ async def stream_inline_assist_events(
                 if body_conn is not None and hasattr(hub, "_approval_scope_set")
                 else set()
             )
+            collected_sheet_facts: List[Dict[str, Any]] = []
+            valid_sheet_row_ids: Set[str] = set()
             tool_ctx = ToolExecutionContext(
                 turn_id=turn_id,
                 session_id=bundle.active_session_id,
@@ -992,6 +1179,8 @@ async def stream_inline_assist_events(
                 on_surface_action=_on_surface_action if hasattr(hub, "invoke_surface_action") else None,
                 task_runner=getattr(hub, "task_runner", None),
             )
+            setattr(tool_ctx, "collected_sheet_facts", collected_sheet_facts)
+            setattr(tool_ctx, "valid_sheet_row_ids", valid_sheet_row_ids)
             loop_res = await hub.tool_executor.run(
                 messages=bundle.messages,
                 registry=bundle.registry,
@@ -1002,21 +1191,52 @@ async def stream_inline_assist_events(
                 tools_schema=bundle.tools_schema,
                 on_server_tool_event=_on_server_tool_event,
             )
+            if not suppressing_protocol and stream_tail:
+                await queue.put({"type": "delta", "text": stream_tail})
             if getattr(loop_res, "usages", None):
                 await _record_inline_usage(list(loop_res.usages))
-            final_text = _EMOTION_TAG_RE.sub("", (loop_res.final_text or "")).strip()
-            await queue.put(
-                {
-                    "type": "done",
-                    "text": final_text,
-                    "diff_staged": diff_staged,
-                }
+            raw_final_text = _EMOTION_TAG_RE.sub("", (loop_res.final_text or "")).strip()
+            final_text, presentation_payload = _extract_sheet_presentation(
+                raw_final_text,
+                surface_kind=surface_kind,
+                request_id=request_id,
+                revision=surface_revision,
+                verified_facts=collected_sheet_facts,
+                valid_row_ids=valid_sheet_row_ids if valid_sheet_row_ids else None,
             )
+            done_event: Dict[str, Any] = {
+                "type": "done",
+                "text": final_text,
+                "diff_staged": diff_staged,
+            }
+            if request_id:
+                done_event["request_id"] = request_id
+            if surface_revision:
+                done_event["revision"] = surface_revision
+            if presentation_payload is not None:
+                done_event["presentation"] = presentation_payload
+            await queue.put(done_event)
         except asyncio.CancelledError:
             return
         except Exception as exc:
             logger.warning("Inline assist tool loop failed: %s", exc)
-            await queue.put({"type": "error", "message": f"生成失败：{exc}"})
+            err_msg = str(exc)
+            err_lower = err_msg.lower()
+            if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "timeout" in err_lower or "timed out" in err_lower:
+                error_kind = "timeout"
+            elif isinstance(exc, PermissionError) or "unauthorized" in err_lower or "permission" in err_lower:
+                error_kind = "unauthorized"
+            elif isinstance(exc, ConnectionError) or "connection" in err_lower or "unavailable" in err_lower:
+                error_kind = "unavailable"
+            else:
+                error_kind = "error"
+            await queue.put(
+                {
+                    "type": "error",
+                    "error_kind": error_kind,
+                    "message": f"生成失败：{exc}",
+                }
+            )
         finally:
             await queue.put(None)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from brain.prompts import (
+    AUTONOMOUS_SYSTEM_PROMPT,
     BASE_SYSTEM_PROMPT,
     EXPLAIN_CONTRACT,
     INSERT_CONTRACT,
@@ -10,7 +11,10 @@ from brain.prompts import (
 )
 
 
-def test_default_mode_uses_base_prompt() -> None:
+def test_default_mode_uses_base_prompt(monkeypatch) -> None:
+    assert build_turn_system_prompt("default") == AUTONOMOUS_SYSTEM_PROMPT
+    assert build_turn_system_prompt("") == AUTONOMOUS_SYSTEM_PROMPT
+    monkeypatch.setenv("QMX_E_PROMPT_MODE", "legacy")
     assert build_turn_system_prompt("default") == BASE_SYSTEM_PROMPT
     assert build_turn_system_prompt("") == BASE_SYSTEM_PROMPT
 

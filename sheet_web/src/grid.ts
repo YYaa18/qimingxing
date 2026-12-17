@@ -29,6 +29,7 @@ import type {
   SheetPayload,
   SheetRow,
   SheetSelection,
+  SheetSort,
 } from "./types";
 
 export const ROW_HEIGHT = 36;
@@ -432,6 +433,22 @@ export class VirtualSheetGrid {
 
   getColumns(): SheetColumn[] {
     return this.columns;
+  }
+
+  getScopeState(): {
+    filters: SheetFilter[];
+    search: string;
+    sort: SheetSort | null;
+    row_ids: string[] | null;
+    filtered_row_count: number;
+  } {
+    return {
+      filters: this.filters.map((f) => ({ ...f })),
+      search: this.search,
+      sort: this.sort ? { column: this.sort.columnId, direction: this.sort.direction } : null,
+      row_ids: this.rowIdWhitelist ? Array.from(this.rowIdWhitelist) : null,
+      filtered_row_count: this.rows.length,
+    };
   }
 
   getSelection(): SheetSelection {

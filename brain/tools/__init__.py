@@ -75,6 +75,7 @@ from brain.tools.sheet_tools import (
     SheetCreateTaskBoardTool,
     SheetLinkDocTool,
     SheetProposeDiffTool,
+    SheetAggregateTool,
     SheetQueryTool,
     SheetReadTool,
     SheetRunRowTaskTool,
@@ -180,6 +181,7 @@ def build_default_tool_registry(
     registry.register(TraceInspectTool())
     registry.register(DocInspectTool())
     registry.register(SheetReadTool())
+    registry.register(SheetAggregateTool())
     registry.register(SheetQueryTool())
     registry.register(SheetControlViewTool())
     registry.register(SheetSaveViewTool())
@@ -289,6 +291,7 @@ __all__ = [
     "SearchProvider",
     "SheetControlViewTool",
     "SheetProposeDiffTool",
+    "SheetAggregateTool",
     "SheetQueryTool",
     "SheetReadTool",
     "SheetSaveViewTool",

@@ -243,14 +243,18 @@ extension WorkspaceRootView {
                     }
 
                     Button {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            isSheetAIDrawerOpen.toggle()
+                        if store.sheetPayload != nil {
                             if isSheetAIDrawerOpen {
-                                sheetPreviewDocPath = nil
+                                isSheetAIDrawerOpen = false
                             }
-                        }
-                        if isSheetAIDrawerOpen && !currentPath.isEmpty {
-                            Task { await refreshSheetDrawerProposals(path: currentPath) }
+                            brainClient.liveSheetBridge.toggleAIPanel()
+                        } else {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                isSheetAIDrawerOpen.toggle()
+                                if isSheetAIDrawerOpen {
+                                    sheetPreviewDocPath = nil
+                                }
+                            }
                         }
                     } label: {
                         HStack(spacing: 5) {
@@ -340,13 +344,15 @@ extension WorkspaceRootView {
                                 expectedColumns: expectedColumns
                             )
                         },
-                        onAskAI: { requestId, path, revision, prompt, selection, activeView, history in
+                        onAskAI: { requestId, path, revision, prompt, selection, dataScope, activeView, history in
                             let bridge = brainClient.liveSheetBridge
                             await brainClient.streamSheetAssist(
                                 sheetPath: path,
                                 baseRevision: revision,
                                 prompt: prompt,
                                 selection: selection,
+                                dataScope: dataScope,
+                                requestId: requestId,
                                 activeView: activeView,
                                 history: history,
                                 onMeta: { facts, memories, wiki, tools in
@@ -369,11 +375,13 @@ extension WorkspaceRootView {
                                 onChunk: { chunk in
                                     bridge.sendAIChunk(requestId: requestId, text: chunk)
                                 },
-                                onDone: { text, diffStaged in
+                                onDone: { text, diffStaged, presentation, doneRevision in
                                     bridge.sendAIDone(
                                         requestId: requestId,
                                         text: text,
-                                        diffStaged: diffStaged
+                                        diffStaged: diffStaged,
+                                        presentation: presentation,
+                                        revision: doneRevision
                                     )
                                 },
                                 onError: { message in

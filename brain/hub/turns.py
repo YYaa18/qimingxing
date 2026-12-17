@@ -103,6 +103,30 @@ def provider_allows_client_tools(profile: Any, thinking_effort: str) -> bool:
     )
 
 
+_NO_BACKGROUND_HANDOFF_PHRASES = (
+    "不要转后台",
+    "别转后台",
+    "不用转后台",
+    "不要派单",
+    "别派单",
+    "不要用后台",
+    "留在本对话",
+    "留在当前对话",
+    "直接在当前对话",
+    "stay in foreground",
+    "do not hand off",
+    "don't hand off",
+    "no background task",
+)
+
+
+def _user_forbids_background_handoff(user_text: str) -> bool:
+    lowered = str(user_text or "").strip().lower()
+    if not lowered:
+        return False
+    return any(phrase in lowered for phrase in _NO_BACKGROUND_HANDOFF_PHRASES)
+
+
 class TurnStreamMixin:
     """Turn streaming emit helpers (moved verbatim from Hub)."""
 
@@ -1377,6 +1401,12 @@ class TurnStreamMixin:
                     ]
                 )
             )
+            from brain.autonomy_flags import (
+                prompt_mode,
+                record_model_input_snapshot,
+                tool_discovery_mode,
+            )
+
             tool_bucket = select_router_bucket(
                 user_text,
                 active_surfaces=active_surfaces,
@@ -1388,15 +1418,17 @@ class TurnStreamMixin:
                 turn_extra_tools.update(self.plugin_kernel.router_tool_names(plugin_scope))
             if effective_selected_skill_ids:
                 turn_extra_tools.update({"skill_load", "skill_discover"})
-            self.router_tool_registry = build_router_registry(
+            turn_tool_registry = build_router_registry(
                 self.tool_registry,
                 include_mcp=self.router_include_mcp,
                 extra_tool_names=turn_extra_tools,
                 bucket=tool_bucket,
+                include_deferred_overflow=(tool_discovery_mode() == "autonomous"),
             )
+            self.router_tool_registry = turn_tool_registry
             use_tools = bool(
                 self.config.tools.enabled
-                and len(self.router_tool_registry) > 0
+                and len(turn_tool_registry) > 0
                 and provider_allows_client_tools(profile, thinking_effort)
                 and (
                     profile.provider != "mock"
@@ -1404,7 +1436,7 @@ class TurnStreamMixin:
                 )
             )
             tools_schema, native_web_tools = build_turn_tools_schema(
-                self.router_tool_registry,
+                turn_tool_registry,
                 self.config,
                 profile,
                 use_tools=use_tools,
@@ -1428,6 +1460,23 @@ class TurnStreamMixin:
                 plugin_catalog = self.plugin_kernel.router_catalog_prompt(plugin_scope)
                 if plugin_catalog:
                     extra_l3_sections.append(plugin_catalog)
+            if use_tools and tool_discovery_mode() == "autonomous":
+                deferred_catalog = turn_tool_registry.deferred_catalog_prompt()
+                if deferred_catalog:
+                    extra_l3_sections.append(deferred_catalog)
+            elif not use_tools and tool_discovery_mode() == "autonomous":
+                if not self.config.tools.enabled:
+                    unavail_reason = "当前已关闭工具调用"
+                elif not provider_allows_client_tools(profile, thinking_effort):
+                    unavail_reason = "当前模型与思考档位组合暂不支持客户端工具调用"
+                else:
+                    unavail_reason = ""
+                if unavail_reason:
+                    extra_l3_sections.append(
+                        f"【工具能力状态】本轮客户端工具暂不可用（原因：{unavail_reason}）。"
+                        "请仅基于当前已提供的上下文作答，对无法核实的部分如实说明原因，"
+                        "不要虚构查询结果，也不要把缺失数据写成 0。"
+                    )
             built = self.context_builder.build(
                 user_text=user_text,
                 user_content=user_content,
@@ -1454,6 +1503,24 @@ class TurnStreamMixin:
             built.stats.thinking_effort = thinking_effort
             self.last_build_stats = built.stats
             messages = built.messages
+            record_model_input_snapshot(
+                entrypoint="main_turn",
+                messages=messages,
+                prompt_version=f"router:{prompt_mode()}:{tool_bucket}",
+                visible_tools=[t.name for t in turn_tool_registry.list_active_tools()] if use_tools else [],
+                deferred_tools=[t.name for t in turn_tool_registry.list_deferred_tools()] if use_tools else [],
+                budget={
+                    "max_context_tokens": getattr(resolved_budget, "max_context_tokens", None),
+                    "tool_loop_max": getattr(resolved_budget, "tool_loop_max", None),
+                    "tools_tokens": estimate_tools_tokens(tools_schema),
+                    "use_tools": use_tools,
+                },
+                metadata={
+                    "tool_bucket": tool_bucket,
+                    "thinking_effort": thinking_effort,
+                    "provider_allows_tools": provider_allows_client_tools(profile, thinking_effort),
+                },
+            )
 
             turn_usages: List[LLMUsage] = []
             trace_steps: List[ToolTraceStep] = []
@@ -1716,10 +1783,11 @@ class TurnStreamMixin:
                     client_skill_catalog=self.client_skill_catalog,
                     plugin_scope=plugin_scope,
                     plugin_hook_bus=getattr(self.plugin_kernel, "hook_bus", None),
+                    forbid_background_handoff=_user_forbids_background_handoff(user_text),
                 )
                 run_kwargs: Dict[str, Any] = {
                     "messages": messages,
-                    "registry": self.router_tool_registry,
+                    "registry": turn_tool_registry,
                     "ctx": tool_ctx,
                     "profile_name": profile.name,
                     "on_text_delta": _on_text_delta,
@@ -1741,8 +1809,20 @@ class TurnStreamMixin:
                         built.stats.total_tokens + resolved_budget.compaction_trigger_tokens
                     )
                 if self.task_runner is not None and turn_mode == "default":
-                    if "escalate_after_steps" in exec_params:
-                        run_kwargs["escalate_after_steps"] = 2
+                    from brain.autonomy_flags import handoff_mode
+
+                    if handoff_mode() == "legacy":
+                        if "escalate_after_steps" in exec_params:
+                            run_kwargs["escalate_after_steps"] = 2
+                    else:
+                        # E3.3: Respect explicit user intent ("不要转后台") and allow
+                        # lightweight multi-step read-only queries to complete in foreground
+                        # within a budget before escalating to a background Worker.
+                        if not _user_forbids_background_handoff(user_text):
+                            if "escalate_after_steps" in exec_params:
+                                run_kwargs["escalate_after_steps"] = 5
+                            if "escalate_budget_mode" in exec_params:
+                                run_kwargs["escalate_budget_mode"] = True
                 loop_res = await self.tool_executor.run(**run_kwargs)
                 trace_steps = loop_res.trace_steps
                 merged_usages: List[LLMUsage] = []
@@ -1757,7 +1837,7 @@ class TurnStreamMixin:
                     esc_prompt = user_text
                     if loop_res.escalation_context:
                         esc_prompt = (
-                            f"{user_text}\n\n【前台已完成的前置观测】\n"
+                            f"{user_text}\n\n【前台交接上下文（含已完成证据与写入回执）】\n"
                             f"{loop_res.escalation_context}"
                         )
                     esc_submit_kwargs: Dict[str, Any] = {
@@ -1775,7 +1855,7 @@ class TurnStreamMixin:
                         esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
                     bg_rec = await self.task_runner.submit(**esc_submit_kwargs)
                     ack_text = (
-                        f"这个问题需要多步深入处理，我已把前两步的进展转交后台任务「{bg_rec.title}」"
+                        f"这个问题需要多步深入处理，我已把当前已核实的进展与回执转交后台任务「{bg_rec.title}」"
                         f"（`{bg_rec.task_id}`）继续推进，你可以继续问别的。"
                     )
                     await _on_text_delta(ack_text)

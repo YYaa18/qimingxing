@@ -10,7 +10,7 @@ from brain.tools.sheet.phase3_tools import (
     SheetLinkDocTool,
     WorkbookConvertModeTool,
 )
-from brain.tools.sheet.read_tools import SheetQueryTool, SheetReadTool
+from brain.tools.sheet.read_tools import SheetAggregateTool, SheetQueryTool, SheetReadTool
 from brain.tools.sheet.task_sheet_tools import (
     SheetCreateTaskBoardTool,
     SheetRunRowTaskTool,
@@ -29,6 +29,7 @@ __all__ = [
     "SheetCreateTaskBoardTool",
     "SheetLinkDocTool",
     "SheetProposeDiffTool",
+    "SheetAggregateTool",
     "SheetQueryTool",
     "SheetReadTool",
     "SheetRunRowTaskTool",

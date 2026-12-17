@@ -14,6 +14,24 @@ def _canonicalize(value):
     return value
 
 
+def _is_tool_runtime_available(tool: Optional[Tool]) -> bool:
+    """Return False if a plugin-backed tool has been disabled or had its epoch revoked."""
+    if tool is None:
+        return False
+    runtime = getattr(tool, "_runtime", None)
+    if runtime is None:
+        return True
+    if not getattr(runtime, "enabled", False):
+        return False
+    if getattr(runtime, "status", "") != "active":
+        return False
+    expected_epoch = getattr(tool, "config_epoch", None)
+    current_epoch = getattr(runtime, "config_epoch", expected_epoch)
+    if expected_epoch is not None and current_epoch != expected_epoch:
+        return False
+    return True
+
+
 class ToolRegistry:
     """Deterministic tool registry with optional Progressive Tool Discovery.
 
@@ -30,6 +48,11 @@ class ToolRegistry:
                 self.register(t)
 
     def register(self, tool: Tool, *, deferred: bool = False) -> None:
+        # E2.1: Always bind ToolExpandTool to THIS local registry so expanding
+        # deferred tools inside a turn/worker/inline copy never mutates the root
+        # registry or leaks across concurrent sessions.
+        if isinstance(tool, ToolExpandTool) and tool._registry is not self:
+            tool = ToolExpandTool(self)
         self._tools[tool.name] = tool
         if deferred:
             self._deferred.add(tool.name)
@@ -61,6 +84,9 @@ class ToolRegistry:
         for raw in names:
             name = str(raw or "").strip()
             if name in self._deferred and name in self._tools:
+                tool = self._tools[name]
+                if not _is_tool_runtime_available(tool):
+                    continue
                 self._deferred.remove(name)
                 expanded.append(name)
         return sorted(expanded)
@@ -155,9 +181,18 @@ class ToolExpandTool(Tool):
             )
         requested = [str(n).strip() for n in raw_names if str(n).strip()]
         expanded = self._registry.expand_tools(requested)
+        unavailable = [
+            n for n in requested
+            if n not in expanded
+            and self._registry.get(n) is not None
+            and not _is_tool_runtime_available(self._registry.get(n))
+        ]
         already_active = [
             n for n in requested
-            if n not in expanded and self._registry.get(n) is not None
+            if n not in expanded
+            and n not in unavailable
+            and self._registry.get(n) is not None
+            and not self._registry.is_deferred(n)
         ]
         unknown = [n for n in requested if self._registry.get(n) is None]
 
@@ -166,17 +201,24 @@ class ToolExpandTool(Tool):
             parts.append(f"已展开工具：{', '.join(expanded)}（下一步可直接调用）。")
         if already_active:
             parts.append(f"以下工具已处于激活状态：{', '.join(already_active)}。")
+        if unavailable:
+            parts.append(f"以下工具已停用或授权已变更，无法展开：{', '.join(unavailable)}。")
         if unknown:
-            parts.append(f"未找到以下工具：{', '.join(unknown)}。")
+            parts.append(f"未找到或当前会话无权访问以下工具：{', '.join(unknown)}。")
         ok = bool(expanded or already_active)
+        error_kind = ""
+        if not ok:
+            error_kind = "unauthorized" if unavailable else "unavailable"
         return ToolResult(
             ok=ok,
             output="\n".join(parts) or "未展开任何工具。",
-            summary=f"已展开 {len(expanded)} 个工具" if expanded else "工具无需展开",
-            status="ok" if ok else "error",
+            summary=f"已展开 {len(expanded)} 个工具" if expanded else ("工具暂不可用" if not ok else "工具无需展开"),
+            status="ok" if ok else ("unauthorized" if error_kind == "unauthorized" else "error"),
             metadata={
                 "expanded": expanded,
                 "already_active": already_active,
+                "unavailable": unavailable,
                 "unknown": unknown,
+                **({"error_kind": error_kind} if error_kind else {}),
             },
         )

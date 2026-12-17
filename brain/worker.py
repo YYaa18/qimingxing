@@ -36,6 +36,7 @@ ROUTER_TOOL_NAMES: Set[str] = {
     "search_veins",
     "sheet_control_view",
     "sheet_propose_diff",
+    "sheet_aggregate",
     "sheet_query",
     "sheet_read",
     "sheet_run_script",
@@ -90,6 +91,7 @@ ROUTER_BUCKET_LIVE_DOC: Set[str] = ROUTER_BUCKET_QUICK | {
 ROUTER_BUCKET_LIVE_SHEET: Set[str] = ROUTER_BUCKET_QUICK | {
     "sheet_control_view",
     "sheet_propose_diff",
+    "sheet_aggregate",
     "sheet_query",
     "sheet_read",
     "sheet_run_script",
@@ -210,7 +212,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "doc_inspect",
         "sheet_control_view",
         "sheet_propose_diff",
-        "sheet_query",
+        "sheet_aggregate",
+    "sheet_query",
         "sheet_read",
         "sheet_run_script",
         "sheet_save_view",
@@ -245,7 +248,8 @@ WORKER_PACK_TOOLS: Dict[str, Set[str]] = {
         "doc_propose_diff",
         "sheet_control_view",
         "sheet_propose_diff",
-        "sheet_query",
+        "sheet_aggregate",
+    "sheet_query",
         "sheet_read",
         "sheet_run_script",
         "sheet_save_view",
@@ -339,24 +343,39 @@ def build_router_registry(
     include_mcp: bool = False,
     extra_tool_names: Optional[Iterable[str]] = None,
     bucket: Optional[str] = None,
+    include_deferred_overflow: bool = False,
 ) -> ToolRegistry:
-    """Fixed production surface: only the selected static Router bucket is visible.
+    """Fixed production surface: only the selected static Router bucket is active.
 
     Unknown tools are excluded by default. `bucket` selects one of the static
     Prefix-Cache-friendly tool buckets (`quick`, `live_doc`, `live_sheet`, `full`);
     omitting `bucket` preserves the full `ROUTER_TOOL_NAMES` allow-list.
+    When `include_deferred_overflow=True` (and `tool_discovery_mode() == "autonomous"`),
+    remaining authorized tools in `ROUTER_TOOL_NAMES` are registered as `deferred=True`
+    so they stay out of the initial OpenAI schema while remaining discoverable via
+    `deferred_catalog_prompt()` and `tool_expand`.
     """
+    from brain.autonomy_flags import tool_discovery_mode
     from brain.tools.registry import ToolRegistry
 
     base_names = ROUTER_TOOL_BUCKETS.get(str(bucket or "full"), ROUTER_TOOL_NAMES)
-    allowed = set(base_names)
+    allowed_initial = set(base_names)
     if extra_tool_names:
-        allowed.update(str(name) for name in extra_tool_names if str(name).strip())
+        allowed_initial.update(str(name) for name in extra_tool_names if str(name).strip())
+
+    # E2.2: Distinguish initial visible bucket from full authorized Router set.
+    # Authorized tools outside the initial bucket remain discoverable on-demand
+    # as deferred tools via `tool_expand`, without bloating the initial schema.
+    allow_on_demand = bool(include_deferred_overflow and tool_discovery_mode() == "autonomous")
+    authorized_pool = set(ROUTER_TOOL_NAMES) | allowed_initial if allow_on_demand else allowed_initial
+
     registry = ToolRegistry()
     for tool in full.list_tools():
         name = tool.name
-        if name in allowed:
+        if name in allowed_initial:
             registry.register(tool, deferred=full.is_deferred(name))
+        elif allow_on_demand and name in authorized_pool:
+            registry.register(tool, deferred=True)
         elif include_mcp and name.startswith("mcp__"):
             registry.register(tool, deferred=full.is_deferred(name))
     return registry
@@ -440,7 +459,7 @@ def build_worker_registry(
     registry = ToolRegistry()
     for tool in full.list_tools():
         if tool.name in allowed:
-            registry.register(tool)
+            registry.register(tool, deferred=full.is_deferred(tool.name))
     return registry
 
 
