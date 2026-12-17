@@ -159,6 +159,9 @@ struct WorkspaceRootView: View {
     @State var quickJumpSheetSummaries: [SheetSummary] = []
     @State var quickJumpSelectedIndex = 0
     @State var quickJumpKeyMonitor: Any? = nil
+    @State var quickJumpFocusOrigin: WorkspaceModalFocusOrigin?
+    @State var quickJumpSearchFocusToken = UUID()
+    @State var narrowSidebarFocus: WorkspaceSidebarFocusTarget?
     @State var workspaceKeyMonitor: Any? = nil
     @State var openTabs: [WorkspaceTab] = []
     @State var hoveredTabID: String? = nil
@@ -182,7 +185,7 @@ struct WorkspaceRootView: View {
     @State var marqueeStartPoint: CGPoint? = nil
     @State var marqueeCurrentPoint: CGPoint? = nil
     @State var driveCardFrames: [String: CGRect] = [:]
-    @State var driveSearch = ""
+    @State var driveSearchState = WorkspaceDriveSearchState()
     @State var driveSortMode: DriveSortMode = .updatedDesc
     @State var driveListPage: Int = 1
     @State var drivePageForward: Bool = true
@@ -223,9 +226,16 @@ struct WorkspaceRootView: View {
     @State var sheetAIPendingProposals: [[String: Any]] = []
     @State var sheetAIDrawerBoundPath: String = ""
     @FocusState var isSearchFocused: Bool
-    @FocusState var isQuickJumpFocused: Bool
     @Namespace var driveToolbarNamespace
     @Namespace var tabBarNamespace
+
+    var isNarrowSidebarModalVisible: Bool {
+        sidebarState.isNarrow && sidebarState.isNarrowDrawerOpen
+    }
+
+    var workspaceBackgroundLocked: Bool {
+        isNarrowSidebarModalVisible || showQuickJump || showShortcutCheatSheet
+    }
 
     struct WorkspaceRoute: Equatable {
         let filter: WorkspaceFilter
@@ -336,6 +346,10 @@ struct WorkspaceRootView: View {
             .padding(.bottom, 8)
             .ignoresSafeArea(.container, edges: .top)
         }
+        .environment(\.qmxBackgroundInputLocked, workspaceBackgroundLocked)
+        .disabled(workspaceBackgroundLocked)
+        .allowsHitTesting(!workspaceBackgroundLocked)
+        .accessibilityHidden(workspaceBackgroundLocked)
         .animation(
             QMXMotion.animation(isSidebarCollapsed ? .qmxExit : .qmxGlide, reduceMotion: reduceMotion),
             value: isSidebarCollapsed
@@ -346,6 +360,17 @@ struct WorkspaceRootView: View {
         )
         .frame(minWidth: 820, minHeight: 540)
         .background(QMXTheme.surface.ignoresSafeArea())
+        .overlay {
+            if isNarrowSidebarModalVisible {
+                narrowSidebarOverlay
+                    .disabled(showQuickJump || showShortcutCheatSheet)
+                    .accessibilityHidden(showQuickJump || showShortcutCheatSheet)
+            }
+        }
+        .animation(
+            QMXMotion.animation(sidebarState.isNarrowDrawerOpen ? .qmxGlide : .qmxExit, reduceMotion: reduceMotion),
+            value: sidebarState.isNarrowDrawerOpen
+        )
         .overlay {
             if showQuickJump {
                 quickJumpOverlay
@@ -409,7 +434,6 @@ struct WorkspaceRootView: View {
         .onChange(of: filter) { _ in
             if filter == .journal || filter == .topics {
                 currentDocsFolderID = nil
-                driveSearch = ""
                 search = ""
             }
             selectedOriginFilter = ""
@@ -538,6 +562,9 @@ struct WorkspaceRootView: View {
         .onChange(of: store.sheetPayload?["title"] as? String) { _ in
             syncActiveTab()
         }
+        .onChange(of: isNarrowSidebarModalVisible) { opened in
+            updateNarrowSidebarFocus(opened: opened)
+        }
         .onChange(of: showQuickJump) { opened in
             if opened {
                 installQuickJumpKeyMonitor()
@@ -551,6 +578,8 @@ struct WorkspaceRootView: View {
         .onDisappear {
             removeWorkspaceKeyMonitor()
             removeQuickJumpKeyMonitor()
+            quickJumpFocusOrigin = nil
+            sidebarState.narrowFocusOrigin = nil
             brainClient.liveDocBridge.sendClearContext()
             brainClient.liveSheetBridge.sendClearContext()
         }
@@ -1155,7 +1184,8 @@ struct WorkspaceRootView: View {
             .shadow(color: QMXTheme.cardShadow.opacity(0.45), radius: 2, y: 1)
             .padding(.bottom, 6)
             .padding(.trailing, 10)
-            .help("新建对话、文档或表格")
+            .accessibilityLabel("新建标签页")
+            .help("新建标签页（对话、文档或表格）")
         }
         .frame(height: 40, alignment: .bottom)
         .animation(

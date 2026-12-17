@@ -32,6 +32,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
     @State private var refCategoryFilter = "all"
     @State private var hoveredRefID: String? = nil
     @State private var refSelectedIndex = 0
+    @Environment(\.qmxBackgroundInputLocked) private var backgroundInputLocked
     @State private var refCandidates: [QuickEntryContextCandidate] = []
     @State private var isLoadingRefs = false
     @State private var isUploadingAttachment = false
@@ -275,6 +276,7 @@ struct QMXChatComposer<LeadingAccessory: View>: View {
                     isFocused: $isInputFocused,
                     focusToken: focusRequestToken,
                     placeholder: placeholder,
+                    isInputLocked: backgroundInputLocked,
                     accessibilityLabel: "输入消息",
                     accessibilityIdentifier: "\(accessibilityIDPrefix).input",
                     fontSize: 14,
@@ -1807,6 +1809,7 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
     @Binding var isFocused: Bool
     let focusToken: UUID
     let placeholder: String
+    var isInputLocked: Bool = false
     var accessibilityLabel: String = "输入消息"
     var accessibilityIdentifier: String = "qmx.chatComposer.input"
     var fontSize: CGFloat = 14
@@ -1856,6 +1859,7 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
             height: CGFloat.greatestFiniteMagnitude
         )
         tv.placeholderText = placeholder
+        tv.isInputLocked = isInputLocked
         tv.setAccessibilityRole(.textArea)
         tv.setAccessibilityLabel(accessibilityLabel)
         tv.setAccessibilityIdentifier(accessibilityIdentifier)
@@ -1890,6 +1894,9 @@ struct QMXAutoGrowingComposerInput: NSViewRepresentable {
         }
         if tv.placeholderText != placeholder {
             tv.placeholderText = placeholder
+        }
+        if tv.isInputLocked != isInputLocked {
+            tv.isInputLocked = isInputLocked
         }
         tv.setAccessibilityLabel(accessibilityLabel)
         tv.setAccessibilityIdentifier(accessibilityIdentifier)
@@ -2048,12 +2055,23 @@ final class QMXComposerNSTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onLayoutWidthChange: (() -> Void)?
     private var lastMeasuredWidth: CGFloat = 0
+    /// When true (e.g. Workspace ⌘K overlay is open), block focus, key equivalents, and paste
+    /// so the modal search field is the sole input target.
+    var isInputLocked: Bool = false {
+        didSet {
+            isEditable = !isInputLocked
+            if isInputLocked, window?.firstResponder === self {
+                window?.makeFirstResponder(nil)
+            }
+        }
+    }
 
     var placeholderText: String = "" {
         didSet { needsDisplay = true }
     }
 
     override func becomeFirstResponder() -> Bool {
+        guard !isInputLocked else { return false }
         let ok = super.becomeFirstResponder()
         if ok { onFocusChange?(true) }
         return ok
@@ -2074,6 +2092,9 @@ final class QMXComposerNSTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isInputLocked, window?.firstResponder === self else {
+            return false
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags.contains(.command),
               let key = event.charactersIgnoringModifiers?.lowercased()
@@ -2105,7 +2126,13 @@ final class QMXComposerNSTextView: NSTextView {
         }
     }
 
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard !isInputLocked else { return }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
     override func paste(_ sender: Any?) {
+        guard !isInputLocked, window?.firstResponder === self else { return }
         let pb = NSPasteboard.general
         let hasText = (pb.string(forType: .string)?.isEmpty == false)
         if !hasText,
@@ -2118,6 +2145,11 @@ final class QMXComposerNSTextView: NSTextView {
             return
         }
         super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard !isInputLocked, window?.firstResponder === self else { return }
+        super.pasteAsPlainText(sender)
     }
 
     func insertLineBreakAndRefresh() {
@@ -2137,6 +2169,7 @@ final class QMXComposerNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !isInputLocked else { return }
         if hasMarkedText() {
             super.keyDown(with: event)
             return

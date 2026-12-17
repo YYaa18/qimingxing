@@ -5,24 +5,116 @@ import XCTest
 
 @MainActor
 final class WorkspaceSidebarWindowTests: XCTestCase {
+    func testWorkspaceModalSidebarTabOrderStaysInVisibleControls() {
+        let order = WorkspaceSidebarFocusTarget.order(
+            canGoBack: false,
+            canGoForward: true,
+            taskIDs: ["task-1", "task-2"]
+        )
+        XCTAssertFalse(order.contains(.back))
+        XCTAssertEqual(order.first, .forward)
+        XCTAssertEqual(order.last, .shortcuts)
+        XCTAssertEqual(WorkspaceSidebarFocusTarget.advance(from: .shortcuts, in: order, backwards: false), .forward)
+        XCTAssertEqual(WorkspaceSidebarFocusTarget.advance(from: .forward, in: order, backwards: true), .shortcuts)
+        XCTAssertEqual(WorkspaceSidebarFocusTarget.advance(from: .space(.workers), in: order, backwards: false), .task("task-1"))
+        XCTAssertEqual(WorkspaceSidebarFocusTarget.advance(from: .task("removed"), in: order, backwards: true), .shortcuts)
+    }
+
+    func testWorkspaceModalSearchRemembersEachExactLibraryAndClearsLocally() {
+        var search = WorkspaceDriveSearchState()
+        XCTAssertEqual(search[.docs], "")
+        XCTAssertEqual(search[.sheets], "")
+
+        search[.docs] = "doc query"
+        XCTAssertEqual(search[.sheets], "")
+        XCTAssertEqual(search[.journal], "")
+        search[.sheets] = "sheet query"
+        search[.journal] = "journal query"
+        search[.conversations] = "conversation query"
+        XCTAssertEqual(search[.tasks], "")
+        XCTAssertEqual(search[.docs], "doc query")
+
+        search[.sheets] = ""
+        XCTAssertEqual(search[.sheets], "")
+        XCTAssertEqual(search[.docs], "doc query")
+        XCTAssertEqual(search[.journal], "journal query")
+        XCTAssertEqual(search[.conversations], "conversation query")
+    }
+
     func testNarrowWindowMarksSidebarForAutoCollapseWithoutMutatingManualState() {
         let state = WorkspaceSidebarState(isCollapsed: false)
         state.updateWindowWidth(1200)
         XCTAssertFalse(state.isNarrow)
+        XCTAssertTrue(state.isSidebarVisible)
 
         state.updateWindowWidth(WorkspaceSidebarState.narrowWindowThreshold - 1)
         XCTAssertTrue(state.isNarrow)
         XCTAssertFalse(state.isCollapsed)
+        XCTAssertFalse(state.isNarrowDrawerOpen)
+        XCTAssertFalse(state.isSidebarVisible)
 
+        // Toggling in narrow mode opens the in-window slide-over drawer without mutating manual wide state.
+        state.toggle()
+        XCTAssertTrue(state.isNarrowDrawerOpen)
+        XCTAssertTrue(state.isSidebarVisible)
+        XCTAssertFalse(state.isCollapsed)
+
+        state.toggle()
+        XCTAssertFalse(state.isNarrowDrawerOpen)
+        XCTAssertFalse(state.isSidebarVisible)
+
+        // Crossing back to wide mode resets the temporary narrow drawer and restores docked sidebar.
+        state.toggle()
+        XCTAssertTrue(state.isNarrowDrawerOpen)
         state.updateWindowWidth(1200)
         XCTAssertFalse(state.isNarrow)
+        XCTAssertFalse(state.isNarrowDrawerOpen)
         XCTAssertFalse(state.isCollapsed)
+        XCTAssertTrue(state.isSidebarVisible)
+    }
+
+    func testNarrowWindowToolbarButtonTogglesInWindowDrawer() throws {
+        let client = BrainClient(
+            httpBase: "http://127.0.0.1:18790",
+            wsURLString: "ws://127.0.0.1:18790/ws",
+            appVersion: "test",
+            desktopActions: DesktopActions(),
+            audioPlayer: AudioStreamPlayer()
+        )
+        let store = WorkspaceStore(previewItems: [])
+        let controller = WorkspaceWindowController(store: store, brainClient: client)
+        let sidebarState = controller.sidebarState
+        controller.show()
+
+        let window = try XCTUnwrap(controller.workspaceWindow)
+        window.setContentSize(NSSize(width: 820, height: 592))
+        sidebarState.updateWindowWidth(window.frame.width)
+        window.makeKeyAndOrderFront(nil)
+        settle(window)
+
+        XCTAssertTrue(sidebarState.isNarrow)
+        XCTAssertFalse(sidebarState.isNarrowDrawerOpen)
+
+        let item = try XCTUnwrap(window.toolbar?.items.first {
+            $0.itemIdentifier == WorkspaceWindowController.sidebarToggleIdentifier
+        })
+        let button = try XCTUnwrap(item.view as? NSButton)
+
+        button.performClick(nil)
+        settle(window)
+        XCTAssertTrue(sidebarState.isNarrowDrawerOpen)
+        XCTAssertTrue(sidebarState.isSidebarVisible)
+
+        button.performClick(nil)
+        settle(window)
+        XCTAssertFalse(sidebarState.isNarrowDrawerOpen)
+        XCTAssertFalse(sidebarState.isSidebarVisible)
     }
 
     func testNativeToolbarSidebarButtonReopensCollapsedSidebar() throws {
         let client = BrainClient(
-            httpBase: "http://127.0.0.1:18790",
-            wsURLString: "ws://127.0.0.1:18790/ws",
+            httpBase: "http://127.0.0.1:0",
+            wsURLString: "ws://127.0.0.1:0/ws",
             appVersion: "test",
             desktopActions: DesktopActions(),
             audioPlayer: AudioStreamPlayer()
@@ -34,9 +126,15 @@ final class WorkspaceSidebarWindowTests: XCTestCase {
         controller.show()
 
         let window = try XCTUnwrap(controller.workspaceWindow)
+        defer { window.close() }
+        // A hosted runner's initial viewport can be narrow. This is the docked
+        // toolbar case; the separate narrow test exercises the slide-over.
+        window.setContentSize(NSSize(width: WorkspaceSidebarState.narrowWindowThreshold + 120, height: 650))
+        sidebarState.updateWindowWidth(window.frame.width)
         window.makeKeyAndOrderFront(nil)
         settle(window)
 
+        XCTAssertFalse(sidebarState.isNarrow)
         XCTAssertTrue(sidebarState.isCollapsed)
         let item = try XCTUnwrap(window.toolbar?.items.first {
             $0.itemIdentifier == WorkspaceWindowController.sidebarToggleIdentifier

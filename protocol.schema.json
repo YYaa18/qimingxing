@@ -2567,6 +2567,18 @@
           "default": "",
           "title": "Wiki Topic Title",
           "type": "string"
+        },
+        "verification_status": {
+          "default": "",
+          "title": "Verification Status",
+          "type": "string"
+        },
+        "verification_issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verification Issues",
+          "type": "array"
         }
       },
       "required": [
@@ -2649,6 +2661,18 @@
           "default": "",
           "title": "Wiki Topic Title",
           "type": "string"
+        },
+        "verification_status": {
+          "default": "",
+          "title": "Verification Status",
+          "type": "string"
+        },
+        "verification_issues": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verification Issues",
+          "type": "array"
         },
         "rework_count": {
           "default": 0,

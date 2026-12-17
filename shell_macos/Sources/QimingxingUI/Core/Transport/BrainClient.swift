@@ -44,7 +44,20 @@ enum AgentPermissionMode: String, CaseIterable {
         case .plan: return "list.bullet"
         case .confirm: return "hand.raised"
         case .autonomous: return "sparkles"
-        case .full: return "lock.open"
+        case .full: return "lock.open.trianglebadge.exclamationmark"
+        }
+    }
+
+    var isHighPrivilege: Bool {
+        self == .full
+    }
+
+    var scopeSummary: String {
+        switch self {
+        case .plan: return "仅规划，不执行修改"
+        case .confirm: return "变更前逐项确认"
+        case .autonomous: return "自动执行常规操作"
+        case .full: return "免确认 · 可读写文件与执行命令"
         }
     }
 }

@@ -51,6 +51,7 @@ _EXPECTED_ROUTER_TOOLS = {
     "schedule_task",
     "screen_understand",
     "search_veins",
+    "sheet_aggregate",
     "sheet_control_view",
     "sheet_propose_diff",
     "sheet_query",

@@ -44,13 +44,26 @@ enum TurnExportFormatter {
             sections.append(cleanBody)
         }
 
-        let bodyBlockEntries = parsedBodyBlocks(cleanBody)
+        let cardEntries = cards.map { card in
+            (
+                card: card,
+                title: card.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                content: QMXCardMarkers.strip(card.contentMarkdown)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        var titlesByExactCardContent: [String: Set<String>] = [:]
+        for entry in cardEntries where !entry.card.isInteractiveHTML && !entry.title.isEmpty {
+            let tableCandidate = entry.content.replacingOccurrences(of: "\r\n", with: "\n")
+            titlesByExactCardContent[tableCandidate, default: []].insert(entry.title.lowercased())
+        }
+        let bodyBlockEntries = parsedBodyBlocks(
+            cleanBody,
+            identifyBareTables: !titlesByExactCardContent.isEmpty
+        )
         var emittedCards: Set<String> = []
 
-        for card in cards {
-            let cardTitle = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let rawCardContent = QMXCardMarkers.strip(card.contentMarkdown)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        for (card, cardTitle, rawCardContent) in cardEntries {
             if !card.isInteractiveHTML && !rawCardContent.isEmpty {
                 let normalizedCardBody = normalizeForDedup(rawCardContent)
                 // Deduplicate against prose body only when a standalone block matches
@@ -59,13 +72,15 @@ enum TurnExportFormatter {
                 let isDuplicateOfBody = bodyBlockEntries.contains { entry in
                     guard entry.normalizedContent == normalizedCardBody else { return false }
                     if cardTitle.isEmpty { return true }
-                    // Named cards (e.g. "未付金额: 2000 元") must NOT be deduplicated against
-                    // an untitled body paragraph (e.g. "订单金额\n\n2000 元") whose business
-                    // meaning is unknown; only deduplicate when an explicit heading matches.
-                    guard let heading = entry.precedingHeading, !heading.isEmpty else {
-                        return false
+                    if let heading = entry.precedingHeading {
+                        return heading.caseInsensitiveCompare(cardTitle) == .orderedSame
                     }
-                    return heading.caseInsensitiveCompare(cardTitle) == .orderedSame
+                    // Only one unambiguous named copy of a real, identical table
+                    // may be coalesced. Bare prose and differently titled results
+                    // can still describe distinct business facts.
+                    let tableCandidate = rawCardContent.replacingOccurrences(of: "\r\n", with: "\n")
+                    return entry.exactStandaloneTable == tableCandidate
+                        && titlesByExactCardContent[tableCandidate]?.count == 1
                 }
                 if isDuplicateOfBody {
                     continue
@@ -247,15 +262,25 @@ enum TurnExportFormatter {
     private struct BodyBlockEntry {
         let normalizedContent: String
         let precedingHeading: String?
+        var exactStandaloneTable: String? = nil
     }
 
-    private static func parsedBodyBlocks(_ text: String) -> [BodyBlockEntry] {
+    private static func parsedBodyBlocks(_ text: String, identifyBareTables: Bool) -> [BodyBlockEntry] {
         guard !text.isEmpty else { return [] }
-        let rawBlocks = text.components(separatedBy: "\n\n")
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let rawBlocks = normalized.components(separatedBy: "\n\n")
+        // Scan the complete body so tables inside code fences remain examples,
+        // even when blank lines make them individual text blocks.
+        let tables = identifyBareTables ? QMXMarkdownTables.scan(normalized) : []
+        let tableAtLine = Dictionary(uniqueKeysWithValues: tables.map { ($0.startLine, $0) })
         var entries: [BodyBlockEntry] = []
         var activeHeading: String? = nil
+        var nextBlockStart = 0
 
         for raw in rawBlocks {
+            let rawLines = raw.components(separatedBy: "\n")
+            let blockStart = nextBlockStart
+            nextBlockStart += rawLines.count + 1
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             let lines = trimmed.components(separatedBy: .newlines)
@@ -275,7 +300,20 @@ enum TurnExportFormatter {
                     entries.append(BodyBlockEntry(normalizedContent: normalizeForDedup(remainder), precedingHeading: activeHeading))
                 }
             } else {
-                entries.append(BodyBlockEntry(normalizedContent: normalizeForDedup(trimmed), precedingHeading: activeHeading))
+                let firstNonblank = rawLines.firstIndex {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                } ?? 0
+                let lastNonblank = rawLines.lastIndex {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                } ?? 0
+                let table = tableAtLine[blockStart + firstNonblank]
+                let standaloneTable = table?.endLine == blockStart + lastNonblank
+                    ? table?.raw.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                entries.append(BodyBlockEntry(
+                    normalizedContent: normalizeForDedup(trimmed),
+                    precedingHeading: activeHeading,
+                    exactStandaloneTable: standaloneTable
+                ))
             }
         }
         entries.append(BodyBlockEntry(normalizedContent: normalizeForDedup(text), precedingHeading: nil))

@@ -94,10 +94,20 @@ struct DiscoverableSkill: Identifiable, Equatable, Sendable {
     var securityReason: String = ""
 
     var id: String { skillId }
-    var displayDescription: String { description.isEmpty ? compatibility : description }
+    var displayDescription: String {
+        if !description.isEmpty { return description }
+        let normalized = compatibility.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "", "managed", "local", "qimingxing", "builtin":
+            return "启明星托管技能"
+        default:
+            return compatibility
+        }
+    }
 
     var clientSourceDisplayName: String {
         switch source.lowercased() {
+        case "managed", "local", "qimingxing", "builtin": return "启明星托管"
         case "agents", "agent-skills", "agent_skills": return "Agent Skills"
         case "codex": return "Codex"
         case "claude", "claude-command", "claude_code": return "Claude Code"

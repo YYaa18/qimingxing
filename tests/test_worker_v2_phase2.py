@@ -241,7 +241,13 @@ async def test_turns_two_step_escalation_dispatches_background_ticket(tmp_path: 
 
     assert len(runner.submitted) == 1
     assert runner.submitted[0]["origin"] == "router_escalated"
-    assert "前台已完成的前置观测" in runner.submitted[0]["goal_prompt"]
+    goal = runner.submitted[0]["goal_prompt"]
+    assert goal.startswith("帮我深度调研三个竞品并做全套对比\n\n")
+    evidence, continuation = goal.split("【待继续步骤与剩余预算】", 1)
+    assert "【已完成证据与观测】" in evidence
+    assert "- 第 1 步 `wiki_search` (ok): Wiki 中没有匹配页面。" in evidence
+    assert "- 第 2 步 `wiki_search` (ok):" in evidence
+    assert "拟继续调用: wiki_search" in continuation
     text_deltas = "".join(
         str(m["payload"].get("delta") or "")
         for m in ws.sent
