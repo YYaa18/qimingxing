@@ -284,6 +284,34 @@ final class B3B4TodayAndPluginTests: XCTestCase {
         XCTAssertFalse(doc.markdown.contains("(/file/10)"))
     }
 
+    func testA3BareTableDedupDoesNotSwallowFencedExamplesOrDistinctNamedResults() {
+        let table = "| 项目 | 金额 |\n| --- | --- |\n| 甲 | 12,000 |"
+        let monthly = OutputCardItem(cardId: "month", cardType: "markdown", title: "月报明细", contentMarkdown: table, actions: [])
+        let yearly = OutputCardItem(cardId: "year", cardType: "markdown", title: "年报明细", contentMarkdown: table, actions: [])
+
+        let example = TurnExportFormatter.format(
+            prompt: "整理月报",
+            body: "示例代码\n\n~~~markdown\n\n\(table)\n\n~~~",
+            cards: [monthly],
+            sources: []
+        )
+        XCTAssertTrue(example.markdown.contains("## 月报明细"))
+        XCTAssertEqual(example.markdown.components(separatedBy: "| 甲 | 12,000 |").count - 1, 2)
+
+        let distinct = TurnExportFormatter.format(
+            prompt: "对比",
+            body: table,
+            cards: [monthly, yearly],
+            sources: []
+        )
+        XCTAssertTrue(distinct.markdown.contains("## 月报明细"))
+        XCTAssertTrue(distinct.markdown.contains("## 年报明细"))
+
+        let amount = OutputCardItem(cardId: "amount", cardType: "markdown", title: "未付金额", contentMarkdown: "2000 元", actions: [])
+        let prose = TurnExportFormatter.format(prompt: "汇总", body: "2000 元", cards: [amount], sources: [])
+        XCTAssertTrue(prose.markdown.contains("## 未付金额"))
+    }
+
     func testA4ExplicitPassedVerificationIsNotOverriddenByProseKeywords() {
         let item = WorkspaceItem(
             id: "task:t-passed",

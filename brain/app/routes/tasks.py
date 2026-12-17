@@ -14,7 +14,10 @@ def _task_payload(t: Any) -> Dict[str, Any]:
     from brain.task_runner import extract_task_verification
 
     checkpoint = t.checkpoint if isinstance(t.checkpoint, dict) else {}
-    watchdog = checkpoint.get("watchdog") if isinstance(checkpoint.get("watchdog"), dict) else {}
+    watchdog = getattr(t, "watchdog_state", None)
+    if not isinstance(watchdog, dict):
+        legacy_watchdog = checkpoint.get("watchdog")
+        watchdog = legacy_watchdog if isinstance(legacy_watchdog, dict) else {}
     ver_status, ver_issues = extract_task_verification(t)
     is_draft = ver_status == "failed" or t.status in ("failed", "cancelled", "stalled", "interrupted")
     return {

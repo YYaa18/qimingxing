@@ -113,8 +113,8 @@ final class WorkspaceSidebarWindowTests: XCTestCase {
 
     func testNativeToolbarSidebarButtonReopensCollapsedSidebar() throws {
         let client = BrainClient(
-            httpBase: "http://127.0.0.1:18790",
-            wsURLString: "ws://127.0.0.1:18790/ws",
+            httpBase: "http://127.0.0.1:0",
+            wsURLString: "ws://127.0.0.1:0/ws",
             appVersion: "test",
             desktopActions: DesktopActions(),
             audioPlayer: AudioStreamPlayer()
@@ -126,9 +126,15 @@ final class WorkspaceSidebarWindowTests: XCTestCase {
         controller.show()
 
         let window = try XCTUnwrap(controller.workspaceWindow)
+        defer { window.close() }
+        // A hosted runner's initial viewport can be narrow. This is the docked
+        // toolbar case; the separate narrow test exercises the slide-over.
+        window.setContentSize(NSSize(width: WorkspaceSidebarState.narrowWindowThreshold + 120, height: 650))
+        sidebarState.updateWindowWidth(window.frame.width)
         window.makeKeyAndOrderFront(nil)
         settle(window)
 
+        XCTAssertFalse(sidebarState.isNarrow)
         XCTAssertTrue(sidebarState.isCollapsed)
         let item = try XCTUnwrap(window.toolbar?.items.first {
             $0.itemIdentifier == WorkspaceWindowController.sidebarToggleIdentifier
