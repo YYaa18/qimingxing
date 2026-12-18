@@ -120,6 +120,22 @@ struct BackgroundTaskItem: Identifiable, Equatable, Sendable {
     var verificationIssues: [String] = []
     var triggerProvenance: TriggerProvenanceInfo? = nil
     var pendingApproval: AsyncParkedApprovalInfo? = nil
+    var originTurnID: String = ""
+
+    var dispatchLabel: String {
+        switch status {
+        case "waiting_approval": return "等待授权"
+        case "waiting_input": return "等待补充"
+        case "verifying": return "正在复核"
+        case "completed":
+            if verificationStatus == "failed" { return "未通过复核" }
+            if verificationStatus == "unverified" { return "结果待核验" }
+            return "查看后台结果"
+        case "failed", "interrupted", "stalled": return "查看未完成原因"
+        case "cancelled": return "已取消"
+        default: return "后台处理中 · \(progressPct)%"
+        }
+    }
 
     var id: String { taskId }
 

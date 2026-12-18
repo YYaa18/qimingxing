@@ -75,6 +75,143 @@ def _wire_proposal(proposal: Dict[str, Any]) -> Dict[str, Any]:
 def build_traces_router(*, deps: RouteDeps) -> APIRouter:
     router = APIRouter()
 
+    @router.get("/api/traces")
+    async def list_traces(
+        request: Request,
+        thread_id: str = "",
+        turn_id: str = "",
+        task_id: str = "",
+        phase: str = "",
+        outcome: str = "",
+        pitfall: str = "",
+        worker_slug: str = "",
+        run_mode: str = "",
+        limit: int = 50,
+        cursor: str = "",
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 1 or limit > 200:
+            raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+        service = _service(request, "trace_query_service")
+        result = await service.list_traces(
+            thread_id=thread_id or None,
+            turn_id=turn_id or None,
+            task_id=task_id or None,
+            phase=phase or None,
+            outcome=outcome or None,
+            pitfall_code=pitfall or None,
+            worker_slug=worker_slug or None,
+            run_mode=run_mode or None,
+            limit=limit,
+            cursor=_cursor(cursor),
+        )
+        return JSONResponse({"status": "ok", **result})
+
+    @router.get("/api/traces/by-thread/{thread_id}")
+    async def by_thread(
+        request: Request,
+        thread_id: str,
+        limit: int = 50,
+        cursor: str = "",
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 1 or limit > 200:
+            raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+        service = _service(request, "trace_query_service")
+        result = await service.get_by_thread(thread_id, limit=limit, cursor=_cursor(cursor))
+        return JSONResponse({"status": "ok", "thread_id": thread_id, **result})
+
+    @router.get("/api/traces/by-turn/{turn_id}")
+    async def by_turn(
+        request: Request,
+        turn_id: str,
+        include_abandoned: bool = False,
+        limit: int = 200,
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 1 or limit > 500:
+            raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+        service = _service(request, "trace_query_service")
+        result = await service.get_by_turn(
+            turn_id,
+            include_abandoned=include_abandoned,
+            limit=limit,
+        )
+        return JSONResponse({"status": "ok", **result})
+
+    @router.get("/api/turns/active")
+    async def list_active_turns(
+        request: Request,
+        thread_id: str = "",
+        include_handed_off: bool = False,
+        limit: int = 50,
+    ) -> JSONResponse:
+        _check_loopback(request, deps)
+        if limit < 1 or limit > 200:
+            raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+        hub = getattr(request.app.state, "hub", None)
+        runtime = getattr(hub, "turn_runtime", None) if hub is not None else None
+        if runtime is not None:
+            items = await runtime.list_active_projections(
+                thread_id=thread_id or None,
+                include_handed_off=include_handed_off,
+                limit=limit,
+            )
+            return JSONResponse({"status": "ok", "items": items})
+        memory = getattr(request.app.state, "memory", None)
+        list_fn = getattr(memory, "list_active_hub_turns", None)
+        if callable(list_fn):
+            records = await list_fn(
+                thread_id=thread_id or None,
+                include_handed_off=include_handed_off,
+                limit=limit,
+            )
+            return JSONResponse(
+                {"status": "ok", "items": [r.to_projection() for r in records]}
+            )
+        return JSONResponse({"status": "ok", "items": []})
+
+    @router.post("/api/turns/{turn_id}/cancel")
+    async def cancel_durable_turn(request: Request, turn_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        hub = getattr(request.app.state, "hub", None)
+        runtime = getattr(hub, "turn_runtime", None) if hub is not None else None
+        if runtime is None:
+            raise HTTPException(status_code=503, detail="turn runtime unavailable")
+        ok, reason, projection = await runtime.cancel_turn(turn_id)
+        if not ok and reason == "turn_not_found":
+            raise HTTPException(status_code=404, detail="turn not found")
+        return JSONResponse(
+            {"status": "ok" if ok else "ignored", "reason": reason, "turn": projection}
+        )
+
+    @router.post("/api/turns/{turn_id}/steer")
+    async def steer_durable_turn(request: Request, turn_id: str) -> JSONResponse:
+        _check_loopback(request, deps)
+        body = await _optional_json_body(request)
+        content = str(body.get("content") or "").strip()
+        thread_id = str(body.get("thread_id") or "").strip()
+        steer_id = str(body.get("steer_id") or "").strip() or None
+        if not content:
+            raise HTTPException(status_code=422, detail="content is required")
+        hub = getattr(request.app.state, "hub", None)
+        runtime = getattr(hub, "turn_runtime", None) if hub is not None else None
+        if runtime is None:
+            raise HTTPException(status_code=503, detail="turn runtime unavailable")
+        ok, reason, steer = await runtime.submit_steer(
+            turn_id=turn_id,
+            thread_id=thread_id,
+            content=content,
+            steer_id=steer_id,
+        )
+        if not ok and reason == "turn_not_found":
+            raise HTTPException(status_code=404, detail="turn not found")
+        if not ok and reason == "steering_disabled":
+            raise HTTPException(status_code=403, detail="steering is disabled")
+        return JSONResponse(
+            {"status": "ok" if ok else "rejected", "reason": reason, "steer": steer}
+        )
+
     @router.get("/api/traces/analytics")
     async def analytics(request: Request, window: str = "7d", worker_slug: str = "") -> JSONResponse:
         _check_loopback(request, deps)

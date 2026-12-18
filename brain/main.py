@@ -511,6 +511,16 @@ def create_app(
                 logger.warning("Starter workspace seeding skipped: %s", exc)
         await task_runner.initialize()
         await task_runner.start_watchdog()
+        try:
+            recovered_turns = await hub.turn_runtime.recover_pending_after_restart(
+                authorized_tools_provider=lambda _tid: [
+                    t.name for t in hub.tool_registry.list_tools()
+                ]
+            )
+            if recovered_turns:
+                logger.info("Recovered %d pending hub turns after startup", len(recovered_turns))
+        except Exception as exc:
+            logger.warning("Hub turn recovery check skipped: %s", exc)
 
         mcp_start_task: Optional[asyncio.Task[None]] = None
 

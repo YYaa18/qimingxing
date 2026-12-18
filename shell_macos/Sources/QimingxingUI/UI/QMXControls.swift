@@ -405,6 +405,7 @@ struct QMXCardContainer<Content: View>: View {
     let isDashed: Bool
     let isError: Bool
     let action: (() -> Void)?
+    let actionAccessibilityLabel: String?
     private let accessory: AnyView?
     private let content: Content
     @State private var isHovered = false
@@ -417,6 +418,7 @@ struct QMXCardContainer<Content: View>: View {
         isDashed: Bool = false,
         isError: Bool = false,
         action: (() -> Void)? = nil,
+        actionAccessibilityLabel: String? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.isHighlighted = isHighlighted
@@ -425,6 +427,7 @@ struct QMXCardContainer<Content: View>: View {
         self.isDashed = isDashed
         self.isError = isError
         self.action = action
+        self.actionAccessibilityLabel = actionAccessibilityLabel
         self.accessory = nil
         self.content = content()
     }
@@ -432,6 +435,7 @@ struct QMXCardContainer<Content: View>: View {
     /// Interactive card with an independent accessory, such as a toggle, outside the Button subtree.
     init(
         action: @escaping () -> Void,
+        actionAccessibilityLabel: String? = nil,
         @ViewBuilder accessory: () -> AnyView,
         @ViewBuilder content: () -> Content
     ) {
@@ -441,20 +445,22 @@ struct QMXCardContainer<Content: View>: View {
         self.isDashed = false
         self.isError = false
         self.action = action
+        self.actionAccessibilityLabel = actionAccessibilityLabel
         self.accessory = accessory()
         self.content = content()
     }
 
     var body: some View {
         if let action {
-            Button(action: action) { card }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .overlay(alignment: .topTrailing) {
-                    if let accessory {
-                        accessory.padding(QMXSpacing.ms)
-                    }
+            ZStack(alignment: .topTrailing) {
+                Button(action: action) { card }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .modifier(OptionalAccessibilityLabelModifier(label: actionAccessibilityLabel))
+                if let accessory {
+                    accessory.padding(QMXSpacing.ms)
                 }
+            }
         } else {
             card
         }
@@ -481,6 +487,18 @@ struct QMXCardContainer<Content: View>: View {
                     isHovered = hovering
                 }
             }
+    }
+}
+
+private struct OptionalAccessibilityLabelModifier: ViewModifier {
+    let label: String?
+
+    func body(content: Content) -> some View {
+        if let label, !label.isEmpty {
+            content.accessibilityLabel(label)
+        } else {
+            content
+        }
     }
 }
 

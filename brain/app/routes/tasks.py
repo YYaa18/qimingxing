@@ -18,10 +18,30 @@ def _task_payload(t: Any) -> Dict[str, Any]:
     if not isinstance(watchdog, dict):
         legacy_watchdog = checkpoint.get("watchdog")
         watchdog = legacy_watchdog if isinstance(legacy_watchdog, dict) else {}
+    pending_approval = (
+        checkpoint.get("pending_approval")
+        if isinstance(checkpoint.get("pending_approval"), dict)
+        else None
+    )
+    recovery_approval = (
+        checkpoint.get("recovery_approval")
+        if isinstance(checkpoint.get("recovery_approval"), dict)
+        else None
+    )
+    active_approval_id = (
+        str(
+            (pending_approval or {}).get("approval_id")
+            or (recovery_approval or {}).get("approval_id")
+            or ""
+        ).strip()
+        if t.status == "waiting_approval"
+        else ""
+    )
     ver_status, ver_issues = extract_task_verification(t)
     is_draft = ver_status == "failed" or t.status in ("failed", "cancelled", "stalled", "interrupted")
     return {
         "task_id": t.task_id,
+        "origin_turn_id": str(checkpoint.get("origin_turn_id") or ""),
         "title": t.title,
         "status": t.status,
         "verification_status": ver_status,
@@ -74,7 +94,9 @@ def _task_payload(t: Any) -> Dict[str, Any]:
             else []
         ),
         "trigger_provenance": checkpoint.get("trigger_provenance"),
-        "pending_approval": checkpoint.get("pending_approval"),
+        "approval_id": active_approval_id,
+        "pending_approval": pending_approval,
+        "recovery_approval": recovery_approval,
         "error_message": t.error_message,
         "created_at": t.created_at,
         "started_at": t.started_at,
@@ -158,11 +180,38 @@ def build_tasks_router(*, deps: RouteDeps) -> APIRouter:
         body = await request.json()
         if not isinstance(body, dict) or "approved" not in body:
             raise HTTPException(status_code=400, detail="Missing boolean 'approved' field.")
+        raw_approved = body.get("approved")
+        if not isinstance(raw_approved, bool):
+            raise HTTPException(
+                status_code=422,
+                detail="Field 'approved' must be a strict JSON boolean (true or false).",
+            )
+        expected_approval_id = None
+        if "approval_id" in body:
+            raw_approval_id = body.get("approval_id")
+            if not isinstance(raw_approval_id, str) or not raw_approval_id.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Field 'approval_id' must be a non-empty string when provided.",
+                )
+            expected_approval_id = raw_approval_id.strip()
         ok, msg = await deps.task_runner.resolve_approval(
-            task_id, approved=bool(body.get("approved"))
+            task_id,
+            approved=raw_approved,
+            expected_approval_id=expected_approval_id,
         )
         if not ok and "未找到" in msg:
             raise HTTPException(status_code=404, detail=msg)
+        if not ok and ("轮次已变更" in msg or "缺少审批编号" in msg or "审批编号无效" in msg):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "conflict",
+                    "ok": False,
+                    "code": "approval_round_conflict",
+                    "message": msg,
+                },
+            )
         return JSONResponse({"status": "ok" if ok else "error", "ok": ok, "message": msg})
 
     @router.post("/api/tasks/{task_id}/steer")

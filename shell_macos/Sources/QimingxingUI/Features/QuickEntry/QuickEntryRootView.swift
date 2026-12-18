@@ -46,7 +46,7 @@ struct QuickEntryRootView: View {
     @State private var appeared = QMXTheme.isHeadlessDump
     @State private var answerContentHeight: CGFloat = 0
     @State private var cardsContentHeight: CGFloat = 0
-    @State private var turnPeakHeight: CGFloat = 0
+    @State private var expandedPrompt = false
     @State private var answerRevealFinished = QMXTheme.isHeadlessDump
     @State private var caughtUpAnswerCount = -1
     @State private var copiedAnswer = false
@@ -226,7 +226,9 @@ struct QuickEntryRootView: View {
                 )
                 if hasAnswer && foldedStatusSummary == nil, let started = turnStartedAt {
                     let elapsed = max(0.1, Date().timeIntervalSince(started))
-                    let summary = Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
+                    let summary = brainClient.dispatchStatus.isEmpty
+                        ? Self.completedStatusSummary(toolLabel: lastToolLabel, elapsedSec: elapsed)
+                        : brainClient.dispatchStatus
                     if reduceMotion || QMXTheme.isHeadlessDump {
                         foldedStatusSummary = summary
                     } else {
@@ -269,6 +271,11 @@ struct QuickEntryRootView: View {
 
     private var panelWithSizingObservers: some View {
         panelWithConversationObservers
+            .onChange(of: brainClient.dispatchStatus) { status in
+                if !status.isEmpty, foldedStatusSummary != nil {
+                    foldedStatusSummary = status
+                }
+            }
             .onChange(of: brainClient.toolStatusText) { newStatus in
                 let trimmed = newStatus.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -276,11 +283,10 @@ struct QuickEntryRootView: View {
                 }
             }
             .onChange(of: chatHeight) { height in
-                onDesiredHeightChange(height, false)
+                onDesiredHeightChange(height, !brainClient.isGenerating && answerRevealFinished)
             }
             .onChange(of: cardsContentHeight) { _ in
                 if !brainClient.isGenerating {
-                    turnPeakHeight = naturalAnswerChatHeight
                     onDesiredHeightChange(chatHeight, true)
                 }
             }
@@ -292,7 +298,6 @@ struct QuickEntryRootView: View {
                         turnStartedAt = Date()
                     }
                     if !hasAnswer {
-                        turnPeakHeight = 0
                         foldedStatusSummary = nil
                     }
                     onDesiredHeightChange(chatHeight, false)
@@ -303,9 +308,6 @@ struct QuickEntryRootView: View {
                     onDesiredHeightChange(QuickEntryLayout.idleHeight, true)
                 } else if reduceMotion || QMXTheme.isHeadlessDump {
                     answerRevealFinished = true
-                    if !generating {
-                        turnPeakHeight = naturalAnswerChatHeight
-                    }
                     onDesiredHeightChange(chatHeight, !generating)
                 } else {
                     completeRevealIfReady()
@@ -313,7 +315,6 @@ struct QuickEntryRootView: View {
             }
             .onChange(of: inputState.isExpanded) { expanded in
                 if !expanded {
-                    turnPeakHeight = 0
                     turnStartedAt = nil
                     lastToolLabel = ""
                     foldedStatusSummary = nil
@@ -329,9 +330,9 @@ struct QuickEntryRootView: View {
                 onDesiredHeightChange(chatHeight, false)
             }
             .onChange(of: latestTurn?.id) { _ in
+                expandedPrompt = false
                 answerContentHeight = 0
                 cardsContentHeight = 0
-                turnPeakHeight = 0
                 answerRevealFinished = reduceMotion || QMXTheme.isHeadlessDump
                 caughtUpAnswerCount = -1
                 copiedAnswer = false
@@ -343,12 +344,11 @@ struct QuickEntryRootView: View {
                 lastToolLabel = ""
                 foldedStatusSummary = nil
                 scrollController.resetForNewTurn()
-                onDesiredHeightChange(chatHeight, false)
+                onDesiredHeightChange(chatHeight, true)
             }
             .onChange(of: answerFontSize) { _ in
                 answerContentHeight = 0
                 cardsContentHeight = 0
-                turnPeakHeight = 0
             }
             .onChange(of: inputState.text) { _ in
                 if !isApplyingHistoryRecall {
@@ -677,12 +677,10 @@ struct QuickEntryRootView: View {
         }
         .frame(width: QuickEntryLayout.chatWidth)
         .frame(maxHeight: .infinity, alignment: .top)
-        .onChange(of: answerContentHeight) { _ in
-            let current = naturalAnswerChatHeight
-            if current > turnPeakHeight {
-                turnPeakHeight = current
-            }
-        }
+        // Only the controller holds a streaming peak. Draft and chrome changes
+        // rebase it even while the model is still producing the answer.
+        .onChange(of: inputExtraHeight) { _ in onDesiredHeightChange(chatHeight, true) }
+        .onChange(of: expandedPrompt) { _ in onDesiredHeightChange(chatHeight, true) }
     }
 
     // MARK: - Input Row (Unified 20pt Chrome Rail + Optically Centered 17pt Input)
@@ -2696,21 +2694,47 @@ struct QuickEntryRootView: View {
                             .font(QMXTypography.sectionTitle)
                             .foregroundStyle(QMXTheme.textPrimary)
                             .lineSpacing(2)
-                            .lineLimit(6)
+                            .lineLimit(expandedPrompt ? nil : 3)
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        if promptLines > 3 {
+                            Button(expandedPrompt ? "收起问题" : "展开完整问题") {
+                                expandedPrompt.toggle()
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(QMXTheme.textSecondary)
+                        }
 
                         if let summary = foldedStatusSummary, !isThinking, !turn.answer.isEmpty {
-                            TurnStatusLane(
-                                phase: .completed,
-                                reasoningText: turn.reasoningText,
-                                reasoningElapsedSec: turn.reasoningElapsedSec,
-                                foldedSummary: summary,
-                                compact: true,
-                                onReasoningExpandedChange: { expanded in
-                                    isReasoningExpanded = expanded
+                            if let task = brainClient.backgroundTasks.first(where: {
+                                !$0.originTurnID.isEmpty && $0.originTurnID == turn.id
+                            }) {
+                                Button {
+                                    NotificationCenter.default.post(name: .qmxOpenWorkspace, object: task.taskId)
+                                } label: {
+                                    HStack {
+                                        if task.isActive { ProgressView().controlSize(.small) }
+                                        Text(task.dispatchLabel)
+                                        Text(task.title).foregroundStyle(QMXTheme.textSecondary).lineLimit(1)
+                                        Image(systemName: "arrow.up.right")
+                                    }
+                                    .font(.callout)
                                 }
-                            )
-                            .transition(reduceMotion ? .identity : .opacity)
+                                .buttonStyle(.plain)
+                                .help("在工作区查看任务和交付物")
+                            } else {
+                                TurnStatusLane(
+                                    phase: .completed,
+                                    reasoningText: turn.reasoningText,
+                                    reasoningElapsedSec: turn.reasoningElapsedSec,
+                                    foldedSummary: summary,
+                                    compact: true,
+                                    onReasoningExpandedChange: { expanded in
+                                        isReasoningExpanded = expanded
+                                    }
+                                )
+                                .transition(reduceMotion ? .identity : .opacity)
+                            }
                         }
                     }
                     .padding(.bottom, 2)
@@ -2922,7 +2946,6 @@ struct QuickEntryRootView: View {
                         onCopy: { copyText($0) },
                         onCollapsedChange: { _ in
                             DispatchQueue.main.async {
-                                turnPeakHeight = naturalAnswerChatHeight
                                 onDesiredHeightChange(chatHeight, true)
                             }
                         },
@@ -4052,14 +4075,20 @@ struct QuickEntryRootView: View {
         return raw
     }
 
-    private var promptBlockHeight: CGFloat {
+    private var promptLines: Int {
         guard let prompt = latestTurn?.prompt, !prompt.isEmpty else { return 0 }
-        let charsPerLine = 42
-        var lines = 0
-        for line in prompt.components(separatedBy: "\n") {
-            lines += max(1, Int(ceil(Double(line.count) / Double(charsPerLine))))
-        }
-        return CGFloat(min(max(lines, 1), 6)) * 24 + 8
+        let font = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        let size = (prompt as NSString).boundingRect(
+            with: NSSize(width: QuickEntryLayout.answerWidth, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+        )
+        return max(1, Int(ceil(size.height / (font.ascender - font.descender + font.leading))))
+    }
+
+    private var promptBlockHeight: CGFloat {
+        let lines = promptLines
+        guard lines > 0 else { return 0 }
+        return CGFloat(min(lines, expandedPrompt ? 6 : 3)) * 24 + 8 + (lines > 3 ? 24 : 0)
     }
 
     private var foldedStatusHeight: CGFloat {
@@ -4139,10 +4168,10 @@ struct QuickEntryRootView: View {
         )
         let hasCards = !(latestTurn?.cards.isEmpty ?? true)
         if isThinking || ((latestTurn?.answer.isEmpty ?? true) && !hasCards) {
-            return max(turnPeakHeight, thinkingBase) + drawerChromeHeight
+            return thinkingBase + drawerChromeHeight
         }
         let natural = naturalAnswerChatHeight
-        return max(thinkingBase, turnPeakHeight, natural) + drawerChromeHeight
+        return max(thinkingBase, natural) + drawerChromeHeight
     }
 
     private func completeRevealIfReady() {
@@ -4150,7 +4179,6 @@ struct QuickEntryRootView: View {
         let count = latestTurn?.answer.count ?? -1
         guard count >= 0, caughtUpAnswerCount == count else { return }
         answerRevealFinished = true
-        turnPeakHeight = naturalAnswerChatHeight
         onDesiredHeightChange(chatHeight, true)
     }
 
@@ -4380,7 +4408,6 @@ struct QuickEntryRootView: View {
 
     private func startNewConversation() {
         answerContentHeight = 0
-        turnPeakHeight = 0
         turnStartedAt = nil
         lastToolLabel = ""
         foldedStatusSummary = nil

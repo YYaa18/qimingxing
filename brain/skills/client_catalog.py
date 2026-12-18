@@ -412,30 +412,13 @@ class ClientSkillCatalog:
         return None
 
     def search(self, query: str, *, limit: int = 10) -> List[ClientSkill]:
-        """Search locally installed client skills by name, ID, source, or description."""
+        """Search locally installed client skills with Chinese phrase & synonym recall (F3.2)."""
         if not self.config.enabled:
             return []
-        terms = [tok for tok in re.split(r"[\s,，/]+", str(query or "").strip().lower()) if tok]
-        disabled = self._disabled_ids()
-        scored: List[tuple[int, ClientSkill]] = []
-        for skill in self.discover():
-            if not skill.user_invocable or skill.skill_id in disabled or skill.security_blocked:
-                continue
-            if not terms:
-                scored.append((1, skill))
-                continue
-            hay_name = f"{skill.name} {skill.skill_id}".lower()
-            hay_desc = f"{skill.description} {skill.source}".lower()
-            score = 0
-            for term in terms:
-                if term in hay_name:
-                    score += 3
-                elif term in hay_desc:
-                    score += 1
-            if score > 0:
-                scored.append((score, skill))
-        scored.sort(key=lambda pair: (-pair[0], pair[1].skill_id))
-        return [skill for _score, skill in scored[: max(1, int(limit or 10))]]
+        from brain.skills.local_search import search_local_skills
+
+        res = search_local_skills(self, query, limit=limit, for_model_auto=False)
+        return [item.skill for item in res.items]
 
     def list_resources(self, skill_id: str, *, limit: int = 20) -> List[str]:
         """List readable relative reference/text files inside a client skill directory."""

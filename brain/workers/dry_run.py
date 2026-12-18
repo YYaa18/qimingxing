@@ -95,15 +95,18 @@ def build_spec_tool_registry(
     full_registry: ToolRegistry,
     spec: WorkerSpec,
 ) -> ToolRegistry:
-    """Build a strictly narrowed ToolRegistry from a WorkerSpec."""
-    packs = list(spec.tools.allowed_packs) + [
-        f"plugin:{plugin_id}" for plugin_id in spec.tools.plugins
-    ] + [
-        f"mcp:{srv}" for srv in spec.tools.mcp_servers
-    ]
-    sub = build_worker_registry(full_registry, packs)
-    apply_worker_spec_tool_policy(sub, spec, full_registry)
-    return sub
+    """Build a strictly narrowed ToolRegistry from a WorkerSpec via unified capability resolution."""
+    from brain.worker_stages.capabilities import resolve_task_capabilities
+
+    mandate = spec.to_worker_mandate(origin="dry_run")
+    cap = resolve_task_capabilities(
+        full_registry=full_registry,
+        mandate=mandate,
+        worker_spec=spec,
+        mode="dry_run",
+        strict_packs=True,
+    )
+    return cap.registry
 
 
 def _bind_dry_run_shell(
@@ -209,18 +212,38 @@ async def run_worker_dry_run(
             temp_dir = tempfile.TemporaryDirectory(prefix=f"qmx_{dry_run_id}_")
             isolated_path = Path(temp_dir.name)
 
-        sub_registry = build_spec_tool_registry(full_registry, spec)
+        from brain.worker_stages.capabilities import (
+            format_capability_notice,
+            resolve_task_capabilities,
+        )
+
+        mandate = spec.to_worker_mandate(
+            origin="dry_run",
+            extra_writable_paths=[str(isolated_path)],
+        )
+        # P0-1: Dry-Run write authorization MUST be strictly confined to this
+        # isolated sandbox directory; never inherit production allowed_paths!
+        mandate.writable_paths = [str(isolated_path.resolve())]
+        mandate.max_steps = min(mandate.max_steps, max(1, int(max_steps)))
+        cap_res = resolve_task_capabilities(
+            full_registry=full_registry,
+            mandate=mandate,
+            worker_spec=spec,
+            mode="dry_run",
+            strict_packs=True,
+            has_host_callback=False,
+            has_surface_callback=False,
+            has_approval_callback=(spec.mandate.shell_policy == "safe_only"),
+            has_ask_user_callback=False,
+            client_skill_catalog=None,
+        )
+        sub_registry = cap_res.registry
         shell_tool = _bind_dry_run_shell(
             sub_registry,
             config=config,
             isolated_path=isolated_path,
         )
         resolved_tools = sorted(t.name for t in sub_registry.list_tools())
-        mandate = spec.to_worker_mandate(
-            origin="dry_run",
-            extra_writable_paths=[str(isolated_path)],
-        )
-        mandate.max_steps = min(mandate.max_steps, max(1, int(max_steps)))
 
         ctx = ToolExecutionContext(
             turn_id=dry_run_id,
@@ -253,6 +276,9 @@ async def run_worker_dry_run(
             system_lines.append(spec.output.system_instructions)
         if spec.output.doc_template:
             system_lines.append(f"输出模板要求：\n{spec.output.doc_template}")
+        cap_notice = format_capability_notice(cap_res, has_ask_user=False)
+        if cap_notice:
+            system_lines.append(cap_notice)
 
         messages = [
             {"role": "system", "content": "\n\n".join(system_lines)},

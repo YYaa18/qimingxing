@@ -46,6 +46,8 @@ def assemble_worker_registry(
     result_cache: Optional[Any] = None,
 ) -> ToolRegistry:
     """Apply plan/profile/spec narrowing, worktree shell binding, MCP deferral, and subagent mount."""
+    if mandate.reasoning_only:
+        return ToolRegistry()
     if plan_enabled:
         sub_registry.register(PlanUpdateTool())
     if profile_projection is not None:

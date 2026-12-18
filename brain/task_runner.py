@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
+import os
 import re
 import shutil
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -242,6 +245,11 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self._cancel_events: Dict[str, asyncio.Event] = {}
         self._resume_events: Dict[str, asyncio.Event] = {}
         self._steer_queues: Dict[str, List[str]] = {}
+        self._runner_instance_id = f"runner_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+        self._exec_lease_seconds: float = 120.0
+        self._reschedule_requested: set[str] = set()
+        self._preclaimed_leases: Dict[str, tuple[str, int]] = {}
+        self._lease_wait_tasks: Dict[str, asyncio.Task[None]] = {}
         self.on_trigger_approval_outcome: Optional[Callable[[str, bool], Awaitable[Any]]] = None
         self._ticket_transition_lock = asyncio.Lock()
         self.git_engine = GitEngine()
@@ -266,6 +274,364 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             persist_path=self.artifact_dir.parent / "tool_result_cache.json"
         )
 
+    async def ensure_task_scheduled(
+        self,
+        task_id: str,
+        *,
+        allow_recover_active: bool = False,
+        recover_step: str = "",
+        recover_status: BackgroundTaskStatus = "queued",
+        consume_approval_resolution: bool = False,
+        fallback_record: Optional[BackgroundTaskRecord] = None,
+        preserve_record_ref: bool = False,
+    ) -> bool:
+        """Unified public scheduler with persistent execution-instance lease fencing (P0-1/P0-2).
+
+        Guarantees:
+        - Never schedules terminal or human-waiting tasks (completed/failed/cancelled/waiting_*/interrupted).
+        - Uses atomic SQLite execution lease claiming so concurrent runners/processes
+          cannot execute the same background task simultaneously.
+        - Safely schedules reclaimed ``queued`` tasks (e.g. after binding a historical
+          unbound handoff task) without needing direct calls to private ``_run_task``.
+        """
+        non_schedulable = (
+            "completed",
+            "failed",
+            "cancelled",
+            "waiting_approval",
+            "waiting_input",
+            "interrupted",
+        )
+        record: Optional[BackgroundTaskRecord] = None
+        get_task = getattr(self.backend, "get_background_task", None)
+        if callable(get_task):
+            try:
+                record = await get_task(task_id)
+            except Exception:
+                record = None
+        if record is None:
+            record = fallback_record
+        if record is None:
+            return False
+        if record.status in non_schedulable:
+            return False
+        if not allow_recover_active and record.status != "queued":
+            return False
+
+        existing_task = self._tasks.get(task_id)
+        if existing_task is not None and not existing_task.done():
+            # If the in-flight local coroutine is currently finishing a deferred
+            # handoff check, request an immediate re-schedule once it releases.
+            if record.status == "queued":
+                self._reschedule_requested.add(task_id)
+            return False
+        if existing_task is not None and existing_task.done():
+            self._tasks.pop(task_id, None)
+
+        preclaimed_lease: Optional[tuple[str, int]] = None
+        claim_fn = getattr(self.backend, "claim_background_task_execution", None)
+        if callable(claim_fn):
+            owner_id = f"{self._runner_instance_id}:{uuid.uuid4().hex[:8]}"
+            lease_ttl = float(getattr(self, "_exec_lease_seconds", 120.0))
+            claim_kwargs: Dict[str, Any] = {
+                "owner_id": owner_id,
+                "lease_seconds": lease_ttl,
+            }
+            if consume_approval_resolution:
+                try:
+                    if "consume_approval_resolution" in inspect.signature(claim_fn).parameters:
+                        claim_kwargs["consume_approval_resolution"] = True
+                except Exception:
+                    pass
+            acquired, claimed_rec, exec_epoch = await claim_fn(
+                task_id,
+                **claim_kwargs,
+            )
+            if not acquired or claimed_rec is None:
+                return False
+            record = claimed_rec
+            preclaimed_lease = (owner_id, exec_epoch)
+            if record.status in non_schedulable or (
+                not allow_recover_active and record.status != "queued"
+            ):
+                release_fn = getattr(self.backend, "release_background_task_lease", None)
+                if callable(release_fn):
+                    try:
+                        await release_fn(
+                            task_id, owner_id=owner_id, exec_epoch=exec_epoch
+                        )
+                    except Exception:
+                        pass
+                return False
+
+        if allow_recover_active and recover_step:
+            upd_kwargs: Dict[str, Any] = {
+                "status": recover_status,
+                "current_step": recover_step,
+            }
+            if preclaimed_lease is not None:
+                upd_fn = getattr(self.backend, "update_background_task", None)
+                if callable(upd_fn):
+                    try:
+                        if "expected_exec_owner_id" in inspect.signature(upd_fn).parameters:
+                            upd_kwargs["expected_exec_owner_id"] = preclaimed_lease[0]
+                            upd_kwargs["expected_exec_epoch"] = preclaimed_lease[1]
+                    except Exception:
+                        pass
+            updated = await self.backend.update_background_task(task_id, **upd_kwargs)
+            if updated is None and preclaimed_lease is not None:
+                release_fn = getattr(self.backend, "release_background_task_lease", None)
+                if callable(release_fn):
+                    try:
+                        await release_fn(
+                            task_id,
+                            owner_id=preclaimed_lease[0],
+                            exec_epoch=preclaimed_lease[1],
+                        )
+                    except Exception:
+                        pass
+                return False
+            if updated is not None:
+                record = updated
+
+        self._reschedule_requested.discard(task_id)
+        if preclaimed_lease is not None:
+            self._preclaimed_leases[task_id] = preclaimed_lease
+        run_record = fallback_record if (preserve_record_ref and fallback_record is not None) else record
+        if run_record is not record and run_record is not None:
+            run_record.status = record.status
+            run_record.current_step = record.current_step
+            run_record.last_heartbeat_at = record.last_heartbeat_at
+        cancel_ev = asyncio.Event()
+        self._cancel_events[task_id] = cancel_ev
+        self._steer_queues.setdefault(task_id, [])
+        self._tasks[task_id] = asyncio.create_task(
+            self._run_task(run_record, cancel_ev)
+        )
+        return True
+
+    async def _apply_recovery_transition(
+        self,
+        task_id: str,
+        *,
+        target_status: BackgroundTaskStatus,
+        current_step: str,
+        allowed_from_statuses: tuple[str, ...] = (
+            "queued",
+            "planning",
+            "running",
+            "verifying",
+        ),
+        expected_exec_epoch: Optional[int] = None,
+        require_has_side_effect: bool = False,
+        require_legacy_no_checkpoint: bool = False,
+        update_heartbeat: bool = False,
+    ) -> tuple[bool, Optional[BackgroundTaskRecord], str]:
+        """Apply a recovery transition atomically via SQLite BEGIN IMMEDIATE when supported."""
+        trans_fn = getattr(self.backend, "transition_background_task_for_recovery", None)
+        if callable(trans_fn):
+            return await trans_fn(
+                task_id,
+                target_status=target_status,
+                current_step=current_step,
+                allowed_from_statuses=allowed_from_statuses,
+                expected_exec_epoch=expected_exec_epoch,
+                require_has_side_effect=require_has_side_effect,
+                require_legacy_no_checkpoint=require_legacy_no_checkpoint,
+                update_heartbeat=update_heartbeat,
+            )
+        kwargs: Dict[str, Any] = {
+            "status": target_status,
+            "current_step": current_step,
+        }
+        if update_heartbeat:
+            kwargs["last_heartbeat_at"] = time.time()
+        upd = await self.backend.update_background_task(task_id, **kwargs)
+        return (upd is not None), upd, ("applied" if upd is not None else "not_found")
+
+    async def _recover_task_atomically(
+        self,
+        task_id: str,
+        *,
+        recover_step: str,
+        observed_epoch: Optional[int] = None,
+        fallback_record: Optional[BackgroundTaskRecord] = None,
+    ) -> tuple[str, float]:
+        """Unified atomic recovery decision for startup and lease-expiry paths (R6 P0).
+
+        Delegates latest-row inspection + risk evaluation + claim/park transition to ONE
+        SQLite ``BEGIN IMMEDIATE`` transaction so stale scan checkpoints can never trigger
+        an unsafe auto-resume or leave a cleared task stranded.
+        Returns ``(outcome, next_lease_until)`` where ``outcome`` is one of:
+        ``"resumed"``, ``"parked"``, ``"active_lease"``, ``"retry"``, ``"done"``.
+        """
+        existing_task = self._tasks.get(task_id)
+        if existing_task is not None and not existing_task.done():
+            return "done", 0.0
+        if existing_task is not None and existing_task.done():
+            self._tasks.pop(task_id, None)
+
+        recover_fn = getattr(self.backend, "recover_background_task_atomically", None)
+        if callable(recover_fn):
+            owner_id = f"{self._runner_instance_id}:{uuid.uuid4().hex[:8]}"
+            lease_ttl = float(getattr(self, "_exec_lease_seconds", 120.0))
+            action, latest_rec, exec_epoch, next_until = await recover_fn(
+                task_id,
+                owner_id=owner_id,
+                lease_seconds=lease_ttl,
+                recover_step=recover_step,
+                expected_exec_epoch=observed_epoch,
+            )
+            if action == "claimed_resume" and latest_rec is not None:
+                self._reschedule_requested.discard(task_id)
+                self._preclaimed_leases[task_id] = (owner_id, exec_epoch)
+                cancel_ev = asyncio.Event()
+                self._cancel_events[task_id] = cancel_ev
+                self._steer_queues.setdefault(task_id, [])
+                self._tasks[task_id] = asyncio.create_task(
+                    self._run_task(latest_rec, cancel_ev)
+                )
+                return "resumed", next_until
+            if action in ("parked_legacy", "parked_waiting", "parked_side_effect"):
+                return "parked", 0.0
+            if action == "skip_active_lease":
+                return "active_lease", next_until
+            if action == "skip_epoch_changed":
+                return "retry", time.time() + 0.05
+            return "done", 0.0
+
+        # Minimal mock-backend fallback when atomic recovery method is absent.
+        rec = fallback_record
+        if rec is None:
+            rec = await self.backend.get_background_task(task_id)
+        if rec is None:
+            return "done", 0.0
+        if not rec.worker_session_id and not rec.checkpoint:
+            applied, _, _ = await self._apply_recovery_transition(
+                task_id,
+                target_status="interrupted",
+                current_step="旧版任务无检查点，等待手动重试",
+                allowed_from_statuses=(
+                    "queued", "planning", "running", "verifying",
+                    "waiting_approval", "waiting_input",
+                ),
+                expected_exec_epoch=observed_epoch,
+                require_legacy_no_checkpoint=True,
+            )
+            return ("parked" if applied else "done"), 0.0
+        cp = rec.checkpoint if isinstance(rec.checkpoint, dict) else {}
+        if rec.status in ("waiting_approval", "waiting_input"):
+            applied, _, _ = await self._apply_recovery_transition(
+                task_id,
+                target_status=rec.status,
+                current_step="重启后等待主人确认，未自动重放",
+                allowed_from_statuses=(rec.status,),
+                expected_exec_epoch=observed_epoch,
+                update_heartbeat=True,
+            )
+            return ("parked" if applied else "done"), 0.0
+        if cp.get("has_side_effect"):
+            applied, _, _ = await self._apply_recovery_transition(
+                task_id,
+                target_status="waiting_approval",
+                current_step="上次中断发生在写操作，是否继续重试？",
+                allowed_from_statuses=("queued", "planning", "running", "verifying"),
+                expected_exec_epoch=observed_epoch,
+                require_has_side_effect=True,
+            )
+            return ("parked" if applied else "done"), 0.0
+        scheduled = await self.ensure_task_scheduled(
+            task_id,
+            allow_recover_active=True,
+            recover_step=recover_step,
+            fallback_record=rec,
+        )
+        return ("resumed" if scheduled else "done"), 0.0
+
+    def _schedule_lease_expiry_recheck(
+        self,
+        task_id: str,
+        *,
+        lease_until: float,
+        max_error_retries: int = 3,
+    ) -> None:
+        """Schedule a per-task deferred recheck when startup observes an active lease or read error (R4 P1 / R5 P0 / R6 P0).
+
+        Works independently of SemanticWatchdog, deduplicates across repeated initialize()
+        calls, backs off if the original holder renews its lease or if lease inspection
+        fails transiently (fail-closed with bounded retries), never restarts terminal or
+        waiting tasks, and delegates all recovery decisions to ``_recover_task_atomically``.
+        """
+        if not bool(self.config.background_tasks.auto_resume_on_restart):
+            return
+        existing = self._lease_wait_tasks.get(task_id)
+        if existing is not None and not existing.done():
+            return
+
+        async def _wait_and_recover() -> None:
+            target_until = float(lease_until or 0.0)
+            error_retries = 0
+            try:
+                while True:
+                    delay = max(0.05, target_until - time.time() + 0.05)
+                    await asyncio.sleep(min(delay, 30.0))
+                    lease_fn = getattr(
+                        self.backend, "get_background_task_execution_lease", None
+                    )
+                    observed_epoch: Optional[int] = None
+                    if callable(lease_fn):
+                        try:
+                            info = await lease_fn(task_id)
+                        except Exception:
+                            error_retries += 1
+                            if error_retries > max_error_retries:
+                                logger.warning(
+                                    "Deferred recovery stopped for %s after %d lease lookup failures",
+                                    task_id,
+                                    error_retries,
+                                )
+                                return
+                            target_until = time.time() + 0.5 * error_retries
+                            continue
+                        error_retries = 0
+                        if not info.get("exists", True):
+                            return
+                        if info.get("status") in (
+                            "completed",
+                            "failed",
+                            "cancelled",
+                            "waiting_approval",
+                            "waiting_input",
+                            "interrupted",
+                        ):
+                            return
+                        if info.get("is_active"):
+                            target_until = float(
+                                info.get("exec_lease_until") or (time.time() + 1.0)
+                            )
+                            continue
+                        observed_epoch = int(info.get("exec_epoch") or 0)
+                    outcome, next_until = await self._recover_task_atomically(
+                        task_id,
+                        recover_step="原执行租约已过期，正在从检查点恢复…",
+                        observed_epoch=observed_epoch,
+                    )
+                    if outcome in ("active_lease", "retry"):
+                        target_until = float(next_until or (time.time() + 0.5))
+                        continue
+                    return
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                logger.debug(
+                    "Deferred lease-expiry recheck failed for %s", task_id, exc_info=True
+                )
+            finally:
+                if self._lease_wait_tasks.get(task_id) is asyncio.current_task():
+                    self._lease_wait_tasks.pop(task_id, None)
+
+        self._lease_wait_tasks[task_id] = asyncio.create_task(_wait_and_recover())
+
     async def initialize(self) -> int:
         """Recover interrupted Workers according to auto_resume_on_restart."""
         auto = bool(self.config.background_tasks.auto_resume_on_restart)
@@ -285,55 +651,72 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
 
         resumed = 0
         recovered = 0
+        lease_inspect_fn = getattr(self.backend, "get_background_task_execution_lease", None)
         for record in active:
-            # Legacy tasks created before the Worker state machine have no
-            # isolated session or checkpoint. Never auto-replay them.
-            if not record.worker_session_id and not record.checkpoint:
-                await self.backend.update_background_task(
-                    record.task_id,
-                    status="interrupted",
-                    current_step="旧版任务无检查点，等待手动重试",
-                )
-                recovered += 1
-                continue
-            checkpoint = record.checkpoint if isinstance(record.checkpoint, dict) else {}
-            if record.status in ("waiting_approval", "waiting_input"):
-                # An approval or clarification request cannot survive a process
-                # restart; keep the task parked for an explicit user decision.
-                await self.backend.update_background_task(
-                    record.task_id,
-                    status=record.status,
-                    current_step="重启后等待主人确认，未自动重放",
-                    last_heartbeat_at=time.time(),
-                )
-                recovered += 1
-                continue
-            if checkpoint.get("has_side_effect"):
-                await self.backend.update_background_task(
-                    record.task_id,
-                    status="waiting_approval",
-                    current_step="上次中断发生在写操作，是否继续重试？",
-                )
-                recovered += 1
-                continue
-            await self.backend.update_background_task(
+            observed_epoch: Optional[int] = None
+            if callable(lease_inspect_fn):
+                try:
+                    lease_info = await lease_inspect_fn(record.task_id)
+                except Exception as exc:
+                    # R5 P0: Fail closed on transient lease lookup error; never assume unowned!
+                    logger.warning(
+                        "Skipping recovery for task %s due to lease lookup error (%s); scheduling bounded recheck",
+                        record.task_id,
+                        exc,
+                    )
+                    if record.status in ("queued", "planning", "running", "verifying") and (
+                        record.worker_session_id or record.checkpoint
+                    ):
+                        self._schedule_lease_expiry_recheck(
+                            record.task_id,
+                            lease_until=time.time() + 0.5,
+                            max_error_retries=3,
+                        )
+                    continue
+                if lease_info.get("is_active"):
+                    logger.info(
+                        "Skipping recovery for task %s: active execution lease held by %s",
+                        record.task_id,
+                        lease_info.get("exec_owner_id", ""),
+                    )
+                    if record.status in ("queued", "planning", "running", "verifying") and (
+                        record.worker_session_id or record.checkpoint
+                    ):
+                        self._schedule_lease_expiry_recheck(
+                            record.task_id,
+                            lease_until=float(lease_info.get("exec_lease_until") or 0.0),
+                        )
+                    continue
+                observed_epoch = int(lease_info.get("exec_epoch") or 0)
+
+            outcome, next_until = await self._recover_task_atomically(
                 record.task_id,
-                status="queued",
-                current_step="检测到未完成任务，正在从检查点恢复…",
+                recover_step="检测到未完成任务，正在从检查点恢复…",
+                observed_epoch=observed_epoch,
+                fallback_record=record,
             )
-            cancel_ev = asyncio.Event()
-            self._cancel_events[record.task_id] = cancel_ev
-            self._tasks[record.task_id] = asyncio.create_task(
-                self._run_task(record, cancel_ev)
-            )
-            resumed += 1
-            recovered += 1
+            if outcome == "resumed":
+                resumed += 1
+                recovered += 1
+            elif outcome == "parked":
+                recovered += 1
+            elif outcome in ("active_lease", "retry"):
+                self._schedule_lease_expiry_recheck(
+                    record.task_id,
+                    lease_until=float(next_until or (time.time() + 0.5)),
+                )
         logger.info("Recovered %d background tasks (auto_resume=true)", resumed)
         return recovered
 
     async def shutdown(self) -> None:
         """Cancel all in-flight background tasks cleanly on process shutdown."""
         await self.stop_watchdog()
+        waiters = [t for t in self._lease_wait_tasks.values() if not t.done()]
+        for wt in waiters:
+            wt.cancel()
+        if waiters:
+            await asyncio.gather(*waiters, return_exceptions=True)
+        self._lease_wait_tasks.clear()
         for ev in self._cancel_events.values():
             ev.set()
         pending = [t for t in self._tasks.values() if not t.done()]
@@ -344,6 +727,14 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         self._tasks.clear()
         self._cancel_events.clear()
         self._resume_events.clear()
+        self._reschedule_requested.clear()
+        self._preclaimed_leases.clear()
+        release_runner_fn = getattr(self.backend, "release_runner_execution_leases", None)
+        if callable(release_runner_fn):
+            try:
+                await release_runner_fn(self._runner_instance_id)
+            except Exception:
+                logger.debug("Failed releasing runner execution leases on shutdown", exc_info=True)
         self.tool_result_cache.close()
 
     def active_count(self) -> int:
@@ -370,7 +761,50 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         trace_emitter: Any = None,
         parent_span_id: str = "",
         plugin_scope: Any = None,
+        handoff_id: str = "",
+        execution_facts: Optional[Dict[str, Any]] = None,
     ) -> BackgroundTaskRecord:
+        clean_handoff_id = str(handoff_id or "").strip()
+        if clean_handoff_id:
+            if not hasattr(self, "_handoff_task_ids"):
+                self._handoff_task_ids: Dict[str, str] = {}
+            existing_rec: Optional[BackgroundTaskRecord] = None
+            # P0-4 (B03): Query persistent unique handoff association FIRST across restarts/connections!
+            get_bg_by_ho = getattr(self.backend, "get_background_task_by_handoff", None)
+            if callable(get_bg_by_ho):
+                try:
+                    existing_rec = await get_bg_by_ho(clean_handoff_id)
+                except Exception:
+                    existing_rec = None
+            if existing_rec is None:
+                existing_tid = self._handoff_task_ids.get(clean_handoff_id, "")
+                if not existing_tid:
+                    get_by_ho = getattr(self.backend, "get_hub_turn_by_handoff", None)
+                    if callable(get_by_ho):
+                        try:
+                            ho_turn = await get_by_ho(clean_handoff_id)
+                            if ho_turn is not None and getattr(ho_turn, "handoff_task_id", ""):
+                                existing_tid = str(ho_turn.handoff_task_id)
+                        except Exception:
+                            pass
+                if existing_tid:
+                    get_task = getattr(self.backend, "get_background_task", None)
+                    if callable(get_task):
+                        existing_rec = await get_task(existing_tid)
+            if existing_rec is not None:
+                self._handoff_task_ids[clean_handoff_id] = existing_rec.task_id
+                bind_fn = getattr(self.backend, "bind_handoff_task", None)
+                if callable(bind_fn):
+                    try:
+                        await bind_fn(handoff_id=clean_handoff_id, task_id=existing_rec.task_id)
+                    except Exception:
+                        pass
+                # Schedule recovered queued task ONCE via unified lease-fenced scheduler.
+                await self.ensure_task_scheduled(
+                    existing_rec.task_id,
+                    fallback_record=existing_rec,
+                )
+                return existing_rec
         task_id = new_bg_task_id()
         inherited = current_tool_trace()
         parent_span_id = parent_span_id or inherited.get("parent_span_id", "")
@@ -380,7 +814,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         trace_emitter = trace_emitter or inherited.get("trace_emitter") or resolve_trace_emitter(self)
         now = time.time()
         clean_title = (title or "后台分析任务").strip()[:120]
-        clean_goal = goal_prompt.strip()
+        raw_original_goal = goal_prompt.strip()
+        clean_goal = raw_original_goal
         frozen_refs = WorkspaceContextAssembler(self.config, self.backend).normalize_refs(
             context_refs
         )
@@ -392,7 +827,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         if rendered_context:
             # worker_runner already plans and executes from goal_prompt. Keeping
             # the bounded snapshot here makes it consumable without changing the
-            # runner entrypoint, while checkpoint retains the typed provenance.
+            # runner entrypoint, while checkpoint retains clean original_goal_prompt.
             clean_goal = (
                 f"{clean_goal}\n\n【用户引用的工作区资料】\n{rendered_context}"
             )
@@ -432,6 +867,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             "origin_turn_id": origin_turn_id,
             "run_mode": run_mode,
             "parent_span_id": parent_span_id,
+            "original_goal_prompt": raw_original_goal,
             "plugin_scope": _serialize_plugin_scope(plugin_scope),
             "harness_policy": resolve_harness_policy(
                 self.config,
@@ -448,6 +884,10 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         ))
         if rendered_context:
             checkpoint["context_text"] = rendered_context
+        if clean_handoff_id:
+            checkpoint["handoff_id"] = clean_handoff_id
+        if execution_facts:
+            checkpoint["execution_facts"] = dict(execution_facts)
         dispatch_handle = start_trace_span(
             trace_emitter, self.config,
             trace_id=trace_id, parent_span_id=parent_span_id, ticket_id=task_id,
@@ -456,6 +896,11 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             phase="dispatch", component="task_runner",
             worker_slug=worker_slug or "general",
             summary=f"创建后台任务 {clean_title}",
+            attributes={
+                "handoff_id": clean_handoff_id,
+                "origin": origin,
+                "worker_slug": worker_slug or "general",
+            },
         )
         finish_trace_span(
             self.config, dispatch_handle, outcome="ok",
@@ -480,7 +925,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             status="queued",
             progress_pct=0,
             current_step="已加入后台队列，等待执行…",
-            slot_used="worker" if mandate_obj.allowed_packs else "bg_task",
+            slot_used="worker" if mandate_obj.allowed_packs or mandate_obj.reasoning_only else "bg_task",
             worker_session_id=new_session_id(),
             origin=origin,
             mandate=mandate_obj.to_dict(),
@@ -490,12 +935,39 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             last_heartbeat_at=now,
             created_at=now,
         )
-        await self.backend.add_background_task(record)
-        cancel_ev = asyncio.Event()
-        self._cancel_events[task_id] = cancel_ev
-        self._steer_queues[task_id] = []
-        bg_task = asyncio.create_task(self._run_task(record, cancel_ev))
-        self._tasks[task_id] = bg_task
+        # P0-4 (B03): Atomic insert-or-reclaim with persistent unique handoff_id constraint
+        # and hub_turns binding BEFORE scheduling background execution.
+        created = True
+        if clean_handoff_id:
+            add_unique_fn = getattr(
+                self.backend, "add_or_get_background_task_for_handoff", None
+            )
+            if callable(add_unique_fn):
+                record, created = await add_unique_fn(
+                    record, clean_handoff_id, bind_hub_turn=True
+                )
+            else:
+                await self.backend.add_background_task(record)
+                bind_fn = getattr(self.backend, "bind_handoff_task", None)
+                if callable(bind_fn):
+                    try:
+                        await bind_fn(handoff_id=clean_handoff_id, task_id=record.task_id)
+                    except Exception:
+                        pass
+            self._handoff_task_ids[clean_handoff_id] = record.task_id
+            if not created:
+                await self.ensure_task_scheduled(
+                    record.task_id,
+                    fallback_record=record,
+                )
+                return record
+        else:
+            await self.backend.add_background_task(record)
+        await self.ensure_task_scheduled(
+            record.task_id,
+            fallback_record=record,
+            preserve_record_ref=True,
+        )
         await self._emit_status(record)
         return record
 
@@ -782,7 +1254,46 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             60,
             int(ttl_sec if ttl_sec is not None else prov.get("approval_ttl_sec") or 86400),
         )
+        prev_pending = (
+            cp.get("pending_approval")
+            if isinstance(cp.get("pending_approval"), dict)
+            else {}
+        )
+        prev_recovery = (
+            cp.get("recovery_approval")
+            if isinstance(cp.get("recovery_approval"), dict)
+            else {}
+        )
+        prev_res = (
+            cp.get("approval_resolution")
+            if isinstance(cp.get("approval_resolution"), dict)
+            else {}
+        )
+        prev_id = str(
+            prev_pending.get("approval_id")
+            or prev_recovery.get("approval_id")
+            or ""
+        ).strip()
+        prev_seq = int(cp.get("approval_round_seq") or 0)
+        if prev_seq <= 0 and (prev_pending or prev_recovery or prev_res):
+            prev_seq = 1
+        next_seq = prev_seq + 1
+        replaced_ids = [
+            str(x) for x in (cp.get("replaced_approval_ids") or []) if str(x)
+        ]
+        was_replaced = bool(cp.get("approval_replaced"))
+        if prev_pending or prev_recovery:
+            was_replaced = True
+            if prev_id and prev_id not in replaced_ids:
+                replaced_ids.append(prev_id)
+        cp.pop("recovery_approval", None)
+        cp["approval_round_seq"] = next_seq
+        cp["approval_replaced"] = was_replaced
+        if replaced_ids:
+            cp["replaced_approval_ids"] = replaced_ids[-20:]
         cp["pending_approval"] = {
+            "approval_id": f"apv_{uuid.uuid4().hex[:12]}",
+            "round_seq": next_seq,
             "tool_name": str(tool_name),
             "canonical_args": dict(canonical_args),
             "risk_reason": str(risk_reason),
@@ -825,18 +1336,144 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         *,
         approved: bool,
         actor: str = "user",
+        expected_approval_id: Optional[str] = None,
         now: Optional[float] = None,
     ) -> tuple[bool, str]:
-        """Resolve an async parked approval. Rejected or expired actions never retry."""
+        """Atomically resolve a parked approval with single-resolution semantics (R7 P0-1/P0-2/P1).
+
+        - Rejects non-boolean ``approved`` values defensively.
+        - Enforces atomic SQLite resolution so late approvals can never override
+          prior rejection, cancellation, expiry, or a newer approval round.
+        - Wakes live in-flight executors via ``_resume_events``; for restarted/orphaned
+          tasks without a live executor, dispatches via unified lease-fenced
+          ``ensure_task_scheduled`` (consuming the single-use recovery approval).
+        """
+        if not isinstance(approved, bool):
+            return False, "审批参数 approved 必须为严格布尔值（true/false）。"
+        clean_expected_id: Optional[str] = None
+        if expected_approval_id is not None:
+            if not isinstance(expected_approval_id, str) or not expected_approval_id.strip():
+                return False, "审批编号无效，请刷新任务状态后重试。"
+            clean_expected_id = expected_approval_id.strip()
         rec = await self.backend.get_background_task(task_id)
         if rec is None:
             return False, f"未找到后台任务 `{task_id}`。"
         if rec.status != "waiting_approval":
             return False, f"任务 `{task_id}` 当前状态为 {rec.status}，不在等待审批状态。"
         current = now if now is not None else time.time()
-        cp = dict(rec.checkpoint or {})
-        pending = cp.get("pending_approval") if isinstance(cp.get("pending_approval"), dict) else {}
-        expires_at = float(pending.get("expires_at") or 0.0)
+        cp_snapshot = dict(rec.checkpoint or {})
+        pending_snap = (
+            cp_snapshot.get("pending_approval")
+            if isinstance(cp_snapshot.get("pending_approval"), dict)
+            else {}
+        )
+        recovery_snap = (
+            cp_snapshot.get("recovery_approval")
+            if isinstance(cp_snapshot.get("recovery_approval"), dict)
+            else {}
+        )
+
+        atomic_fn = getattr(
+            self.backend, "resolve_background_task_approval_atomically", None
+        )
+        if callable(atomic_fn):
+            outcome, updated, trigger_id = await atomic_fn(
+                task_id,
+                approved=approved,
+                actor=actor,
+                expected_approval_id=clean_expected_id,
+                now=current,
+            )
+            if outcome == "invalid_approved":
+                return False, "审批参数 approved 必须为严格布尔值（true/false）。"
+            if outcome == "invalid_approval_id":
+                return False, "审批编号无效，请刷新任务状态后重试。"
+            if outcome == "not_found":
+                return False, f"未找到后台任务 `{task_id}`。"
+            if outcome == "not_waiting":
+                cur_st = updated.status if updated is not None else "unknown"
+                return False, f"任务 `{task_id}` 当前状态为 {cur_st}，不在等待审批状态。"
+            if outcome == "approval_id_mismatch":
+                return False, f"任务 `{task_id}` 的待审批轮次已变更，旧审批响应已忽略，请刷新任务状态。"
+            if outcome == "approval_id_required":
+                return False, f"任务 `{task_id}` 已发生多轮审批替换，缺少审批编号，请刷新任务状态后重新确认。"
+            if outcome == "expired":
+                if updated is not None:
+                    await self._emit_status(updated)
+                return False, "审批已超时失效，任务已自动取消。"
+            if outcome == "rejected":
+                if updated is not None:
+                    await self._emit_status(updated)
+                if trigger_id and self.on_trigger_approval_outcome is not None:
+                    await self.on_trigger_approval_outcome(trigger_id, False)
+                return True, f"已拒绝任务 `{task_id}` 的待审批操作并中止任务。"
+            if outcome == "approved":
+                if updated is not None:
+                    await self._emit_status(updated)
+                existing_task = self._tasks.get(task_id)
+                has_live_local = existing_task is not None and not existing_task.done()
+                if has_live_local:
+                    resume = self._resume_events.get(task_id)
+                    if resume is not None:
+                        resume.set()
+                else:
+                    # Restarted or orphaned task with no live local coroutine:
+                    # schedule via unified lease-fenced scheduler unless another
+                    # live instance holds an active execution lease.
+                    lease_active = False
+                    lease_fn = getattr(
+                        self.backend, "get_background_task_execution_lease", None
+                    )
+                    if callable(lease_fn):
+                        try:
+                            lease_info = await lease_fn(task_id)
+                            lease_active = bool(lease_info.get("is_active"))
+                        except Exception:
+                            lease_active = False
+                    if not lease_active:
+                        await self.ensure_task_scheduled(
+                            task_id,
+                            allow_recover_active=True,
+                            recover_step="审批已通过，正在继续执行…",
+                            recover_status="running",
+                            consume_approval_resolution=True,
+                            fallback_record=updated,
+                        )
+                if trigger_id and self.on_trigger_approval_outcome is not None:
+                    await self.on_trigger_approval_outcome(trigger_id, True)
+                return True, f"已批准任务 `{task_id}` 的待审批操作。"
+            return False, f"任务 `{task_id}` 当前状态已变更，审批未生效。"
+
+        # Minimal mock-backend fallback when atomic store method is unavailable.
+        cp = cp_snapshot
+        current_approval_id = str(
+            pending_snap.get("approval_id")
+            or recovery_snap.get("approval_id")
+            or ""
+        ).strip()
+        round_seq = max(
+            int(cp.get("approval_round_seq") or 0),
+            int(pending_snap.get("round_seq") or 0),
+            int(recovery_snap.get("round_seq") or 0),
+        )
+        replaced_ids = (
+            cp.get("replaced_approval_ids")
+            if isinstance(cp.get("replaced_approval_ids"), list)
+            else []
+        )
+        has_multi_round_ambiguity = (
+            round_seq > 1
+            or bool(cp.get("approval_replaced"))
+            or bool(replaced_ids)
+            or bool(cp.get("approval_resolution"))
+        )
+        if clean_expected_id is not None:
+            if not current_approval_id or clean_expected_id != current_approval_id:
+                return False, f"任务 `{task_id}` 的待审批轮次已变更，旧审批响应已忽略，请刷新任务状态。"
+        elif has_multi_round_ambiguity:
+            return False, f"任务 `{task_id}` 已发生多轮审批替换，缺少审批编号，请刷新任务状态后重新确认。"
+
+        expires_at = float(pending_snap.get("expires_at") or 0.0)
         prov = cp.get("trigger_provenance") if isinstance(cp.get("trigger_provenance"), dict) else {}
         trigger_id = str(prov.get("trigger_id") or "")
 
@@ -900,6 +1537,9 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         waiting = await self.backend.list_background_tasks(
             status="waiting_approval", limit=200
         )
+        atomic_fn = getattr(
+            self.backend, "resolve_background_task_approval_atomically", None
+        )
         expired_count = 0
         for rec in waiting:
             cp = dict(rec.checkpoint or {})
@@ -908,6 +1548,20 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 continue
             expires_at = float(pending.get("expires_at") or 0.0)
             if expires_at > 0 and current > expires_at:
+                if callable(atomic_fn):
+                    outcome, updated, _ = await atomic_fn(
+                        rec.task_id,
+                        approved=False,
+                        actor="system",
+                        expected_approval_id=str(pending.get("approval_id") or "") or None,
+                        expire_only=True,
+                        now=current,
+                    )
+                    if outcome == "expired":
+                        if updated is not None:
+                            await self._emit_status(updated)
+                        expired_count += 1
+                    continue
                 cp.pop("pending_approval", None)
                 cp["approval_resolution"] = {
                     "decision": "expired",
@@ -1056,6 +1710,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         mandate = mandate or WorkerMandate.from_dict(
             record.mandate if record is not None else {}
         )
+        if mandate.reasoning_only:
+            return ToolRegistry()
         if not mandate.allowed_packs and not strict_packs:
             # Legacy/low-level submits keep the pre-orchestration full worker
             # surface; Router dispatch always supplies explicit packs. A

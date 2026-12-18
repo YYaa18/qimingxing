@@ -29,6 +29,7 @@ async def create_worker_plan(
     profile_name: Optional[str],
     usages: Optional[List[LLMUsage]] = None,
     mandate: Optional[WorkerMandate] = None,
+    timeout_sec_override: Optional[float] = None,
 ) -> tuple[Optional[WorkerPlan], Optional[LLMUsage]]:
     """Generate an initial structured WorkerPlan before the execute loop."""
     if not plan_enabled or max_steps < 6 or is_mock:
@@ -41,6 +42,9 @@ async def create_worker_plan(
     )
     if budget_reason:
         logger.info("Worker planning skipped for %s: %s", record.task_id, budget_reason)
+        return None, None
+    if timeout_sec_override is not None and float(timeout_sec_override) <= 0.0:
+        logger.info("Worker planning skipped for %s: no wall-clock time remaining", record.task_id)
         return None, None
     try:
         plan_router = network_restricted_router(
@@ -64,6 +68,8 @@ async def create_worker_plan(
             if (plan_profile is not None and is_slow_model_name(getattr(plan_profile, "model", "")))
             else 30.0
         )
+        if timeout_sec_override is not None:
+            plan_timeout = min(plan_timeout, max(0.05, float(timeout_sec_override)))
         result = await asyncio.wait_for(
             plan_router.complete_with_tools(
                 build_plan_messages(record.goal_prompt, context_text),
@@ -141,6 +147,18 @@ async def apply_worker_plan_update(
 
     plan.revision += 1
     checkpoint["plan"] = plan.to_dict()
+    # W7.1a: Record model plan self-claims separately from objective evidence
+    # without ever altering original_goal.
+    from brain.worker_stages.progress import WorkerProgressTracker
+
+    prog = WorkerProgressTracker.from_checkpoint(
+        checkpoint, original_goal=latest.goal_prompt
+    )
+    claim_detail = (
+        f"{action}:{arguments.get('milestone_id') or ''}:{arguments.get('status') or arguments.get('fact') or arguments.get('note') or ''}"
+    )
+    prog.record_model_claim(kind=action, detail=claim_detail)
+    checkpoint["worker_progress_v1"] = prog.to_checkpoint_dict()
     latest.checkpoint = checkpoint
     label = plan.progress_label() or "执行计划已更新"
     mandate_limit = max(1, int((latest.mandate or {}).get("max_steps") or 24))

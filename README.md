@@ -1,6 +1,6 @@
-# 启明星（Qimingxing）— v2.4.0
+# 启明星（Qimingxing）— v2.5.0
 
-> 当前版本：**v2.4.0**。本版交付**长程任务无损引用压缩与极致 KV-Cache 引擎**、**多后端联网检索与双模式 Excel 公式验收**、**商业级 L3 长任务评测体系（QMX-LTQ）**、**交付物优先的任务结果展示重构**，以及**事件触发器/连接器目录**与**脉络（Veins）知识图谱工作区**。文档入口见 [docs/README.md](docs/README.md)，完整变更见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
+> **v2.5.0** 让前台对话和后台 Worker 协同处理复杂任务。你可以在快捷面板查看派发状态，在工作区跟进进度和交付物。使用说明见 [文档入口](docs/README.md)。
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
@@ -8,7 +8,20 @@
 
 ## 核心特性
 
-- **长程任务无损引用压缩与极致 KV-Cache 引擎（v2.4.0 新核心）**
+- **前台对话与后台 Worker**
+  - 模型可将独立核算、情景推演等任务交给后台，短追问和交互看板可留在前台。收到任务回执后，快捷面板显示任务状态。
+  - 通过 `task_dispatch` 省略能力包或传入 `packs=[]` 时，Worker 仅做文本推理，不开放业务工具或联网检索。系统仍会保存内部任务记录和报告。
+  - Worker 按任务预算执行和复核，语义验收不可用时保留未验证状态。涉及金额或数据库变更时，请在执行前核对输入、计算和回滚条件。
+
+- **任务恢复与技能发现**
+  - 重启后检查任务租约、最新检查点和操作回执。可能发生过写入且结果不明时，暂停等待确认。
+  - 模型可按任务需要发现并读取适用技能。技能不能扩大任务已有授权。
+
+- **快捷面板与可视化**
+  - 清空多行草稿后回收输入区占用的高度。长问题可展开，回答支持分层待办、分隔线和表格预览。
+  - 交互看板支持深浅主题，可用趋势、结构和贡献分解展示数据。
+
+- **长程任务无损引用压缩与 KV-Cache 引擎（v2.4.0）**
   - **无损引用归档（`obs_id` + 结构化目录卡）**：替代 4K–6K 一刀切截断，保留完整工具输出原件并自动生成含 URL、Markdown 标题与表格表头行号的目录索引卡，支持按需精确回查。
   - **API 真实读数锚定 + 三层有效预算**：基于上一轮真实 `usage.prompt_tokens` 锚定估算并结合模型延迟安全上限（慢推理 `64K` / 快速大窗口 `160K`），按 **72% 软折叠 / 88% 语义压缩 / 96% 应急** 分档触发。
   - **7 项前缀缓存保护**：全局静态 L0 系统前缀、两级工具 Schema 掩码拦截、SHA-256 零 Token 内容指纹去重、暖前缀续写返工（Warm-Prefix Rework）、Anthropic 双块 System 断点与尾部 `<system-reminder>`、OpenAI `prompt_cache_key` 亲和、前台多轮高低水位批淘汰（Hysteresis Watermark），以及 `CACHE_MISS_SPIKE` 骤降监控。
@@ -184,6 +197,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
+- **v2.5.0**　新增前后台自主分工、纯推理 Worker、交付复核、持久化恢复和技能发现，改进快捷面板高度与内容展示。见 [版本差异](https://github.com/YYaa18/qimingxing/compare/v2.4.0...v2.5.0)。
 - **v2.4.0**：长程任务商业评测标准（QMX-LTQ）与 L3 套件、无损引用归档 + API 真实 Token 锚定 + 三层有效预算、7 项极致 KV-Cache 引擎、多后端联网检索（DeepSeek + Tavily）、双模式 Excel 公式验收、任务结果展示原生重构，以及事件触发器/连接器目录与弹性网关。详见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
 - **v2.3.0**：脉络（Veins）知识图谱工作区、活文档与智能表深度升级、全局自定义原生控件、交互式 UI Surface 与实机验收精修。详见 [docs/releases/release-notes-v2.3.0.md](docs/releases/release-notes-v2.3.0.md)。
 - **v2.2.0**：Worker 执行与进化闭环、Stitch v3.0 统一外壳、响应式工具栏、7 天进化提案对照、执行透视镜分支对比与 UI Catalog 原语归档。详见 [docs/releases/release-notes-v2.2.0.md](docs/releases/release-notes-v2.2.0.md)。

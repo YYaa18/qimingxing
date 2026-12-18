@@ -89,6 +89,7 @@ enum QMXInteractiveHTMLDocumentBuilder {
         </style>
         <style id="qmx-base-styles">
         *, *::before, *::after { box-sizing: border-box; }
+        :root { --qmx-muted: var(--qmx-text-secondary); --qmx-font: var(--qmx-font-sans); }
         html, body {
           margin: 0;
           padding: 0;

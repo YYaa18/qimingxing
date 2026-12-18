@@ -163,12 +163,21 @@ struct StreamingAnswerContentView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
 
+        case .divider:
+            Divider().accessibilityHidden(true)
+
         case .listItem(let prefix, let itemText):
             let display = isTail ? StreamingMarkdownSanitizer.sanitizeInline(itemText) : itemText
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(prefix)
-                    .font(.system(size: fontSize, weight: .regular))
-                    .foregroundStyle(QMXTheme.textSecondary)
+                if let checked = block.checked {
+                    Image(systemName: checked ? "checkmark.square" : "square")
+                        .accessibilityLabel(checked ? "已完成" : "待办")
+                        .foregroundStyle(QMXTheme.textSecondary)
+                } else {
+                    Text(prefix)
+                        .font(.system(size: fontSize, weight: .regular))
+                        .foregroundStyle(QMXTheme.textSecondary)
+                }
                 InlineMarkdownText(
                     text: display,
                     fontSize: fontSize,
@@ -180,6 +189,7 @@ struct StreamingAnswerContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(.leading, CGFloat(block.indent) * fontSize / 2)
 
         case .blockquote(let quote):
             let display = isTail ? StreamingMarkdownSanitizer.sanitizeInline(quote) : quote
@@ -271,8 +281,9 @@ struct StreamingAnswerContentView: View {
                     totalColumns: max(colCount, item.previewColumns.count)
                 )
             }
+            let columns = parsed?.columns.joined(separator: " · ") ?? ""
             QMXTableNotice(
-                title: title,
+                title: precedingText == title && !columns.isEmpty ? columns : title,
                 colCount: colCount,
                 rowCount: rowCount,
                 isStreaming: isStreaming,

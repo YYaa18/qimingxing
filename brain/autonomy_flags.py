@@ -41,6 +41,38 @@ def sheet_presentation_mode() -> str:
     return _read_mode("QMX_E_SHEET_PRESENTATION", default="autonomous")
 
 
+def skill_autonomy_mode() -> str:
+    """F3.6 switch: ``tools_and_candidates`` | ``tools_only`` | ``legacy``."""
+    from brain.skills.observability import skill_autonomy_mode as _mode
+
+    return _mode()
+
+
+_DURABLE_TURN_MODES = frozenset({"off", "readonly", "on"})
+
+
+def durable_hub_turn_mode() -> str:
+    """Durable Hub Turn rollout switch: ``off`` (default) | ``readonly`` | ``on``.
+
+    Turning the switch ``off`` stops admitting new durable checkpoints/recovery
+    while keeping existing pending/active records inspectable and cancellable.
+    """
+    raw = str(os.environ.get("QMX_DURABLE_HUB_TURN", "") or "").strip().lower()
+    if raw in _DURABLE_TURN_MODES:
+        return raw
+    return "off"
+
+
+def hub_turn_steering_enabled() -> bool:
+    """Independent rollout switch for mid-turn foreground Steering (default False)."""
+    return str(os.environ.get("QMX_HUB_TURN_STEERING", "") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def capture_model_input_enabled() -> bool:
     """E1.2 test-only capture flag. Always False in production unless explicitly enabled."""
     return str(os.environ.get("QMX_CAPTURE_MODEL_INPUT", "") or "").strip().lower() in {
@@ -110,6 +142,7 @@ def record_model_input_snapshot(
             "prompt": prompt_mode(),
             "handoff": handoff_mode(),
             "sheet_presentation": sheet_presentation_mode(),
+            "skill_autonomy": skill_autonomy_mode(),
         },
         metadata=dict(metadata or {}),
     )

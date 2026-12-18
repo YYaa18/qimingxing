@@ -79,6 +79,9 @@ class RenderUISurfaceTool(Tool):
     name = "render_ui_surface"
     description = (
         "在断网沙箱中渲染受控交互界面卡片（如计算器、滑块、可交互对比表或 SVG 原理图），"
+        "让首屏容纳核心结论与完整主图，按问题选择趋势、直接标注的对比条或贡献分解，避免同权指标方块堆叠。"
+        "兼顾深浅主题，颜色搭配文字或形状；长标签可换行，明细可展开，零值与缺失分开。"
+        "正负条形图按含合计的最大绝对值统一缩放，居中零轴时单侧不超过绘图区的一半。次要文字用 var(--qmx-text-secondary)。"
         "并附带纯文本兜底（fallback_markdown）。输入仅限自包含 HTML/SVG/JS body 片段，使用 var(--qmx-*) 主题变量与 "
         "window.qmx（dataModel/saveState/sendAction/copy），禁止外链网络请求；纯静态文本足够清晰时无需调用。"
     )

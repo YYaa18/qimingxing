@@ -166,6 +166,19 @@ struct QMXPageHeader<InlineControls: View, Trailing: View>: View {
             let leading = max(20, clearance)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: QMXSpacing.ms) {
+                    titleBlock(showStatus: true)
+                    inlineControls(.wide)
+                    trailing
+                }
+                .padding(.leading, leading)
+                .padding(.trailing, 20)
+                .frame(minWidth: 820 + leading + 20, maxWidth: .infinity, minHeight: QMXTheme.topbarHeight, maxHeight: QMXTheme.topbarHeight, alignment: .leading)
+                .background(QMXTheme.surface)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(QMXTheme.hairline).frame(height: 0.75)
+                }
+
+                HStack(alignment: .center, spacing: QMXSpacing.ms) {
                     titleBlock(showStatus: false)
                     inlineControls(.wide)
                     trailing

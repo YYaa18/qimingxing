@@ -59,6 +59,8 @@ def compact_dispatch_goal(goal: str) -> str:
 class TaskDispatchTool(Tool):
     name = "task_dispatch"
     description = (
+        "委派可独立核验的分析、情景推演、复杂核算或长时交付。纯推理传 packs=[]，提供完整输入、约束和验收依据，"
+        "无需 Shell 或联网。仅在回执含 task_id 时报告已派发，完成前不可声称核验通过。"
         "将需要后台执行、多步文件加工、本地 Shell（dev_ops）、办公文档批量处理（doc_office）"
         "或浏览器自动化（browser_auto）的任务委派给隔离后台 Worker，并立即返回 task_id。"
         "能力与边界：写入本地文件须在 writable_paths 声明允许写入的目录；"
@@ -76,11 +78,15 @@ class TaskDispatchTool(Tool):
                     "不要写分步步骤、工具名或参数配方，具体工具由 Worker 选择"
                 ),
             },
+            "include_request": {
+                "type": "boolean",
+                "description": "纯推理时附上本轮用户原文用于精确复核，免抄数据。不含历史或附件。",
+            },
             "title": {"type": "string", "description": "可选短标题"},
             "packs": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "能力包：web_research / dev_ops / macos_office / media_studio / doc_office / browser_auto / mcp:<server>",
+                "description": "省略或 [] 表示纯推理，禁止工具与外部检索。能力包：web_research / dev_ops / macos_office / media_studio / doc_office / browser_auto / mcp:<server>",
             },
             "writable_paths": {
                 "type": "array",
@@ -102,7 +108,7 @@ class TaskDispatchTool(Tool):
             "worker_slug": {
                 "type": "string",
                 "description": (
-                    "可选专职代理 slug（如 research_analyst / doc_secretary / sheet_architect / code_craftsman / browser_scout 或自定义 slug）"
+                    "纯推理使用 general，不选择要求外部来源的调研员。其他任务可选专职代理 slug（如 research_analyst / doc_secretary / sheet_architect / code_craftsman / browser_scout 或自定义 slug）"
                 ),
             },
             "profile_id": {
@@ -140,7 +146,7 @@ class TaskDispatchTool(Tool):
         writable = arguments.get("writable_paths") if isinstance(arguments.get("writable_paths"), list) else []
         return (
             f"派发后台 Worker：{str(arguments.get('goal') or '')[:60]}"
-            f"（能力包 {', '.join(str(p) for p in packs) or 'web_research'}"
+            f"（能力包 {', '.join(str(p) for p in packs) or '纯推理'}"
             f"；写入根 {', '.join(str(p) for p in writable) or '无'}"
             f"；浏览器 {str(arguments.get('browser_mode') or 'isolated')}"
             f"{' / ' + ', '.join(str(d) for d in (arguments.get('allowed_domains') or [])) if arguments.get('browser_mode') == 'live' else ''}）"
@@ -149,7 +155,7 @@ class TaskDispatchTool(Tool):
     def format_approval_details(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "goal": str(arguments.get("goal") or "")[:500],
-            "packs": arguments.get("packs") or ["web_research"],
+            "packs": arguments.get("packs") or [],
             "writable_paths": arguments.get("writable_paths") or [],
             "browser_mode": str(arguments.get("browser_mode") or "isolated"),
             "allowed_domains": arguments.get("allowed_domains") or [],
@@ -177,9 +183,9 @@ class TaskDispatchTool(Tool):
         if not goal:
             return ToolResult(ok=False, output="goal 不能为空。", summary="缺少目标", status="error")
         title = str(arguments.get("title") or goal[:40]).strip()[:120]
-        packs = arguments.get("packs")
-        if not isinstance(packs, list) or not packs:
-            packs = ["web_research"]
+        packs = arguments.get("packs", [])
+        if not isinstance(packs, list):
+            return ToolResult(ok=False, output="packs 必须为数组", status="error")
         accepted = {
             "web_research", "dev_ops", "macos_office", "media_studio",
             "doc_office", "knowledge_wiki", "browser_auto", "external_skills",
@@ -188,14 +194,21 @@ class TaskDispatchTool(Tool):
             str(p).strip() for p in packs
             if str(p).strip() in accepted or str(p).strip().startswith("mcp:")
         ]
-        if not clean_packs:
-            clean_packs = ["web_research"]
+        if len(clean_packs) != len(packs):
+            return ToolResult(ok=False, output="包含未知能力包，请核对后重试", status="error")
+        reasoning_only = not clean_packs
+        if arguments.get("include_request") is True:
+            if not reasoning_only or not ctx.dispatch_input or ctx.worker_mandate is not None:
+                return ToolResult(ok=False, output="仅前台纯推理派发可引用当轮原文", status="error")
+            goal = f"{goal}\n\n【本轮用户原文，保留全部约束与数据】\n{ctx.dispatch_input}"
+        if reasoning_only and (arguments.get("writable_paths") or arguments.get("browser_mode") == "live"):
+            return ToolResult(ok=False, output="写入或浏览器操作需要明确授权对应能力包", status="error")
         inherited_skills = [
             str(item).strip()
             for item in (getattr(ctx, "selected_skill_ids", None) or [])
             if str(item).strip()
         ]
-        if inherited_skills and "external_skills" not in clean_packs:
+        if not reasoning_only and inherited_skills and "external_skills" not in clean_packs:
             if any(sid.startswith(("compat:", "ext_")) for sid in inherited_skills):
                 clean_packs.append("external_skills")
         writable = arguments.get("writable_paths")
@@ -220,9 +233,13 @@ class TaskDispatchTool(Tool):
                 summary="live 模式缺少域名白名单",
                 status="error",
             )
+        handoff_turn = bool(arguments.get("handoff_turn") is True)
         mandate = {
-            "origin": "explicit_user",
+            "origin": "router_escalated" if handoff_turn else "explicit_user",
+            "dispatch_kind": "turn_handoff" if handoff_turn else "new_subtask",
             "allowed_packs": clean_packs,
+            "reasoning_only": reasoning_only,
+            "allow_network": not reasoning_only,
             "writable_paths": writable_paths,
             "browser_mode": browser_mode if "browser_auto" in clean_packs else "isolated",
             "allowed_domains": allowed_domains if "browser_auto" in clean_packs else [],
@@ -231,6 +248,78 @@ class TaskDispatchTool(Tool):
             "profile_id": str(arguments.get("profile_id") or "").strip()[:80],
         }
         worker_slug = str(arguments.get("worker_slug") or "").strip().lower() or "general"
+        if reasoning_only:
+            from brain.workers.spec import BUILTIN_WORKERS
+
+            spec = BUILTIN_WORKERS.get(worker_slug)
+            if spec is not None and spec.verifier.require_source_urls:
+                return ToolResult(
+                    ok=False, status="blocked", summary="专职助手需要外部来源",
+                    output="该助手要求真实来源链接。仅核算用户提供的数据请改用 general 和 packs=[]，不要新增联网权限。",
+                )
+        from brain.autonomy_flags import durable_hub_turn_mode
+
+        turn_runtime = getattr(ctx, "turn_runtime", None)
+        if (
+            handoff_turn
+            and turn_runtime is not None
+            and ctx.memory_backend is not None
+            and durable_hub_turn_mode() == "on"
+        ):
+            from brain.hub.handoff import execute_durable_handoff
+            from brain.memory.hub_turns_store import ExecutionFacts
+            from brain.plugins.scope import serialize_scope_set
+
+            ho_res = await execute_durable_handoff(
+                runtime=turn_runtime,
+                memory=ctx.memory_backend,
+                task_runner=runner,
+                turn_id=str(ctx.turn_id or ""),
+                thread_id=str(ctx.session_id or ""),
+                title=title,
+                goal_prompt=goal,
+                step_index=int(getattr(ctx, "durable_step_index", 0) or 0),
+                trace_id=str(ctx.trace_id or ""),
+                parent_span_id=str(ctx.parent_span_id or ""),
+                worker_slug=worker_slug,
+                packs=clean_packs,
+                mandate=mandate,
+                origin="router_escalated",
+                selected_skill_ids=inherited_skills or None,
+                execution_facts=ExecutionFacts(pending_items=[goal[:240]]),
+                forbid_background_handoff=bool(getattr(ctx, "forbid_background_handoff", False)),
+                trace_emitter=ctx.trace_emitter,
+                plugin_scope=(
+                    serialize_scope_set(ctx.plugin_scope)
+                    if getattr(ctx, "plugin_scope", None) is not None
+                    else None
+                ),
+            )
+            if not ho_res.ok or not str(ho_res.task_id or "").strip():
+                return ToolResult(
+                    ok=False,
+                    output=f"转交后台执行失败：{ho_res.reason}",
+                    summary=f"转交失败({ho_res.reason})",
+                    status="blocked",
+                    metadata={"reason": ho_res.reason, "handoff_id": ho_res.handoff_id},
+                )
+            setattr(ctx, "active_executor", "background")
+            return ToolResult(
+                ok=True,
+                output=(
+                    f"已将当前轮次执行权转交后台 Worker 任务 `{ho_res.task_id}`（{title}），"
+                    f"handoff_id={ho_res.handoff_id}。后台接手推进，前台不再继续写入。"
+                ),
+                summary=f"已转交 Worker {ho_res.task_id}",
+                status="ok",
+                metadata={
+                    "task_id": ho_res.task_id,
+                    "handoff_id": ho_res.handoff_id,
+                    "dispatch_kind": "turn_handoff",
+                    "packs": clean_packs,
+                },
+            )
+
         submit_kwargs: Dict[str, Any] = {
             "title": title,
             "goal_prompt": goal,
@@ -240,18 +329,42 @@ class TaskDispatchTool(Tool):
             "origin": "explicit_user",
             "worker_slug": worker_slug,
         }
+        if ctx.trace_id:
+            submit_kwargs["trace_id"] = ctx.trace_id
+        if ctx.turn_id:
+            submit_kwargs["origin_turn_id"] = ctx.turn_id
         if inherited_skills:
             submit_kwargs["selected_skill_ids"] = inherited_skills
         record = await runner.submit(**submit_kwargs)
+        task_id = str(getattr(record, "task_id", "") or "").strip()
+        # A transport response alone cannot prove a durable dispatch.
+        lookup = getattr(runner, "get_task", None)
+        confirmed = record
+        if task_id and callable(lookup):
+            try:
+                confirmed = await lookup(task_id)
+            except Exception:
+                confirmed = None
+        if (not task_id or getattr(confirmed, "task_id", None) != task_id
+                or getattr(confirmed, "source_session_id", ctx.session_id) != ctx.session_id):
+            return ToolResult(
+                ok=False, status="error", summary="派发未确认",
+                output="无法确认后台任务回执，请先查任务列表，不要重复提交或声称派发成功。",
+                metadata={"error_kind": "dispatch_unconfirmed"},
+            )
         return ToolResult(
             ok=True,
             output=(
                 f"已派发隔离 Worker 任务 `{record.task_id}`（{record.title}），"
-                f"能力包: {', '.join(clean_packs)}。完成后会汇报摘要与 Ref。"
+                f"能力包: {', '.join(clean_packs) or '纯推理'}。完成后会汇报摘要与 Ref。"
             ),
             summary=f"已派发 Worker {record.task_id}",
             status="ok",
-            metadata={"task_id": record.task_id, "packs": clean_packs},
+            metadata={
+                "task_id": record.task_id,
+                "dispatch_kind": "new_subtask",
+                "packs": clean_packs,
+            },
         )
 
 

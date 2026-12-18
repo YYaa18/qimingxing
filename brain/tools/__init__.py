@@ -163,6 +163,12 @@ def build_default_tool_registry(
         registry.register(WikiCreateDocTool())
         registry.register(WikiUpdateDocTool())
 
+    if getattr(getattr(config.tools, "compat_skills", None), "enabled", True):
+        from brain.skills.local_tools import LocalSkillDiscoverTool, LocalSkillLoadTool
+
+        registry.register(LocalSkillDiscoverTool())
+        registry.register(LocalSkillLoadTool())
+
     if config.tools.external_skills.enabled:
         registry.register(SkillDiscoverTool())
         registry.register(SkillLoadTool())

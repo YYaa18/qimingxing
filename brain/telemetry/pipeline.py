@@ -52,6 +52,7 @@ class _QueueEntry:
     span: TraceSpan
     size_bytes: int
     has_preview: bool = False
+    span_status: str = "done"
 
 
 def _span_size(span: TraceSpan) -> int:
@@ -68,7 +69,7 @@ def _priority(span: TraceSpan) -> int:
     return 2
 
 
-def _ws_event(span: TraceSpan) -> Dict[str, Any]:
+def _ws_event(span: TraceSpan, span_status: str = "done") -> Dict[str, Any]:
     return {
         "span_id": span.span_id,
         "parent_span_id": span.parent_span_id,
@@ -76,8 +77,10 @@ def _ws_event(span: TraceSpan) -> Dict[str, Any]:
         "ticket_id": span.ticket_id,
         "turn_id": span.turn_id,
         "origin_turn_id": span.origin_turn_id,
+        "session_id": span.session_id,
         "phase": span.phase,
         "component": span.component,
+        "span_status": str(span_status or "done"),
         "outcome": span.outcome,
         "pitfall_code": span.pitfall_code.value if span.pitfall_code else "",
         "duration_ms": span.duration_ms,
@@ -85,6 +88,7 @@ def _ws_event(span: TraceSpan) -> Dict[str, Any]:
         "branch": span.branch,
         "worker_slug": span.worker_slug,
         "summary": span.summary,
+        "attributes": dict(span.attributes or {}),
     }
 
 
@@ -167,6 +171,22 @@ class BoundedTracePipeline:
         ):
             self._ws_queue.append(entry)
             self._ws_queue_bytes += entry.size_bytes
+
+    def put_ws_live_nowait(self, span: TraceSpan) -> bool:
+        """Emit a transient ``running`` lifecycle event to WS only (never persisted to SQLite)."""
+        if self._ws_dispatcher is None:
+            return False
+        try:
+            entry = _QueueEntry(span, _span_size(span), False, span_status="running")
+            with self._lock:
+                if self._stopped:
+                    return False
+                self._put_ws(entry)
+            self._ws_ready.set()
+            return True
+        except Exception:
+            logger.debug("trace live WS enqueue failed", exc_info=True)
+            return False
 
     def put_nowait(self, span: TraceSpan) -> bool:
         """Synchronous, bounded admission. Never performs disk/network I/O."""
@@ -288,7 +308,7 @@ class BoundedTracePipeline:
                     pass
                 continue
             try:
-                await self._ws_dispatcher([_ws_event(entry.span) for entry in batch])  # type: ignore[misc]
+                await self._ws_dispatcher([_ws_event(entry.span, entry.span_status) for entry in batch])  # type: ignore[misc]
                 self._bump("ws_dispatched", len(batch))
             except asyncio.CancelledError:
                 self._bump("ws_dropped", len(batch))

@@ -1493,6 +1493,7 @@
           "enum": [
             "running",
             "completed",
+            "done",
             "error"
           ],
           "title": "Status",
@@ -1530,6 +1531,18 @@
           ],
           "default": null,
           "title": "Max Steps"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
         }
       },
       "required": [

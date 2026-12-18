@@ -391,11 +391,12 @@ class OutputReasoningDeltaPayload(ProtocolModel):
 
 
 class OutputToolStatusPayload(ProtocolModel):
-    status: Literal["running", "completed", "error"]
+    status: Literal["running", "completed", "done", "error"]
     tool: str
     label: str = ""
     step: Optional[int] = None
     max_steps: Optional[int] = None
+    detail: Optional[str] = None
 
 
 class OutputProactiveNoticePayload(ProtocolModel):

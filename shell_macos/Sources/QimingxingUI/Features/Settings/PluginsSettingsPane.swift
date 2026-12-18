@@ -13,6 +13,7 @@ struct PluginsSettingsPane: View {
     var onPrepareInstall: ((PluginPreparation) -> Void)? = nil
     var onCommitInstall: ((PluginPreparation) -> Void)? = nil
     var refreshTrigger: Int = 0
+    var externalSection: Binding<Section>? = nil
     var previewPlugins: [PluginListItem]? = nil
     var previewStoreCatalog: PluginStoreCatalog? = nil
     var previewSection: Section? = nil
@@ -40,7 +41,7 @@ struct PluginsSettingsPane: View {
     @State private var storeSearchQuery = ""
 
     private var activeSection: Section {
-        previewSection ?? section
+        previewSection ?? externalSection?.wrappedValue ?? section
     }
 
     private var displayedPlugins: [PluginListItem] {
@@ -70,7 +71,13 @@ struct PluginsSettingsPane: View {
                 ],
                 selection: Binding(
                     get: { activeSection },
-                    set: { section = $0 }
+                    set: { newValue in
+                        if let externalSection {
+                            externalSection.wrappedValue = newValue
+                        } else {
+                            section = newValue
+                        }
+                    }
                 )
             )
 

@@ -129,10 +129,28 @@ enum ShortcutFormatter {
 struct ShortcutRecorderField: View {
     @Binding var value: String
     let defaultValue: String
+    var actionName: String = ""
     var allowSingleModifier: Bool = false
 
     @State private var isRecording = false
     @State private var monitor: Any?
+    @State private var lastClearedValue: String?
+
+    private var recordAccessibilityLabel: String {
+        actionName.isEmpty ? "录制快捷键" : "录制「\(actionName)」快捷键"
+    }
+
+    private var clearAccessibilityLabel: String {
+        actionName.isEmpty ? "清除快捷键" : "清除「\(actionName)」快捷键"
+    }
+
+    private var restoreAccessibilityLabel: String {
+        actionName.isEmpty ? "恢复默认快捷键" : "恢复「\(actionName)」默认快捷键"
+    }
+
+    private var undoClearAccessibilityLabel: String {
+        actionName.isEmpty ? "撤销清除快捷键" : "撤销清除「\(actionName)」快捷键"
+    }
 
     var body: some View {
         let isEmpty = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -171,35 +189,57 @@ struct ShortcutRecorderField: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(recordAccessibilityLabel)
+            .accessibilityValue(isRecording ? "正在录制" : ShortcutFormatter.displaySymbols(for: value))
             .help(isRecording ? "按下组合键完成录制，按 Esc 取消，按 ⌫ 清空" : "点击以录制新的快捷键")
 
             if !isEmpty {
                 Button {
                     stopRecording()
+                    lastClearedValue = value
                     value = ""
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .medium))
+                    Image(systemName: "delete.left")
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(QMXTheme.textTertiary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("清空快捷键（取消全局绑定）")
+                .accessibilityLabel(clearAccessibilityLabel)
+                .help("\(clearAccessibilityLabel)（取消绑定）")
+            } else if let cleared = lastClearedValue, !cleared.isEmpty, cleared != defaultValue {
+                Button {
+                    stopRecording()
+                    value = cleared
+                    lastClearedValue = nil
+                } label: {
+                    Text("撤销")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(QMXTheme.accent)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(undoClearAccessibilityLabel)
+                .help("恢复刚刚清除的快捷键 (\(ShortcutFormatter.displaySymbols(for: cleared)))")
             }
 
             if value != defaultValue {
                 Button {
                     stopRecording()
+                    lastClearedValue = nil
                     value = defaultValue
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(QMXTheme.textTertiary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(restoreAccessibilityLabel)
                 .help(defaultValue.isEmpty ? "恢复默认（未设置）" : "恢复默认 (\(ShortcutFormatter.displaySymbols(for: defaultValue)))")
             }
         }

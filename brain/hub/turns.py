@@ -167,6 +167,15 @@ class TurnStreamMixin:
                         thread_id=str(thread_id),
                     )
                     envelope = envelope.model_copy(update={"payload": prepared.model_dump()})
+        turn_runtime = getattr(self, "turn_runtime", None)
+        if turn_runtime is not None and envelope.turn_id:
+            try:
+                turn_runtime.record_event(
+                    envelope.turn_id,
+                    envelope.model_dump(mode="json"),
+                )
+            except Exception:
+                pass
         await origin_conn.send_envelope(envelope)
         for client in list(self.clients.values()):
             if (
@@ -932,6 +941,18 @@ class TurnStreamMixin:
         )
         root_span_id = trace_span_id(root_handle)
         finalizer.bind_trace(root_handle)
+        turn_runtime = getattr(self, "turn_runtime", None)
+        handed_off_to_background = False
+        if turn_runtime is not None:
+            try:
+                await turn_runtime.start_turn(
+                    turn_id=turn_id,
+                    thread_id=active_session_id or str(getattr(conn, "session_id", "") or ""),
+                    trace_id=trace_id,
+                    forbid_background_handoff=_user_forbids_background_handoff(user_text),
+                )
+            except Exception:
+                logger.debug("HubTurnRuntime.start_turn failed", exc_info=True)
         try:
             # Registered commands are resolved after thread/session resolution
             # but before any model profile lookup. Unknown /xxx input continues
@@ -1097,7 +1118,7 @@ class TurnStreamMixin:
                     matched_worker = self.task_runner.worker_spec_store.find_by_mention(
                         user_text
                     )
-                if matched_worker is not None:
+                if matched_worker is not None and not _user_forbids_background_handoff(user_text):
                     assembler = WorkspaceContextAssembler(self.config, self.memory_backend)
                     frozen_refs = assembler.normalize_refs(context_refs)
                     direct_context_text = (
@@ -1110,27 +1131,79 @@ class TurnStreamMixin:
                     if not mention_session_id and self.memory_backend is not None:
                         mention_session = await self.memory_backend.get_or_create_active_session()
                         mention_session_id = mention_session.session_id
-                    bg_rec = await self.task_runner.submit(
-                        title=f"[{matched_worker.identity.name}] {user_text.strip()[:42]}",
-                        goal_prompt=user_text.strip(),
-                        source_session_id=mention_session_id,
-                        packs=list(spec_mandate.allowed_packs),
-                        mandate=spec_mandate.to_dict(),
-                        origin="mention_worker",
-                        worker_slug=matched_worker.slug,
-                        selected_skill_ids=list(selected_skill_ids or []),
-                        context_refs=[ref.model_dump(mode="json") for ref in frozen_refs],
-                        context_text=direct_context_text,
-                        trace_id=trace_id,
-                        origin_turn_id=turn_id,
-                        parent_span_id=root_span_id,
-                        trace_emitter=trace_emitter,
-                        plugin_scope=serialize_scope_set(plugin_scope),
-                    )
+                    from brain.autonomy_flags import durable_hub_turn_mode
+
+                    bg_task_id = ""
+                    bg_rec: Any = None
+                    if (
+                        self.memory_backend is not None
+                        and turn_runtime is not None
+                        and durable_hub_turn_mode() == "on"
+                    ):
+                        from brain.hub.handoff import execute_durable_handoff
+                        from brain.memory.hub_turns_store import ExecutionFacts, TurnExtensionState
+
+                        mention_facts = ExecutionFacts(
+                            pending_items=[user_text.strip()[:240]] if user_text.strip() else [],
+                        )
+                        if selected_skill_ids:
+                            mention_facts.set_extension(
+                                TurnExtensionState(
+                                    namespace="skills",
+                                    version=1,
+                                    data={"selected_skill_ids": list(selected_skill_ids)},
+                                )
+                            )
+                        ho_res = await execute_durable_handoff(
+                            runtime=turn_runtime,
+                            memory=self.memory_backend,
+                            task_runner=self.task_runner,
+                            turn_id=turn_id,
+                            thread_id=mention_session_id,
+                            title=f"[{matched_worker.identity.name}] {user_text.strip()[:42]}",
+                            goal_prompt=user_text.strip(),
+                            step_index=0,
+                            trace_id=trace_id,
+                            parent_span_id=root_span_id,
+                            worker_slug=matched_worker.slug,
+                            packs=list(spec_mandate.allowed_packs),
+                            mandate=spec_mandate.to_dict(),
+                            origin="mention_worker",
+                            context_refs=[ref.model_dump(mode="json") for ref in frozen_refs],
+                            selected_skill_ids=list(selected_skill_ids or []),
+                            context_text=direct_context_text,
+                            execution_facts=mention_facts,
+                            forbid_background_handoff=False,
+                            trace_emitter=trace_emitter,
+                            plugin_scope=serialize_scope_set(plugin_scope),
+                        )
+                        if ho_res.ok:
+                            handed_off_to_background = True
+                            bg_task_id = ho_res.task_id
+                            bg_rec = ho_res.task_record
+                    if not bg_task_id:
+                        bg_rec = await self.task_runner.submit(
+                            title=f"[{matched_worker.identity.name}] {user_text.strip()[:42]}",
+                            goal_prompt=user_text.strip(),
+                            source_session_id=mention_session_id,
+                            packs=list(spec_mandate.allowed_packs),
+                            mandate=spec_mandate.to_dict(),
+                            origin="mention_worker",
+                            worker_slug=matched_worker.slug,
+                            selected_skill_ids=list(selected_skill_ids or []),
+                            context_refs=[ref.model_dump(mode="json") for ref in frozen_refs],
+                            context_text=direct_context_text,
+                            trace_id=trace_id,
+                            origin_turn_id=turn_id,
+                            parent_span_id=root_span_id,
+                            trace_emitter=trace_emitter,
+                            plugin_scope=serialize_scope_set(plugin_scope),
+                        )
+                        bg_task_id = str(getattr(bg_rec, "task_id", "") or "")
                     await self._emit_direct_guidance(
                         conn,
                         turn_id,
-                        f"已直接派发给专职代理「{matched_worker.identity.name}」（任务 `{bg_rec.task_id}`）后台执行，你可以继续做其他事。",
+                        f"已直接派发给专职代理「{matched_worker.identity.name}」（任务 `{bg_task_id}`）后台执行，你可以继续做其他事。",
                         emotion="happy",
                         thread_id=active_session_id,
                     )
@@ -1406,7 +1479,18 @@ class TurnStreamMixin:
                 record_model_input_snapshot,
                 tool_discovery_mode,
             )
+            from brain.skills.candidates import (
+                detect_explicit_skill_intent,
+                select_dynamic_skill_candidates,
+            )
+            from brain.skills.local_tools import resolve_local_skill_tool_names_for_entry
+            from brain.skills.observability import (
+                SkillRuntimeState,
+                create_skill_telemetry,
+                skill_autonomy_mode,
+            )
 
+            skill_intent = detect_explicit_skill_intent(user_text)
             tool_bucket = select_router_bucket(
                 user_text,
                 active_surfaces=active_surfaces,
@@ -1418,6 +1502,13 @@ class TurnStreamMixin:
                 turn_extra_tools.update(self.plugin_kernel.router_tool_names(plugin_scope))
             if effective_selected_skill_ids:
                 turn_extra_tools.update({"skill_load", "skill_discover"})
+            if not skill_intent.forbid_skills:
+                turn_extra_tools.update(
+                    resolve_local_skill_tool_names_for_entry(
+                        self.config,
+                        is_selection_rewrite=(turn_mode in ("rewrite", "insert")),
+                    )
+                )
             turn_tool_registry = build_router_registry(
                 self.tool_registry,
                 include_mcp=self.router_include_mcp,
@@ -1456,6 +1547,42 @@ class TurnStreamMixin:
                 client_skill_catalog=self.client_skill_catalog,
                 max_tokens=max(0, int(getattr(resolved_budget, "skills_cap", 0) or 0)),
             )
+            dynamic_skill_candidates = select_dynamic_skill_candidates(
+                user_text=user_text,
+                catalog=self.client_skill_catalog if (use_tools and turn_mode not in ("rewrite", "insert")) else None,
+                surface_kind="chat",
+                already_injected_ids=[
+                    *effective_selected_skill_ids,
+                    *explicit_skills.injected_ids,
+                    *(getattr(s, "skill_id", "") for s in (recalled_skills or [])),
+                ],
+                max_tokens=min(400, max(120, int(getattr(resolved_budget, "skills_cap", 400) or 400))),
+            )
+            if dynamic_skill_candidates.prompt_section:
+                extra_l3_sections.append(dynamic_skill_candidates.prompt_section)
+            turn_skill_telemetry = create_skill_telemetry(
+                turn_id=turn_id,
+                entrypoint="main_turn",
+                provider_allows_tools=provider_allows_client_tools(profile, thinking_effort),
+                tools_active=[t.name for t in turn_tool_registry.list_active_tools()] if use_tools else [],
+                tools_deferred=[t.name for t in turn_tool_registry.list_deferred_tools()] if use_tools else [],
+                explicit_skill_ids=effective_selected_skill_ids,
+                forbid_skills=skill_intent.forbid_skills,
+                candidates=dynamic_skill_candidates.candidates,
+                candidate_tokens=dynamic_skill_candidates.estimated_tokens,
+                degrade_reason=(
+                    "provider_disallows_tools"
+                    if not provider_allows_client_tools(profile, thinking_effort)
+                    else dynamic_skill_candidates.skipped_reason
+                ),
+            )
+            turn_skill_state = SkillRuntimeState(
+                session_id=active_session_id,
+                turn_id=turn_id,
+                autonomy_mode=skill_autonomy_mode(),
+                explicit_skill_ids=list(effective_selected_skill_ids),
+                forbid_skills=skill_intent.forbid_skills,
+            )
             if self.plugin_kernel is not None:
                 plugin_catalog = self.plugin_kernel.router_catalog_prompt(plugin_scope)
                 if plugin_catalog:
@@ -1477,6 +1604,19 @@ class TurnStreamMixin:
                         "请仅基于当前已提供的上下文作答，对无法核实的部分如实说明原因，"
                         "不要虚构查询结果，也不要把缺失数据写成 0。"
                     )
+            if use_tools and self.task_runner is not None and turn_mode == "default" and not _user_forbids_background_handoff(user_text):
+                extra_l3_sections.append(
+                    "【本轮分工】在开始计算或撰写前先判断是否需要独立复核。"
+                    "多组数据交叉核算、压力情景、复合交付优先由后台独立完成。"
+                    "即便用户要求在对话里展示，也可先交给 task_dispatch，前台只交代回执及下一步。"
+                    "若核算完全依赖本轮数据，第一步直接调用 task_dispatch，传入 goal 为简短验收目标、include_request=true、packs=[]，不必重抄数据。"
+                    "单个短问题和已有结果的转述直接回答。"
+                )
+            if not use_tools and turn_mode == "default":
+                extra_l3_sections.append(
+                    "【本轮执行事实】仅可生成文本。后台任务未创建，无派发回执。"
+                    "如用户要求派发，仅说明本轮未派发、需要启用工具，不使用已交接、已派发或等待结果等措辞。"
+                )
             built = self.context_builder.build(
                 user_text=user_text,
                 user_content=user_content,
@@ -1502,6 +1642,15 @@ class TurnStreamMixin:
             built.stats.tool_bucket = tool_bucket
             built.stats.thinking_effort = thinking_effort
             self.last_build_stats = built.stats
+            ctx_span = start_trace_span(
+                trace_emitter, self.config,
+                trace_id=trace_id, parent_span_id=root_span_id, ticket_id="", turn_id=turn_id,
+                origin_turn_id=turn_id, session_id=active_session_id,
+                branch="main", run_mode="prod", phase="router", component="context_builder",
+                summary=f"上下文装配 {built.stats.total_tokens}t",
+                attributes=built.stats.to_trace_attributes(),
+            )
+            finish_trace_span(self.config, ctx_span, outcome="ok", duration_ms=int(built.stats.pre_llm_ms))
             messages = built.messages
             record_model_input_snapshot(
                 entrypoint="main_turn",
@@ -1755,6 +1904,7 @@ class TurnStreamMixin:
                     )
 
                 tool_ctx = ToolExecutionContext(
+                    dispatch_input=user_text,
                     turn_id=turn_id,
                     session_id=active_session_id,
                     config=self.config,
@@ -1785,6 +1935,79 @@ class TurnStreamMixin:
                     plugin_hook_bus=getattr(self.plugin_kernel, "hook_bus", None),
                     forbid_background_handoff=_user_forbids_background_handoff(user_text),
                 )
+                setattr(tool_ctx, "skill_telemetry", turn_skill_telemetry)
+                setattr(tool_ctx, "skill_runtime_state", turn_skill_state)
+                setattr(tool_ctx, "turn_runtime", getattr(self, "turn_runtime", None))
+                setattr(tool_ctx, "active_executor", "foreground")
+
+                # D3: Wire real step-boundary checkpoints, steer drain, and foreground ownership check.
+                _hub_tr = getattr(self, "turn_runtime", None)
+                from brain.autonomy_flags import durable_hub_turn_mode as _durable_mode_fn
+
+                async def _on_hub_step_start(
+                    step_idx: int, working_messages: List[Dict[str, Any]]
+                ) -> None:
+                    setattr(tool_ctx, "durable_step_index", int(step_idx))
+                    if _hub_tr is None:
+                        return
+                    cur_run = _hub_tr.get_run(turn_id)
+                    if cur_run is not None:
+                        setattr(tool_ctx, "durable_state_version", cur_run.state_version)
+                        if cur_run.active_executor != "foreground":
+                            raise asyncio.CancelledError("foreground ownership transferred")
+                    if _durable_mode_fn() == "on":
+                        try:
+                            steers = await _hub_tr.drain_steers_at_boundary(
+                                turn_id, step_index=int(step_idx)
+                            )
+                            for st in steers:
+                                st_text = str(getattr(st, "content", "") or "").strip()
+                                if st_text:
+                                    working_messages.append(
+                                        {
+                                            "role": "system",
+                                            "content": f"[运行中用户插话] {st_text}",
+                                        }
+                                    )
+                        except Exception:
+                            logger.debug("drain_steers_at_boundary skipped", exc_info=True)
+
+                async def _on_hub_checkpoint(
+                    next_step: int, working_messages: List[Dict[str, Any]]
+                ) -> None:
+                    if _hub_tr is None or _durable_mode_fn() != "on":
+                        return
+                    try:
+                        from brain.memory.hub_turns_store import TurnExtensionState
+
+                        exts = []
+                        if effective_selected_skill_ids:
+                            exts.append(
+                                TurnExtensionState(
+                                    namespace="skills",
+                                    version=1,
+                                    data={"selected_skill_ids": list(effective_selected_skill_ids)},
+                                )
+                            )
+                        await _hub_tr.save_step_checkpoint(
+                            turn_id,
+                            step_index=int(next_step),
+                            checkpoint_payload={
+                                "next_step": int(next_step),
+                                "messages_count": len(working_messages),
+                                "expanded_tools": list(
+                                    getattr(tool_ctx, "expanded_tool_names", ()) or ()
+                                ),
+                            },
+                            extension_states=exts,
+                        )
+                        cur_run = _hub_tr.get_run(turn_id)
+                        if cur_run is not None:
+                            setattr(tool_ctx, "durable_state_version", cur_run.state_version)
+                    except Exception:
+                        logger.debug("save_step_checkpoint skipped", exc_info=True)
+
+                tool_ctx.on_step_start = _on_hub_step_start
                 run_kwargs: Dict[str, Any] = {
                     "messages": messages,
                     "registry": turn_tool_registry,
@@ -1804,6 +2027,8 @@ class TurnStreamMixin:
                     exec_params = dict(inspect.signature(self.tool_executor.run).parameters)
                 except (TypeError, ValueError):
                     exec_params = {}
+                if "on_checkpoint" in exec_params and _hub_tr is not None and _durable_mode_fn() == "on":
+                    run_kwargs["on_checkpoint"] = _on_hub_checkpoint
                 if "soft_compact_tokens" in exec_params:
                     run_kwargs["soft_compact_tokens"] = (
                         built.stats.total_tokens + resolved_budget.compaction_trigger_tokens
@@ -1815,6 +2040,12 @@ class TurnStreamMixin:
                         if "escalate_after_steps" in exec_params:
                             run_kwargs["escalate_after_steps"] = 2
                     else:
+                        # A standalone request can be passed verbatim. Follow-ups,
+                        # selected skills and attached context need the full chat model.
+                        if (not tool_ctx.forbid_background_handoff and permission_mode != "plan"
+                                and not any(m.get("role") == "assistant" for m in recent_messages)
+                                and not (attachments or context_refs or active_surfaces or effective_selected_skill_ids)):
+                            tool_ctx.analysis_router = getattr(self.task_runner, "decision_router", None)
                         # E3.3: Respect explicit user intent ("不要转后台") and allow
                         # lightweight multi-step read-only queries to complete in foreground
                         # within a budget before escalating to a background Worker.
@@ -1833,39 +2064,136 @@ class TurnStreamMixin:
                         merged_usages.append(usage)
                 turn_usages = merged_usages
                 loop_sources = list(loop_res.sources)
-                if loop_res.stopped_reason == "escalated" and self.task_runner is not None:
-                    esc_prompt = user_text
-                    if loop_res.escalation_context:
-                        esc_prompt = (
-                            f"{user_text}\n\n【前台交接上下文（含已完成证据与写入回执）】\n"
-                            f"{loop_res.escalation_context}"
+                if (
+                    loop_res.stopped_reason == "escalated"
+                    and self.task_runner is not None
+                    and not _user_forbids_background_handoff(user_text)
+                ):
+                    from brain.autonomy_flags import durable_hub_turn_mode as _ho_durable_mode
+
+                    esc_task_id = ""
+                    esc_title = user_text.strip()[:48] or "后台任务"
+                    if (
+                        self.memory_backend is not None
+                        and _hub_tr is not None
+                        and _ho_durable_mode() == "on"
+                    ):
+                        from brain.hub.handoff import execute_durable_handoff
+                        from brain.memory.hub_turns_store import ExecutionFacts, TurnExtensionState
+
+                        completed_actions: List[Dict[str, Any]] = []
+                        list_se_fn = getattr(self.memory_backend, "list_turn_side_effects", None)
+                        if callable(list_se_fn):
+                            try:
+                                for se in await list_se_fn(turn_id) or ():
+                                    completed_actions.append(
+                                        {
+                                            "op_id": se.op_id,
+                                            "tool_name": se.tool_name,
+                                            "args_digest": se.args_digest,
+                                            "status": se.status,
+                                            "result_ref": se.result_ref,
+                                            "result_summary": se.result_summary,
+                                        }
+                                    )
+                            except Exception:
+                                pass
+                        cur_run = _hub_tr.get_run(turn_id)
+                        base_facts = (
+                            ExecutionFacts.from_dict(cur_run.execution_facts.to_dict())
+                            if cur_run is not None
+                            else ExecutionFacts()
                         )
-                    esc_submit_kwargs: Dict[str, Any] = {
-                        "title": user_text.strip()[:48] or "后台任务",
-                        "goal_prompt": esc_prompt,
-                        "source_session_id": active_session_id,
-                        "origin": "router_escalated",
-                        "trace_id": trace_id,
-                        "origin_turn_id": turn_id,
-                        "parent_span_id": root_span_id,
-                        "trace_emitter": trace_emitter,
-                        "plugin_scope": serialize_scope_set(plugin_scope),
-                    }
-                    if effective_selected_skill_ids:
-                        esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
-                    bg_rec = await self.task_runner.submit(**esc_submit_kwargs)
+                        base_facts.completed_actions = completed_actions
+                        if loop_res.escalation_context:
+                            base_facts.pending_items = list(
+                                dict.fromkeys(
+                                    [*base_facts.pending_items, "基于前台已核实进展继续完成目标"]
+                                )
+                            )
+                        if effective_selected_skill_ids:
+                            base_facts.set_extension(
+                                TurnExtensionState(
+                                    namespace="skills",
+                                    version=1,
+                                    data={"selected_skill_ids": list(effective_selected_skill_ids)},
+                                )
+                            )
+                        ho_res = await execute_durable_handoff(
+                            runtime=_hub_tr,
+                            memory=self.memory_backend,
+                            task_runner=self.task_runner,
+                            turn_id=turn_id,
+                            thread_id=active_session_id,
+                            title=esc_title,
+                            goal_prompt=user_text.strip(),
+                            step_index=len(trace_steps),
+                            trace_id=trace_id,
+                            parent_span_id=root_span_id,
+                            origin="router_escalated",
+                            selected_skill_ids=effective_selected_skill_ids or None,
+                            context_text=str(loop_res.escalation_context or ""),
+                            execution_facts=base_facts,
+                            requested_expanded_tools=list(
+                                getattr(tool_ctx, "expanded_tool_names", ()) or ()
+                            ),
+                            authorized_worker_tools=[
+                                t.name for t in turn_tool_registry.list_tools()
+                            ],
+                            forbid_background_handoff=False,
+                            trace_emitter=trace_emitter,
+                            plugin_scope=serialize_scope_set(plugin_scope),
+                        )
+                        if ho_res.ok:
+                            handed_off_to_background = True
+                            esc_task_id = ho_res.task_id
+                            if ho_res.task_record is not None:
+                                esc_title = str(
+                                    getattr(ho_res.task_record, "title", "") or esc_title
+                                )
+                    if not esc_task_id:
+                        esc_prompt = user_text
+                        if loop_res.escalation_context:
+                            esc_prompt = (
+                                f"{user_text}\n\n【前台交接上下文（含已完成证据与写入回执）】\n"
+                                f"{loop_res.escalation_context}"
+                            )
+                        esc_submit_kwargs: Dict[str, Any] = {
+                            "title": esc_title,
+                            "goal_prompt": esc_prompt,
+                            "source_session_id": active_session_id,
+                            "origin": "router_escalated",
+                            "trace_id": trace_id,
+                            "origin_turn_id": turn_id,
+                            "parent_span_id": root_span_id,
+                            "trace_emitter": trace_emitter,
+                            "plugin_scope": serialize_scope_set(plugin_scope),
+                        }
+                        if effective_selected_skill_ids:
+                            esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
+                        bg_rec = await self.task_runner.submit(**esc_submit_kwargs)
+                        esc_task_id = str(getattr(bg_rec, "task_id", "") or "").strip()
+                        esc_title = str(getattr(bg_rec, "title", "") or esc_title)
                     ack_text = (
-                        f"这个问题需要多步深入处理，我已把当前已核实的进展与回执转交后台任务「{bg_rec.title}」"
-                        f"（`{bg_rec.task_id}`）继续推进，你可以继续问别的。"
+                        f"这个问题需要多步深入处理，我已把当前已核实的进展与回执转交后台任务「{esc_title}」"
+                        f"（`{esc_task_id}`）继续推进，你可以继续问别的。"
+                        if esc_task_id else "后台任务回执未确认，请先查看任务列表，避免重复提交。"
                     )
                     await _on_text_delta(ack_text)
-                if loop_res.usages:
+                # A preflight decision did not see the foreground messages or schema.
+                if loop_res.usages and getattr(loop_res.usages[0], "slot", "") != "decision":
                     self.context_builder.observe_prompt_usage(
                         built.stats.total_with_tools,
                         int(loop_res.usages[0].prompt_tokens),
                         has_images=built.stats.has_image_input,
                     )
             else:
+                if turn_mode == "default":
+                    await conn.send_envelope(make_envelope(
+                        "brain", "output.tool_status",
+                        OutputToolStatusPayload(status="done", tool="foreground_only", label="仅对话 · 未派发任务"),
+                        turn_id=turn_id,
+                    ))
                 hook_bus = getattr(self.plugin_kernel, "hook_bus", None)
                 plugin_pre_reject = ""
                 if hook_bus is not None:
@@ -2119,6 +2447,11 @@ class TurnStreamMixin:
             scene_summary = self.context_store.get_window_summary()
             built.stats.turn_end_tail_ms = round((time.perf_counter() - tail_started) * 1000.0, 2)
 
+            # The client can disconnect as soon as it sees turn_end.
+            # Burn consumed uploads before yielding to post-turn persistence.
+            for aid in artifacts_to_burn:
+                self.artifact_store.delete(aid)
+            artifacts_to_burn.clear()
             # Release the UI immediately with output.turn_end BEFORE SQLite
             # persistence (usage ledger, work history, chat messages).
             await finalizer.complete(sources=turn_sources, media=turn_media)
@@ -2252,6 +2585,19 @@ class TurnStreamMixin:
                 recoverable=True,
             )
         finally:
+            turn_runtime = getattr(self, "turn_runtime", None)
+            if turn_runtime is not None and not handed_off_to_background:
+                try:
+                    if cancel_event.is_set():
+                        await turn_runtime.cancel_turn(turn_id)
+                    else:
+                        final_status = "completed" if finalizer.outcome == "ok" else "failed"
+                        await turn_runtime.complete_turn(
+                            turn_id,
+                            status=final_status,  # type: ignore[arg-type]
+                        )
+                except Exception:
+                    logger.debug("HubTurnRuntime.complete_turn failed", exc_info=True)
             finalizer.finish_trace()
             finalizer.close()
             task = text_flush_task
