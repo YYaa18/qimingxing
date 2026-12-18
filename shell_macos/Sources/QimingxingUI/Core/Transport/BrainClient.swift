@@ -1380,7 +1380,11 @@ final class BrainClient: ObservableObject {
                         verificationStatus: (t["verification_status"] as? String) ?? "",
                         verificationIssues: (t["verification_issues"] as? [String]) ?? [],
                         triggerProvenance: TriggerProvenanceInfo.parse(t["trigger_provenance"]),
-                        pendingApproval: AsyncParkedApprovalInfo.parse(t["pending_approval"])
+                        pendingApproval: AsyncParkedApprovalInfo.parse(
+                            t["pending_approval"],
+                            recoveryFallback: t["recovery_approval"],
+                            taskApprovalId: t["approval_id"] as? String
+                        )
                     )
                 }
             }

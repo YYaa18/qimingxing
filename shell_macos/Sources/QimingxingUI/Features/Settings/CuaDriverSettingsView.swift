@@ -10,6 +10,7 @@ struct CuaDriverSettingsView: View {
     @State private var confirmUninstall = false
     @State private var accessibilityGranted = false
     @State private var screenRecordingGranted = false
+    @State private var showTechnicalDetails = false
 
     init(manager: CuaDriverManager? = nil) {
         _manager = StateObject(wrappedValue: manager ?? CuaDriverManager())
@@ -62,7 +63,7 @@ struct CuaDriverSettingsView: View {
                 Text("桌面控制")
                     .font(QMXTypography.cardTitle)
                     .foregroundStyle(QMXTheme.textPrimary)
-                Text("让启明星在你授权的应用里执行点击与输入。驱动固定版本、校验 SHA-256，并用本机证书重签名；应用不会自行下载可执行文件。")
+                Text("安装后，启明星可在你确认的任务中对目标窗口执行点击、键入与读取控件树；使用前需在系统设置中手动开启「辅助功能」与「屏幕录制」权限。")
                     .font(QMXTypography.caption)
                     .foregroundStyle(QMXTheme.textSecondary)
             }
@@ -114,6 +115,19 @@ struct CuaDriverSettingsView: View {
                 QMXInlineStatusBanner(message: message, isError: true) {
                     manager.dismissError()
                 }
+            }
+
+            if let technicalDetail = technicalVerificationDetail {
+                DisclosureGroup("校验与签名详情", isExpanded: $showTechnicalDetails) {
+                    Text(technicalDetail)
+                        .font(QMXTypography.monoLabel)
+                        .foregroundStyle(QMXTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(.top, 4)
+                }
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textSecondary)
             }
         }
         .padding(QMXSpacing.md)
@@ -276,12 +290,26 @@ struct CuaDriverSettingsView: View {
         case .unsupported(let current):
             return "cua-driver 需要 macOS 14 或更高；当前为 \(current)。"
         case .notInstalled:
-            return "安装后即可使用桌面操控；驱动不随应用分发，安装前会展示来源与哈希。"
-        case .ready(_, let identifier, let installedAt, let localCertificate):
-            let signature = localCertificate ? "本机证书签名" : "ad-hoc 签名（升级后可能需要重新授权）"
-            return "签名标识 \(identifier) · \(signature) · 安装于 \(installedAt)"
+            return "新增控制范围：按任务点击、键入及读取界面元素；需手动授予辅助功能与屏幕录制权限。"
+        case .ready(_, _, let installedAt, _):
+            return "已安装于 \(installedAt)，可响应桌面操控任务。"
         case .failed(let message):
             return message
+        }
+    }
+
+    private var technicalVerificationDetail: String? {
+        switch manager.status {
+        case .unsupported:
+            return nil
+        case .notInstalled, .failed:
+            let version = manager.pin?.version ?? "固定版本"
+            let sha = manager.pin?.sha256 ?? "待加载"
+            return "驱动版本：\(version)\nSHA-256：\(sha)\n安装方式：用户显式确认后校验哈希并使用本机证书重签名，应用不会静默下载。"
+        case .ready(let version, let identifier, let installedAt, let localCertificate):
+            let signature = localCertificate ? "本机证书签名" : "ad-hoc 签名（升级后可能需要重新授权）"
+            let sha = manager.pin?.sha256 ?? "固定校验清单"
+            return "驱动版本：v\(version)\n签名标识：\(identifier)\n签名方式：\(signature)\nSHA-256：\(sha)\n安装时间：\(installedAt)"
         }
     }
 

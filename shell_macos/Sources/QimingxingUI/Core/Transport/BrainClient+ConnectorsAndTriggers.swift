@@ -30,6 +30,7 @@ struct TriggerProvenanceInfo: Equatable, Sendable {
 }
 
 struct AsyncParkedApprovalInfo: Equatable, Sendable {
+    let approvalId: String
     let toolName: String
     let riskReason: String
     let egressPreview: String
@@ -38,12 +39,31 @@ struct AsyncParkedApprovalInfo: Equatable, Sendable {
     /// ADR-0005 invariant: event-triggered approvals are strictly zero-cache.
     let allowRemember: Bool
 
+    init(
+        approvalId: String = "",
+        toolName: String,
+        riskReason: String,
+        egressPreview: String,
+        createdAt: Double,
+        expiresAt: Double,
+        allowRemember: Bool
+    ) {
+        self.approvalId = approvalId
+        self.toolName = toolName
+        self.riskReason = riskReason
+        self.egressPreview = egressPreview
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.allowRemember = allowRemember
+    }
+
     var remainingSeconds: Int {
         remainingSeconds(at: Date())
     }
 
     func remainingSeconds(at now: Date) -> Int {
-        max(0, Int(expiresAt - now.timeIntervalSince1970))
+        guard expiresAt > 0 else { return 0 }
+        return max(0, Int(expiresAt - now.timeIntervalSince1970))
     }
 
     var remainingLabel: String {
@@ -51,6 +71,7 @@ struct AsyncParkedApprovalInfo: Equatable, Sendable {
     }
 
     func remainingLabel(at now: Date) -> String {
+        guard expiresAt > 0 else { return "待确认" }
         let secs = remainingSeconds(at: now)
         if secs <= 0 { return "已超时" }
         let hours = secs / 3600
@@ -64,25 +85,64 @@ struct AsyncParkedApprovalInfo: Equatable, Sendable {
     }
 
     func isExpired(at now: Date) -> Bool {
-        remainingSeconds(at: now) <= 0
+        guard expiresAt > 0 else { return false }
+        return remainingSeconds(at: now) <= 0
     }
 
-    static func parse(_ raw: Any?) -> AsyncParkedApprovalInfo? {
-        guard let dict = raw as? [String: Any],
-              let toolName = dict["tool_name"] as? String,
-              !toolName.isEmpty else { return nil }
-        let createdAt = (dict["created_at"] as? Double)
-            ?? Double((dict["created_at"] as? Int) ?? 0)
-        let expiresAt = (dict["expires_at"] as? Double)
-            ?? Double((dict["expires_at"] as? Int) ?? 0)
-        return AsyncParkedApprovalInfo(
-            toolName: toolName,
-            riskReason: (dict["risk_reason"] as? String) ?? "高风险操作需人工确认",
-            egressPreview: (dict["egress_preview"] as? String) ?? "",
-            createdAt: createdAt,
-            expiresAt: expiresAt,
-            allowRemember: false
-        )
+    static func parse(
+        _ raw: Any?,
+        recoveryFallback: Any? = nil,
+        taskApprovalId: String? = nil
+    ) -> AsyncParkedApprovalInfo? {
+        let fallbackId = (taskApprovalId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let dict = raw as? [String: Any],
+           let toolName = dict["tool_name"] as? String,
+           !toolName.isEmpty {
+            let createdAt = (dict["created_at"] as? Double)
+                ?? Double((dict["created_at"] as? Int) ?? 0)
+            let expiresAt = (dict["expires_at"] as? Double)
+                ?? Double((dict["expires_at"] as? Int) ?? 0)
+            let rawId = ((dict["approval_id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let approvalId = !rawId.isEmpty ? rawId : fallbackId
+            return AsyncParkedApprovalInfo(
+                approvalId: approvalId,
+                toolName: toolName,
+                riskReason: (dict["risk_reason"] as? String) ?? "高风险操作需人工确认",
+                egressPreview: (dict["egress_preview"] as? String) ?? "",
+                createdAt: createdAt,
+                expiresAt: expiresAt,
+                allowRemember: false
+            )
+        }
+        if let recDict = recoveryFallback as? [String: Any] {
+            let rawId = ((recDict["approval_id"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let approvalId = !rawId.isEmpty ? rawId : fallbackId
+            guard !approvalId.isEmpty else { return nil }
+            let createdAt = (recDict["created_at"] as? Double)
+                ?? Double((recDict["created_at"] as? Int) ?? 0)
+            let reasonCode = (recDict["reason"] as? String) ?? ""
+            let riskReason: String
+            switch reasonCode {
+            case "pending_side_effect_receipt":
+                riskReason = "存在未核对的写入回执，需确认后继续"
+            case "checkpoint_has_side_effect":
+                riskReason = "上次中断发生在写操作阶段，需确认后继续"
+            default:
+                riskReason = "任务重启后等待人工确认"
+            }
+            return AsyncParkedApprovalInfo(
+                approvalId: approvalId,
+                toolName: "中断恢复确认",
+                riskReason: riskReason,
+                egressPreview: "",
+                createdAt: createdAt,
+                expiresAt: 0,
+                allowRemember: false
+            )
+        }
+        return nil
     }
 }
 
@@ -495,16 +555,45 @@ extension BrainClient {
         }
     }
 
-    func resolveAsyncTaskApproval(taskId: String, approved: Bool) async -> (ok: Bool, message: String) {
+    nonisolated static func buildAsyncTaskApprovalRequest(
+        apiBase: String,
+        taskId: String,
+        approved: Bool,
+        approvalId: String? = nil
+    ) -> URLRequest? {
         guard let encoded = taskId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-              let url = URL(string: "\(apiBase)/api/tasks/\(encoded)/approval"),
-              let body = try? JSONSerialization.data(withJSONObject: ["approved": approved]) else {
-            return (false, "审批参数无效")
+              let url = URL(string: "\(apiBase)/api/tasks/\(encoded)/approval") else {
+            return nil
+        }
+        var payload: [String: Any] = ["approved": approved]
+        if let rawId = approvalId {
+            let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            payload["approval_id"] = trimmed
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return nil
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
+        return req
+    }
+
+    func resolveAsyncTaskApproval(
+        taskId: String,
+        approved: Bool,
+        approvalId: String? = nil
+    ) async -> (ok: Bool, message: String) {
+        guard let req = Self.buildAsyncTaskApprovalRequest(
+            apiBase: apiBase,
+            taskId: taskId,
+            approved: approved,
+            approvalId: approvalId
+        ) else {
+            return (false, "审批参数无效")
+        }
         do {
             let (data, response) = try await urlSession.data(for: req)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

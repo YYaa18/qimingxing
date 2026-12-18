@@ -5,9 +5,10 @@ import csv
 import inspect
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from brain.llm.gateway import is_slow_model_name
 from brain.llm_router import LLMRouter, LLMUsage
@@ -20,6 +21,31 @@ logger = logging.getLogger("qimingxing.worker.verifier")
 _ERROR_CELLS = {"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NULL!", "#NUM!"}
 _TEXT_SUFFIXES = {".md", ".txt", ".json", ".csv", ".html", ".py", ".yaml", ".yml"}
 _MAX_SHEET_CELLS = 20_000
+_SECRET_SCRUB_RE = re.compile(
+    r"(?:sk-[A-Za-z0-9_\-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,}|"
+    r"(?:api[_-]?key|token|secret|password)\s*[=:]\s*['\"]?[A-Za-z0-9._\-]{8,}['\"]?)",
+    re.IGNORECASE,
+)
+
+
+def _redact_clip(
+    text: Any,
+    redactor: Optional[Callable[[str], str]] = None,
+    *,
+    limit: int = 300,
+) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    if callable(redactor):
+        try:
+            raw = str(redactor(raw) or "")
+        except Exception:
+            pass
+    raw = _SECRET_SCRUB_RE.sub("[REDACTED]", raw)
+    if len(raw) > limit:
+        return raw[: max(1, limit - 1)].rstrip() + "…"
+    return raw
 
 
 @dataclass
@@ -29,6 +55,17 @@ class SemanticVerdict:
     rework_hint: str = ""
     error: str = ""
     usage: LLMUsage = field(default_factory=LLMUsage)
+    status: str = ""  # "passed" | "rejected" | "unverified"
+    usage_recorded: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.status:
+            if self.error:
+                self.status = "unverified"
+            elif self.passed:
+                self.status = "passed"
+            else:
+                self.status = "rejected"
 
 
 def _dedupe_paths(paths: Iterable[str]) -> List[Path]:
@@ -289,7 +326,65 @@ def _parse_verdict(raw: str) -> Dict[str, Any]:
     value = json.loads(text[start : end + 1])
     if not isinstance(value, dict):
         raise ValueError("critic output is not a JSON object")
+    if "passed" not in value or not isinstance(value["passed"], bool):
+        raise ValueError("critic output missing strict boolean 'passed' field")
+    issues = value.get("issues")
+    if issues is not None and not isinstance(issues, list):
+        raise ValueError("critic output 'issues' must be a list")
     return value
+
+
+def _profile_goal_char_budget(profile: Any, *, default_chars: int = 32_000) -> int:
+    """Compute a safe character budget for goal_prompt from the target model's context window."""
+    if profile is None:
+        return default_chars
+    raw_window = (
+        getattr(profile, "max_context_tokens", None)
+        or getattr(profile, "context_window", None)
+        or getattr(profile, "max_input_tokens", None)
+    )
+    try:
+        tokens = int(raw_window or 0)
+    except (TypeError, ValueError):
+        tokens = 0
+    if tokens <= 0:
+        return default_chars
+    # Reserve headroom for prompt boilerplate, summary, and artifact previews.
+    return max(1_000, int(tokens * 1.5))
+
+
+def _split_goal_segments(goal_prompt: str, chunk_chars: int) -> List[str]:
+    """Partition an oversized goal into non-overlapping segments covering 100% of text."""
+    text = str(goal_prompt or "")
+    if not text or len(text) <= chunk_chars:
+        return [text]
+    step = max(500, int(chunk_chars))
+    return [text[i : i + step] for i in range(0, len(text), step)]
+
+
+def _has_billable_usage(u: Any) -> bool:
+    if u is None:
+        return False
+    return (
+        int(getattr(u, "prompt_tokens", 0) or 0)
+        + int(getattr(u, "completion_tokens", 0) or 0)
+        > 0
+        or float(getattr(u, "estimated_cost_cny", 0.0) or 0.0) > 0.0
+    )
+
+
+def _accumulate_usage(total: LLMUsage, delta: Any) -> None:
+    if delta is None:
+        return
+    total.prompt_tokens += int(getattr(delta, "prompt_tokens", 0) or 0)
+    total.completion_tokens += int(getattr(delta, "completion_tokens", 0) or 0)
+    total.total_tokens += int(getattr(delta, "total_tokens", 0) or 0)
+    total.estimated_cost_cny += float(getattr(delta, "estimated_cost_cny", 0.0) or 0.0)
+    if not total.model:
+        total.model = str(getattr(delta, "model", "") or "")
+        total.profile = str(getattr(delta, "profile", "") or "")
+        total.provider = str(getattr(delta, "provider", "") or "")
+        total.slot = str(getattr(delta, "slot", "") or "")
 
 
 async def verify_semantic(
@@ -305,6 +400,9 @@ async def verify_semantic(
     fastpass_noul: float = 0.85,
     fastpass_score: float = 4.0,
     trace_context: Optional[Dict[str, Any]] = None,
+    execution_evidence: str = "",
+    budget_check: Optional[Callable[[Any], Optional[str]]] = None,
+    on_usage: Optional[Callable[[LLMUsage, str], Any]] = None,
 ) -> SemanticVerdict:
     """Layer 2: independent Critic call with a strict JSON contract."""
     context = trace_context or {}
@@ -324,30 +422,69 @@ async def verify_semantic(
     )
 
     def _finish(verdict: SemanticVerdict, *, degraded: bool = False) -> SemanticVerdict:
+        is_unverified = degraded or verdict.status == "unverified"
+        is_passed = bool(verdict.passed) and verdict.status == "passed" and not is_unverified
         finish_trace_span(
             context.get("config"), verifier_handle,
-            outcome="ok" if verdict.passed and not degraded else "error",
+            outcome="ok" if is_passed else "error",
             summary=(
-                "语义验收降级放行" if degraded else
-                "语义验收通过" if verdict.passed else "语义验收打回"
+                "语义验收不可用（未验证）" if is_unverified else
+                "语义验收通过" if is_passed else "语义验收打回"
             ),
             output_preview=verdict.error or "; ".join(verdict.issues),
-            pitfall_code=None if verdict.passed else "VERIFIER_REJECT",
-            metrics=trace_metrics(verdict.usage, degraded=degraded),
+            pitfall_code=(
+                None if is_passed else
+                "VERIFIER_UNAVAILABLE" if is_unverified else "VERIFIER_REJECT"
+            ),
+            metrics=trace_metrics(
+                verdict.usage,
+                degraded=is_unverified,
+                verification_status=verdict.status,
+            ),
         )
         return verdict
+
+    cfg_obj = context.get("config") or getattr(router, "_config", None)
+    redactor = getattr(cfg_obj, "redact_secrets", None)
+    total_usage = LLMUsage()
+    usage_via_callback = on_usage is not None
+
+    async def _capture_usage(delta: Any, slot: str) -> None:
+        if not _has_billable_usage(delta):
+            return
+        _accumulate_usage(total_usage, delta)
+        if on_usage is not None:
+            res = on_usage(delta, slot)
+            if inspect.isawaitable(res):
+                await res
 
     criteria_items = list(
         acceptance_criteria or ["结果完整、可交付、无编造"]
     )
     # Cheap System One pre-screen: only a configured real decision backend may
-    # skip the generative Critic. A fast_utility fallback still gets reviewed.
-    if decision_router is not None and getattr(
-        decision_router, "available", False
+    # skip the generative Critic, and ONLY when every required criterion was
+    # explicitly evaluated and the full goal fits without truncation.
+    decision_profile = getattr(decision_router, "profile", None) if decision_router is not None else None
+    decision_goal_budget = _profile_goal_char_budget(decision_profile)
+    goal_full = str(goal_prompt or "")
+    decision_goal_fits = len(goal_full) <= decision_goal_budget
+    decision_budget_ok = True
+    if (
+        decision_router is not None
+        and getattr(decision_router, "available", False)
+        and decision_goal_fits
+        and callable(budget_check)
+    ):
+        decision_budget_ok = budget_check(decision_profile) is None
+    if (
+        decision_router is not None
+        and getattr(decision_router, "available", False)
+        and decision_goal_fits
+        and decision_budget_ok
     ):
         try:
             questions: Dict[str, Dict[str, Any]] = {}
-            for index, criterion in enumerate(criteria_items[:8]):
+            for index, criterion in enumerate(criteria_items):
                 questions[f"c{index}"] = {
                     "type": "noul",
                     "question": (
@@ -366,20 +503,28 @@ async def verify_semantic(
             }
             answers, usage, backend = await decision_router.decide(
                 state={
-                    "goal": goal_prompt[:2000],
+                    "goal": goal_full,
                     "acceptance_criteria": criteria_items,
                     "summary": summary[:2500],
                     "artifacts": build_artifact_previews(artifact_paths),
+                    "execution_evidence": (execution_evidence or "")[:1500],
                 },
                 questions=questions,
                 timeout_sec=min(2.0, float(timeout_sec)),
             )
+            # Record returned pre-screen usage immediately before checking fast-pass
+            # or falling through to Critic so cost is never lost.
+            await _capture_usage(usage, "decision")
             if backend != "fast_utility":
-                nouls = [
-                    float(answer.noul)
-                    for key, answer in answers.items()
-                    if key.startswith("c") and answer.noul is not None
-                ]
+                expected_keys = [f"c{index}" for index in range(len(criteria_items))]
+                nouls: List[float] = []
+                all_criteria_answered = True
+                for key in expected_keys:
+                    ans = answers.get(key)
+                    if ans is None or ans.noul is None:
+                        all_criteria_answered = False
+                        break
+                    nouls.append(float(ans.noul))
                 overall = answers.get("overall")
                 score = (
                     float(overall.score)
@@ -387,32 +532,29 @@ async def verify_semantic(
                     else 0.0
                 )
                 if (
-                    len(nouls) == len(questions) - 1
+                    all_criteria_answered
+                    and len(nouls) == len(criteria_items)
                     and nouls
                     and all(value >= fastpass_noul for value in nouls)
                     and score >= fastpass_score
                 ):
                     return _finish(SemanticVerdict(
                         passed=True,
+                        status="passed",
                         issues=[],
                         rework_hint="",
-                        usage=usage,
+                        usage=total_usage,
+                        usage_recorded=usage_via_callback,
                     ))
         except Exception as exc:
             logger.debug("Decision critic fast-pass degraded: %s", exc)
     criteria = "\n".join(f"- {item}" for item in criteria_items)
-    prompt = (
-        f"{current_local_time_anchor()}\n\n"
-        "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准和产物预览判断"
-        "本次交付是否真正完成。不要因为总结写得漂亮就放行；总结声称存在但产物中没有的证据也算未通过。"
-        "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
-        "只有确定性检查已报错或总结与可见证据矛盾时才判未通过。\n"
-        '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
-        f"任务目标：\n{goal_prompt[:2000]}\n\n"
-        f"验收标准：\n{criteria}\n\n"
-        f"最终总结：\n{(summary or '')[:2500]}\n\n"
-        f"产物预览：\n{build_artifact_previews(artifact_paths)}"
+    evidence_block = (
+        f"\n\n执行证据记录：\n{execution_evidence[:1500]}"
+        if (execution_evidence or "").strip()
+        else ""
     )
+    artifact_preview_text = build_artifact_previews(artifact_paths)
     try:
         critic_kwargs: Dict[str, Any] = {"profile_name": profile_name}
         try:
@@ -435,28 +577,104 @@ async def verify_semantic(
             and effective_timeout >= 30.0
         ):
             effective_timeout = max(effective_timeout, 90.0)
-        result = await asyncio.wait_for(
-            router.complete_with_tools(
-                [{"role": "user", "content": prompt}],
-                [],
-                **critic_kwargs,
-            ),
-            timeout=effective_timeout,
-        )
-        parsed = _parse_verdict(result.content or "")
-        issues = [str(item)[:300] for item in (parsed.get("issues") or []) if str(item).strip()]
-        return _finish(SemanticVerdict(
-            passed=bool(parsed.get("passed", False)),
-            issues=issues,
-            rework_hint=str(parsed.get("rework_hint") or "")[:500],
-            usage=result.usage,
-        ))
-    except Exception as exc:
-        err_detail = f"{type(exc).__name__}: {exc}"
-        logger.warning("Semantic Critic failed; delivery check degrades gracefully: %s", err_detail)
+
+        critic_goal_budget = _profile_goal_char_budget(prof)
+        goal_segments = _split_goal_segments(goal_full, critic_goal_budget)
+        if len(goal_segments) > 6:
+            return _finish(SemanticVerdict(
+                passed=False,
+                status="unverified",
+                issues=["任务目标超出验收上下文容量，无法完整核验全部要求"],
+                rework_hint="",
+                error="goal_exceeds_verifier_context",
+                usage=total_usage,
+                usage_recorded=usage_via_callback,
+            ), degraded=True)
+
+        for seg_idx, segment in enumerate(goal_segments, start=1):
+            # R6-P0: Check remaining budget BEFORE EVERY Critic call (after pre-screen
+            # and before each subsequent segment).
+            if callable(budget_check):
+                seg_budget_rej = budget_check(prof)
+                if seg_budget_rej:
+                    safe_rej = _redact_clip(seg_budget_rej, redactor, limit=240)
+                    return _finish(SemanticVerdict(
+                        passed=False,
+                        status="unverified",
+                        issues=[f"预算已耗尽，无法继续独立语义验收（{safe_rej}）"],
+                        rework_hint="",
+                        error=safe_rej,
+                        usage=total_usage,
+                        usage_recorded=usage_via_callback,
+                    ), degraded=True)
+            seg_header = (
+                f"任务目标（第 {seg_idx}/{len(goal_segments)} 段，请核验本段内的全部要求是否均已满足）："
+                if len(goal_segments) > 1
+                else "任务目标："
+            )
+            prompt = (
+                f"{current_local_time_anchor()}\n\n"
+                "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准、执行证据记录和产物预览判断"
+                "本次交付是否真正完成。不要因为总结写得漂亮或模型自述完成就放行；"
+                "总结声称存在但产物或执行记录中没有的证据、以及内容/数值/类型与目标不符的情况都算未通过。"
+                "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
+                "只有确定性检查已报错、执行证据不足或总结与可见证据矛盾时才判未通过。\n"
+                '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
+                f"{seg_header}\n{segment}\n\n"
+                f"验收标准：\n{criteria}\n\n"
+                f"最终总结：\n{(summary or '')[:2500]}\n\n"
+                f"产物预览：\n{artifact_preview_text}"
+                f"{evidence_block}"
+            )
+            result = await asyncio.wait_for(
+                router.complete_with_tools(
+                    [{"role": "user", "content": prompt}],
+                    [],
+                    **critic_kwargs,
+                ),
+                timeout=effective_timeout,
+            )
+            # R6-P1: Persist returned usage IMMEDIATELY BEFORE parsing JSON so
+            # invalid JSON or subsequent segment timeout never drops incurred cost.
+            await _capture_usage(getattr(result, "usage", None), "worker_critic")
+            parsed = _parse_verdict(result.content or "")
+            passed_val = parsed["passed"]
+            issues = [
+                _redact_clip(item, redactor, limit=300)
+                for item in (parsed.get("issues") or [])
+                if str(item).strip()
+            ]
+            rework_hint = _redact_clip(
+                parsed.get("rework_hint") or "", redactor, limit=500
+            )
+            if not passed_val:
+                return _finish(SemanticVerdict(
+                    passed=False,
+                    status="rejected",
+                    issues=issues,
+                    rework_hint=rework_hint,
+                    usage=total_usage,
+                    usage_recorded=usage_via_callback,
+                ))
         return _finish(SemanticVerdict(
             passed=True,
+            status="passed",
             issues=[],
             rework_hint="",
+            usage=total_usage,
+            usage_recorded=usage_via_callback,
+        ))
+    except Exception as exc:
+        err_detail = _redact_clip(
+            f"{type(exc).__name__}: {exc}", redactor, limit=300
+        )
+        logger.warning("Semantic Critic unavailable; marking delivery unverified: %s", err_detail)
+        return _finish(SemanticVerdict(
+            passed=False,
+            status="unverified",
+            issues=[f"独立语义验收不可用（{err_detail}）"],
+            rework_hint="",
             error=err_detail,
+            usage=total_usage,
+            usage_recorded=usage_via_callback,
         ), degraded=True)

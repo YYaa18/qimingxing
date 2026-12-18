@@ -416,10 +416,22 @@ async def assemble_inline_assist_context(
         and llm_router is not None
         and getattr(getattr(config, "tools", None), "enabled", False)
     ):
+        from brain.skills.candidates import detect_explicit_skill_intent
+        from brain.skills.local_tools import resolve_local_skill_tool_names_for_entry
+
+        inline_skill_intent = detect_explicit_skill_intent(resolved_instruction)
+        inline_extra_tools = set(getattr(hub, "router_extra_tool_names", None) or ())
+        if not inline_skill_intent.forbid_skills:
+            inline_extra_tools.update(
+                resolve_local_skill_tool_names_for_entry(
+                    config,
+                    is_selection_rewrite=False,
+                )
+            )
         inline_registry = build_inline_assist_registry(
             full_registry,
             include_mcp=bool(getattr(hub, "router_include_mcp", False)),
-            extra_tool_names=getattr(hub, "router_extra_tool_names", None),
+            extra_tool_names=inline_extra_tools,
         )
         if surface_kind == "sheet":
             from brain.autonomy_flags import tool_discovery_mode
@@ -702,11 +714,21 @@ async def assemble_inline_assist_context(
 
     if use_tools and inline_registry is not None:
         from brain.autonomy_flags import tool_discovery_mode
+        from brain.skills.candidates import select_dynamic_skill_candidates
 
         if tool_discovery_mode() == "autonomous":
             deferred_catalog = inline_registry.deferred_catalog_prompt()
             if deferred_catalog:
                 extra_l3_sections.append(deferred_catalog)
+        inline_candidates = select_dynamic_skill_candidates(
+            user_text=resolved_instruction,
+            catalog=getattr(hub, "client_skill_catalog", None),
+            surface_kind=surface_kind,
+            already_injected_ids=[getattr(s, "skill_id", "") for s in (recalled_skills or [])],
+            max_tokens=400,
+        )
+        if inline_candidates.prompt_section:
+            extra_l3_sections.append(inline_candidates.prompt_section)
     elif wants_tools and not use_tools:
         from brain.autonomy_flags import tool_discovery_mode
 
@@ -1164,6 +1186,34 @@ async def stream_inline_assist_events(
             )
             collected_sheet_facts: List[Dict[str, Any]] = []
             valid_sheet_row_ids: Set[str] = set()
+            from brain.tools.base import (
+                finish_trace_span,
+                resolve_trace_emitter,
+                start_trace_span,
+                trace_span_id,
+            )
+
+            inline_emitter = resolve_trace_emitter(hub)
+            inline_trace_id = f"trc_{turn_id}"
+            inline_root_handle = start_trace_span(
+                inline_emitter,
+                config,
+                trace_id=inline_trace_id,
+                turn_id=turn_id,
+                origin_turn_id=turn_id,
+                session_id=bundle.active_session_id,
+                phase="router",
+                component="inline_assist",
+                summary=f"内联助手 ({getattr(bundle, 'surface_kind', 'surface')})",
+                attributes={
+                    "surface_kind": str(getattr(bundle, "surface_kind", "") or ""),
+                    "tools_enabled": bool(bundle.use_tools),
+                    "facts_count": int(bundle.facts_count),
+                    "memories_count": int(bundle.memories_count),
+                },
+                emit_live_start=True,
+            )
+            inline_outcome = "ok"
             tool_ctx = ToolExecutionContext(
                 turn_id=turn_id,
                 session_id=bundle.active_session_id,
@@ -1178,6 +1228,11 @@ async def stream_inline_assist_events(
                 on_host_capability=_on_host_capability if hasattr(hub, "invoke_host_capability") else None,
                 on_surface_action=_on_surface_action if hasattr(hub, "invoke_surface_action") else None,
                 task_runner=getattr(hub, "task_runner", None),
+                client_skill_catalog=getattr(hub, "client_skill_catalog", None),
+                trace_emitter=inline_emitter,
+                trace_id=inline_trace_id,
+                origin_turn_id=turn_id,
+                parent_span_id=trace_span_id(inline_root_handle),
             )
             setattr(tool_ctx, "collected_sheet_facts", collected_sheet_facts)
             setattr(tool_ctx, "valid_sheet_row_ids", valid_sheet_row_ids)
@@ -1217,8 +1272,10 @@ async def stream_inline_assist_events(
                 done_event["presentation"] = presentation_payload
             await queue.put(done_event)
         except asyncio.CancelledError:
+            inline_outcome = "error"
             return
         except Exception as exc:
+            inline_outcome = "error"
             logger.warning("Inline assist tool loop failed: %s", exc)
             err_msg = str(exc)
             err_lower = err_msg.lower()
@@ -1238,6 +1295,7 @@ async def stream_inline_assist_events(
                 }
             )
         finally:
+            finish_trace_span(config, inline_root_handle, outcome=inline_outcome)
             await queue.put(None)
 
     producer_task = asyncio.create_task(_producer())

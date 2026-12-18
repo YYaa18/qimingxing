@@ -210,6 +210,10 @@ CREATE TABLE IF NOT EXISTS background_tasks (
     checkpoint_json TEXT NOT NULL DEFAULT '{}',
     result_refs_json TEXT NOT NULL DEFAULT '[]',
     watchdog_state_json TEXT NOT NULL DEFAULT '{}',
+    handoff_id TEXT NULL,
+    exec_owner_id TEXT NOT NULL DEFAULT '',
+    exec_lease_until REAL NOT NULL DEFAULT 0,
+    exec_epoch INTEGER NOT NULL DEFAULT 0,
     last_heartbeat_at REAL NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     started_at REAL NULL,
@@ -306,6 +310,7 @@ CREATE TABLE IF NOT EXISTS trace_spans (
     resolved INTEGER NOT NULL DEFAULT 0,
     recovery_span_id TEXT NOT NULL DEFAULT '',
     is_abandoned INTEGER NOT NULL DEFAULT 0,
+    attributes_json TEXT NOT NULL DEFAULT '{}',
     created_at REAL NOT NULL
 );
 
@@ -437,4 +442,64 @@ CREATE TABLE IF NOT EXISTS trigger_cursors (
     cursor_value TEXT NOT NULL,
     updated_at REAL NOT NULL
 );
+
+-- Cross-platform Durable Hub Turn persistence (Phase 1-3)
+CREATE TABLE IF NOT EXISTS hub_turns (
+    turn_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    state_version INTEGER NOT NULL DEFAULT 1,
+    run_epoch INTEGER NOT NULL DEFAULT 1,
+    active_executor TEXT NOT NULL DEFAULT 'foreground',
+    step_index INTEGER NOT NULL DEFAULT 0,
+    checkpoint_json TEXT,
+    execution_facts_json TEXT NOT NULL DEFAULT '{}',
+    wait_condition_json TEXT,
+    handoff_id TEXT UNIQUE,
+    handoff_task_id TEXT NOT NULL DEFAULT '',
+    last_committed_seq INTEGER NOT NULL DEFAULT 0,
+    final_answer_preview TEXT NOT NULL DEFAULT '',
+    error_message TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    expires_at REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_hub_turns_thread_status
+    ON hub_turns(thread_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hub_turns_status_updated
+    ON hub_turns(status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS turn_side_effects (
+    op_id TEXT PRIMARY KEY,
+    turn_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL DEFAULT 0,
+    tool_name TEXT NOT NULL,
+    args_digest TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result_ref TEXT NOT NULL DEFAULT '',
+    result_summary TEXT NOT NULL DEFAULT '',
+    next_step_hint TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_turn_side_effects_turn
+    ON turn_side_effects(turn_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS turn_steers (
+    steer_id TEXT PRIMARY KEY,
+    turn_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL,
+    applied_at_step INTEGER,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_turn_steers_turn_status
+    ON turn_steers(turn_id, status, created_at ASC);
 """

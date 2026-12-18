@@ -1,11 +1,81 @@
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from enum import Enum
-from typing import List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+MAX_TRACE_ATTRIBUTES_BYTES = 4096
+
+
+def _sanitize_attr_value(
+    value: Any,
+    redact_fn: Optional[Callable[[str], str]] = None,
+    *,
+    depth: int = 0,
+) -> Any:
+    if depth >= 4:
+        text = str(value)
+        if redact_fn is not None:
+            text = redact_fn(text)
+        return text[:200]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        text = redact_fn(value) if redact_fn is not None else value
+        return text[:512]
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, Mapping):
+        out: Dict[str, Any] = {}
+        for k in sorted(value.keys(), key=lambda item: str(item))[:64]:
+            key_str = str(k)[:64]
+            if key_str:
+                out[key_str] = _sanitize_attr_value(value[k], redact_fn, depth=depth + 1)
+        return out
+    if isinstance(value, (list, tuple, set)):
+        seq = list(value)[:32]
+        return [_sanitize_attr_value(item, redact_fn, depth=depth + 1) for item in seq]
+    text = str(value)
+    if redact_fn is not None:
+        text = redact_fn(text)
+    return text[:256]
+
+
+def sanitize_trace_attributes(
+    attributes: Optional[Mapping[str, Any]],
+    *,
+    redact_fn: Optional[Callable[[str], str]] = None,
+    max_bytes: int = MAX_TRACE_ATTRIBUTES_BYTES,
+) -> Dict[str, Any]:
+    """Redact and deterministically cap structured trace attributes to <= max_bytes UTF-8."""
+    if not attributes or not isinstance(attributes, Mapping):
+        return {}
+    cleaned = _sanitize_attr_value(attributes, redact_fn, depth=0)
+    if not isinstance(cleaned, dict):
+        return {}
+    raw_bytes = json.dumps(cleaned, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw_bytes) <= max_bytes:
+        return cleaned
+    bounded: Dict[str, Any] = {}
+    reserve = len(b'{"_truncated":true}')
+    for key in sorted(cleaned.keys()):
+        candidate = dict(bounded)
+        candidate[key] = cleaned[key]
+        candidate["_truncated"] = True
+        encoded = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(encoded) <= max_bytes:
+            bounded[key] = cleaned[key]
+        elif not bounded and max_bytes > reserve:
+            # Even the first value exceeded the budget; keep a short preview string.
+            preview = str(cleaned[key])[: max(16, (max_bytes - reserve - len(key) - 16) // 2)]
+            bounded[key] = preview
+            break
+    bounded["_truncated"] = True
+    return bounded
 
 
 class PitfallCode(str, Enum):
@@ -55,11 +125,21 @@ class TraceSpan(BaseModel):
     resolved: bool = False
     recovery_span_id: str = ""
     is_abandoned: bool = False
+    attributes: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("injected_skill_ids")
     @classmethod
     def _clean_skill_ids(cls, value: List[str]) -> List[str]:
         return [str(item) for item in value if str(item)]
+
+    @field_validator("attributes")
+    @classmethod
+    def _clean_attributes(cls, value: Any) -> Dict[str, Any]:
+        if not value:
+            return {}
+        if not isinstance(value, Mapping):
+            return {}
+        return sanitize_trace_attributes(value)
 
 
 class TraceSummary(BaseModel):

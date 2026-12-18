@@ -144,6 +144,25 @@ class BuildStats:
     ocr_truncated: bool = False
     has_image_input: bool = False
 
+    def to_trace_attributes(self) -> Dict[str, Any]:
+        """Compact, sanitized structured attributes for ContextBuilder Trace spans."""
+        return {
+            "l0_tokens": int(self.l0_tokens),
+            "l1_tokens": int(self.l1_tokens),
+            "l2_summary_tokens": int(self.l2_summary_tokens),
+            "l2_recent_tokens": int(self.l2_recent_tokens),
+            "l3_tokens": int(self.l3_tokens),
+            "tools_tokens": int(self.tools_tokens),
+            "total_tokens": int(self.total_tokens),
+            "static_prefix_hash": str(self.static_prefix_hash or "")[:16],
+            "recalled_count": int(self.recalled_count),
+            "recalled_skills_count": int(self.recalled_skills_count),
+            "tool_bucket": str(self.tool_bucket or ""),
+            "thinking_effort": str(self.thinking_effort or ""),
+            "l1_snapshot_hit": bool(self.l1_snapshot_hit),
+            "ocr_truncated": bool(self.ocr_truncated),
+        }
+
 
 @dataclass
 class BuiltContext:

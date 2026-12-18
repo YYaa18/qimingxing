@@ -406,6 +406,11 @@ class ToolExecutor:
                 component=component,
                 summary=summary,
                 input_preview=str(call_messages[-1].get("content", "")) if call_messages else "",
+                attributes={
+                    "profile": str(kwargs.get("profile_name") or ""),
+                    "tool_count": len(call_schema),
+                },
+                emit_live_start=True,
             )
             started = time.perf_counter()
             model_span_id = trace_span_id(model_handle)
@@ -442,15 +447,23 @@ class ToolExecutor:
                     metrics={"duration_ms": int((time.perf_counter() - started) * 1000)},
                 )
                 raise
+            usage_obj = getattr(completion, "usage", None)
             finish_trace_span(
                 ctx.config, model_handle,
                 outcome="ok",
                 summary=f"{summary}完成",
                 output_preview=str(completion.content or "")[:400],
                 metrics=trace_metrics(
-                    completion.usage,
+                    usage_obj,
                     duration_ms=int((time.perf_counter() - started) * 1000),
                 ),
+                attributes={
+                    "provider": str(getattr(usage_obj, "provider", "") or ""),
+                    "model": str(getattr(usage_obj, "model", "") or ""),
+                    "slot": str(getattr(usage_obj, "slot", "") or ""),
+                    "profile": str(getattr(usage_obj, "profile", "") or kwargs.get("profile_name") or ""),
+                    "tool_calls": len(getattr(completion, "tool_calls", None) or []),
+                },
             )
             return completion
 
@@ -476,8 +489,40 @@ class ToolExecutor:
 
         while step_idx <= limit:
             ctx.parent_span_id = base_parent_span_id
+            setattr(ctx, "durable_step_index", step_idx)
             if ctx.is_cancelled():
                 raise asyncio.CancelledError("Turn cancelled before LLM tool step")
+
+            # Phase 3: drain persisted mid-turn steering at safe step boundary.
+            turn_runtime = getattr(ctx, "turn_runtime", None)
+            if turn_runtime is not None and step_idx > 1:
+                try:
+                    steers = await turn_runtime.drain_steers_at_boundary(
+                        ctx.turn_id,
+                        step_index=step_idx,
+                    )
+                    if steers:
+                        steer_block = "\n".join(f"- {s.content}" for s in steers)
+                        working_messages.append({
+                            "role": "user",
+                            "content": (
+                                "【用户在执行过程中补充的最新指令（请按此调整后续未执行步骤，"
+                                "已发出的动作不可宣称已撤回，新目标需重新核权）】\n"
+                                f"{steer_block}"
+                            ),
+                        })
+                        steer_handle = ctx.start_trace_span(
+                            component="turn_steer",
+                            summary=f"应用 {len(steers)} 条运行中插话",
+                            attributes={
+                                "step_index": step_idx,
+                                "steer_ids": [s.steer_id for s in steers],
+                                "count": len(steers),
+                            },
+                        )
+                        finish_trace_span(ctx.config, steer_handle, outcome="ok")
+                except Exception:
+                    logger.debug("Failed draining steers at step boundary", exc_info=True)
 
             plugin_kernel = getattr(ctx, "plugin_kernel", None)
             if plugin_kernel is not None and hasattr(plugin_kernel, "catalog_revision"):
@@ -606,6 +651,9 @@ class ToolExecutor:
                         working_messages = compacted.messages
                         history_mutated_before_turn = True
                         token_tracker.invalidate_anchor()
+                        from brain.skills.local_tools import invalidate_session_skill_cache
+
+                        invalidate_session_skill_cache(ctx)
                         finish_trace_span(
                             ctx.config,
                             compact_handle,
@@ -724,6 +772,17 @@ class ToolExecutor:
 
             # Text deltas are per-round; a previous round's leaked DSML must
             # never become this round's final answer.
+            lease_check = getattr(ctx, "on_assert_execution_lease", None)
+            if callable(lease_check) and not await lease_check():
+                return ToolLoopResult(
+                    final_text="",
+                    trace_steps=trace_steps,
+                    usages=usages,
+                    stopped_reason="lease_lost",
+                    called_tools=called_tools,
+                    sources=[],
+                    final_messages=[dict(m) for m in working_messages],
+                )
             spoken_parts.clear()
             res = await _complete_model(
                 working_messages, step_schema, completion_kwargs,
@@ -767,6 +826,20 @@ class ToolExecutor:
             ctx.parent_span_id = model_span_id
             usages.append(res.usage)
             ctx.usage_collector.append(res.usage)
+
+            # R4 P0-1: Re-verify execution lease immediately after model response returns
+            # (after honestly recording the already-sent request's usage) so a paused/stale
+            # instance never executes tools or starts another round after losing ownership.
+            if callable(lease_check) and not await lease_check():
+                return ToolLoopResult(
+                    final_text="",
+                    trace_steps=trace_steps,
+                    usages=usages,
+                    stopped_reason="lease_lost",
+                    called_tools=called_tools,
+                    sources=[],
+                    final_messages=[dict(m) for m in working_messages],
+                )
 
             if not res.tool_calls:
                 raw_text = str(res.content or "") or "".join(spoken_parts)
@@ -1668,6 +1741,9 @@ class ToolExecutor:
                             remember = False
                         if ctx.is_cancelled():
                             raise asyncio.CancelledError("Turn cancelled during approval wait")
+                        _post_approval_lease = getattr(ctx, "on_assert_execution_lease", None)
+                        if callable(_post_approval_lease) and not await _post_approval_lease():
+                            raise asyncio.CancelledError("Execution lease lost during approval wait")
                         if approved and remember and plan.approval_scope:
                             ctx.mark_session_approved(plan.approval_scope)
                         if not approved:
@@ -1723,36 +1799,116 @@ class ToolExecutor:
                                 result = ToolResult(ok=False, output="SYSTEM_BUSY: 该系统应用正被后台 Worker 独占执行，请稍后重试。",
                                                     summary="应用忙，稍后重试", status="error")
                         if not app_busy:
-                            missing = object()
-                            previous_ptc_executor = getattr(ctx, "_ptc_executor", missing)
-                            previous_ptc_registry = getattr(ctx, "_ptc_registry", missing)
-                            ctx._ptc_executor = self
-                            ctx._ptc_registry = registry
-                            try:
-                                with tool_trace_context(ctx, parent_span_id=trace_span_id(plan.handle)):
-                                    result = await tool.execute(self._thaw(plan.arguments), ctx)
-                            except asyncio.CancelledError:
-                                raise
-                            except Exception as exc:
-                                logger.exception("Tool execution failed unexpectedly: tool=%s", name)
-                                safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
-                                result = ToolResult(ok=False, output=f"工具执行发生异常: {safe_err}",
-                                                    summary=f"异常: {type(exc).__name__}", status="error")
-                            finally:
-                                if previous_ptc_executor is missing:
-                                    ctx.__dict__.pop("_ptc_executor", None)
-                                else:
-                                    ctx._ptc_executor = previous_ptc_executor
-                                if previous_ptc_registry is missing:
-                                    ctx.__dict__.pop("_ptc_registry", None)
-                                else:
-                                    ctx._ptc_registry = previous_ptc_registry
-                                if app_lock is not None:
-                                    backend, key, owner = app_lock
+                            _pre_tool_lease = getattr(ctx, "on_assert_execution_lease", None)
+                            if callable(_pre_tool_lease) and not await _pre_tool_lease():
+                                result = ToolResult(
+                                    ok=False,
+                                    output="EXECUTION_OWNERSHIP_LOST: 执行租约已失效或被接管，已阻止工具执行。",
+                                    summary="执行租约已失效",
+                                    status="blocked",
+                                    metadata={"ownership_error": "exec_lease_lost"},
+                                )
+                        if not app_busy and result is None:
+                            from brain.tools.side_effect_guard import resolve_side_effect_guard
+
+                            se_guard = resolve_side_effect_guard(ctx)
+                            se_op_id = ""
+                            if se_guard is not None:
+                                se_step = int(getattr(ctx, "durable_step_index", 0) or step_idx or 0)
+                                se_idemp = str(
+                                    (plan.arguments or {}).get("_idempotency_key")
+                                    or (plan.arguments or {}).get("idempotency_key")
+                                    or ""
+                                )
+                                se_origin = str(getattr(ctx, "origin_turn_id", "") or "")
+                                se_expected_ver = getattr(ctx, "durable_state_version", None)
+                                se_exec_owner = str(getattr(ctx, "exec_owner_id", "") or "") or None
+                                se_exec_epoch = getattr(ctx, "exec_epoch", None)
+                                se_kwargs: Dict[str, Any] = {
+                                    "turn_id": str(getattr(ctx, "turn_id", "") or ""),
+                                    "thread_id": str(getattr(ctx, "session_id", "") or ""),
+                                    "step_index": se_step,
+                                    "tool": tool,
+                                    "args": self._thaw(plan.arguments),
+                                    "idempotency_key": se_idemp,
+                                    "active_executor": str(
+                                        getattr(ctx, "active_executor", "foreground") or "foreground"
+                                    ),
+                                }
+                                try:
+                                    se_decision = await se_guard.before_execute(
+                                        **se_kwargs,
+                                        origin_turn_id=se_origin,
+                                        expected_state_version=se_expected_ver,
+                                        expected_exec_owner_id=se_exec_owner,
+                                        expected_exec_epoch=se_exec_epoch,
+                                    )
+                                except TypeError:
                                     try:
-                                        await backend.release_resource_lock(key, owner)
-                                    except Exception:
-                                        logger.debug("Failed releasing router app lock %s", key)
+                                        se_decision = await se_guard.before_execute(
+                                            **se_kwargs,
+                                            origin_turn_id=se_origin,
+                                            expected_state_version=se_expected_ver,
+                                        )
+                                    except TypeError:
+                                        se_decision = await se_guard.before_execute(**se_kwargs)
+                                if not se_decision.allow:
+                                    result = se_decision.blocked_result
+                                else:
+                                    se_op_id = se_decision.op_id
+                            if result is None:
+                                missing = object()
+                                previous_ptc_executor = getattr(ctx, "_ptc_executor", missing)
+                                previous_ptc_registry = getattr(ctx, "_ptc_registry", missing)
+                                ctx._ptc_executor = self
+                                ctx._ptc_registry = registry
+                                se_exc: Optional[BaseException] = None
+                                try:
+                                    with tool_trace_context(ctx, parent_span_id=trace_span_id(plan.handle)):
+                                        result = await tool.execute(self._thaw(plan.arguments), ctx)
+                                except asyncio.CancelledError as cancel_exc:
+                                    se_exc = cancel_exc
+                                    if se_guard is not None and se_op_id:
+                                        try:
+                                            await se_guard.after_execute(
+                                                se_op_id,
+                                                exc=TimeoutError("cancelled_in_flight"),
+                                                redact_fn=getattr(ctx.config, "redact_secrets", None),
+                                            )
+                                        except Exception:
+                                            pass
+                                    raise
+                                except Exception as exc:
+                                    se_exc = exc
+                                    logger.exception("Tool execution failed unexpectedly: tool=%s", name)
+                                    safe_err = ctx.config.redact_secrets(f"{type(exc).__name__}: {exc}")
+                                    result = ToolResult(ok=False, output=f"工具执行发生异常: {safe_err}",
+                                                        summary=f"异常: {type(exc).__name__}", status="error")
+                                finally:
+                                    if se_guard is not None and se_op_id and not isinstance(se_exc, asyncio.CancelledError):
+                                        try:
+                                            await se_guard.after_execute(
+                                                se_op_id,
+                                                result=None if se_exc is not None else result,
+                                                exc=se_exc,
+                                                redact_fn=getattr(ctx.config, "redact_secrets", None),
+                                            )
+                                        except Exception:
+                                            logger.warning("Failed persisting side-effect receipt for %s", se_op_id, exc_info=True)
+                                    if previous_ptc_executor is missing:
+                                        ctx.__dict__.pop("_ptc_executor", None)
+                                    else:
+                                        ctx._ptc_executor = previous_ptc_executor
+                                    if previous_ptc_registry is missing:
+                                        ctx.__dict__.pop("_ptc_registry", None)
+                                    else:
+                                        ctx._ptc_registry = previous_ptc_registry
+                            if app_lock is not None:
+                                backend, key, owner = app_lock
+                                try:
+                                    await backend.release_resource_lock(key, owner)
+                                except Exception:
+                                    logger.debug("Failed releasing router app lock %s", key)
                         if self.result_cache is not None and not getattr(tool, "concurrency_safe", False):
                             self.result_cache.invalidate_for_write(name)
 

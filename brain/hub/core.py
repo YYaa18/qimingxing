@@ -222,6 +222,52 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         self.artifact_store = artifact_store or ArtifactStore()
         self.memory_store: MemoryStore = memory_store or InMemorySlidingWindowStore()
         self.memory_backend: Optional[MemoryBackend] = memory_backend
+        from brain.hub.turn_runtime import HubTurnRuntime
+
+        self.turn_runtime = HubTurnRuntime(memory=memory_backend)
+
+        hub_ref = self
+
+        class _HubAuthorityRevalidator:
+            """Read-only live authority revalidator for durable recovery & handoff (D3 / B05)."""
+
+            def revalidate(
+                self,
+                *,
+                thread_id: str,
+                requested_tools: Any,
+                authorized_tools: Any,
+                extensions: Any,
+            ) -> tuple[list[str], dict[str, dict[str, Any]]]:
+                reg = getattr(hub_ref, "tool_registry", None)
+                live_tools = (
+                    {t.name for t in reg.list_tools()}
+                    if reg is not None and callable(getattr(reg, "list_tools", None))
+                    else set(authorized_tools or ())
+                )
+                auth_set = set(authorized_tools or ()) & live_tools if authorized_tools else live_tools
+                kept_tools = [str(t) for t in (requested_tools or ()) if str(t) in auth_set]
+                out_ext: dict[str, dict[str, Any]] = {
+                    str(k): dict(v) for k, v in (extensions or {}).items() if isinstance(v, dict)
+                }
+                skills_ext = out_ext.get("skills")
+                if isinstance(skills_ext, dict):
+                    sdata = skills_ext.get("data")
+                    if isinstance(sdata, dict) and isinstance(sdata.get("selected_skill_ids"), list):
+                        from brain.worker_stages.continuity import filter_currently_authorized_skills
+
+                        kept_sids, _, _ = filter_currently_authorized_skills(
+                            sdata["selected_skill_ids"],
+                            skill_manager=getattr(hub_ref, "skill_manager", None),
+                            external_skill_store=getattr(hub_ref, "external_skill_store", None),
+                            client_skill_catalog=getattr(hub_ref, "client_skill_catalog", None),
+                        )
+                        new_sdata = dict(sdata)
+                        new_sdata["selected_skill_ids"] = kept_sids
+                        out_ext["skills"] = {**skills_ext, "data": new_sdata}
+                return kept_tools, out_ext
+
+        self.turn_runtime.register_permission_revalidator(_HubAuthorityRevalidator())
         self.context_builder = context_builder or ContextBuilder(self.config.context_budget)
         if memory_retriever is not None:
             self.memory_retriever: Optional[MemoryRetriever] = memory_retriever
@@ -698,6 +744,24 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                         payload.answer_text or "",
                     )
                     fut.set_result(payload)
+                return
+            # D3: Post-restart recovered wait condition (no in-memory future):
+            # resolve atomically in SQLite; only the first valid responder wins.
+            if getattr(self, "turn_runtime", None) is not None:
+                ok_res, _, proj = await self.turn_runtime.resolve_wait_by_request_id(
+                    payload.approval_id,
+                    turn_id=str(getattr(payload, "turn_id", "") or ""),
+                    next_status="running" if payload.approved else "cancelled",
+                )
+                if ok_res and proj is not None:
+                    responder = conn.client_type or conn.client_name or conn.client_id
+                    await self._broadcast_approval_resolved(
+                        approval_id=payload.approval_id,
+                        turn_id=str(proj.get("turn_id") or payload.turn_id or ""),
+                        approved=bool(payload.approved),
+                        answered_by=responder,
+                        answer_text=payload.answer_text or "",
+                    )
             return
 
         if isinstance(payload, UISetStatePayload):
@@ -898,6 +962,141 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
             return
 
         turn_id = env.turn_id or new_turn_id()
+
+        # D4: Durable Turn control actions (turn_steer / turn_replay) have independent
+        # server-side thread ownership, turn_id, and cursor validation (bypassing card_id
+        # anti-forgery while keeping ordinary card anti-forgery 100% intact below).
+        if payload.action in ("turn_steer", "turn_replay"):
+            data = payload.data if isinstance(payload.data, dict) else {}
+            target_turn_id = str(data.get("turn_id") or env.turn_id or "").strip()
+            conn_thread = str(getattr(conn, "active_thread_id", "") or "").strip()
+            req_thread = str(payload.thread_id or data.get("thread_id") or "").strip()
+            if not target_turn_id:
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.tool_status",
+                        OutputToolStatusPayload(
+                            status="error",
+                            tool=payload.action,
+                            label="缺少目标 turn_id",
+                            detail=json.dumps({"ok": False, "error": "missing_turn_id"}, ensure_ascii=False),
+                        ),
+                        turn_id=turn_id,
+                    )
+                )
+                return
+            if conn_thread and req_thread and conn_thread != req_thread:
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.tool_status",
+                        OutputToolStatusPayload(
+                            status="error",
+                            tool=payload.action,
+                            label="线程归属校验失败",
+                            detail=json.dumps({"ok": False, "error": "thread_mismatch"}, ensure_ascii=False),
+                        ),
+                        turn_id=target_turn_id,
+                    )
+                )
+                return
+            effective_thread = conn_thread or req_thread
+            if not effective_thread:
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.tool_status",
+                        OutputToolStatusPayload(
+                            status="error",
+                            tool=payload.action,
+                            label="缺少会话线程标识",
+                            detail=json.dumps({"ok": False, "error": "missing_thread_id"}, ensure_ascii=False),
+                        ),
+                        turn_id=target_turn_id,
+                    )
+                )
+                return
+
+            if payload.action == "turn_steer":
+                steer_text = str(data.get("content") or "").strip()
+                steer_id = str(data.get("steer_id") or "").strip() or None
+                ok, reason, steer_rec = await self.turn_runtime.submit_steer(
+                    turn_id=target_turn_id,
+                    thread_id=effective_thread,
+                    content=steer_text,
+                    steer_id=steer_id,
+                )
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.tool_status",
+                        OutputToolStatusPayload(
+                            status="completed" if ok else "error",
+                            tool="turn_steer",
+                            label=f"插话{reason}" if not ok else "已接收并落库插话，将在下一个安全边界生效",
+                            detail=json.dumps(
+                                {"ok": ok, "reason": reason, "steer": steer_rec},
+                                ensure_ascii=False,
+                            ),
+                        ),
+                        turn_id=target_turn_id,
+                    )
+                )
+                return
+
+            # payload.action == "turn_replay"
+            raw_seq = data.get("last_seq", 0)
+            raw_epoch = data.get("run_epoch")
+            try:
+                if isinstance(raw_seq, bool):
+                    raise ValueError("bool cursor")
+                last_seq = int(raw_seq)
+                if last_seq < 0:
+                    raise ValueError("negative cursor")
+                client_epoch: Optional[int] = None
+                if raw_epoch is not None:
+                    if isinstance(raw_epoch, bool):
+                        raise ValueError("bool epoch")
+                    client_epoch = int(raw_epoch)
+                    if client_epoch < 0:
+                        raise ValueError("negative epoch")
+            except (TypeError, ValueError):
+                await conn.send_envelope(
+                    make_envelope(
+                        "brain",
+                        "output.tool_status",
+                        OutputToolStatusPayload(
+                            status="error",
+                            tool="turn_replay",
+                            label="回放游标无效",
+                            detail=json.dumps({"ok": False, "error": "invalid_cursor"}, ensure_ascii=False),
+                        ),
+                        turn_id=target_turn_id,
+                    )
+                )
+                return
+
+            replay = await self.turn_runtime.replay_or_snapshot(
+                turn_id=target_turn_id,
+                thread_id=effective_thread,
+                client_epoch=client_epoch,
+                last_seq=last_seq,
+            )
+            await conn.send_envelope(
+                make_envelope(
+                    "brain",
+                    "output.tool_status",
+                    OutputToolStatusPayload(
+                        status="done" if replay.get("ok") else "error",
+                        tool="turn_replay",
+                        label="已同步会话状态" if replay.get("ok") else str(replay.get("error") or "sync_failed"),
+                        detail=json.dumps(replay, ensure_ascii=False),
+                    ),
+                    turn_id=target_turn_id,
+                )
+            )
+            return
 
         # Card actions must match a card the server just issued. This is both
         # the anti-forgery check and the reason unknown actions can no longer
@@ -1183,8 +1382,14 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
                 conn.active_turn_id = None
                 if hasattr(conn, "active_thread_id"):
                     conn.active_thread_id = None
-            if target_turn_id or old_turn_id:
-                await self._cancel_tts_for_turn(target_turn_id or old_turn_id)
+            cancel_tid = target_turn_id or old_turn_id
+            if cancel_tid:
+                if getattr(self, "turn_runtime", None) is not None:
+                    try:
+                        await self.turn_runtime.cancel_turn(cancel_tid)
+                    except Exception:
+                        pass
+                await self._cancel_tts_for_turn(cancel_tid)
             return
 
         if target_turn_id and old_turn_id and target_turn_id != old_turn_id:
@@ -1197,6 +1402,11 @@ class Hub(UIStateMixin, ApprovalMixin, TurnStreamMixin, MediaMixin):
         logger.info("Cancelling active turn task turn_id=%s", old_turn_id)
         if old_turn_id and old_turn_id in self._turn_cancel_events:
             self._turn_cancel_events[old_turn_id].set()
+        if old_turn_id and getattr(self, "turn_runtime", None) is not None:
+            try:
+                await self.turn_runtime.cancel_turn(old_turn_id)
+            except Exception:
+                pass
         for aid, (pending_tid, fut) in list(self._pending_approvals.items()):
             if pending_tid == old_turn_id and not fut.done():
                 fut.cancel()

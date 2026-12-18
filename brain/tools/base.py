@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import time
@@ -91,6 +92,54 @@ def trace_span_id(handle: Any) -> str:
         return ""
 
 
+_CALLABLE_PARAM_CACHE: Dict[Any, Optional[frozenset[str]]] = {}
+
+
+def _accepted_kwarg_names(fn: Any) -> Optional[frozenset[str]]:
+    """Return accepted keyword param names, or None if callable accepts **kwargs."""
+    cache_key = getattr(fn, "__func__", fn)
+    if cache_key in _CALLABLE_PARAM_CACHE:
+        return _CALLABLE_PARAM_CACHE[cache_key]
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return None
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            _CALLABLE_PARAM_CACHE[cache_key] = None
+            return None
+    names = frozenset(
+        name
+        for name, param in sig.parameters.items()
+        if param.kind
+        in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    )
+    _CALLABLE_PARAM_CACHE[cache_key] = names
+    return names
+
+
+def _filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    accepted = _accepted_kwarg_names(fn)
+    if accepted is None:
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in accepted}
+
+
+def _sanitize_trace_attributes(config: Any, attrs: Any) -> Any:
+    if not isinstance(attrs, dict):
+        return attrs
+    out: Dict[str, Any] = {}
+    for k, v in attrs.items():
+        if isinstance(v, str):
+            out[str(k)] = safe_trace_text(config, v, 240)
+        else:
+            out[str(k)] = v
+    return out
+
+
 def start_trace_span(emitter: Any, config: Any, **kwargs: Any) -> Any:
     """Synchronous, failure-isolated span creation; Trace never owns task fate."""
     if emitter is None:
@@ -99,9 +148,12 @@ def start_trace_span(emitter: Any, config: Any, **kwargs: Any) -> Any:
         for key, limit in (("summary", 160), ("input_preview", 400), ("output_preview", 400)):
             if key in kwargs:
                 kwargs[key] = safe_trace_text(config, kwargs[key], limit)
+        if "attributes" in kwargs:
+            kwargs["attributes"] = _sanitize_trace_attributes(config, kwargs["attributes"])
         kwargs.pop("outcome", None)
         kwargs.pop("pitfall_code", None)
-        handle = emitter.start_span(**kwargs)
+        start_fn = emitter.start_span
+        handle = start_fn(**_filter_supported_kwargs(start_fn, kwargs))
         # Some emitter implementations expose the id on the handle, others only
         # through finish. Never infer causality from process-global state.
         return handle
@@ -111,12 +163,16 @@ def start_trace_span(emitter: Any, config: Any, **kwargs: Any) -> Any:
 
 
 def finish_trace_span(config: Any, handle: Any, **kwargs: Any) -> None:
-    """Synchronous, failure-isolated completion. Deliberately never awaited."""
+    """Synchronous, failure-isolated completion. Deliberately never awaited (idempotent)."""
     if handle is None:
+        return
+    if getattr(handle, "_qmx_trace_finished", False):
         return
     try:
         metrics = kwargs.pop("metrics", None) or {}
         kwargs.pop("input_preview", None)  # input_preview belongs to start_span.
+        if "attributes" in kwargs:
+            kwargs["attributes"] = _sanitize_trace_attributes(config, kwargs["attributes"])
         pitfall_code = kwargs.get("pitfall_code")
         if isinstance(pitfall_code, str) and pitfall_code:
             try:
@@ -138,7 +194,12 @@ def finish_trace_span(config: Any, handle: Any, **kwargs: Any) -> None:
         for key, limit in (("summary", 160), ("output_preview", 400)):
             if key in kwargs:
                 kwargs[key] = safe_trace_text(config, kwargs[key], limit)
-        handle.finish(**kwargs)
+        finish_fn = handle.finish
+        try:
+            setattr(handle, "_qmx_trace_finished", True)
+        except Exception:
+            pass
+        finish_fn(**_filter_supported_kwargs(finish_fn, kwargs))
     except Exception:
         logger.debug("Trace span finish failed", exc_info=True)
 
@@ -252,6 +313,9 @@ class ToolExecutionContext:
         plugin_scope: Any = None,
         scoped_plugin_view: Any = None,
         forbid_background_handoff: bool = False,
+        exec_owner_id: str = "",
+        exec_epoch: Optional[int] = None,
+        on_assert_execution_lease: Optional[Callable[[], Awaitable[bool]]] = None,
     ) -> None:
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
@@ -301,6 +365,9 @@ class ToolExecutionContext:
         self.plugin_kernel = plugin_kernel
         self.plugin_scope = plugin_scope if plugin_scope is not None else scoped_plugin_view
         self.scoped_plugin_view = scoped_plugin_view if scoped_plugin_view is not None else plugin_scope
+        self.exec_owner_id = str(exec_owner_id or "")
+        self.exec_epoch = exec_epoch
+        self.on_assert_execution_lease = on_assert_execution_lease
 
     def start_trace_span(self, *, component: str, phase: str = "execute", parent_span_id: Optional[str] = None, **kwargs: Any) -> Any:
         try:

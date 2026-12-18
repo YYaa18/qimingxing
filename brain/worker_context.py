@@ -756,6 +756,33 @@ async def build_worker_context(
         skills_block, skills_tokens, skill_ids = skills_result
         external_block, external_tokens, external_skill_ids = external_result
 
+    local_candidate_block = ""
+    local_candidate_tokens = 0
+    packs_set = {str(p).strip() for p in (allowed_packs or []) if str(p).strip()}
+    if (
+        client_skill_catalog is not None
+        and skill_visibility != "none"
+        and (not packs_set or bool(packs_set & {"knowledge_wiki", "external_skills"}))
+    ):
+        from brain.skills.candidates import select_dynamic_skill_candidates
+
+        already_ids = [
+            *(explicit_result.injected_local_ids if explicit_result else []),
+            *(explicit_result.injected_external_ids if explicit_result else []),
+            *(explicit_result.injected_client_ids if explicit_result else []),
+            *skill_ids,
+            *external_skill_ids,
+        ]
+        cand_res = select_dynamic_skill_candidates(
+            user_text=query,
+            catalog=client_skill_catalog,
+            surface_kind="worker",
+            already_injected_ids=already_ids,
+            max_tokens=min(360, max(120, max_tokens // 6)),
+        )
+        local_candidate_block = cand_res.prompt_section
+        local_candidate_tokens = cand_res.estimated_tokens
+
     sections = [
         block
         for block in (
@@ -766,6 +793,7 @@ async def build_worker_context(
             history_block,
             wiki_block,
             external_block,
+            local_candidate_block,
         )
         if block
     ]

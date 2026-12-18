@@ -115,11 +115,49 @@ class ApprovalMixin:
         approved = False
         answered_by = "timeout"
         answer_text = ""
+        # D3: Persist durable wait condition on active foreground HubTurnRuntime run.
+        turn_runtime = getattr(self, "turn_runtime", None)
+        wait_cond = None
+        wait_args_digest = ""
+        if turn_runtime is not None and turn_runtime.get_run(turn_id) is not None:
+            try:
+                from brain.memory.hub_turns_store import compute_args_digest
+
+                wait_args_digest = compute_args_digest(tool_name, details or {})
+                entered, wc = await turn_runtime.enter_wait(
+                    turn_id,
+                    request_id=approval_id,
+                    kind="approval",
+                    target=tool_name,
+                    args_digest=wait_args_digest,
+                    prompt_summary=summary,
+                    timeout_sec=float(max(1, timeout_sec)),
+                )
+                if entered:
+                    wait_cond = wc
+            except Exception:
+                logger.debug("enter_wait(approval) failed for turn=%s", turn_id, exc_info=True)
         try:
             await self._broadcast_approval_request(
                 req, origin_conn=conn, broadcast_all_bodies=broadcast_all_bodies
             )
             resp = await asyncio.wait_for(fut, timeout=max(1, timeout_sec))
+            if wait_cond is not None and turn_runtime is not None:
+                ok_res, res_reason, _ = await turn_runtime.resolve_wait(
+                    turn_id,
+                    request_id=approval_id,
+                    expected_version=wait_cond.state_version,
+                    expected_args_digest=wait_args_digest,
+                    next_status="running",
+                )
+                wait_cond = None
+                if not ok_res:
+                    logger.info(
+                        "Ignoring stale/duplicate approval response approval_id=%s reason=%s",
+                        approval_id,
+                        res_reason,
+                    )
+                    return False, False
             approved = bool(resp.approved)
             answered_by, answer_text = self._approval_responders.pop(
                 approval_id, ("body", resp.answer_text or "")
@@ -132,6 +170,17 @@ class ApprovalMixin:
             answered_by = "cancelled"
             raise
         finally:
+            if wait_cond is not None and turn_runtime is not None:
+                try:
+                    await turn_runtime.resolve_wait(
+                        turn_id,
+                        request_id=approval_id,
+                        expected_version=wait_cond.state_version,
+                        expected_args_digest=wait_args_digest,
+                        next_status="cancelled" if answered_by == "cancelled" else "running",
+                    )
+                except Exception:
+                    pass
             self._pending_approvals.pop(approval_id, None)
             self._pending_approval_requests.pop(approval_id, None)
             self._approval_responders.pop(approval_id, None)
@@ -176,11 +225,51 @@ class ApprovalMixin:
         approved = False
         answered_by = "timeout"
         answer_text = ""
+        # D3: Persist durable ask_user wait condition on active foreground HubTurnRuntime run.
+        turn_runtime = getattr(self, "turn_runtime", None)
+        wait_cond = None
+        wait_args_digest = ""
+        if turn_runtime is not None and turn_runtime.get_run(turn_id) is not None:
+            try:
+                from brain.memory.hub_turns_store import compute_args_digest
+
+                wait_args_digest = compute_args_digest(
+                    "ask_user", {"question": question, "options": clean_options}
+                )
+                entered, wc = await turn_runtime.enter_wait(
+                    turn_id,
+                    request_id=approval_id,
+                    kind="ask_user",
+                    target="ask_user",
+                    args_digest=wait_args_digest,
+                    prompt_summary=question,
+                    timeout_sec=float(max(1, timeout_sec)),
+                )
+                if entered:
+                    wait_cond = wc
+            except Exception:
+                logger.debug("enter_wait(ask_user) failed for turn=%s", turn_id, exc_info=True)
         try:
             await self._broadcast_approval_request(
                 req, origin_conn=conn, broadcast_all_bodies=broadcast_all_bodies
             )
             resp = await asyncio.wait_for(fut, timeout=max(1, timeout_sec))
+            if wait_cond is not None and turn_runtime is not None:
+                ok_res, res_reason, _ = await turn_runtime.resolve_wait(
+                    turn_id,
+                    request_id=approval_id,
+                    expected_version=wait_cond.state_version,
+                    expected_args_digest=wait_args_digest,
+                    next_status="running",
+                )
+                wait_cond = None
+                if not ok_res:
+                    logger.info(
+                        "Ignoring stale/duplicate clarification response approval_id=%s reason=%s",
+                        approval_id,
+                        res_reason,
+                    )
+                    return None
             ans = (resp.answer_text or "").strip()
             approved = bool(resp.approved and ans)
             answered_by, _ = self._approval_responders.pop(approval_id, ("body", ans))
@@ -195,6 +284,17 @@ class ApprovalMixin:
             answered_by = "cancelled"
             raise
         finally:
+            if wait_cond is not None and turn_runtime is not None:
+                try:
+                    await turn_runtime.resolve_wait(
+                        turn_id,
+                        request_id=approval_id,
+                        expected_version=wait_cond.state_version,
+                        expected_args_digest=wait_args_digest,
+                        next_status="cancelled" if answered_by == "cancelled" else "running",
+                    )
+                except Exception:
+                    pass
             self._pending_approvals.pop(approval_id, None)
             self._pending_approval_requests.pop(approval_id, None)
             self._approval_responders.pop(approval_id, None)

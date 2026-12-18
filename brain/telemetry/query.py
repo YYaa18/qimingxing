@@ -92,6 +92,77 @@ class QueryService:
             return None
         return await self.get_trace(trace_id)
 
+    async def list_traces(
+        self,
+        *,
+        thread_id: Optional[str] = None,
+        turn_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+        phase: Optional[str] = None,
+        outcome: Optional[str] = None,
+        pitfall_code: Optional[str] = None,
+        worker_slug: Optional[str] = None,
+        run_mode: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[tuple[float, str]] = None,
+    ) -> Dict[str, Any]:
+        limit = self._limit(limit)
+        fn = getattr(self.backend, "list_traces", None)
+        if not callable(fn):
+            return {"items": [], "next_cursor": None}
+        items, next_cursor = await fn(
+            thread_id=thread_id,
+            turn_id=turn_id,
+            task_id=task_id,
+            phase=phase,
+            outcome=outcome,
+            pitfall_code=pitfall_code,
+            worker_slug=worker_slug,
+            run_mode=run_mode,
+            limit=limit,
+            cursor=cursor,
+        )
+        return {
+            "items": [_jsonable(item) for item in items],
+            "next_cursor": list(next_cursor) if next_cursor is not None else None,
+        }
+
+    async def get_by_thread(
+        self,
+        thread_id: str,
+        *,
+        limit: int = 50,
+        cursor: Optional[tuple[float, str]] = None,
+    ) -> Dict[str, Any]:
+        return await self.list_traces(
+            thread_id=str(thread_id),
+            limit=limit,
+            cursor=cursor,
+        )
+
+    async def get_by_turn(
+        self,
+        turn_id: str,
+        *,
+        include_abandoned: bool = False,
+        limit: int = 200,
+    ) -> Dict[str, Any]:
+        fn = getattr(self.backend, "get_trace_spans_by_turn", None)
+        if not callable(fn):
+            return {"turn_id": str(turn_id), "trace_ids": [], "spans": []}
+        spans = await fn(
+            str(turn_id),
+            include_abandoned=bool(include_abandoned),
+            limit=self._limit(limit, maximum=500),
+        )
+        wire_spans = [_jsonable(span) for span in spans]
+        trace_ids = sorted({str(s.get("trace_id") or "") for s in wire_spans if s.get("trace_id")})
+        return {
+            "turn_id": str(turn_id),
+            "trace_ids": trace_ids,
+            "spans": wire_spans,
+        }
+
     async def get_pitfalls(
         self, trace_id: str, *, limit: int = 100
     ) -> List[Dict[str, Any]]:

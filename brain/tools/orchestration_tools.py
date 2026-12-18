@@ -220,8 +220,10 @@ class TaskDispatchTool(Tool):
                 summary="live 模式缺少域名白名单",
                 status="error",
             )
+        handoff_turn = bool(arguments.get("handoff_turn") is True)
         mandate = {
-            "origin": "explicit_user",
+            "origin": "router_escalated" if handoff_turn else "explicit_user",
+            "dispatch_kind": "turn_handoff" if handoff_turn else "new_subtask",
             "allowed_packs": clean_packs,
             "writable_paths": writable_paths,
             "browser_mode": browser_mode if "browser_auto" in clean_packs else "isolated",
@@ -231,6 +233,69 @@ class TaskDispatchTool(Tool):
             "profile_id": str(arguments.get("profile_id") or "").strip()[:80],
         }
         worker_slug = str(arguments.get("worker_slug") or "").strip().lower() or "general"
+        from brain.autonomy_flags import durable_hub_turn_mode
+
+        turn_runtime = getattr(ctx, "turn_runtime", None)
+        if (
+            handoff_turn
+            and turn_runtime is not None
+            and ctx.memory_backend is not None
+            and durable_hub_turn_mode() == "on"
+        ):
+            from brain.hub.handoff import execute_durable_handoff
+            from brain.memory.hub_turns_store import ExecutionFacts
+            from brain.plugins.scope import serialize_scope_set
+
+            ho_res = await execute_durable_handoff(
+                runtime=turn_runtime,
+                memory=ctx.memory_backend,
+                task_runner=runner,
+                turn_id=str(ctx.turn_id or ""),
+                thread_id=str(ctx.session_id or ""),
+                title=title,
+                goal_prompt=goal,
+                step_index=int(getattr(ctx, "durable_step_index", 0) or 0),
+                trace_id=str(ctx.trace_id or ""),
+                parent_span_id=str(ctx.parent_span_id or ""),
+                worker_slug=worker_slug,
+                packs=clean_packs,
+                mandate=mandate,
+                origin="router_escalated",
+                selected_skill_ids=inherited_skills or None,
+                execution_facts=ExecutionFacts(pending_items=[goal[:240]]),
+                forbid_background_handoff=bool(getattr(ctx, "forbid_background_handoff", False)),
+                trace_emitter=ctx.trace_emitter,
+                plugin_scope=(
+                    serialize_scope_set(ctx.plugin_scope)
+                    if getattr(ctx, "plugin_scope", None) is not None
+                    else None
+                ),
+            )
+            if not ho_res.ok:
+                return ToolResult(
+                    ok=False,
+                    output=f"转交后台执行失败：{ho_res.reason}",
+                    summary=f"转交失败({ho_res.reason})",
+                    status="blocked",
+                    metadata={"reason": ho_res.reason, "handoff_id": ho_res.handoff_id},
+                )
+            setattr(ctx, "active_executor", "background")
+            return ToolResult(
+                ok=True,
+                output=(
+                    f"已将当前轮次执行权转交后台 Worker 任务 `{ho_res.task_id}`（{title}），"
+                    f"handoff_id={ho_res.handoff_id}。后台接手推进，前台不再继续写入。"
+                ),
+                summary=f"已转交 Worker {ho_res.task_id}",
+                status="ok",
+                metadata={
+                    "task_id": ho_res.task_id,
+                    "handoff_id": ho_res.handoff_id,
+                    "dispatch_kind": "turn_handoff",
+                    "packs": clean_packs,
+                },
+            )
+
         submit_kwargs: Dict[str, Any] = {
             "title": title,
             "goal_prompt": goal,
@@ -240,6 +305,10 @@ class TaskDispatchTool(Tool):
             "origin": "explicit_user",
             "worker_slug": worker_slug,
         }
+        if ctx.trace_id:
+            submit_kwargs["trace_id"] = ctx.trace_id
+        if ctx.turn_id:
+            submit_kwargs["origin_turn_id"] = ctx.turn_id
         if inherited_skills:
             submit_kwargs["selected_skill_ids"] = inherited_skills
         record = await runner.submit(**submit_kwargs)
@@ -251,7 +320,11 @@ class TaskDispatchTool(Tool):
             ),
             summary=f"已派发 Worker {record.task_id}",
             status="ok",
-            metadata={"task_id": record.task_id, "packs": clean_packs},
+            metadata={
+                "task_id": record.task_id,
+                "dispatch_kind": "new_subtask",
+                "packs": clean_packs,
+            },
         )
 
 

@@ -5,7 +5,7 @@ import time
 from typing import Any, Dict, Mapping, Optional, Union
 
 from brain.config_models import AppConfig, TelemetryConfig
-from brain.telemetry.models import PitfallCode, TraceSpan
+from brain.telemetry.models import PitfallCode, TraceSpan, sanitize_trace_attributes
 from brain.telemetry.pipeline import BoundedTracePipeline, EventDispatcher, SpanWriter
 
 logger = logging.getLogger("qimingxing.trace")
@@ -59,6 +59,7 @@ class SpanHandle:
         duration_ms: Optional[int] = None,
         usage: Optional[Any] = None,
         artifact_ref: str = "",
+        attributes: Optional[Mapping[str, Any]] = None,
     ) -> None:
         if self._finished:
             return
@@ -86,6 +87,10 @@ class SpanHandle:
                     span.estimated_cost_cny = max(0.0, float(values["estimated_cost_cny"] or 0.0))
             if artifact_ref:
                 span.artifact_ref = self._emitter._safe_text(artifact_ref, 1000)
+            if attributes:
+                merged = dict(span.attributes or {})
+                merged.update(dict(attributes))
+                span.attributes = self._emitter._safe_attributes(merged)
             span = TraceSpan.model_validate(span.model_dump())
             self._span = span
             self._emitter._pipeline.put_nowait(span)  # type: ignore[union-attr]
@@ -129,6 +134,18 @@ class TraceEmitter:
             logger.debug("trace redaction failed", exc_info=True)
             return ""
 
+    def _safe_attributes(self, attributes: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+        if not attributes:
+            return {}
+        try:
+            return sanitize_trace_attributes(
+                attributes,
+                redact_fn=self._app_config.redact_secrets,
+            )
+        except Exception:
+            logger.debug("trace attribute sanitization failed", exc_info=True)
+            return {}
+
     def start_span(
         self,
         *,
@@ -147,6 +164,8 @@ class TraceEmitter:
         input_preview: str = "",
         artifact_ref: str = "",
         injected_skill_ids: Optional[list[str]] = None,
+        attributes: Optional[Mapping[str, Any]] = None,
+        emit_live_start: bool = False,
     ) -> SpanHandle:
         if self._pipeline is None:
             return _NULL_HANDLE  # type: ignore[return-value]
@@ -167,7 +186,10 @@ class TraceEmitter:
                 input_preview=self._safe_text(input_preview, 400),
                 artifact_ref=self._safe_text(artifact_ref, 1000),
                 injected_skill_ids=list(injected_skill_ids or []),
+                attributes=self._safe_attributes(attributes) if attributes else {},
             )
+            if emit_live_start and self._pipeline._ws_dispatcher is not None:
+                self._pipeline.put_ws_live_nowait(span)
             return SpanHandle(self, span)
         except Exception:
             logger.debug("trace span creation failed", exc_info=True)
@@ -196,6 +218,7 @@ class TraceEmitter:
         output_preview: str = "",
         duration_ms: Optional[int] = None,
         usage: Optional[Any] = None,
+        attributes: Optional[Mapping[str, Any]] = None,
     ) -> None:
         handle = self.start_span(
             trace_id=trace_id, phase=phase, component=component,
@@ -204,6 +227,7 @@ class TraceEmitter:
             run_mode=run_mode, worker_slug=worker_slug, summary=summary,
             input_preview=input_preview, artifact_ref=artifact_ref,
             injected_skill_ids=injected_skill_ids,
+            attributes=attributes,
         )
         handle.finish(
             outcome=outcome, pitfall_code=pitfall_code,

@@ -8,8 +8,10 @@ import SwiftUI
 @MainActor
 final class SettingsViewStore: ObservableObject {
     @Published var selectedSection: SettingsSection = .general
+    @Published var selectedPluginsSection: PluginsSettingsPane.Section = .installed
     @Published var statusMessage: String = ""
     @Published var isSaving: Bool = false
+    @Published var isLoadingSettings: Bool = false
     /// Cross-window deep link: Workspace posts a skill id before opening
     /// Settings; SkillsSettingsPane consumes it after its first list load.
     @Published var pendingSkillFocus: String?
@@ -148,6 +150,8 @@ final class SettingsViewStore: ObservableObject {
     }
 
     func reload(brainClient: BrainClient) async {
+        isLoadingSettings = true
+        defer { isLoadingSettings = false }
         if #available(macOS 13.0, *), Bundle.main.bundleURL.pathExtension == "app" {
             launchAtLogin = SMAppService.mainApp.status == .enabled
         }

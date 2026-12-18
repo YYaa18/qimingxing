@@ -75,19 +75,28 @@ class SkillDiscoverTool(Tool):
         mandate = ctx.worker_mandate
         network_allowed = mandate is None or bool(getattr(mandate, "allow_network", True))
         local_matches: List[Dict[str, Any]] = []
+        local_total_available: Optional[int] = None
+        local_matched_total = 0
+        local_truncated = False
         # Use injected catalog when available; avoid scanning host home when offline worker has no catalog injected.
         catalog = ctx.client_skill_catalog if not network_allowed else _client_catalog(ctx)
-        if catalog is not None and hasattr(catalog, "search"):
+        if catalog is not None:
             try:
-                for skill in catalog.search(query, limit=limit):
+                from brain.skills.local_search import search_local_skills
+
+                sres = search_local_skills(catalog, query, limit=limit, for_model_auto=True)
+                local_total_available = sres.total_available
+                local_matched_total = sres.matched_total
+                local_truncated = sres.truncated
+                for item in sres.items:
                     local_matches.append(
                         {
-                            "skill_id": skill.skill_id,
-                            "name": skill.name,
+                            "skill_id": item.skill_id,
+                            "name": item.name,
                             "tier": "local",
-                            "description": skill.description,
-                            "url": skill.path,
-                            "source": skill.source,
+                            "description": item.description,
+                            "url": getattr(item.skill, "path", ""),
+                            "source": item.source,
                         }
                     )
             except Exception:
@@ -120,22 +129,41 @@ class SkillDiscoverTool(Tool):
 
         candidates = [*local_matches, *remote_candidates][:limit]
         if not candidates:
+            avail_note = (
+                f"（本机可用总数 {local_total_available} 个，本次命中 0 个）"
+                if local_total_available is not None
+                else ""
+            )
             return ToolResult(
                 ok=True,
-                output="未发现匹配的本机或外部技能；可提供本地目录或可信来源索引。",
+                output=f"未发现匹配的本机或外部技能{avail_note}；可换词重试、提供本地目录或继续完成能做的部分。",
                 summary="无候选",
-                metadata={"items": []},
+                metadata={
+                    "items": [],
+                    "total_available": local_total_available,
+                    "matched_total": 0,
+                    "returned_count": 0,
+                    "truncated": False,
+                },
             )
         lines: List[str] = []
         if local_matches:
-            lines.append(f"本机已安装技能（{len(local_matches)} 个，可直接用 skill_load 读取）：")
+            avail_part = (
+                f"本机可用总数 {local_total_available}｜命中 {local_matched_total}｜"
+                if local_total_available is not None
+                else ""
+            )
+            trunc_part = "｜已截断" if local_truncated else ""
+            lines.append(
+                f"本机已安装技能（{avail_part}本页返回 {len(local_matches)} 个{trunc_part}，可直接用 skill_load / local_skill_load 读取）："
+            )
             for item in local_matches:
                 lines.append(
                     f"- {item['skill_id']} | {item['name']} | [本机 {item['source']}] | "
                     f"{item['description'][:120]}"
                 )
         if remote_candidates:
-            lines.append(f"远程/托管候选（{len(remote_candidates)} 个，安装前需双层安全扫描）：")
+            lines.append(f"远程/托管候选（本页返回 {len(remote_candidates)} 个，安装前需双层安全扫描）：")
             for item in remote_candidates:
                 lines.append(
                     f"- {item['skill_id']} | {item['name']} | Tier {item['tier']} | "
@@ -144,8 +172,14 @@ class SkillDiscoverTool(Tool):
         return ToolResult(
             ok=True,
             output="\n".join(lines),
-            summary=f"发现 {len(candidates)} 个技能",
-            metadata={"items": candidates},
+            summary=f"本页返回 {len(candidates)} 个技能",
+            metadata={
+                "items": candidates,
+                "total_available": local_total_available,
+                "matched_total": local_matched_total,
+                "returned_count": len(local_matches),
+                "truncated": local_truncated,
+            },
         )
 
 

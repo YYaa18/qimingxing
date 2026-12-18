@@ -49,7 +49,10 @@ struct TodayAsyncApprovalCard: View {
                 }
 
                 VStack(spacing: 0) {
-                    ForEach(Array(tasks.enumerated()), id: \.element.id) { idx, task in
+                    ForEach(
+                        Array(tasks.enumerated()),
+                        id: \.element.approvalRowIdentity
+                    ) { idx, task in
                         if idx > 0 {
                             Rectangle()
                                 .fill(QMXTheme.hairline)
@@ -156,26 +159,54 @@ struct TodayAsyncApprovalCard: View {
         .padding(.vertical, QMXSpacing.ms)
     }
 
+    /// Pure binding helper capturing the exact `approval_id` visible on the card when the user clicks,
+    /// without re-querying `BrainClient.backgroundTasks` for any newer approval round.
+    nonisolated static func prepareSubmission(
+        taskId: String,
+        approved: Bool,
+        approval: AsyncParkedApprovalInfo?,
+        now: Date = Date()
+    ) -> (ok: Bool, taskId: String, approved: Bool, approvalId: String?, errorMessage: String?) {
+        guard let approval, !approval.isExpired(at: now) else {
+            return (false, taskId, approved, nil, "审批已过期，无法提交。请刷新任务状态。")
+        }
+        let trimmedId = approval.approvalId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (true, taskId, approved, trimmedId.isEmpty ? nil : trimmedId, nil)
+    }
+
     private func submitDecision(
         taskId: String,
         approved: Bool,
         approval: AsyncParkedApprovalInfo?
     ) {
-        guard let approval, !approval.isExpired(at: Date()) else {
+        let prepared = Self.prepareSubmission(
+            taskId: taskId,
+            approved: approved,
+            approval: approval,
+            now: Date()
+        )
+        guard prepared.ok else {
             feedbackIsError = true
-            feedbackMessage = "审批已过期，无法提交。请刷新任务状态。"
+            feedbackMessage = prepared.errorMessage ?? "审批已过期，无法提交。请刷新任务状态。"
             return
         }
         guard !busyTaskIds.contains(taskId) else { return }
         busyTaskIds.insert(taskId)
         Task { @MainActor in
             let (ok, msg) = await brainClient.resolveAsyncTaskApproval(
-                taskId: taskId,
-                approved: approved
+                taskId: prepared.taskId,
+                approved: prepared.approved,
+                approvalId: prepared.approvalId
             )
             busyTaskIds.remove(taskId)
             feedbackIsError = !ok
             feedbackMessage = msg
         }
+    }
+}
+
+private extension BackgroundTaskItem {
+    var approvalRowIdentity: String {
+        "\(taskId)::\(pendingApproval?.approvalId ?? "")"
     }
 }

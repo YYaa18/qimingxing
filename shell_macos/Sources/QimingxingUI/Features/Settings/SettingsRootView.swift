@@ -59,6 +59,7 @@ struct SettingsRootView: View {
         .tint(QMXTheme.accent)
         .onAppear {
             refreshSystemPermissionStatuses()
+            store.statusMessage = ""
             lastSyncedFingerprint = persistedSettingsFingerprint
             Task {
                 await store.loadTodayUsage(brainClient: brainClient)
@@ -67,10 +68,16 @@ struct SettingsRootView: View {
                 lastSyncedFingerprint = persistedSettingsFingerprint
             }
         }
+        .onChange(of: store.isLoadingSettings) { isLoading in
+            if !isLoading {
+                lastSyncedFingerprint = persistedSettingsFingerprint
+            }
+        }
         .onChange(of: persistedSettingsFingerprint) { newValue in
             guard !QMXTheme.isHeadlessDump,
                   !lastSyncedFingerprint.isEmpty,
                   newValue != lastSyncedFingerprint,
+                  !store.isLoadingSettings,
                   !store.isSaving
             else { return }
             scheduleAutoSave()
@@ -338,7 +345,8 @@ struct SettingsRootView: View {
                                 pluginInstallError = ""
                                 pluginPreparation = preparation
                             },
-                            refreshTrigger: pluginRefreshTrigger
+                            refreshTrigger: pluginRefreshTrigger,
+                            externalSection: $store.selectedPluginsSection
                         )
                     case .routing: routingPane
                     case .browser: BrowserSettingsPane(brainClient: brainClient, store: store)
@@ -382,24 +390,34 @@ struct SettingsRootView: View {
             if store.isSaving {
                 HStack(spacing: 6) {
                     ProgressView().scaleEffect(0.55)
-                    Text("正在自动保存…")
-                        .font(.system(size: 12))
+                    Text("正在保存更改…")
+                        .font(QMXTypography.caption)
                         .foregroundStyle(QMXTheme.textSecondary)
                 }
+            } else if !store.statusMessage.isEmpty {
+                let isError = store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
+                HStack(spacing: 5) {
+                    Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(isError ? QMXTheme.danger : QMXTheme.success)
+                    Text(store.statusMessage)
+                        .font(QMXTypography.caption)
+                        .foregroundStyle(isError ? QMXTheme.danger : QMXTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            } else if !lastSyncedFingerprint.isEmpty && persistedSettingsFingerprint != lastSyncedFingerprint {
+                Text("有未保存的更改，即将自动保存…")
+                    .font(QMXTypography.caption)
+                    .foregroundStyle(QMXTheme.warning)
+                    .lineLimit(1)
             } else {
                 Text(
-                    store.statusMessage.isEmpty
-                        ? (store.selectedSection == .routing
-                            ? "API Key 由 macOS 钥匙串托管 · 不以明文存入数据库"
-                            : "所有配置实时写入本地磁盘")
-                        : store.statusMessage
+                    store.selectedSection == .routing
+                        ? "API Key 由 macOS 钥匙串托管 · 不以明文存入数据库"
+                        : "修改设置后会自动保存并热生效"
                 )
-                .font(.system(size: 12))
-                .foregroundStyle(
-                    store.statusMessage.contains("失败") || store.statusMessage.contains("请先切换")
-                        ? QMXTheme.danger
-                        : QMXTheme.textTertiary
-                )
+                .font(QMXTypography.caption)
+                .foregroundStyle(QMXTheme.textTertiary)
                 .lineLimit(1)
             }
         }
@@ -2279,6 +2297,7 @@ struct SettingsRootView: View {
             ShortcutRecorderField(
                 value: value,
                 defaultValue: defaultValue,
+                actionName: title,
                 allowSingleModifier: allowSingleModifier
             )
         }

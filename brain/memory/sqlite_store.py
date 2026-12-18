@@ -58,6 +58,7 @@ from brain.memory.sheet_index import SheetIndexMixin
 from brain.memory.sheet_proposals import SheetProposalMixin
 from brain.memory.snapshot import SnapshotMixin
 from brain.memory.trigger_store import TriggerStoreMixin
+from brain.memory.hub_turns_store import HubTurnsStoreMixin
 from brain.memory.wiki_index import WikiIndexMixin
 from brain.memory.wiki_outbox import WikiOutboxMixin
 from brain.memory.backend import SNAPSHOT_SCHEMA_VERSION, MemoryBackend
@@ -99,6 +100,7 @@ _TRACE_COLUMN_MIGRATIONS = {
     "resolved": "INTEGER NOT NULL DEFAULT 0",
     "recovery_span_id": "TEXT NOT NULL DEFAULT ''",
     "is_abandoned": "INTEGER NOT NULL DEFAULT 0",
+    "attributes_json": "TEXT NOT NULL DEFAULT '{}'",
 }
 
 _PROPOSAL_COLUMN_MIGRATIONS = {
@@ -153,6 +155,11 @@ def _trace_span_values(span: TraceSpan) -> Tuple[Any, ...]:
         int(bool(_field_value(span, "resolved", False))),
         str(_field_value(span, "recovery_span_id", "") or ""),
         int(bool(_field_value(span, "is_abandoned", False))),
+        json.dumps(
+            dict(_field_value(span, "attributes", {}) or {}),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
         started_at,
     )
 
@@ -189,6 +196,9 @@ def _row_to_trace_span(row: sqlite3.Row) -> TraceSpan:
         resolved=bool(row["resolved"]),
         recovery_span_id=str(row["recovery_span_id"] or ""),
         is_abandoned=bool(row["is_abandoned"]),
+        attributes=_parse_json_dict(
+            row["attributes_json"] if "attributes_json" in row.keys() else "{}"
+        ),
     )
 
 
@@ -226,6 +236,7 @@ class SQLiteMemoryStore(
     SkillsUsageMixin,
     TasksStoreMixin,
     TriggerStoreMixin,
+    HubTurnsStoreMixin,
     SnapshotMixin,
     WikiIndexMixin,
     WikiOutboxMixin,
@@ -312,6 +323,10 @@ class SQLiteMemoryStore(
                 "checkpoint_json": "TEXT NOT NULL DEFAULT '{}'",
                 "result_refs_json": "TEXT NOT NULL DEFAULT '[]'",
                 "watchdog_state_json": "TEXT NOT NULL DEFAULT '{}'",
+                "handoff_id": "TEXT NULL",
+                "exec_owner_id": "TEXT NOT NULL DEFAULT ''",
+                "exec_lease_until": "REAL NOT NULL DEFAULT 0",
+                "exec_epoch": "INTEGER NOT NULL DEFAULT 0",
                 "last_heartbeat_at": "REAL NOT NULL DEFAULT 0",
                 "bundle_path": "TEXT NOT NULL DEFAULT ''",
                 "result_files_json": "TEXT NOT NULL DEFAULT '[]'",
@@ -319,6 +334,66 @@ class SQLiteMemoryStore(
             for col, decl in bg_additions.items():
                 if col not in bg_cols:
                     conn.execute(f"ALTER TABLE background_tasks ADD COLUMN {col} {decl}")
+            # P0-4 (B03): Safely backfill legacy background_tasks.handoff_id from checkpoint_json.
+            # If historical duplicates exist for the same handoff_id, bind only the hub_turns winner
+            # (if any) and mark ambiguous rows for audit instead of crashing or blindly running them.
+            try:
+                legacy_rows = conn.execute(
+                    "SELECT task_id, checkpoint_json FROM background_tasks "
+                    "WHERE (handoff_id IS NULL OR handoff_id = '') AND checkpoint_json LIKE '%handoff_id%'"
+                ).fetchall()
+                by_ho: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
+                for lrow in legacy_rows:
+                    try:
+                        lcp = json.loads(str(lrow["checkpoint_json"] or "{}"))
+                    except Exception:
+                        continue
+                    if not isinstance(lcp, dict):
+                        continue
+                    lho = str(lcp.get("handoff_id") or "").strip()
+                    if lho:
+                        by_ho.setdefault(lho, []).append((str(lrow["task_id"]), lcp))
+                for lho, items in by_ho.items():
+                    existing_bound = conn.execute(
+                        "SELECT task_id FROM background_tasks WHERE handoff_id = ?",
+                        (lho,),
+                    ).fetchone()
+                    if existing_bound is None and len(items) == 1:
+                        conn.execute(
+                            "UPDATE background_tasks SET handoff_id = ? WHERE task_id = ?",
+                            (lho, items[0][0]),
+                        )
+                    else:
+                        ht_winner_tid = ""
+                        try:
+                            ht_row = conn.execute(
+                                "SELECT handoff_task_id FROM hub_turns WHERE handoff_id = ?",
+                                (lho,),
+                            ).fetchone()
+                            if ht_row is not None:
+                                ht_winner_tid = str(ht_row["handoff_task_id"] or "").strip()
+                        except Exception:
+                            ht_winner_tid = ""
+                        winner_tid = str(existing_bound["task_id"]) if existing_bound is not None else ht_winner_tid
+                        for dup_tid, dup_cp in items:
+                            if winner_tid and dup_tid == winner_tid and existing_bound is None:
+                                conn.execute(
+                                    "UPDATE background_tasks SET handoff_id = ? WHERE task_id = ?",
+                                    (lho, dup_tid),
+                                )
+                            else:
+                                dup_cp["handoff_migration_ambiguous"] = True
+                                dup_cp["ambiguous_handoff_id"] = lho
+                                conn.execute(
+                                    "UPDATE background_tasks SET handoff_id = NULL, checkpoint_json = ? WHERE task_id = ?",
+                                    (json.dumps(dup_cp, ensure_ascii=False), dup_tid),
+                                )
+                conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_tasks_handoff_id_unique "
+                    "ON background_tasks(handoff_id) WHERE handoff_id IS NOT NULL AND handoff_id != ''"
+                )
+            except Exception:
+                logger.warning("background_tasks handoff_id migration check encountered an error", exc_info=True)
             skill_cols = {
                 str(r["name"])
                 for r in conn.execute("PRAGMA table_info(memory_skills)").fetchall()
@@ -353,6 +428,15 @@ class SQLiteMemoryStore(
                 for col, decl in additions.items():
                     if col not in columns:
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trace_spans_session_time ON trace_spans(session_id, created_at DESC, span_id ASC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trace_spans_turn ON trace_spans(turn_id, created_at ASC, span_id ASC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_trace_spans_origin_turn ON trace_spans(origin_turn_id, created_at ASC, span_id ASC)"
+            )
             for cat in DEFAULT_MEMORY_CATEGORIES:
                 conn.execute(
                     """
@@ -726,8 +810,8 @@ class SQLiteMemoryStore(
                             duration_ms, prompt_tokens, cached_tokens, completion_tokens,
                             estimated_cost_cny, summary, input_preview, output_preview,
                             artifact_ref, injected_skill_ids_json, resolved,
-                            recovery_span_id, is_abandoned, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            recovery_span_id, is_abandoned, attributes_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         values,
                     )
@@ -813,6 +897,142 @@ class SQLiteMemoryStore(
                 (str(task_id),),
             ).fetchone()
         return str(row["trace_id"]) if row is not None else None
+
+    async def list_traces(
+        self,
+        *,
+        thread_id: Optional[str] = None,
+        turn_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+        phase: Optional[str] = None,
+        outcome: Optional[str] = None,
+        pitfall_code: Optional[str] = None,
+        worker_slug: Optional[str] = None,
+        run_mode: Optional[str] = None,
+        limit: int = 50,
+        cursor: Optional[tuple[float, str]] = None,
+    ) -> tuple[List[Dict[str, Any]], Optional[tuple[float, str]]]:
+        """List traces with stable keyset pagination (last_started_at DESC, trace_id ASC)."""
+        limit = max(1, min(200, int(limit)))
+        conditions: List[str] = []
+        params: List[Any] = []
+        if thread_id:
+            conditions.append("session_id = ?")
+            params.append(str(thread_id))
+        if turn_id:
+            conditions.append("(turn_id = ? OR origin_turn_id = ?)")
+            params.extend((str(turn_id), str(turn_id)))
+        if task_id:
+            conditions.append("ticket_id = ?")
+            params.append(str(task_id))
+        if phase:
+            conditions.append("phase = ?")
+            params.append(str(phase))
+        if outcome:
+            conditions.append("outcome = ?")
+            params.append(str(outcome))
+        if pitfall_code:
+            conditions.append("pitfall_code = ?")
+            params.append(str(pitfall_code))
+        if worker_slug:
+            conditions.append("worker_slug = ?")
+            params.append(str(worker_slug))
+        if run_mode:
+            conditions.append("run_mode = ?")
+            params.append(str(run_mode))
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        having_clause = ""
+        if cursor is not None:
+            having_clause = (
+                "HAVING (MAX(started_at) < ? OR (MAX(started_at) = ? AND trace_id > ?))"
+            )
+            params.extend((float(cursor[0]), float(cursor[0]), str(cursor[1])))
+        params.append(limit + 1)
+        async with self._lock:
+            conn = self._ensure_conn()
+            rows = conn.execute(
+                f"""
+                SELECT trace_id,
+                       MIN(started_at) AS first_started_at,
+                       MAX(started_at) AS last_started_at,
+                       COUNT(*) AS span_count,
+                       SUM(duration_ms) AS total_duration_ms,
+                       SUM(prompt_tokens) AS prompt_tokens,
+                       SUM(cached_tokens) AS cached_tokens,
+                       SUM(completion_tokens) AS completion_tokens,
+                       SUM(estimated_cost_cny) AS estimated_cost_cny,
+                       SUM(CASE WHEN pitfall_code != '' THEN 1 ELSE 0 END) AS pitfall_count,
+                       MAX(session_id) AS session_id,
+                       MAX(origin_turn_id) AS origin_turn_id,
+                       MAX(turn_id) AS turn_id,
+                       MAX(ticket_id) AS ticket_id,
+                       MAX(worker_slug) AS worker_slug,
+                       MAX(run_mode) AS run_mode
+                FROM trace_spans
+                {where_clause}
+                GROUP BY trace_id
+                {having_clause}
+                ORDER BY last_started_at DESC, trace_id ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        items: List[Dict[str, Any]] = []
+        for r in page:
+            pt = int(r["prompt_tokens"] or 0)
+            ct = int(r["cached_tokens"] or 0)
+            items.append(
+                {
+                    "trace_id": str(r["trace_id"]),
+                    "thread_id": str(r["session_id"] or ""),
+                    "turn_id": str(r["origin_turn_id"] or r["turn_id"] or ""),
+                    "ticket_id": str(r["ticket_id"] or ""),
+                    "worker_slug": str(r["worker_slug"] or ""),
+                    "run_mode": str(r["run_mode"] or "prod"),
+                    "first_started_at": float(r["first_started_at"] or 0.0),
+                    "last_started_at": float(r["last_started_at"] or 0.0),
+                    "span_count": int(r["span_count"] or 0),
+                    "total_duration_ms": int(r["total_duration_ms"] or 0),
+                    "prompt_tokens": pt,
+                    "cached_tokens": ct,
+                    "cache_hit_ratio": round(min(1.0, max(0.0, ct / pt)), 4) if pt > 0 else 0.0,
+                    "completion_tokens": int(r["completion_tokens"] or 0),
+                    "estimated_cost_cny": round(float(r["estimated_cost_cny"] or 0.0), 6),
+                    "pitfall_count": int(r["pitfall_count"] or 0),
+                }
+            )
+        next_cursor = (
+            (float(page[-1]["last_started_at"]), str(page[-1]["trace_id"]))
+            if has_more and page
+            else None
+        )
+        return items, next_cursor
+
+    async def get_trace_spans_by_turn(
+        self,
+        turn_id: str,
+        *,
+        include_abandoned: bool = False,
+        limit: int = 200,
+    ) -> List[TraceSpan]:
+        """Return all spans for a turn, including background worker branches via origin_turn_id."""
+        limit = max(1, min(500, int(limit)))
+        abandoned_sql = "" if include_abandoned else "AND is_abandoned = 0"
+        async with self._lock:
+            conn = self._ensure_conn()
+            rows = conn.execute(
+                f"""
+                SELECT * FROM trace_spans
+                WHERE (turn_id = ? OR origin_turn_id = ?)
+                {abandoned_sql}
+                ORDER BY created_at ASC, span_id ASC
+                LIMIT ?
+                """,
+                (str(turn_id), str(turn_id), limit),
+            ).fetchall()
+        return [_row_to_trace_span(r) for r in rows]
 
     async def get_trace_summary(self, trace_id: str) -> Optional[TraceSummary]:
         async with self._lock:

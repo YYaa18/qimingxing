@@ -676,7 +676,37 @@ async def test_resumed_worker_skips_replanning_and_injects_done_milestones(
     cfg = _real_config(tmp_path)
     backend = create_memory_backend(cfg.memory)
     await backend.initialize()
-    router = _ScriptedRouter(cfg, content="断点续接完成。")
+
+    class _ResumeWithCriticRouter(_ScriptedRouter):
+        async def complete_with_tools(
+            self,
+            messages: List[Dict[str, Any]],
+            tools: List[Dict[str, Any]],
+            *,
+            profile_name: Optional[str] = None,
+            on_text_delta=None,
+        ) -> LLMCompletionResult:
+            joined = "\n".join(str(m.get("content") or "") for m in messages)
+            if "独立交付验收 Critic" in joined:
+                self.profile_names.append(profile_name)
+                return LLMCompletionResult(
+                    content=json.dumps(
+                        {"passed": True, "issues": [], "rework_hint": ""}
+                    ),
+                    usage=LLMUsage(
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                        total_tokens=15,
+                    ),
+                )
+            return await super().complete_with_tools(
+                messages,
+                tools,
+                profile_name=profile_name,
+                on_text_delta=on_text_delta,
+            )
+
+    router = _ResumeWithCriticRouter(cfg, content="断点续接完成。")
     runner = BackgroundTaskRunner(
         backend, router, cfg, ToolRegistry(), artifact_dir=tmp_path / "artifacts"
     )
@@ -762,5 +792,8 @@ async def test_semantic_critic_degrades_without_blocking(tmp_path: Path) -> None
         profile_name=None,
         timeout_sec=5.0,
     )
-    assert verdict.passed is True
+    assert isinstance(verdict, SemanticVerdict)
+    assert verdict.passed is False
+    assert verdict.status == "unverified"
+    assert verdict.issues
     assert "judge offline" in verdict.error

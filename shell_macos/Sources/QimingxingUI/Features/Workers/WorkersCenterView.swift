@@ -259,11 +259,26 @@ struct WorkersCenterView: View {
                 if store.items.isEmpty {
                     emptyOnboardingState
                 } else if store.filteredItems.isEmpty {
-                    QMXPageStateView(
-                        style: .noResults,
-                        title: "没有匹配的专职助手",
-                        message: "试试清空筛选词，或点击右上角「新建助手」。"
-                    )
+                    let isEmptyCustomTab = store.scopeFilter == .custom
+                        && store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if isEmptyCustomTab {
+                        QMXPageStateView(
+                            style: .empty,
+                            title: "还没有自定义助手",
+                            message: "创建专属职责的助手，设定擅长领域与工具范围后即可随时 @ 调用。",
+                            actionTitle: "新建助手",
+                            action: { store.openBlankCustom() }
+                        )
+                    } else {
+                        let hasQuery = !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        QMXPageStateView(
+                            style: .noResults,
+                            title: "没有匹配的专职助手",
+                            message: "试试清空筛选词，或点击右上角「新建助手」。",
+                            actionTitle: hasQuery ? "清除搜索" : nil,
+                            action: hasQuery ? { store.searchQuery = "" } : nil
+                        )
+                    }
                 } else {
                     ScrollView {
                         ViewThatFits(in: .horizontal) {
@@ -299,18 +314,26 @@ struct WorkersCenterView: View {
         let isHovered = hoveredWorkerSlug == item.slug
         return QMXCardContainer(
             action: { store.openWorkbench(for: item) },
+            actionAccessibilityLabel: "进入\(ident.name)工作室",
             accessory: {
                 AnyView(
-                    Toggle("", isOn: Binding(
-                        get: { ident.enabled },
-                        set: { newVal in
-                            Task { await store.toggle(slug: item.slug, enabled: newVal, brainClient: brainClient) }
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .accessibilityLabel("\(ident.name)启用状态")
+                    HStack(spacing: 6) {
+                        Text(ident.enabled ? "已启用" : "已停用")
+                            .font(QMXTypography.caption)
+                            .foregroundStyle(ident.enabled ? QMXTheme.accent : QMXTheme.textTertiary)
+                        Toggle(ident.enabled ? "停用\(ident.name)" : "启用\(ident.name)", isOn: Binding(
+                            get: { ident.enabled },
+                            set: { newVal in
+                                Task { await store.toggle(slug: item.slug, enabled: newVal, brainClient: brainClient) }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityLabel(ident.enabled ? "停用\(ident.name)" : "启用\(ident.name)")
+                        .accessibilityValue(ident.enabled ? "已启用" : "已停用")
+                        .help(ident.enabled ? "停用「\(ident.name)」" : "启用「\(ident.name)」")
+                    }
                 )
             }
         ) {
@@ -349,7 +372,7 @@ struct WorkersCenterView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
-                    Spacer(minLength: 48)
+                    Spacer(minLength: 96)
                 }
 
                 // Layer 2: Clear 1–2 Line Purpose
@@ -378,7 +401,6 @@ struct WorkersCenterView: View {
             }
         }
         .opacity(ident.enabled ? 1.0 : 0.68)
-        .accessibilityLabel("进入\(ident.name)工作室")
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.14)) {
                 hoveredWorkerSlug = inside ? item.slug : (hoveredWorkerSlug == item.slug ? nil : hoveredWorkerSlug)
