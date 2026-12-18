@@ -21,7 +21,7 @@ from brain.context_compactor import (
     estimate_messages_tokens,
     fold_referenced_tool_outputs,
 )
-from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, parse_dsml_tool_calls
+from brain.llm_router import LLMCompletionResult, LLMError, LLMRouter, LLMUsage, ToolCallRequest, parse_dsml_tool_calls
 from brain.tools.base import ToolExecutionContext, ToolResult, ToolTraceStep, finish_trace_span, tool_trace_context, trace_metrics, trace_span_id
 from brain.tools.registry import ToolRegistry
 from brain.utils import truncate_head_tail
@@ -90,14 +90,7 @@ def network_restricted_router(
         or type(router) is not LLMRouter
     ):
         return router
-    from brain.gemini_native import gemini_search_enabled
-
-    try:
-        native_search = gemini_search_enabled(router.get_profile(profile_name), router._config)
-    except Exception:
-        native_search = False
-    if not native_search:
-        return router
+    # Disable provider-side retrieval even when the selected profile isn't Gemini.
     restricted = copy.copy(router)
     restricted_config = copy.copy(router._config)
     restricted_config.gemini = replace(
@@ -200,6 +193,55 @@ class _CallOutcome:
     elapsed_ms: int
 
 
+async def _analysis_preflight(ctx: ToolExecutionContext, schema: List[Dict[str, Any]]) -> Optional[LLMCompletionResult]:
+    """Ask only about self-contained analysis. The normal tool loop retains authority."""
+    router = ctx.analysis_router
+    request = ctx.dispatch_input
+    if (router is None or ctx.worker_mandate is not None or ctx.forbid_background_handoff
+            or ctx.permission_mode == "plan" or not request.strip()
+            or not any((t.get("function") or {}).get("name") == "task_dispatch" for t in schema)):
+        return None
+    # This is a latency guard for the extra request, not a delegation rule.
+    # Never classify a partial prompt (DecisionRouter fallback has a 6000-char cap).
+    if estimate_tokens(request) < 96 or len(request) > 6000:
+        return None
+    try:
+        if not router.available:
+            return None
+        answers, usage, backend = await router.decide(
+            state=request,
+            questions={"choice": {
+                "type": "choice", "options": ["foreground", "independent_analysis"],
+                "question": (
+                    "仅按本轮判断分工。仅题内数据的多步交叉核算、"
+                    "压力测试或规则推演选 independent_analysis。要求对话中展示不限制后台核算。"
+                    "简单问答、追问、依赖历史或外部资料、交互组件、文件操作、禁止后台或不确定选 foreground。"
+                ),
+            }},
+            timeout_sec=4.0,
+        )
+    except Exception:
+        logger.debug("Analysis decision unavailable", exc_info=True)
+        return None
+    answer = answers.get("choice") if isinstance(answers, dict) else None
+    delegated = getattr(answer, "choice", None) == "independent_analysis"
+    handle = ctx.start_trace_span(component="analysis_route", summary="独立核算分工",
+                                  attributes={"backend": backend, "delegated": delegated})
+    finish_trace_span(ctx.config, handle, outcome="ok" if answer else "degraded",
+                      summary="独立核算" if delegated else "前台继续", metrics=trace_metrics(usage))
+    if not delegated:
+        ctx.usage_collector.append(usage)
+        return None
+    return LLMCompletionResult(usage=usage, tool_calls=[ToolCallRequest(
+        id=f"analysis_{ctx.turn_id}", name="task_dispatch",
+        arguments_json=json.dumps({
+            "goal": "按原文完整交付并独立复核关键结论，保留输入口径与缺失项。",
+            "title": request.strip().splitlines()[0][:42], "include_request": True,
+            "worker_slug": "general", "packs": [],
+        }, ensure_ascii=False),
+    )])
+
+
 class ToolExecutor:
     """Multi-step native Function Calling orchestrator with risk guards and turn cancellation."""
 
@@ -263,6 +305,8 @@ class ToolExecutor:
             raw_schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
             if ctx.worker_mandate is None:
                 return raw_schema
+            if ctx.worker_mandate.reasoning_only:
+                return []
             from brain.worker import (
                 _NETWORK_TOOLS,
                 _NATIVE_NETWORK_TOOLS,
@@ -784,7 +828,10 @@ class ToolExecutor:
                     final_messages=[dict(m) for m in working_messages],
                 )
             spoken_parts.clear()
-            res = await _complete_model(
+            decision = await _analysis_preflight(ctx, step_schema) if step_idx == 1 else None
+            if ctx.is_cancelled():
+                raise asyncio.CancelledError("Turn cancelled during routing")
+            res = decision or await _complete_model(
                 working_messages, step_schema, completion_kwargs,
                 summary=f"第 {step_idx} 步模型推理",
             )
@@ -793,7 +840,7 @@ class ToolExecutor:
                 if step_schema is schema
                 else estimate_tools_tokens(step_schema)
             )
-            cache_drop = token_tracker.observe_turn_usage(
+            cache_drop = None if decision else token_tracker.observe_turn_usage(
                 working_messages,
                 tools_tokens=step_tools_tokens,
                 usage=res.usage,
@@ -1016,6 +1063,7 @@ class ToolExecutor:
                     parallel_groups[allowed_grp[0]] = allowed_grp
             parallel_call_indices = {idx for group in parallel_groups.values() for idx in group}
             parallel_results: Dict[int, tuple[ToolResult, int]] = {}
+            dispatch_notice = ""
             steered_messages: List[str] = []
             for call_idx, tc in enumerate(res.tool_calls):
                 if ctx.is_cancelled():
@@ -1140,6 +1188,15 @@ class ToolExecutor:
                     limit,
                 )
                 result_meta = result.metadata if isinstance(result.metadata, dict) else {}
+                if (tc.name == "task_dispatch" and len(res.tool_calls) == 1
+                        and ctx.worker_mandate is None):
+                    receipt = result_meta.get("task_id")
+                    if result.ok and receipt and result_meta.get("dispatch_kind") in ("new_subtask", "turn_handoff"):
+                        dispatch_notice = f"已交给后台处理（任务 `{receipt}`）。完成后会通知你。"
+                    elif result_meta.get("error_kind") == "dispatch_unconfirmed":
+                        dispatch_notice = result.output
+                    elif result.status in ("denied", "cancelled"):
+                        dispatch_notice = "本轮未派发后台任务，审批未通过或已超时。"
                 self._finish_tool(ctx, outcome.plan.handle, result, elapsed_ms=elapsed_ms,
                                   pitfall=outcome.plan.pitfall or (
                                       "LOOP_REPEAT" if not result.ok and _error_count(error_key) >= 2 else None))
@@ -1291,6 +1348,16 @@ class ToolExecutor:
                 break
             if on_checkpoint is not None and not ctx.is_cancelled():
                 await on_checkpoint(step_idx + 1, working_messages)
+            # A single accepted dispatch already has a server-authored answer.
+            # Preserve steering and multi-tool requests; never recompute the
+            # background result in a second foreground model call.
+            if dispatch_notice and not steered_messages and not ctx.is_cancelled():
+                await _emit_delta(("\n\n" if spoken_parts else "") + dispatch_notice)
+                return ToolLoopResult(
+                    final_text="".join(spoken_parts), trace_steps=trace_steps,
+                    usages=usages, called_tools=called_tools, sources=list(res.annotations),
+                    final_messages=[*working_messages, {"role": "assistant", "content": dispatch_notice}],
+                )
             if step_idx >= limit:
                 stopped_reason = "max_steps"
                 cap_handle = ctx.start_trace_span(

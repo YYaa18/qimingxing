@@ -294,6 +294,8 @@ def project_profile(
         effective_dict = dict(base_dict)
     if not isinstance(effective_dict, dict):
         effective_dict = dict(base_dict)
+    if base_mandate.reasoning_only:
+        effective_dict["reasoning_only"] = True
     effective = WorkerMandate.from_dict(effective_dict)
     # Profiles may tighten an explicit user mandate, never widen a risky
     # capability that the user did not approve at dispatch time.

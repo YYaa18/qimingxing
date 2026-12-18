@@ -85,6 +85,7 @@ final class BrainClient: ObservableObject {
     @Published var currentTurnId: String?
     @Published var currentThreadId: String?
     @Published var toolStatusText: String = ""
+    @Published private(set) var dispatchStatus: String = ""
     @Published var errorBannerText: String = ""
 
     @Published var backgroundTasks: [BackgroundTaskItem] = []
@@ -347,6 +348,7 @@ final class BrainClient: ObservableObject {
         )
         let turnId = "turn_\(UUID().uuidString.prefix(12).lowercased())"
         currentTurnId = turnId
+        dispatchStatus = ""
         if let normalizedThreadId, !ConversationThreadID.isEphemeralSurface(normalizedThreadId) {
             currentThreadId = normalizedThreadId
         }
@@ -671,7 +673,9 @@ final class BrainClient: ObservableObject {
                     reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
                     sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false,
                     verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
-                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? []
+                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? [],
+                    originTurnID: (payload["origin_turn_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? existing?.originTurnID ?? ""
                 )
                 upsertBackgroundTask(item)
                 if incomingStatus == "queued",
@@ -715,7 +719,9 @@ final class BrainClient: ObservableObject {
                     reworkCount: (payload["rework_count"] as? Int) ?? existing?.reworkCount ?? 0,
                     sandboxUsed: (payload["sandbox_used"] as? Bool) ?? existing?.sandboxUsed ?? false,
                     verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
-                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? []
+                    verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? [],
+                    originTurnID: (payload["origin_turn_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? existing?.originTurnID ?? ""
                 )
                 upsertBackgroundTask(item)
                 let previous = terminalTaskStatuses[taskId]
@@ -778,6 +784,7 @@ final class BrainClient: ObservableObject {
                 currentThreadId = serverThreadId
             }
             isGenerating = true
+            dispatchStatus = ""
             emotion = "thinking"
             if let serverThreadId {
                 for idx in messages.indices where messages[idx].turnId == turnId {
@@ -861,9 +868,19 @@ final class BrainClient: ObservableObject {
             }
 
         case "output.tool_status":
+            guard turnId.isEmpty || turnId == currentTurnId else { break }
             let status = (payload["status"] as? String) ?? ""
             let label = (payload["label"] as? String) ?? ""
             let tool = (payload["tool"] as? String) ?? ""
+            if tool == "foreground_only" {
+                dispatchStatus = "仅对话 · 未派发任务"
+            } else if tool == "task_dispatch" {
+                switch status {
+                case "completed", "done": dispatchStatus = "已交给后台"
+                case "error": dispatchStatus = "派发未确认"
+                default: dispatchStatus = "正在请求后台处理"
+                }
+            }
             toolStatusText = status == "running" ? (label.isEmpty ? "执行 \(tool)…" : label) : ""
 
         case "output.proactive_notice":
@@ -1384,7 +1401,8 @@ final class BrainClient: ObservableObject {
                             t["pending_approval"],
                             recoveryFallback: t["recovery_approval"],
                             taskApprovalId: t["approval_id"] as? String
-                        )
+                        ),
+                        originTurnID: (t["origin_turn_id"] as? String) ?? existing?.originTurnID ?? ""
                     )
                 }
             }

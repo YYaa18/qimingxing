@@ -313,10 +313,13 @@ class ToolExecutionContext:
         plugin_scope: Any = None,
         scoped_plugin_view: Any = None,
         forbid_background_handoff: bool = False,
+        dispatch_input: str = "",
         exec_owner_id: str = "",
         exec_epoch: Optional[int] = None,
         on_assert_execution_lease: Optional[Callable[[], Awaitable[bool]]] = None,
     ) -> None:
+        self.dispatch_input = dispatch_input
+        self.analysis_router: Any = None
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
         self.config = config

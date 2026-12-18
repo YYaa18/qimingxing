@@ -1052,7 +1052,9 @@ async def run_verify_and_rework_stage(
             "artifact_paths": paths,
             "router": network_restricted_router(llm_router, mandate, critic_profile),
             "profile_name": critic_profile,
-            "decision_router": effective_decision_router,
+            # Pure analysis has no external artifacts. Require independent
+            # Critic review rather than a score-only pre-screen.
+            "decision_router": None if mandate.reasoning_only else effective_decision_router,
             "fastpass_noul": config.decision.critic_fastpass_noul,
             "fastpass_score": config.decision.critic_fastpass_score,
             "trace_context": trace_context_fn(),
@@ -1065,6 +1067,8 @@ async def run_verify_and_rework_stage(
             )
             if "timeout_sec" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["timeout_sec"] = critic_timeout
+            if "full_text_delivery" in sem_sig.parameters or has_varkw:
+                semantic_kwargs["full_text_delivery"] = mandate.reasoning_only
             if "execution_evidence" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["execution_evidence"] = evidence_text
             if "budget_check" in sem_sig.parameters or has_varkw:

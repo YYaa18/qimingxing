@@ -320,6 +320,15 @@ enum UIPreviewDumper {
         let chatHeight = measuredChatHeight > 0 ? measuredChatHeight : 430
         render(makeChat(), size: CGSize(width: QuickEntryLayout.chatWidth, height: chatHeight), to: outputDir.appendingPathComponent("quick_entry_chat.png"))
 
+        render(
+            StreamingAnswerContentView(
+                text: "## 发布演练\n\n西区修正后未触发连续两窗停发条件。\n\n---\n\n- [x] 核对样本数\n  - [ ] 复核 199 次请求\n    - [ ] 附上窗口明细\n\n## 三窗对照\n\n| 地区 | W1 | W2 | W3 |\n|---|---|---|---|\n| 西区 | 9% | 4.02% | 2% |",
+                fontSize: 16, turnID: "review", isServerStreaming: false
+            ).padding().background(QMXTheme.listSurface),
+            size: CGSize(width: QuickEntryLayout.chatWidth, height: 350),
+            to: outputDir.appendingPathComponent("quick_entry_review.png")
+        )
+
         // 2a-promote. Promote drawer over completed answer with Markdown table
         client.isGenerating = false
         let qePromote = QuickEntryRootView(
@@ -1754,6 +1763,29 @@ enum UIPreviewDumper {
             fatalError("PANEL_VERIFY FAIL (after_qa): unexpected jump from \(streamLongFrame.height) to \(finalFrame.height)")
         }
         capturePanel(panel, to: outputDir.appendingPathComponent("panel_2_after_qa.png"))
+
+        func verifyDraftReset(_ name: String) {
+            let baseline = panel.frame.height
+            for _ in 0..<3 {
+                controller.debugInputState.text = String(repeating: "模拟复盘与发布交接，核对金额与零样本。", count: 30)
+                pump(0.3)
+                let withDraft = panel.frame.height
+                controller.debugInputState.text = ""
+                pump(0.5)
+                let restored = panel.frame.height
+                print("DRAFT_VERIFY \(name) baseline=\(baseline) draft=\(withDraft) restored=\(restored)")
+                precondition(abs(restored - baseline) <= 4, "Draft height leaked into answer")
+                if name == "short" { precondition(withDraft > baseline + 40) }
+            }
+            capturePanel(panel, to: outputDir.appendingPathComponent("panel_draft_\(name).png"))
+        }
+        verifyDraftReset("long")
+        panelClient.messages = [
+            ChatEntry(id: "pv_u2", turnId: "pv_t2", isUser: true, meta: "我", text: "只给三个数字"),
+            ChatEntry(id: "pv_a2", turnId: "pv_t2", isUser: false, meta: "启明星", text: "354,700；19,600；−12,758")
+        ]
+        pump(0.5)
+        verifyDraftReset("short")
 
         _ = panelWorkspaceStore.startNewBrainThread()
         pump(0.25)

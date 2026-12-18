@@ -401,6 +401,7 @@ async def verify_semantic(
     fastpass_score: float = 4.0,
     trace_context: Optional[Dict[str, Any]] = None,
     execution_evidence: str = "",
+    full_text_delivery: bool = False,
     budget_check: Optional[Callable[[Any], Optional[str]]] = None,
     on_usage: Optional[Callable[[LLMUsage, str], Any]] = None,
 ) -> SemanticVerdict:
@@ -467,7 +468,7 @@ async def verify_semantic(
     decision_profile = getattr(decision_router, "profile", None) if decision_router is not None else None
     decision_goal_budget = _profile_goal_char_budget(decision_profile)
     goal_full = str(goal_prompt or "")
-    decision_goal_fits = len(goal_full) <= decision_goal_budget
+    decision_goal_fits = not full_text_delivery and len(goal_full) <= decision_goal_budget
     decision_budget_ok = True
     if (
         decision_router is not None
@@ -579,6 +580,15 @@ async def verify_semantic(
             effective_timeout = max(effective_timeout, 90.0)
 
         critic_goal_budget = _profile_goal_char_budget(prof)
+        delivered = (summary or "") if full_text_delivery else (summary or "")[:2500]
+        if full_text_delivery:
+            critic_goal_budget -= len(delivered)
+            if critic_goal_budget < 1:
+                return _finish(SemanticVerdict(
+                    passed=False, status="unverified", issues=["交付文本过长，无法完整复核"],
+                    error="delivery_exceeds_verifier_context", usage=total_usage,
+                    usage_recorded=usage_via_callback,
+                ), degraded=True)
         goal_segments = _split_goal_segments(goal_full, critic_goal_budget)
         if len(goal_segments) > 6:
             return _finish(SemanticVerdict(
@@ -617,12 +627,14 @@ async def verify_semantic(
                 "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准、执行证据记录和产物预览判断"
                 "本次交付是否真正完成。不要因为总结写得漂亮或模型自述完成就放行；"
                 "总结声称存在但产物或执行记录中没有的证据、以及内容/数值/类型与目标不符的情况都算未通过。"
+                "纯文本分析以回答本身为交付物，按原始输入独立复算总数、单位、分母和临界条件，核对修订前后及缺失值。"
+                "指出具体不符项和依据，不因没有文件、未调用工具或等价措辞打回。涉及事务时检查缺行、失败回滚及重试。"
                 "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
                 "只有确定性检查已报错、执行证据不足或总结与可见证据矛盾时才判未通过。\n"
                 '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
                 f"{seg_header}\n{segment}\n\n"
                 f"验收标准：\n{criteria}\n\n"
-                f"最终总结：\n{(summary or '')[:2500]}\n\n"
+                f"最终总结：\n{delivered}\n\n"
                 f"产物预览：\n{artifact_preview_text}"
                 f"{evidence_block}"
             )

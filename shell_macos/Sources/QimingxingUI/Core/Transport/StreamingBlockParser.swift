@@ -9,6 +9,7 @@ enum MarkdownBlockKind: Equatable {
     case paragraph(String)
     case heading(level: Int, text: String)
     case listItem(prefix: String, text: String)
+    case divider
     case blockquote(String)
     case codeBlock(language: String, code: String, isClosed: Bool)
     case inlineTable(
@@ -35,6 +36,8 @@ struct MarkdownBlock: Identifiable, Equatable {
     let id: String
     let kind: MarkdownBlockKind
     let isSettled: Bool
+    var indent: Int = 0
+    var checked: Bool? = nil
 }
 
 enum StreamingBlockParser {
@@ -328,14 +331,25 @@ enum StreamingBlockParser {
                 flushQuote(settled: true)
             }
 
+            if !isActiveLastLine, trimmed.count >= 3, let marker = trimmed.first,
+               "-*_".contains(marker), trimmed.allSatisfy({ $0 == marker }) {
+                flushProse(settled: true)
+                blocks.append(MarkdownBlock(id: nextId(), kind: .divider, isSettled: true))
+                continue
+            }
+
             // List item line (settle completed line immediately so each item caches independently)
             if !isActiveLastLine, let (prefix, itemText) = parseListItem(trimmed) {
                 flushProse(settled: true)
+                let marker = itemText.prefix(4).lowercased()
+                let checked: Bool? = marker == "[x] " ? true : (marker == "[ ] " ? false : nil)
+                let body = checked == nil ? itemText : String(itemText.dropFirst(4))
+                let spaces = line.prefix(while: { $0.isWhitespace }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
                 blocks.append(
                     MarkdownBlock(
                         id: nextId(),
-                        kind: .listItem(prefix: prefix, text: itemText),
-                        isSettled: true
+                        kind: .listItem(prefix: prefix, text: body),
+                        isSettled: true, indent: min(12, spaces), checked: checked
                     )
                 )
                 continue

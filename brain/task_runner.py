@@ -925,7 +925,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             status="queued",
             progress_pct=0,
             current_step="已加入后台队列，等待执行…",
-            slot_used="worker" if mandate_obj.allowed_packs else "bg_task",
+            slot_used="worker" if mandate_obj.allowed_packs or mandate_obj.reasoning_only else "bg_task",
             worker_session_id=new_session_id(),
             origin=origin,
             mandate=mandate_obj.to_dict(),
@@ -1710,6 +1710,8 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         mandate = mandate or WorkerMandate.from_dict(
             record.mandate if record is not None else {}
         )
+        if mandate.reasoning_only:
+            return ToolRegistry()
         if not mandate.allowed_packs and not strict_packs:
             # Legacy/low-level submits keep the pre-orchestration full worker
             # surface; Router dispatch always supplies explicit packs. A

@@ -504,6 +504,16 @@ class WorkerMandate:
     disallow_tools: List[str] = field(default_factory=list)
     max_approval_requests: int = 10
     allowed_plugins: List[str] = field(default_factory=list)
+    reasoning_only: bool = False
+
+    def __post_init__(self) -> None:
+        if self.reasoning_only:
+            self.allowed_packs = []
+            self.writable_paths = []
+            self.allowed_plugins = []
+            self.allow_network = self.allow_downloads = self.allow_private_browser = False
+            self.shell_policy = "deny"
+            self.surface_write_policy = "read_only"
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]]) -> "WorkerMandate":
@@ -514,6 +524,7 @@ class WorkerMandate:
         return cls(
             origin=str(data.get("origin") or "explicit_user"),
             trust_tier=str(data.get("trust_tier") or "explicit_user"),
+            reasoning_only=data.get("reasoning_only") is True,
             allowed_packs=_strs("allowed_packs"),
             writable_paths=_strs("writable_paths"),
             allow_network=bool(data.get("allow_network", True)),
@@ -554,6 +565,7 @@ class WorkerMandate:
         return {
             "origin": self.origin,
             "trust_tier": self.trust_tier,
+            "reasoning_only": self.reasoning_only,
             "allowed_packs": list(self.allowed_packs),
             "writable_paths": list(self.writable_paths),
             "allow_network": self.allow_network,
@@ -627,6 +639,8 @@ def validate_tool_allowed(
     tool: Any = None,
 ) -> Optional[str]:
     """Return a hard-rejection reason, or None when the call is within mandate."""
+    if mandate.reasoning_only:
+        return "纯推理任务不执行工具"
     if tool_name in set(mandate.disallow_tools):
         return f"工具 `{tool_name}` 已被 mandate.disallow_tools 硬禁止"
     if allowed_tools is not None and tool_name not in allowed_tools:

@@ -287,6 +287,7 @@ final class CardsTests: XCTestCase {
                 return text
             case .listItem(let prefix, let text):
                 return prefix + text
+            case .divider: return "---"
             case .blockquote(let text):
                 return text
             case .codeBlock(_, let code, _):

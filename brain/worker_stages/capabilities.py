@@ -213,6 +213,9 @@ def resolve_task_capabilities(
     - disable_tools / disable_plugins / disallow_tools / shell_policy='deny' always win.
     - Production and Dry-Run share identical business-tool authorization semantics.
     """
+    if mandate.reasoning_only:
+        # Do not mutate or inherit a preassembled registry, even its control tools.
+        return CapabilityResolutionResult(registry=ToolRegistry(), mode=mode, auth_source="reasoning_only")
     raw_m = raw_mandate if isinstance(raw_mandate, dict) else {}
     explicit_empty_in_raw = bool(
         raw_m.get("explicit_empty_packs") is True

@@ -1604,6 +1604,19 @@ class TurnStreamMixin:
                         "请仅基于当前已提供的上下文作答，对无法核实的部分如实说明原因，"
                         "不要虚构查询结果，也不要把缺失数据写成 0。"
                     )
+            if use_tools and self.task_runner is not None and turn_mode == "default" and not _user_forbids_background_handoff(user_text):
+                extra_l3_sections.append(
+                    "【本轮分工】在开始计算或撰写前先判断是否需要独立复核。"
+                    "多组数据交叉核算、压力情景、复合交付优先由后台独立完成。"
+                    "即便用户要求在对话里展示，也可先交给 task_dispatch，前台只交代回执及下一步。"
+                    "若核算完全依赖本轮数据，第一步直接调用 task_dispatch，传入 goal 为简短验收目标、include_request=true、packs=[]，不必重抄数据。"
+                    "单个短问题和已有结果的转述直接回答。"
+                )
+            if not use_tools and turn_mode == "default":
+                extra_l3_sections.append(
+                    "【本轮执行事实】仅可生成文本。后台任务未创建，无派发回执。"
+                    "如用户要求派发，仅说明本轮未派发、需要启用工具，不使用已交接、已派发或等待结果等措辞。"
+                )
             built = self.context_builder.build(
                 user_text=user_text,
                 user_content=user_content,
@@ -1891,6 +1904,7 @@ class TurnStreamMixin:
                     )
 
                 tool_ctx = ToolExecutionContext(
+                    dispatch_input=user_text,
                     turn_id=turn_id,
                     session_id=active_session_id,
                     config=self.config,
@@ -2026,6 +2040,12 @@ class TurnStreamMixin:
                         if "escalate_after_steps" in exec_params:
                             run_kwargs["escalate_after_steps"] = 2
                     else:
+                        # A standalone request can be passed verbatim. Follow-ups,
+                        # selected skills and attached context need the full chat model.
+                        if (not tool_ctx.forbid_background_handoff and permission_mode != "plan"
+                                and not any(m.get("role") == "assistant" for m in recent_messages)
+                                and not (attachments or context_refs or active_surfaces or effective_selected_skill_ids)):
+                            tool_ctx.analysis_router = getattr(self.task_runner, "decision_router", None)
                         # E3.3: Respect explicit user intent ("不要转后台") and allow
                         # lightweight multi-step read-only queries to complete in foreground
                         # within a budget before escalating to a background Worker.
@@ -2152,20 +2172,28 @@ class TurnStreamMixin:
                         if effective_selected_skill_ids:
                             esc_submit_kwargs["selected_skill_ids"] = effective_selected_skill_ids
                         bg_rec = await self.task_runner.submit(**esc_submit_kwargs)
-                        esc_task_id = str(getattr(bg_rec, "task_id", "") or "")
+                        esc_task_id = str(getattr(bg_rec, "task_id", "") or "").strip()
                         esc_title = str(getattr(bg_rec, "title", "") or esc_title)
                     ack_text = (
                         f"这个问题需要多步深入处理，我已把当前已核实的进展与回执转交后台任务「{esc_title}」"
                         f"（`{esc_task_id}`）继续推进，你可以继续问别的。"
+                        if esc_task_id else "后台任务回执未确认，请先查看任务列表，避免重复提交。"
                     )
                     await _on_text_delta(ack_text)
-                if loop_res.usages:
+                # A preflight decision did not see the foreground messages or schema.
+                if loop_res.usages and getattr(loop_res.usages[0], "slot", "") != "decision":
                     self.context_builder.observe_prompt_usage(
                         built.stats.total_with_tools,
                         int(loop_res.usages[0].prompt_tokens),
                         has_images=built.stats.has_image_input,
                     )
             else:
+                if turn_mode == "default":
+                    await conn.send_envelope(make_envelope(
+                        "brain", "output.tool_status",
+                        OutputToolStatusPayload(status="done", tool="foreground_only", label="仅对话 · 未派发任务"),
+                        turn_id=turn_id,
+                    ))
                 hook_bus = getattr(self.plugin_kernel, "hook_bus", None)
                 plugin_pre_reject = ""
                 if hook_bus is not None:

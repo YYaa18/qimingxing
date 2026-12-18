@@ -41,6 +41,7 @@ def _task_payload(t: Any) -> Dict[str, Any]:
     is_draft = ver_status == "failed" or t.status in ("failed", "cancelled", "stalled", "interrupted")
     return {
         "task_id": t.task_id,
+        "origin_turn_id": str(checkpoint.get("origin_turn_id") or ""),
         "title": t.title,
         "status": t.status,
         "verification_status": ver_status,

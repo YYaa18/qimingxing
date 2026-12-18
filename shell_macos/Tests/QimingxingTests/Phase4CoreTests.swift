@@ -212,6 +212,7 @@ final class StreamingBlockParserTests: XCTestCase {
             case .paragraph(let text): return text
             case .heading(_, let text): return text
             case .listItem(let prefix, let text): return prefix + text
+            case .divider: return "---"
             case .blockquote(let text): return text
             case .codeBlock(_, let code, _): return code
             case .inlineTable(_, _, _, _, _, _, _, let raw): return raw

@@ -544,7 +544,7 @@ class WorkerRunMixin:
         rework_done = False
         trace_steps = []
         held_locks: List[str] = []
-        usage_slot = "worker" if mandate.allowed_packs else "bg_task"
+        usage_slot = "worker" if mandate.allowed_packs or mandate.reasoning_only else "bg_task"
         exec_usage_slot = usage_slot
         self._resume_events.setdefault(task_id, asyncio.Event()).set()
 
@@ -1296,6 +1296,7 @@ class WorkerRunMixin:
                 strict_packs = (
                     profile_projection is not None
                     or worker_spec is not None
+                    or mandate.reasoning_only
                     or explicit_empty_packs
                     or str(getattr(mandate, "origin", "") or "").startswith("event_trigger")
                 )
@@ -3945,7 +3946,7 @@ class WorkerRunMixin:
                     await self._emit_status(updated)
             raise
         except asyncio.TimeoutError:
-            err_msg = f"后台任务执行超时（超过 {timeout_sec} 秒）"
+            err_msg = f"后台任务执行超时（任务总时限 {timeout_sec} 秒，单次请求可能提前超时）"
             try:
                 if callable(_flush_exec_usages_ref):
                     await _flush_exec_usages_ref(persist=True)
