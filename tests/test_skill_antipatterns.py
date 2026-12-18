@@ -278,6 +278,11 @@ class _DetourRouter(LLMRouter):
         profile_name=None,
         on_text_delta=None,
     ) -> LLMCompletionResult:
+        if not tools and "独立交付验收" in messages[-1]["content"]:
+            return LLMCompletionResult(
+                content='{"passed":true,"issues":[],"rework_hint":""}',
+                usage=LLMUsage(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            )
         tool_messages = [m for m in messages if m.get("role") == "tool"]
         if not tool_messages:
             return LLMCompletionResult(
@@ -326,7 +331,7 @@ async def test_worker_detour_success_triggers_pitfall_learning(
     )
     cfg.memory.sqlite_path = str(tmp_path / "detour.db")
     cfg.background_tasks.plan_enabled = False
-    cfg.background_tasks.critic_enabled = False
+    cfg.background_tasks.critic_enabled = True
     cfg.background_tasks.max_steps = 4
     backend = SQLiteMemoryStore(tmp_path / "detour.db")
     await backend.initialize()

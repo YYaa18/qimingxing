@@ -25,7 +25,7 @@ RUNTIME_CONTROL_TOOLS: frozenset[str] = frozenset(
         "ask_user",
         "plan_update",
         "tool_expand",
-        "read_observation",
+        "read_observation", "observation_read",
         "subagent_explore",
         "batch_map",
     }

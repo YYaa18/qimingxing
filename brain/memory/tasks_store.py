@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -266,7 +265,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 4:
                         await asyncio.sleep(0.02 * (attempt + 1))
                         continue
@@ -373,7 +372,7 @@ class TasksStoreMixin:
                         )
                     conn.commit()
                     return task, True
-                except sqlite3.IntegrityError:
+                except self._integrity_error:
                     conn.rollback()
                     winner_row = conn.execute(
                         "SELECT * FROM background_tasks WHERE handoff_id = ?",
@@ -393,7 +392,7 @@ class TasksStoreMixin:
                             conn.commit()
                         return winner, False
                     raise
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 4:
                         await asyncio.sleep(0.02 * (attempt + 1))
@@ -529,7 +528,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -591,7 +590,7 @@ class TasksStoreMixin:
                         _row_to_background_task(updated) if updated else None,
                         "applied",
                     )
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -641,7 +640,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -745,7 +744,7 @@ class TasksStoreMixin:
                             ).fetchone()
                             if se_row is not None:
                                 has_unresolved_se = True
-                        except sqlite3.OperationalError:
+                        except self._operational_error:
                             pass
 
                     appr = (
@@ -899,7 +898,7 @@ class TasksStoreMixin:
                         new_epoch,
                         new_until,
                     )
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -942,7 +941,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1027,7 +1026,7 @@ class TasksStoreMixin:
                         _row_to_background_task(updated) if updated else None,
                         new_epoch,
                     )
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -1071,7 +1070,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1252,7 +1251,7 @@ class TasksStoreMixin:
                         _row_to_background_task(updated) if updated else None,
                         trigger_id,
                     )
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 7:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -1282,7 +1281,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1302,7 +1301,7 @@ class TasksStoreMixin:
                     )
                     conn.commit()
                     return cur.rowcount == 1
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -1329,7 +1328,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1355,7 +1354,7 @@ class TasksStoreMixin:
                         )
                     conn.commit()
                     return cur.rowcount == 1
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -1376,7 +1375,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 4:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1392,7 +1391,7 @@ class TasksStoreMixin:
                     )
                     conn.commit()
                     return int(cur.rowcount or 0)
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 4:
                         await asyncio.sleep(0.015 * (attempt + 1))
@@ -1435,7 +1434,7 @@ class TasksStoreMixin:
                 if fenced:
                     try:
                         conn.execute("BEGIN IMMEDIATE")
-                    except sqlite3.OperationalError:
+                    except self._operational_error:
                         if attempt < 5:
                             await asyncio.sleep(0.015 * (attempt + 1))
                             continue
@@ -1538,7 +1537,7 @@ class TasksStoreMixin:
                         "SELECT * FROM background_tasks WHERE task_id = ?", (task_id,)
                     ).fetchone()
                     return _row_to_background_task(updated) if updated else None
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if fenced:
                         conn.rollback()
                         if attempt < 5:
@@ -1684,7 +1683,7 @@ class TasksStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))
                         continue
@@ -1706,7 +1705,7 @@ class TasksStoreMixin:
                     )
                     conn.commit()
                     return int(cur.rowcount or 0)
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 5:
                         await asyncio.sleep(0.015 * (attempt + 1))

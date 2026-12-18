@@ -246,6 +246,9 @@ class SQLiteMemoryStore(
 ):
     """Default zero-ops single-file SQLite WAL + FTS5 3-layer memory store."""
 
+    _operational_error = sqlite3.OperationalError
+    _integrity_error = sqlite3.IntegrityError
+
     def __init__(self, db_path: Path | str = "data/qimingxing_memory.db") -> None:
         self.db_path = Path(db_path)
         self._conn: Optional[sqlite3.Connection] = None

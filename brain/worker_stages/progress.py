@@ -42,7 +42,7 @@ _SIDE_EFFECT_TOOLS: frozenset[str] = frozenset(
 )
 
 _META_TOOLS: frozenset[str] = frozenset(
-    {"plan_update", "tool_expand", "read_observation", "ask_user"}
+    {"plan_update", "tool_expand", "read_observation", "observation_read", "ask_user"}
 )
 
 

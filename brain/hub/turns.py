@@ -2447,6 +2447,11 @@ class TurnStreamMixin:
             scene_summary = self.context_store.get_window_summary()
             built.stats.turn_end_tail_ms = round((time.perf_counter() - tail_started) * 1000.0, 2)
 
+            # The client can disconnect as soon as it sees turn_end.
+            # Burn consumed uploads before yielding to post-turn persistence.
+            for aid in artifacts_to_burn:
+                self.artifact_store.delete(aid)
+            artifacts_to_burn.clear()
             # Release the UI immediately with output.turn_end BEFORE SQLite
             # persistence (usage ledger, work history, chat messages).
             await finalizer.complete(sources=turn_sources, media=turn_media)

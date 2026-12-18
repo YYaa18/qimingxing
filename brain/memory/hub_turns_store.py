@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -837,7 +836,7 @@ class HubTurnsStoreMixin:
                 conn = self._ensure_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     if attempt < 4:
                         await asyncio.sleep(0.02 * (attempt + 1))
                         continue
@@ -954,7 +953,7 @@ class HubTurnsStoreMixin:
                     return True, _row_to_side_effect(row)
                 except ExecutionOwnershipError:
                     raise
-                except sqlite3.IntegrityError:
+                except self._integrity_error:
                     conn.rollback()
                     winner = conn.execute(
                         "SELECT * FROM turn_side_effects WHERE op_id = ?",
@@ -963,7 +962,7 @@ class HubTurnsStoreMixin:
                     if winner is not None:
                         return False, _row_to_side_effect(winner)
                     raise
-                except sqlite3.OperationalError:
+                except self._operational_error:
                     conn.rollback()
                     if attempt < 4:
                         await asyncio.sleep(0.02 * (attempt + 1))

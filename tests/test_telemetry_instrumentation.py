@@ -259,7 +259,7 @@ async def test_steer_skip_and_context_tool_trace_propagation(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_verifier_reject_and_degraded_pass_are_distinct(tmp_path: Path) -> None:
+async def test_verifier_reject_and_unverified_are_distinct(tmp_path: Path) -> None:
     cfg = config(tmp_path)
     emitter = RecordingEmitter()
     trace_context = {
@@ -282,10 +282,10 @@ async def test_verifier_reject_and_degraded_pass_are_distinct(tmp_path: Path) ->
         goal_prompt="g", acceptance_criteria=["a"], summary="s", artifact_paths=[],
         router=BrokenRouter(), profile_name=None, trace_context=trace_context,
     )
-    assert degraded.passed and degraded.error
+    assert not degraded.passed and degraded.error and degraded.status == "unverified"
     semantic = emitter.by_component("verifier:semantic")[-1]
     assert semantic["outcome"] == "error"
-    assert "降级放行" in semantic["summary"]
+    assert "未验证" in semantic["summary"]
 
 
 @pytest.mark.asyncio
