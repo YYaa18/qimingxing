@@ -10,6 +10,18 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
+# Isolated verifier starts with -I -S, before application imports or DB setup.
+if __name__ == "__main__":
+    import runpy
+    import sys
+
+    if sys.argv[1:] != ["--replay"]:
+        raise SystemExit(2)
+    child = Path(__file__).with_name("_sqlite_replay_child.py")
+    runpy.run_path(str(child))["main"](sqlite3)
+    raise SystemExit(0)
+
+
 SqliteConnection = sqlite3.Connection
 SqliteRow = sqlite3.Row
 SqliteOperationalError = sqlite3.OperationalError

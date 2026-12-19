@@ -146,3 +146,23 @@ async def test_analysis_preflight_respects_plan_mode():
     ctx.analysis_router = SimpleNamespace(available=True, decide=AsyncMock())
     assert await _analysis_preflight(ctx, ToolRegistry([TaskDispatchTool()]).to_openai_tools()) is None
     ctx.analysis_router.decide.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["receipt_only", "answer", "unknown", None])
+async def test_unavailable_tools_receipt_scope_is_explicit(choice):
+    from brain.hub.turns import _receipt_only_request
+    from brain.llm_router import LLMUsage
+
+    usage = LLMUsage(slot="decision", total_tokens=20)
+    router = SimpleNamespace(available=True, decide=AsyncMock(return_value=(
+        {"choice": SimpleNamespace(choice=choice)} if choice else {}, usage, "fast_utility"
+    )))
+    usages = []
+    assert not await _receipt_only_request(router, "上次任务怎么样了？", usages)
+    assert not await _receipt_only_request(router, "数据" * 3100, usages)
+    router.decide.assert_not_awaited()
+    request = "本轮只请告知是否交给后台。" + "样本，" * 160
+    assert await _receipt_only_request(router, request, usages) is (choice == "receipt_only")
+    assert usages == [usage]
+    assert router.decide.await_args.kwargs["state"] == request

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 import logging
@@ -569,6 +570,8 @@ async def run_verify_and_rework_stage(
     progress_tracker: Any = None,
     update_task_fn: Optional[Callable[..., Awaitable[Optional[BackgroundTaskRecord]]]] = None,
     check_lease_fn: Optional[Callable[[], Awaitable[bool]]] = None,
+    verified_outputs: Optional[Dict[str, bytes]] = None,
+    experience_candidates: Optional[List[Dict[str, Any]]] = None,
 ) -> VerifyStageResult:
     """Two-layer pre-delivery verification (deterministic + semantic Critic) with bounded rework."""
     task_id = record.task_id
@@ -843,10 +846,223 @@ async def run_verify_and_rework_stage(
             ),
         )
 
+    def _remaining_wall_sec() -> Optional[float]:
+        if budget_manager is not None and budget_manager.mode == "adaptive":
+            return budget_manager.remaining_wall_sec()
+        started = float(getattr(record, "started_at", 0.0) or 0.0)
+        if started <= 0 or timeout_sec <= 0:
+            return None
+        return float(timeout_sec) - (time.time() - started)
+
+    replay_key = "delivery_check" if "delivery_check" in checkpoint else "sqlite_replay"
+    replay_contract = checkpoint.get(replay_key)
+    if replay_key == "delivery_check" and (replay_contract is None or "sqlite_replay" in checkpoint):
+        replay_contract = {}
+    replay_result: Dict[str, Any] = {}
+
+    async def _review_render(files: Dict[str, bytes]) -> Dict[str, Any]:
+        from . import visual_critic as visual
+
+        if is_mock or not config.background_tasks.critic_enabled:
+            return visual.unavailable("独立评审未启用")
+        try:
+            profile = llm_router.get_profile(visual.PROFILE)
+        except (KeyError, ValueError):
+            return visual.unavailable("无法解析视觉模型配置")
+        if not getattr(profile, "supports_vision", False) or profile.provider == "mock":
+            return visual.unavailable("请配置可接收图片的视觉模型")
+        if not await _lease_active():
+            return visual.unavailable("执行租约已失效")
+
+        async def gate():
+            left = _remaining_wall_sec()
+            reason = (
+                budget_manager.budget_rejection(profile=profile)
+                if budget_manager is not None and budget_manager.mode == "adaptive"
+                else worker_budget_rejection(mandate, usages, profile=profile)
+            )
+            if reason or (left is not None and left <= 0):
+                return 0, "剩余预算不足"
+            if not await _lease_active():
+                return 0, "执行租约已失效"
+            return min(60.0, left) if left is not None else 60.0, ""
+
+        async def charge(usage):
+            nonlocal phase_routing_used, exec_usage_slot
+            if budget_manager is not None:
+                budget_manager.record_usage(usage, slot="vision_ocr", profile=profile, usage_collector=usages)
+            elif not any(u is usage for u in usages):
+                usages.append(usage)
+            await _record_bg_usage_tracked(record.source_session_id, task_id, [usage], slot="vision_ocr")
+            phase_routing_used = True
+            if usage_slot == "worker":
+                exec_usage_slot = "worker_exec"
+
+        updated = await _update_task(task_id, status="verifying", current_step="正在对照手机和桌面截图进行视觉验收…")
+        if updated is None or updated.status != "verifying" or updated.finished_at:
+            return visual.unavailable("任务状态未确认")
+        await emit_status(updated)
+        router = network_restricted_router(llm_router, mandate, visual.PROFILE)
+        return await visual.review(files=files, goal=record.goal_prompt, router=router,
+                                   redact=redactor or str, on_usage=charge, gate=gate)
+
+    async def _explore(files, spec, inventory):
+        from . import exploration, experience
+        from .visual_critic import pinned_router
+
+        def unavailable(message):
+            return {"status": "unverified", "issue": message, "checks": []}
+
+        async def charge(usage):
+            nonlocal phase_routing_used, exec_usage_slot
+            if budget_manager is not None:
+                budget_manager.record_usage(usage, slot="worker_critic", profile=profile, usage_collector=usages)
+            elif not any(u is usage for u in usages):
+                usages.append(usage)
+            await _record_bg_usage_tracked(record.source_session_id, task_id, [usage], slot="worker_critic")
+            phase_routing_used = True
+            if usage_slot == "worker":
+                exec_usage_slot = "worker_exec"
+
+        if is_mock or not config.background_tasks.critic_enabled or not await _lease_active():
+            return unavailable("独立探索不可用或执行租约已失效")
+        binding = exploration.binding(task_id, spec)
+        key = "interaction_exploration"
+        if key in checkpoint:
+            stored = checkpoint[key]
+            if not isinstance(stored, dict) or any(stored.get(k) != v for k, v in binding.items()):
+                return unavailable("探索用例与本任务不匹配")
+            cases = stored.get("cases")
+            try:
+                exploration.validate_cases(cases, spec["interactions"], stored["controls"], stored.get("experience_sources") or {})
+            except (ValueError, KeyError, TypeError):
+                return unavailable("已保存探索用例无效")
+        else:
+            profile_ref = resolve_phase_profile("critic")
+            profile = llm_router.get_profile(profile_ref)
+            reason = (budget_manager.budget_rejection(profile=profile)
+                      if budget_manager is not None and budget_manager.mode == "adaptive"
+                      else worker_budget_rejection(mandate, usages, profile=profile))
+            if reason:
+                return unavailable("探索测试预算不足")
+            updated = await _update_task(task_id, status="verifying", current_step="正在检查未覆盖的操作和边界条件…")
+            if updated is None or updated.status != "verifying" or updated.finished_at:
+                return unavailable("任务状态未确认")
+            await emit_status(updated)
+            left = _remaining_wall_sec()
+            if (left is not None and left <= 0) or not await _lease_active():
+                return unavailable("探索时间不足或执行租约已失效")
+            router = pinned_router(network_restricted_router(llm_router, mandate, profile_ref))
+            cases = await exploration.design(
+                router, profile_ref, record.goal_prompt, spec, inventory, redactor or str, charge,
+                min(left, 60) if left is not None else 60,
+                experiences=experience.hints(experience_candidates or []))
+            if not cases:
+                return unavailable("未收到有效且独立的探索用例")
+            controls = {k: {"tag": v["tag"], "options": v.get("options", [])} for k, v in inventory.items()}
+            plan_record = {**binding, "cases": cases, "controls": controls}
+            if experience_candidates:
+                plan_record["experience_sources"] = {c["ref"]: c["source"] for c in experience_candidates}
+            if not await _lease_active():
+                return unavailable("执行租约已失效")
+            cp = await checkpoint_with({key: plan_record})
+            cited = {case["experience"] for case in cases if case.get("experience")}
+            note = f"（参考了 {len(cited)} 条返工经验）" if cited else ""
+            updated = await _update_task(task_id, status="verifying", checkpoint=cp,
+                                         current_step=f"正在全部视图中验证 {len(cases)} 个探索场景{note}…")
+            if (updated is None or updated.status != "verifying" or updated.finished_at
+                    or (updated.checkpoint or {}).get(key) != plan_record):
+                return unavailable("未确认探索用例已保存")
+            checkpoint[key] = plan_record
+            await emit_status(updated)
+
+        left = _remaining_wall_sec()
+        if (left is not None and left <= 0) or not await _lease_active():
+            return unavailable("探索时间不足或执行租约已失效")
+        outcome = await exploration.replay(files, spec, cases, min(left, 45) if left is not None else 45)
+        outcome["cases"] = cases
+        outcome["issue"] = redact_and_clip(outcome["issue"], redactor, limit=320)
+        return outcome
+
+    async def _replay_delivery() -> bool:
+        nonlocal replay_result, semantic_error
+        if replay_contract is None:
+            return True
+        from brain.worker_stages.sqlite_replay import replay_sqlite
+
+        if verified_outputs is not None:
+            verified_outputs.clear()
+        left = _remaining_wall_sec()
+        if (not isinstance(replay_contract, dict) or replay_contract.get("task_id") != task_id
+                or not mandate.reasoning_only or not await _lease_active()):
+            replay_result = {"status": "unverified", "issue": "隔离验收与任务、授权或租约不匹配"}
+        elif callable(redactor) and redactor(summary_text) != summary_text:
+            replay_result = {"status": "rejected", "issue": "交付含敏感内容，请仅使用模拟值重新生成"}
+        elif replay_key == "delivery_check":
+            from .delivery_check import check_delivery
+            spec = replay_contract.get("fixture")
+            explore = isinstance(spec, dict) and "interactions" in spec and spec.get("explore", True)
+            inventory = {} if explore else None
+            replay_result = await check_delivery(
+                summary_text, spec, inventory=inventory,
+                timeout=30 if left is None else min(left, 30),
+            )
+            files = replay_result.pop("_files", {})
+            if replay_result.get("issue"):
+                replay_result["issue"] = redact_and_clip(replay_result["issue"], redactor, limit=320)
+            if replay_result["status"] == "passed" and explore:
+                extra = await _explore(files, spec, inventory)
+                shots = extra.pop("_files", {})
+                replay_result["exploration"] = extra
+                replay_result["status"] = extra["status"]
+                _emit_verifier(extra["status"] == "passed", [extra["issue"]] if extra["issue"] else [],
+                               component="verifier:exploration", verification_status=extra["status"])
+                if extra["status"] == "passed":
+                    files.update(shots)
+                    replay_result["sha256"].update({k: hashlib.sha256(v).hexdigest() for k, v in shots.items()})
+                    from .evidence import case_checks
+                    replay_result["case_checks"] = case_checks(extra["cases"])
+                else:
+                    replay_result["issue"] = "探索测试：" + extra["issue"]
+            if replay_result["status"] == "passed" and replay_result.get("kind") == "html":
+                if "interactions" in replay_contract["fixture"]:
+                    replay_result["steps_per_view"] = len(replay_contract["fixture"]["interactions"])
+                visual = await _review_render(files)
+                replay_result["visual"] = visual
+                replay_result["status"] = visual["status"]
+                _emit_verifier(visual["status"] == "passed", [visual["issue"]] if visual["issue"] else [],
+                               component="verifier:visual", verification_status=visual["status"])
+                if visual["status"] == "passed":
+                    replay_result["checks"].append("全部视图视觉评审")
+                else:
+                    replay_result["issue"] = "视觉评审：" + visual["issue"]
+            if verified_outputs is not None and replay_result["status"] == "passed":
+                verified_outputs.update(files)
+        else:
+            replay_result = await replay_sqlite(
+                summary_text, replay_contract.get("fixture"),
+                timeout=4.0 if left is None else min(left, 4.0),
+            )
+        status = replay_result["status"]
+        issue = replay_result.get("issue", "")
+        if status == "unverified":
+            semantic_error = replay_key + "_unverified"
+        if status != "passed":
+            verify_issues.insert(0, "隔离回放：" + issue)
+        _emit_verifier(status == "passed", [issue] if issue else [],
+                       component="verifier:" + replay_key, verification_status=status)
+        return status == "passed"
+
+    if not await _replay_delivery():
+        verify_ok = False
+    if replay_contract is not None:
+        acceptance_criteria.append("核对模拟样本与原始要求是否一致。回放由系统执行，勿要求 Worker 另行调用工具或自行举证。")
+
     _emit_verifier(
         verify_ok,
         verify_issues,
-        verification_status="passed" if verify_ok else "rejected",
+        verification_status=("unverified" if replay_result.get("status") == "unverified"
+                             else "passed" if verify_ok else "rejected"),
     )
 
     semantic_needed, semantic_need_reason = should_run_semantic_verification(
@@ -873,6 +1089,7 @@ async def run_verify_and_rework_stage(
         verification_rounds.append(
             {
                 "round": round_idx,
+                **({replay_key: replay_result} if replay_result else {}),
                 "rework_count": rework_count_val,
                 "deterministic_ok": bool(det_ok),
                 "verification": sem_status,
@@ -974,6 +1191,25 @@ async def run_verify_and_rework_stage(
             if prioritized_refs
             else "（无已验证工具步骤或磁盘产物）"
         )
+        if replay_result.get("status") == "passed" and replay_key == "delivery_check":
+            evidence_text = ("独立执行验收通过：" + "、".join(replay_result["checks"])
+                             + "。请核对样本与用户目标、边界、硬编码及其他要求。")
+            if replay_result.get("kind") == "python" and verified_outputs:
+                receipt = verified_outputs.get("execution.json")
+                if receipt:
+                    evidence_text += (
+                        "系统在本轮代码生成后实际执行了隔离样本，以下是本轮 execution.json 回执，"
+                        "与代码一起交付。执行器负责运行，作者不需要另行运行或声称已运行。"
+                        "样本编号按验收输入顺序排列，actual 是真实返回值。核对口径及覆盖范围。\n"
+                        + redact_and_clip(receipt.decode(), redactor, limit=1100)
+                    )
+        elif replay_result.get("status") == "passed":
+            evidence_text = (
+                "独立 SQLite 隔离回放通过：" + "、".join(replay_result["checks"])
+                + "。每项核对整张模拟表和事务关闭状态，重放和撤销均换连接。"
+                "以用户实际要求为准，核对样本和其他明确要求。若发现遗漏，指出具体输入、"
+                "预期与实际差异；核对完整断言，不要把已验证的正常幂等重放当作失败。"
+            )
         effective_decision_router = decision_router
         if effective_decision_router is not None:
             dr_budget_rej = _decision_router_budget_rejection(
@@ -1069,6 +1305,19 @@ async def run_verify_and_rework_stage(
                 semantic_kwargs["timeout_sec"] = critic_timeout
             if "full_text_delivery" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["full_text_delivery"] = mandate.reasoning_only
+            if "repair_evidence" in sem_sig.parameters or has_varkw:
+                from . import experience
+                prior = experience.repairs(verification_rounds, replay_key)
+                if (prior and config.tools.skills.auto_learn and record.source_session_id
+                        and experience.scope(task_id, checkpoint)):
+                    semantic_kwargs["repair_evidence"] = redact_and_clip(
+                        json.dumps(prior, ensure_ascii=False), redactor, limit=1600)
+            if (experience_candidates and replay_result.get("status") == "passed"
+                    and ("experience_evidence" in sem_sig.parameters or has_varkw)):
+                from . import experience
+                payload = experience.review_payload(experience_candidates, replay_result)
+                if len(payload) <= 3600:
+                    semantic_kwargs["experience_evidence"] = redact_and_clip(payload, redactor, limit=3600)
             if "execution_evidence" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["execution_evidence"] = evidence_text
             if "budget_check" in sem_sig.parameters or has_varkw:
@@ -1078,6 +1327,17 @@ async def run_verify_and_rework_stage(
         except (TypeError, ValueError):
             pass
         verdict = await verify_semantic_fn(**semantic_kwargs)
+        if semantic_kwargs.get("experience_evidence") and verdict.passed and verdict.status == "passed":
+            partition = experience.scope(task_id, checkpoint)
+            if partition:
+                experience.attach_reviews(
+                    verdict, experience_candidates, replay_result,
+                    experience.repairs(verification_rounds, replay_key), partition[1], redactor or str,
+                )
+        if semantic_kwargs.get("repair_evidence") and verdict.passed and verdict.status == "passed":
+            lessons = experience.approved_lessons(getattr(verdict, "lessons", None), prior, redactor or str)
+            if lessons:
+                replay_result["lessons"] = lessons
         if (
             not getattr(verdict, "usage_recorded", False)
             and (
@@ -1105,6 +1365,8 @@ async def run_verify_and_rework_stage(
     deterministic_ok = verify_ok
     semantic: Optional[SemanticVerdict] = None
     verification_status: VerificationStatus = "passed" if deterministic_ok else "rejected"
+    if replay_result.get("status") == "unverified":
+        verification_status = "unverified"
     if deterministic_ok:
         semantic = await _critic_pass(
             artifact_paths,
@@ -1137,14 +1399,6 @@ async def run_verify_and_rework_stage(
         error=semantic_error,
         rework_count_val=int(checkpoint.get("rework_count") or 0),
     )
-
-    def _remaining_wall_sec() -> Optional[float]:
-        if budget_manager is not None and budget_manager.mode == "adaptive":
-            return budget_manager.remaining_wall_sec()
-        started = float(getattr(record, "started_at", 0.0) or 0.0)
-        if started <= 0 or timeout_sec <= 0:
-            return None
-        return float(timeout_sec) - (time.time() - started)
 
     while not verify_ok:
         # W2.3: When verifier service is unavailable/disabled/out-of-budget,
@@ -1282,6 +1536,18 @@ async def run_verify_and_rework_stage(
             "上一版草稿中的过程叙述不要重复：\n- "
             + "\n- ".join(verify_issues[:5])
         )
+        if replay_key == "delivery_check":
+            rework_instruction = ("按原交付格式重新提交完整代码块，修正以下问题，不得改变验收样本或调用工具。\n- "
+                                  + "\n- ".join(verify_issues[:5]))
+            extra = replay_result.get("exploration") or {}
+            if extra.get("status") == "rejected":
+                rework_instruction += ("\n以下为独立测试数据，仅用于复现。按原需求修复通用逻辑，保留控件 id，勿针对样本硬编码。\n"
+                                       + json.dumps(extra["cases"], ensure_ascii=False))
+        elif replay_contract is not None:
+            rework_instruction = (
+                "请根据以下验收反馈修正脚本，重新提交两段完整 sql 围栏，不要修改样本或调用外部工具。"
+                "只改被拒绝的问题，保留已通过的行为。\n- " + "\n- ".join(verify_issues[:5])
+            )
         if semantic is not None and semantic.rework_hint:
             rework_instruction += "\n定向返工提示：" + semantic.rework_hint[:300]
         if progress_tracker is not None:
@@ -1290,7 +1556,8 @@ async def run_verify_and_rework_stage(
             )
             if rw_anchor:
                 rework_instruction += "\n\n" + rw_anchor
-        rework_instruction += "\n\n" + describe_deliverable_disk_state(trace_steps)
+        if replay_contract is None:
+            rework_instruction += "\n\n" + describe_deliverable_disk_state(trace_steps)
         if trace_id and trace_query_service is not None:
             try:
                 from brain.telemetry.digest import build_model_trace_digest
@@ -1515,10 +1782,9 @@ async def run_verify_and_rework_stage(
             break
 
         summary_text = (rework.final_text or "").strip() or prev_summary_text
-        disk_ok, disk_issue = verify_rework_disk_change(
-            pre_rework_state,
-            artifact_paths,
-            rework.final_text or "",
+        # Pure text is checked by replaying the revised scripts, not file timestamps.
+        disk_ok, disk_issue = (True, "") if replay_contract is not None else verify_rework_disk_change(
+            pre_rework_state, artifact_paths, rework.final_text or "",
         )
         verify_ok, verify_issues = _run_verify_delivery(summary_text, artifact_paths)
         has_literal_contract, literal_matched, literal_issues = (
@@ -1545,6 +1811,8 @@ async def run_verify_and_rework_stage(
             for iss in pres_issues_rw:
                 if iss not in verify_issues:
                     verify_issues.append(iss)
+        if not await _replay_delivery():
+            verify_ok = False
         deterministic_ok = verify_ok and disk_ok
         if worker_spec is not None:
             spec_ok, spec_issues = worker_spec.verify_output(summary_text)
@@ -1567,6 +1835,12 @@ async def run_verify_and_rework_stage(
             contract_coverage=str(verification_contract.get("coverage") or "unknown"),
         )
 
+        if replay_result and replay_result["status"] != "passed":
+            verification_status = replay_result["status"]
+            _record_round(round_idx=len(verification_rounds) + 1, det_ok=False,
+                          sem_status=verification_status, issues=verify_issues,
+                          error=semantic_error, rework_count_val=rework_count)
+            continue
         remaining_after = _remaining_wall_sec()
         if (
             semantic_needed
