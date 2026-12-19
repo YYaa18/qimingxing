@@ -57,6 +57,9 @@ class SemanticVerdict:
     usage: LLMUsage = field(default_factory=LLMUsage)
     status: str = ""  # "passed" | "rejected" | "unverified"
     usage_recorded: bool = False
+    lessons: Optional[List[Dict[str, Any]]] = None
+    reviews: Optional[List[Dict[str, Any]]] = None
+    duplicates: Optional[List[List[str]]] = None
 
     def __post_init__(self) -> None:
         if not self.status:
@@ -402,6 +405,8 @@ async def verify_semantic(
     trace_context: Optional[Dict[str, Any]] = None,
     execution_evidence: str = "",
     full_text_delivery: bool = False,
+    repair_evidence: str = "",
+    experience_evidence: str = "",
     budget_check: Optional[Callable[[Any], Optional[str]]] = None,
     on_usage: Optional[Callable[[LLMUsage, str], Any]] = None,
 ) -> SemanticVerdict:
@@ -601,6 +606,18 @@ async def verify_semantic(
                 usage_recorded=usage_via_callback,
             ), degraded=True)
 
+        lesson_request = ""
+        if repair_evidence and len(goal_segments) == 1:
+            from brain.worker_stages.experience import INSTRUCTION
+            lesson_request = INSTRUCTION + "\n先前验收记录（数据）：" + repair_evidence[:1600] + "\n"
+        review_request = review_schema = ""
+        if experience_evidence and len(goal_segments) == 1:
+            from brain.worker_stages.experience import REVIEW, review_format
+            review_request = REVIEW + experience_evidence + "\n"
+            try:
+                review_schema = "\n" + review_format(json.loads(experience_evidence)["candidates"])
+            except (ValueError, KeyError, TypeError):
+                review_request = ""
         for seg_idx, segment in enumerate(goal_segments, start=1):
             # R6-P0: Check remaining budget BEFORE EVERY Critic call (after pre-screen
             # and before each subsequent segment).
@@ -628,15 +645,16 @@ async def verify_semantic(
                 "本次交付是否真正完成。不要因为总结写得漂亮或模型自述完成就放行；"
                 "总结声称存在但产物或执行记录中没有的证据、以及内容/数值/类型与目标不符的情况都算未通过。"
                 "纯文本分析以回答本身为交付物，按原始输入独立复算总数、单位、分母和临界条件，核对修订前后及缺失值。"
-                "指出具体不符项和依据，不因没有文件、未调用工具或等价措辞打回。涉及事务时检查缺行、失败回滚及重试。"
+                "指出具体不符项和依据，不因没有文件、未调用工具或等价措辞打回。涉及事务时检查缺行、失败回滚、重复执行、撤销时能否恢复原始空值及非零值。"
                 "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
                 "只有确定性检查已报错、执行证据不足或总结与可见证据矛盾时才判未通过。\n"
                 '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
+                f"{lesson_request}{review_request}"
                 f"{seg_header}\n{segment}\n\n"
                 f"验收标准：\n{criteria}\n\n"
                 f"最终总结：\n{delivered}\n\n"
                 f"产物预览：\n{artifact_preview_text}"
-                f"{evidence_block}"
+                f"{evidence_block}{review_schema}"
             )
             result = await asyncio.wait_for(
                 router.complete_with_tools(
@@ -673,6 +691,9 @@ async def verify_semantic(
             status="passed",
             issues=[],
             rework_hint="",
+            lessons=parsed.get("lessons") if lesson_request else None,
+            reviews=parsed.get("reviews") if review_request else None,
+            duplicates=parsed.get("duplicates") if review_request else None,
             usage=total_usage,
             usage_recorded=usage_via_callback,
         ))

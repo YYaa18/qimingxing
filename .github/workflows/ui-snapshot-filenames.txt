@@ -28,6 +28,7 @@ quick_entry_files_drawer.png
 quick_entry_ghost_selection.png
 quick_entry_model_drawer.png
 quick_entry_promote_drawer.png
+quick_entry_review.png
 quick_entry_skill_drawer.png
 quick_entry_thinking.png
 quick_entry_wing.png

@@ -319,7 +319,13 @@ class ToolExecutionContext:
         on_assert_execution_lease: Optional[Callable[[], Awaitable[bool]]] = None,
     ) -> None:
         self.dispatch_input = dispatch_input
+        self.sqlite_replay_required = False
+        self.delivery_check_required = False
+        self.draft_profile: Optional[str] = None
+        self.draft_inputs: Optional[list] = None
+        self.interactions_required = False
         self.analysis_router: Any = None
+        self.worker_cards: Dict[str, Any] = {}
         self.turn_id = turn_id  # Existing runtime semantics: background turn_id == task_id.
         self.session_id = session_id
         self.config = config

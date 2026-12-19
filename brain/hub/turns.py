@@ -32,6 +32,7 @@ from protocol.models import (
 
 from brain.audio import SentenceChunker
 from brain.context_budget import estimate_tools_tokens, resolve_context_budget
+from brain.decision_router import preflight_eligible
 from brain.context_gate import decide_retrieval_policy
 from brain.doc_office import inspect_document, inspect_text_summary
 from brain.intent_resolver import build_capability_catalog, build_intent_hint
@@ -71,6 +72,33 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 logger = logging.getLogger("qimingxing.hub.turns")
 
 _MAX_TTS_CHARS_PER_TURN = 600
+
+
+async def _receipt_only_request(router: Any, request: str, usages: List[LLMUsage]) -> bool:
+    """Classify only the requested response scope. Never grant execution rights."""
+    if router is None or not preflight_eligible(request):
+        return False
+    try:
+        if not router.available:
+            return False
+        answers, usage, _ = await router.decide(
+            state=request,
+            questions={"choice": {
+                "type": "choice", "options": ["receipt_only", "answer"],
+                "question": (
+                    "用户是否只允许前台报告本次后台委派的回执？若仅需派发状态，"
+                    "即使另附后台工作和交付要求，也选 receipt_only。"
+                    "要求前台回答、允许前台代做、询问已有任务、引用示例或不确定选 answer。"
+                ),
+            }},
+            timeout_sec=4.0,
+        )
+        if usage is not None:
+            usages.append(usage)
+        return getattr(answers.get("choice"), "choice", None) == "receipt_only"
+    except Exception:
+        logger.debug("Receipt-only classification unavailable", exc_info=True)
+        return False
 
 
 def resolve_turn_thinking_effort(
@@ -1604,12 +1632,21 @@ class TurnStreamMixin:
                         "请仅基于当前已提供的上下文作答，对无法核实的部分如实说明原因，"
                         "不要虚构查询结果，也不要把缺失数据写成 0。"
                     )
+            worker_cards = {}
             if use_tools and self.task_runner is not None and turn_mode == "default" and not _user_forbids_background_handoff(user_text):
+                from brain.workers.routing import roster, prompt as worker_prompt
+                worker_cards = await roster(self.task_runner, active_session_id, self.config)
+                if worker_cards:
+                    extra_l3_sections.append(worker_prompt(worker_cards))
                 extra_l3_sections.append(
                     "【本轮分工】在开始计算或撰写前先判断是否需要独立复核。"
                     "多组数据交叉核算、压力情景、复合交付优先由后台独立完成。"
                     "即便用户要求在对话里展示，也可先交给 task_dispatch，前台只交代回执及下一步。"
                     "若核算完全依赖本轮数据，第一步直接调用 task_dispatch，传入 goal 为简短验收目标、include_request=true、packs=[]，不必重抄数据。"
+                    "用户要求生成并隔离验证 SQLite 单表调整和撤销脚本时，调用 task_dispatch，"
+                    "传入 sqlite_replay 模拟样本、include_request=true、packs=[]，禁止执行时不得开启回放。"
+                    "生成并验证 Python 纯函数、Excel 公式或离线 HTML 时使用 task_dispatch 的 delivery_check，用户授权验证页面交互时用 interactions 独立设计含异常及恢复的操作与预期，"
+                    "先独立给样本与预期或必显文本，include_request=true、packs=[]，禁止执行时勿用。"
                     "单个短问题和已有结果的转述直接回答。"
                 )
             if not use_tools and turn_mode == "default":
@@ -1714,19 +1751,19 @@ class TurnStreamMixin:
                     tts_queue.put_nowait(sent)
                     tts_chars_sent += len(sent)
 
-            if use_tools:
-                async def _on_text_delta(chunk: str) -> None:
-                    await _finish_reasoning_stream()
-                    events = parser.feed(chunk)
-                    await self._emit_parser_events(
-                        conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
-                        collected_cards=collected_cards,
-                        collected_card_payloads=collected_card_payloads,
-                        on_text_delta=_queue_text_delta,
-                        flush_pending_text=_drain_text_delta_buffer,
-                        finalizer=finalizer,
-                    )
+            async def _on_text_delta(chunk: str) -> None:
+                await _finish_reasoning_stream()
+                events = parser.feed(chunk)
+                await self._emit_parser_events(
+                    conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
+                    collected_cards=collected_cards,
+                    collected_card_payloads=collected_card_payloads,
+                    on_text_delta=_queue_text_delta,
+                    flush_pending_text=_drain_text_delta_buffer,
+                    finalizer=finalizer,
+                )
 
+            if use_tools:
                 async def _on_status(
                     status: str,
                     tool_name: str,
@@ -1935,6 +1972,7 @@ class TurnStreamMixin:
                     plugin_hook_bus=getattr(self.plugin_kernel, "hook_bus", None),
                     forbid_background_handoff=_user_forbids_background_handoff(user_text),
                 )
+                tool_ctx.worker_cards = worker_cards
                 setattr(tool_ctx, "skill_telemetry", turn_skill_telemetry)
                 setattr(tool_ctx, "skill_runtime_state", turn_skill_state)
                 setattr(tool_ctx, "turn_runtime", getattr(self, "turn_runtime", None))
@@ -2046,6 +2084,7 @@ class TurnStreamMixin:
                                 and not any(m.get("role") == "assistant" for m in recent_messages)
                                 and not (attachments or context_refs or active_surfaces or effective_selected_skill_ids)):
                             tool_ctx.analysis_router = getattr(self.task_runner, "decision_router", None)
+                            tool_ctx.draft_profile = profile.name
                         # E3.3: Respect explicit user intent ("不要转后台") and allow
                         # lightweight multi-step read-only queries to complete in foreground
                         # within a budget before escalating to a background Worker.
@@ -2210,6 +2249,12 @@ class TurnStreamMixin:
                             messages.append({"role": "system", "content": str(block)})
                 if plugin_pre_reject:
                     await _on_text_delta(plugin_pre_reject)
+                elif (turn_mode == "default" and self.config.tools.enabled
+                      and not (attachments or context_refs or effective_selected_skill_ids)
+                      and await _receipt_only_request(
+                          getattr(self.task_runner, "decision_router", None), user_text, turn_usages
+                      )):
+                    await _on_text_delta("本轮未派发后台任务。当前对话无法调用工具，请启用工具后重试。")
                 else:
                     stream_kwargs: Dict[str, Any] = {"profile_name": profile.name}
                     try:
@@ -2221,23 +2266,14 @@ class TurnStreamMixin:
                     if "on_reasoning_delta" in stream_params:
                         stream_kwargs["on_reasoning_delta"] = _queue_reasoning_delta
                     async for chunk in self.llm_router.stream_chat(messages, **stream_kwargs):
-                        await _finish_reasoning_stream()
-                        events = parser.feed(chunk)
-                        await self._emit_parser_events(
-                            conn, turn_id, events, seq, collected_spoken, on_spoken_delta=_enqueue_tts_delta,
-                            collected_cards=collected_cards,
-                            collected_card_payloads=collected_card_payloads,
-                            on_text_delta=_queue_text_delta,
-                            flush_pending_text=_drain_text_delta_buffer,
-                            finalizer=finalizer,
+                        await _on_text_delta(chunk)
+                    if self.llm_router.last_usage is not None:
+                        turn_usages.append(self.llm_router.last_usage)
+                        self.context_builder.observe_prompt_usage(
+                            built.stats.total_with_tools,
+                            int(self.llm_router.last_usage.prompt_tokens),
+                            has_images=built.stats.has_image_input,
                         )
-                if self.llm_router.last_usage is not None:
-                    turn_usages.append(self.llm_router.last_usage)
-                    self.context_builder.observe_prompt_usage(
-                        built.stats.total_with_tools,
-                        int(self.llm_router.last_usage.prompt_tokens),
-                        has_images=built.stats.has_image_input,
-                    )
 
             vision_usage = getattr(self.screen_router, "last_ocr_usage", None)
             if vision_usage is not None:

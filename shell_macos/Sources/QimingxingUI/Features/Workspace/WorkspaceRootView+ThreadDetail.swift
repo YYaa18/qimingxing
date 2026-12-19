@@ -166,23 +166,29 @@ extension WorkspaceRootView {
                                         }
                                         .frame(maxWidth: .infinity, minHeight: max(220, viewportHeight - 12), alignment: .bottom)
                                     } else {
-                                        LazyVStack(alignment: .leading, spacing: 26) {
-                                            ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
-                                                let isLast = idx == thread.turns.count - 1
-                                                turnView(turn, isLatestTurn: isLast)
-                                                    .id(turn.id)
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            LazyVStack(alignment: .leading, spacing: 26) {
+                                                ForEach(Array(thread.turns.enumerated()), id: \.element.id) { idx, turn in
+                                                    let isLast = idx == thread.turns.count - 1
+                                                    turnView(turn, isLatestTurn: isLast)
+                                                        .id(turn.id)
+                                                }
                                             }
 
-                                            // Bottom sentinel measures distance from the scroll viewport bottom (<= 24pt threshold)
-                                            GeometryReader { bottomGeo in
-                                                let bottomY = bottomGeo.frame(in: .named("workspace-thread-scroll")).maxY
-                                                Color.clear.preference(
-                                                    key: ThreadBottomDistanceKey.self,
-                                                    value: max(0, bottomY - viewportHeight)
+                                            // Bottom sentinel sits outside LazyVStack so GeometryReader never participates in lazy size estimation.
+                                            Color.clear
+                                                .frame(height: 1)
+                                                .id("workspace-thread-bottom")
+                                                .background(
+                                                    GeometryReader { bottomGeo in
+                                                        let bottomY = bottomGeo.frame(in: .named("workspace-thread-scroll")).maxY
+                                                        let isNearBottom = max(0, bottomY - viewportHeight) <= StickyBottomScrollState.bottomSnapThreshold
+                                                        Color.clear.preference(
+                                                            key: ThreadNearBottomKey.self,
+                                                            value: isNearBottom
+                                                        )
+                                                    }
                                                 )
-                                            }
-                                            .frame(height: 1)
-                                            .id("workspace-thread-bottom")
                                         }
                                         .padding(.horizontal, lanePadding)
                                         .padding(.top, 24)
@@ -192,8 +198,19 @@ extension WorkspaceRootView {
                                     }
                                 }
                                 .coordinateSpace(name: "workspace-thread-scroll")
-                                .onPreferenceChange(ThreadBottomDistanceKey.self) { distance in
-                                    threadScrollState.updateDistanceFromBottom(distance)
+                                .onPreferenceChange(ThreadNearBottomKey.self) { isNearBottom in
+                                    // Defer state mutation out of the layout/preference pass and skip no-op writes to avoid SwiftUI graph loops.
+                                    let targetDistance: CGFloat = isNearBottom ? 0 : (StickyBottomScrollState.bottomSnapThreshold + 1)
+                                    var next = threadScrollState
+                                    next.updateDistanceFromBottom(targetDistance)
+                                    guard next != threadScrollState else { return }
+                                    DispatchQueue.main.async {
+                                        var updated = threadScrollState
+                                        updated.updateDistanceFromBottom(targetDistance)
+                                        if updated != threadScrollState {
+                                            threadScrollState = updated
+                                        }
+                                    }
                                 }
                             }
                             .scrollIndicators(.hidden)
@@ -805,10 +822,10 @@ extension WorkspaceRootView {
     }
 }
 
-private struct ThreadBottomDistanceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
+private struct ThreadNearBottomKey: PreferenceKey {
+    static let defaultValue: Bool = true
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
         value = nextValue()
     }
 }

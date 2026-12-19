@@ -125,6 +125,12 @@ from brain.worker_stages.continuity import (
 from brain.plugins.scope import serialize_scope_set
 
 
+def _publish_checked_file(path: Path, payload: bytes) -> None:
+    """Only write a new verifier-owned file, never follow an existing link."""
+    with path.open("xb") as stream:
+        stream.write(payload)
+
+
 class WorkerRunMixin:
     """Background task execution loop (moved verbatim from BackgroundTaskRunner)."""
 
@@ -1240,7 +1246,46 @@ class WorkerRunMixin:
                 started_pct = max(int(record.progress_pct or 0), 10)
                 started_now = time.time()
                 record.started_at = started_now
-                started_cp = await _checkpoint_with({})
+                start_patch = {}
+                if plan is not None and not resumed_with_plan:
+                    start_patch["plan"] = plan.to_dict()
+                    route = context_checkpoint.get("routing_v1") or {}
+                    if route.get("planning_roles") and route.get("task_id") == task_id:
+                        from brain.workers.team import adopt_plan
+                        try:
+                            start_patch["routing_v1"] = adopt_plan(
+                                route, plan.proposed_subtasks, self.worker_spec_store, self.config.redact_secrets
+                            )
+                        except (ValueError, TypeError, KeyError) as conflict:
+                            # One bounded repair before any branch has run. Retain the original
+                            # milestones and acceptance criteria even if a replacement is offered.
+                            start_patch["routing_v1"] = dict(route, source="invalid_proposal")
+                            profile = self.llm_router.get_profile(self._resolve_worker_phase_profile("plan"))
+                            if (budget_manager.remaining_steps() >= 6 and not cancel_ev.is_set()
+                                    and not budget_manager.budget_rejection(profile=profile, min_wall_sec=5)
+                                    and await _ensure_exec_lease_active()):
+                                budget_manager.record_step_used()
+                                amended, usage = await self._create_worker_plan(
+                                    record,
+                                    "上次分工未通过校验，请重新安排。无依赖分支必须使用不同 worker_slug。"
+                                    + self.config.redact_secrets(str(conflict))[:160],
+                                    max_steps=max_steps, usages=usages, mandate=mandate,
+                                    timeout_sec_override=min(30, budget_manager.remaining_wall_sec()),
+                                )
+                                if usage and budget_manager.record_usage(
+                                    usage, slot="worker_replan", profile=profile, usage_collector=usages
+                                ):
+                                    await self._record_bg_usage(record.source_session_id, task_id,
+                                                                [usage], slot="worker_replan")
+                                    budget_manager.mark_persisted([usage])
+                                if amended and amended.proposed_subtasks:
+                                    try:
+                                        repaired = adopt_plan(route, amended.proposed_subtasks,
+                                                              self.worker_spec_store, self.config.redact_secrets)
+                                        start_patch["routing_v1"] = dict(repaired, source="replanned")
+                                    except (ValueError, TypeError, KeyError):
+                                        pass
+                started_cp = await _checkpoint_with(start_patch)
                 started_rec = await _update_task_fenced(
                     task_id,
                     status="running",
@@ -1256,6 +1301,10 @@ class WorkerRunMixin:
                 if started_rec is None and exec_lease_lost:
                     worker_outcome = "cancelled"
                     return
+                if (start_patch.get("routing_v1") or {}).get("team") and (
+                    started_rec is None or (started_rec.checkpoint or {}).get("routing_v1") != start_patch["routing_v1"]
+                ):
+                    raise RuntimeError("分工计划未获持久化确认")
                 if started_rec is not None:
                     record.progress_pct = started_rec.progress_pct
                     record.started_at = started_rec.started_at or started_now
@@ -2575,6 +2624,64 @@ class WorkerRunMixin:
                     else:
                         messages = drop_orphaned_tool_messages(messages)
 
+                from brain.worker_stages import experience
+                experience_candidates = []
+                if run_mode == "prod" and not exec_input.resumed_from_checkpoint:
+                    try:
+                        experience_candidates = await experience.recall(
+                            self.backend, self.config, record, context_checkpoint
+                        )
+                        messages = experience.insert_hints(messages, experience_candidates)
+                    except Exception:
+                        logger.debug("Worker experience recall unavailable", exc_info=True)
+
+                if (context_checkpoint.get("routing_v1") or {}).get("team"):
+                    from brain.worker_stages.parallel import collaborate
+
+                    team_span = _start_span(
+                        phase="execute", component="worker:parallel", summary="并行分工与交叉复核",
+                        attributes={"branches": len(context_checkpoint["routing_v1"]["team"]["nodes"])},
+                    )
+                    verified_team = False
+                    try:
+                        await collaborate(
+                            runner=self, record=record, checkpoint=context_checkpoint, messages=messages,
+                            profile_name=profile_name, budget=budget_manager, usages=usages,
+                            lease=_ensure_exec_lease_active, cancel=cancel_ev, merge=_checkpoint_with,
+                            update=_update_task_fenced,
+                        )
+                        verified_team = True
+                    finally:
+                        finish_trace_span(
+                            self.config, team_span, outcome="ok" if verified_team else "error",
+                            summary="分支全部通过" if verified_team else "分支未全部通过",
+                        )
+                    checkpoint["parallel_v1"] = context_checkpoint["parallel_v1"]
+
+                if (context_checkpoint.get("routing_v1") or {}).get("consultant"):
+                    from brain.worker_stages.consult import consult
+
+                    helper = context_checkpoint["routing_v1"]["consultant"]
+                    consult_handle = _start_span(
+                        phase="execute", component="worker:consult", summary="独立协作复核",
+                        attributes={"consultant": helper},
+                    )
+                    received = False
+                    try:
+                        await consult(
+                            runner=self, record=record, checkpoint=context_checkpoint, messages=messages,
+                            profile_name=profile_name, budget=budget_manager, usages=usages,
+                            lease=_ensure_exec_lease_active, cancel=cancel_ev, merge=_checkpoint_with,
+                            update=_update_task_fenced,
+                        )
+                        received = True
+                    finally:
+                        finish_trace_span(
+                            self.config, consult_handle, outcome="ok" if received else "error",
+                            summary="已接收协作意见" if received else "未取得协作意见",
+                        )
+                    checkpoint["routing_v1"] = context_checkpoint["routing_v1"]
+
                 context_checkpoint["worker_authority_v1"] = current_authority
                 checkpoint["worker_authority_v1"] = current_authority
 
@@ -3027,6 +3134,7 @@ class WorkerRunMixin:
                 )
 
                 raw_summary_text = (loop_res.final_text or "").strip()
+                verified_outputs: Dict[str, bytes] = {}
                 verification_rounds: List[Dict[str, Any]] = []
 
                 if (
@@ -3049,6 +3157,8 @@ class WorkerRunMixin:
                         verify_record = copy.copy(record)
                         verify_record.goal_prompt = verify_goal
                     verify_stage = await run_verify_and_rework_stage(
+                        verified_outputs=verified_outputs,
+                        experience_candidates=experience_candidates,
                         record=verify_record,
                         messages=messages,
                         summary_text=raw_summary_text,
@@ -3495,11 +3605,34 @@ class WorkerRunMixin:
                         pass
                     worker_outcome = "cancelled"
                     return
+                final_step = outcome.current_step
+                if outcome.task_status == "completed" and verification_rounds:
+                    last_round = verification_rounds[-1]
+                    replay = last_round.get("sqlite_replay") or last_round.get("delivery_check") or {}
+                    if verified_outputs and replay.get("status") == "passed":
+                        from brain.worker import artifact_ref
+                        for filename, payload in verified_outputs.items():
+                            dest = Path(bundle_path) / filename
+                            await asyncio.to_thread(_publish_checked_file, dest, payload)
+                            result_files.append(str(dest))
+                            refs.append(artifact_ref(task_id, str(dest)))
+                    label = replay.get("kind", "SQLite")
+                    if replay.get("status") == "passed":
+                        replay_summary = (
+                            f"HTML {len(replay['visual']['observations'])} 个视图通过视觉验收"
+                            if replay.get("visual", {}).get("status") == "passed"
+                            else f"{label} 隔离回放通过 {len(replay['checks'])} 项"
+                        )
+                        if replay.get("steps_per_view"):
+                            replay_summary += f" · 每视图 {replay['steps_per_view']} 步交互通过"
+                        if replay.get("exploration"):
+                            replay_summary += f" · {len(replay['exploration']['cases'])} 个探索场景通过"
+                        final_step = f"{replay_summary} · 返工 {last_round['rework_count']} 次"
                 done_rec = await _update_task_fenced(
                     task_id,
                     status=outcome.task_status,
                     progress_pct=outcome.progress_pct,
-                    current_step=outcome.current_step,
+                    current_step=final_step,
                     result_summary=result_summary_preview(summary_text),
                     error_message=outcome.error_message,
                     checkpoint=checkpoint,
@@ -3702,6 +3835,14 @@ class WorkerRunMixin:
                 if not learning_dispatched:
                     learning_dispatched = True
                     if is_committed_success:
+                        if (run_mode == "prod" and self.config.tools.skills.auto_learn
+                                and experience.scope(task_id, checkpoint)):
+                            try:
+                                await self.backend.save_worker_experience(
+                                    task_id, redact=self.config.redact_secrets
+                                )
+                            except Exception:
+                                logger.debug("Worker experience projection unavailable", exc_info=True)
                         try:
                             await self._record_injected_skill_feedback(
                                 record, success=True

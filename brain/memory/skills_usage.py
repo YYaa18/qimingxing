@@ -413,6 +413,73 @@ class SkillsUsageMixin:
                 for row in rows
             ]
 
+    async def save_worker_experience(self, task_id: str, *, redact) -> None:
+        """Project only the authoritative committed task. Retries are idempotent."""
+        from brain.memory.experience_evolution import evolve
+        from brain.memory.worker_transfer import absorb
+        from brain.worker_stages.experience import projection
+
+        async with self._lock:
+            conn = self._ensure_conn()
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT source_session_id, checkpoint_json, finished_at FROM background_tasks "
+                    "WHERE task_id=? AND status='completed' AND finished_at>0", (task_id,)
+                ).fetchone()
+                if not row or not row["source_session_id"]:
+                    return
+                checkpoint = json.loads(row["checkpoint_json"])
+                snapshot = projection(task_id, checkpoint, redact)
+                if not snapshot:
+                    return
+                slug, kind, lessons, used = snapshot
+                scope = (row["source_session_id"], slug, kind)
+                for item in lessons:
+                    lesson = dict(item)
+                    eid = f"{task_id}:{lesson.pop('round')}"
+                    conn.execute(
+                        "INSERT OR IGNORE INTO worker_experiences "
+                        "(experience_id,task_id,session_id,worker_slug,kind,lesson_json,learned_at) VALUES (?,?,?,?,?,?,?)",
+                        (eid, task_id, *scope, json.dumps(lesson, ensure_ascii=False), row["finished_at"]),
+                    )
+                evolve(conn, task_id, checkpoint, scope, lessons, used, redact)
+                absorb(conn, task_id, checkpoint, scope, used, redact, row["finished_at"])
+                for source in used:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO worker_experience_uses(task_id,source_id) "
+                        "SELECT ?,e.experience_id FROM worker_experiences e JOIN background_tasks b ON b.task_id=e.task_id "
+                        "WHERE e.experience_id=? AND e.task_id<>? AND e.session_id=? AND e.worker_slug=? "
+                        "AND e.kind=? AND b.status='completed' AND b.finished_at>0",
+                        (task_id, source, task_id, *scope),
+                    )
+
+    async def list_worker_experiences(self, session_id: str, worker_slug: str, kind: str):
+        from brain.memory.experience_evolution import candidates
+        async with self._lock:
+            return candidates(self._ensure_conn(), (session_id, worker_slug, kind))
+
+    async def worker_routing_history(self, session_id, slugs, include_methods=True):
+        from brain.workers.routing import history
+
+        async with self._lock:
+            return history(self._ensure_conn(), session_id, slugs, include_methods)
+
+    async def list_peer_methods(self, session_id: str, worker_slug: str, kind: str):
+        from brain.memory.worker_transfer import offers
+
+        async with self._lock:
+            return offers(self._ensure_conn(), (session_id, worker_slug, kind))
+
+    async def list_worker_method_skills(
+        self, session_id: str, worker_slug: str, kind: str
+    ) -> List[MemorySkill]:
+        """Read-only scoped catalog. Never exported to the global skill registry."""
+        from brain.worker_stages.experience import procedure
+
+        rows = await self.list_worker_experiences(session_id, worker_slug, kind)
+        return [procedure(row) for row in rows if row["promoted"]]
+
     async def add_work_history(self, record: WorkHistoryRecord) -> WorkHistoryRecord:
         async with self._lock:
             conn = self._ensure_conn()

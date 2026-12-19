@@ -91,7 +91,8 @@ class SpanHandle:
                 merged = dict(span.attributes or {})
                 merged.update(dict(attributes))
                 span.attributes = self._emitter._safe_attributes(merged)
-            span = TraceSpan.model_validate(span.model_dump())
+            # Validate the final fields without serializing an already typed span.
+            span = TraceSpan.model_validate(vars(span))
             self._span = span
             self._emitter._pipeline.put_nowait(span)  # type: ignore[union-attr]
         except Exception:
@@ -125,6 +126,8 @@ class TraceEmitter:
             )
 
     def _safe_text(self, value: Any, limit: int) -> str:
+        if value is None or (isinstance(value, str) and not value):
+            return ""
         try:
             text = str(value or "")
             text = self._app_config.redact_secrets(text)
