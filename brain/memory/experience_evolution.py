@@ -14,7 +14,7 @@ PROMOTED = f"confirmations >= {MIN_CONFIRMATIONS} AND variants >= {MIN_VARIANTS}
 def artifact_digest(hashes):
     if isinstance(hashes, dict):
         return next((v for k, v in hashes.items()
-                     if Path(k).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".svg"}), None)
+                     if k != "execution.json" and Path(k).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".svg"}), None)
     return hashes
 
 

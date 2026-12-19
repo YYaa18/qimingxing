@@ -169,6 +169,12 @@ async def test_worker_repairs_actual_artifact(tmp_path, spec, bad, good, file, m
         assert rounds[0]["issue"] in prompts[1] and len(critics) == 1
         assert "独立执行验收通过" in critics[0] and "返工 1 次" in row.current_step
         assert file in rounds[-1]["sha256"]
+        if spec == PYTHON:
+            receipt = json.loads((Path(row.bundle_path)/"execution.json").read_text())
+            assert receipt["source_sha256"] == rounds[-1]["sha256"]["solution.py"]
+            assert receipt["outputs"] == [{"case":1,"actual":0},{"case":2,"actual":4}]
+            assert "execution.json" in critics[-1] and '"actual": 4' in critics[-1]
+            assert "execution.json" in row.result_summary
         for name, digest in rounds[-1]["sha256"].items():
             path = Path(row.bundle_path) / name
             assert str(path) in row.result_files

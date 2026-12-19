@@ -870,7 +870,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
             from brain.worker_stages.interaction import FORMAT
             delivery_format = FORMAT if "interactions" in delivery_check else FORMATS[delivery_check["kind"]]
             clean_goal += ("\n\n【交付格式】" + delivery_format
-                           + "系统独立执行验收并打包。请勿硬编码答案、调用工具或宣称通过。以下为验收数据。\n"
+                           + "系统在你提交后负责实际隔离执行并打包，Python 每例真实返回值随 execution.json 一并交付。请专注提交产物，勿硬编码、调用工具、代写运行日志或预判运行状态。以下为验收数据。\n"
                            + json.dumps(delivery_check, ensure_ascii=False))
         goal_with_acceptance = clean_goal
         frozen_refs = WorkspaceContextAssembler(self.config, self.backend).normalize_refs(

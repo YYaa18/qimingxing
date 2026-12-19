@@ -118,6 +118,7 @@ async def check_python(code, spec, root, checks):
                "except Exception as exc:\n"
                "    result = json.dumps({'error': type(exc).__name__})\n"
                "print(result)")
+    outputs = []
     for i, case in enumerate(spec["cases"], 1):
         await asyncio.to_thread(payload.write_text, json.dumps([code, case["input"]]), encoding="utf-8")
         run = await engine.execute_argv([exe, "-I", "-B", "-S", "-c", program], policy)
@@ -136,8 +137,11 @@ async def check_python(code, spec, root, checks):
         actual = reply["value"]
         require(matches(actual, case["expected"]),
                 f"样本 {i} 预期 {str(case['expected'])[:100]}，得到 {str(actual)[:100]}")
+        outputs.append({"case": i, "actual": actual})
         checks.append(f"Python 样本 {i}")
-    return {"solution.py": code.encode()}
+    receipt = {"source_sha256": hashlib.sha256(code.encode()).hexdigest(), "outputs": outputs}
+    return {"solution.py": code.encode(),
+            "execution.json": json.dumps(receipt, ensure_ascii=False, allow_nan=False).encode()}
 
 
 async def check_delivery(text, fixture, *, timeout=30, inventory=None):

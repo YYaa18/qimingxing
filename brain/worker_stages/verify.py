@@ -1194,6 +1194,15 @@ async def run_verify_and_rework_stage(
         if replay_result.get("status") == "passed" and replay_key == "delivery_check":
             evidence_text = ("独立执行验收通过：" + "、".join(replay_result["checks"])
                              + "。请核对样本与用户目标、边界、硬编码及其他要求。")
+            if replay_result.get("kind") == "python" and verified_outputs:
+                receipt = verified_outputs.get("execution.json")
+                if receipt:
+                    evidence_text += (
+                        "系统在本轮代码生成后实际执行了隔离样本，以下是本轮 execution.json 回执，"
+                        "与代码一起交付。执行器负责运行，作者不需要另行运行或声称已运行。"
+                        "样本编号按验收输入顺序排列，actual 是真实返回值。核对口径及覆盖范围。\n"
+                        + redact_and_clip(receipt.decode(), redactor, limit=1100)
+                    )
         elif replay_result.get("status") == "passed":
             evidence_text = (
                 "独立 SQLite 隔离回放通过：" + "、".join(replay_result["checks"])

@@ -3380,6 +3380,12 @@ class WorkerRunMixin:
                     base_summary_text = fallback_summary_from_deliverables(
                         base_summary_text, artifact_paths
                     )
+                if outcome.task_status == "completed" and "execution.json" in verified_outputs:
+                    receipt = json.loads(verified_outputs["execution.json"])
+                    base_summary_text = (
+                        f"系统已隔离运行 {len(receipt['outputs'])} 组 Python 样本，全部匹配。"
+                        "逐例结果见 execution.json。\n\n" + base_summary_text
+                    )
                 base_summary_text = with_doc_key_facts(base_summary_text, trace_steps)
                 summary_text = format_outcome_summary(
                     outcome,
