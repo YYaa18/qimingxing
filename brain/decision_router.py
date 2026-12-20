@@ -15,6 +15,15 @@ from brain.config import AppConfig
 
 logger = logging.getLogger("qimingxing.decision")
 
+FALLBACK_STATE_CHARS = 6000
+# Avoid a second request for short messages in optional foreground preflights.
+PREFLIGHT_MIN_TOKENS = 96
+
+
+def preflight_eligible(request: str) -> bool:
+    return len(request) <= FALLBACK_STATE_CHARS and estimate_tokens(request) >= PREFLIGHT_MIN_TOKENS
+
+
 DecisionState = Union[str, Dict[str, Any], List[Dict[str, Any]]]
 
 
@@ -413,7 +422,7 @@ class DecisionRouter:
             '每个问题的答案形如 {"choice": "...", "score": 1, "noul": 0.0, '
             '"confidence": 0.0}。\n'
             f"问题定义：{json.dumps(questions, ensure_ascii=False)}\n\n"
-            f"状态：\n{state_text[:6000]}"
+            f"状态：\n{state_text[:FALLBACK_STATE_CHARS]}"
         )
         try:
             result = await asyncio.wait_for(

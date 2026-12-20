@@ -65,6 +65,7 @@ class WorkerPlan:
     milestones: List[PlanMilestone] = field(default_factory=list)
     discovered_facts: List[str] = field(default_factory=list)
     revision: int = 1
+    proposed_subtasks: Optional[List[Dict[str, Any]]] = field(default=None, repr=False)
 
     @classmethod
     def from_dict(cls, raw: Optional[Dict[str, Any]]) -> Optional["WorkerPlan"]:
@@ -264,6 +265,9 @@ def parse_worker_plan(raw: str, goal_prompt: str) -> Optional[WorkerPlan]:
     plan = WorkerPlan.from_dict(payload)
     if plan is None:
         return None
+    # Transient only. The runner freezes and persists accepted assignments separately.
+    if isinstance(payload.get("subtasks"), list):
+        plan.proposed_subtasks = payload["subtasks"]
     if not plan.goal_summary:
         plan.goal_summary = " ".join(goal_prompt.split())[:160]
     if not plan.acceptance_criteria:
@@ -276,11 +280,23 @@ def build_plan_messages(
     context_text: str = "",
     *,
     now: Optional[_dt.datetime] = None,
+    planning_roles: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, str]]:
+    example = _PLAN_EXAMPLE
+    if planning_roles and len(planning_roles) >= 2:
+        first, second = list(planning_roles)[:2]
+        example = {
+            "routing_reason": "列出各结果真正依赖的输入。若选择单人，说明为什么不能独立核验或协作不划算",
+            "subtasks": [
+                {"id": "first", "worker_slug": first, "goal": "第一项独立结果及核验标准", "depends_on": []},
+                {"id": "second", "worker_slug": second, "goal": "第二项独立结果及核验标准", "depends_on": []},
+            ],
+            **example,
+        }
     user = (
         f"{current_local_time_anchor(now)}\n\n"
         "为下面的后台任务制定执行计划。只输出 JSON，格式示例：\n"
-        f"{json.dumps(_PLAN_EXAMPLE, ensure_ascii=False, indent=2)}\n\n"
+        f"{json.dumps(example, ensure_ascii=False, indent=2)}\n\n"
         "要求：\n"
         "1. milestones 2-4 个，按执行顺序排列，每个都可用工具结果验证；\n"
         "2. acceptance_criteria 2-4 条，必须覆盖用户真正要的交付；\n"

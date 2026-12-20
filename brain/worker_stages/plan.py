@@ -70,9 +70,15 @@ async def create_worker_plan(
         )
         if timeout_sec_override is not None:
             plan_timeout = min(plan_timeout, max(0.05, float(timeout_sec_override)))
+        route = (record.checkpoint or {}).get("routing_v1") or {}
+        roles = route.get("planning_roles") if route.get("task_id") == record.task_id else None
+        messages = build_plan_messages(record.goal_prompt, context_text, planning_roles=roles)
+        if roles:
+            from brain.workers.team import planning_prompt
+            messages[0]["content"] += planning_prompt(route["planning_roles"])
         result = await asyncio.wait_for(
             plan_router.complete_with_tools(
-                build_plan_messages(record.goal_prompt, context_text),
+                messages,
                 [],
                 **plan_kwargs,
             ),
@@ -81,6 +87,9 @@ async def create_worker_plan(
     except Exception:
         logger.warning("Worker planning call failed; continuing without a plan", exc_info=True)
         return None, None
+    if roles and (getattr(result, "refusal", None) or getattr(result, "tool_calls", None)
+                  or getattr(result, "finish_reason", "stop") not in ("stop", "end_turn")):
+        return None, result.usage
     plan = parse_worker_plan(result.content or "", record.goal_prompt)
     if plan is None:
         logger.info("Worker planner returned no parseable plan; continuing without one")

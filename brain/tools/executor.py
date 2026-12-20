@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from brain.context_budget import estimate_tools_tokens
-from brain.context_builder import estimate_tokens
+from brain.decision_router import preflight_eligible
 from brain.context_compactor import (
     ContextTokenTracker,
     compact_messages,
@@ -195,6 +195,10 @@ class _CallOutcome:
 
 async def _analysis_preflight(ctx: ToolExecutionContext, schema: List[Dict[str, Any]]) -> Optional[LLMCompletionResult]:
     """Ask only about self-contained analysis. The normal tool loop retains authority."""
+    # When session evidence can differentiate specialists, let the full Router
+    # select roles instead of short-circuiting to the general Worker.
+    if any(card.get("history") for card in ctx.worker_cards.values()):
+        return None
     router = ctx.analysis_router
     request = ctx.dispatch_input
     if (router is None or ctx.worker_mandate is not None or ctx.forbid_background_handoff
@@ -203,7 +207,7 @@ async def _analysis_preflight(ctx: ToolExecutionContext, schema: List[Dict[str, 
         return None
     # This is a latency guard for the extra request, not a delegation rule.
     # Never classify a partial prompt (DecisionRouter fallback has a 6000-char cap).
-    if estimate_tokens(request) < 96 or len(request) > 6000:
+    if not preflight_eligible(request):
         return None
     try:
         if not router.available:
@@ -215,7 +219,8 @@ async def _analysis_preflight(ctx: ToolExecutionContext, schema: List[Dict[str, 
                 "question": (
                     "仅按本轮判断分工。仅题内数据的多步交叉核算、"
                     "压力测试或规则推演选 independent_analysis。要求对话中展示不限制后台核算。"
-                    "简单问答、追问、依赖历史或外部资料、交互组件、文件操作、禁止后台或不确定选 foreground。"
+                    "有可独立并行的子任务、需要多位助手协作、点名专职助手、执行验证、SQLite 脚本、简单问答、追问、依赖历史或外部资料、交互组件、"
+                    "文件操作、禁止后台或不确定选 foreground，由主模型处理或带验收样本派发。"
                 ),
             }},
             timeout_sec=4.0,
@@ -304,7 +309,8 @@ class ToolExecutor:
         def _resolve_active_schema() -> List[Dict[str, Any]]:
             raw_schema = tools_schema if tools_schema is not None else registry.to_openai_tools()
             if ctx.worker_mandate is None:
-                return raw_schema
+                from brain.workers.team import bind_roles
+                return bind_roles(raw_schema, ctx.worker_cards)
             if ctx.worker_mandate.reasoning_only:
                 return []
             from brain.worker import (
@@ -1192,7 +1198,11 @@ class ToolExecutor:
                         and ctx.worker_mandate is None):
                     receipt = result_meta.get("task_id")
                     if result.ok and receipt and result_meta.get("dispatch_kind") in ("new_subtask", "turn_handoff"):
-                        dispatch_notice = f"已交给后台处理（任务 `{receipt}`）。完成后会通知你。"
+                        helper = result_meta.get("consultant")
+                        note = "已安排另一位助手独立复核，主责助手将汇总结果。" if helper else ""
+                        if result_meta.get("subtask_count"):
+                            note = f"已拆成 {result_meta['subtask_count']} 项，将并行处理、交叉复核后汇总。"
+                        dispatch_notice = f"已交给后台处理（任务 `{receipt}`）。{note}完成后会通知你。"
                     elif result_meta.get("error_kind") == "dispatch_unconfirmed":
                         dispatch_notice = result.output
                     elif result.status in ("denied", "cancelled"):
@@ -1318,7 +1328,7 @@ class ToolExecutor:
                         steered_messages.extend(incoming_steers)
 
             if any(tc.name == "tool_expand" for tc in res.tool_calls):
-                fresh_schema = registry.to_openai_tools()
+                fresh_schema = _resolve_active_schema() if tools_schema is None else registry.to_openai_tools()
                 if tools_schema is None:
                     schema = fresh_schema
                 else:

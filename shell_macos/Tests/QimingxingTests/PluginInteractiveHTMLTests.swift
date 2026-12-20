@@ -6,6 +6,38 @@ import XCTest
 
 @MainActor
 final class PluginInteractiveHTMLTests: XCTestCase {
+    func testCardPreservesAuthoredWidthsEvenForOpposingBars() async throws {
+        guard ProcessInfo.processInfo.environment["QMX_RUN_WEBKIT_ACCEPTANCE"] == "1" else {
+            throw XCTSkip("Set QMX_RUN_WEBKIT_ACCEPTANCE=1 for isolated real-WebKit acceptance")
+        }
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 360, height: 240))
+        let html = QMXInteractiveHTMLDocumentBuilder.buildDocument(
+            cardId: "comparison",
+            bodyHTML: """
+            <style>.track{position:relative;height:20px;width:200px}
+            .track div{position:absolute;top:0;height:12px}</style>
+            <section>
+              <div><div class="track"><div style="right:50%;width:27.5%"></div></div></div>
+              <div><div class="track"><div style="left:50%;width:55%"></div></div></div>
+            </section>
+            <section><div><div class="track"><div style="left:0;width:77%"></div></div></div></section>
+            """,
+            initialDataModelJSON: "{}", isDark: false
+        )
+        view.loadHTMLString(html, baseURL: nil)
+        for _ in 0..<100 {
+            let result = try await view.evaluateJavaScript(
+                "document.readyState === 'complete' ? Array.from(document.querySelectorAll('.track div'), e=>e.offsetWidth) : []"
+            )
+            if let widths = result as? [Int], !widths.isEmpty {
+                XCTAssertEqual(widths, [55, 110, 154])
+                return
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("Timed out loading signed bars")
+    }
+
     func testRealWebKitExecutesCardScriptAndReturnsDeterministicAction() async throws {
         guard ProcessInfo.processInfo.environment["QMX_RUN_WEBKIT_ACCEPTANCE"] == "1" else {
             throw XCTSkip("Set QMX_RUN_WEBKIT_ACCEPTANCE=1 for isolated real-WebKit acceptance")

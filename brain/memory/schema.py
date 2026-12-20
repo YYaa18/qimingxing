@@ -220,6 +220,50 @@ CREATE TABLE IF NOT EXISTS background_tasks (
     finished_at REAL NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_routing_history ON background_tasks(source_session_id,finished_at DESC);
+CREATE INDEX IF NOT EXISTS idx_worker_task_cost ON usage_ledger(session_id,turn_id);
+
+CREATE TABLE IF NOT EXISTS worker_experiences (
+    experience_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES background_tasks(task_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    worker_slug TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    lesson_json TEXT NOT NULL,
+    learned_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_worker_experiences_scope
+    ON worker_experiences(session_id, worker_slug, kind, learned_at DESC);
+
+CREATE TABLE IF NOT EXISTS worker_experience_uses (
+    task_id TEXT NOT NULL REFERENCES background_tasks(task_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES worker_experiences(experience_id) ON DELETE CASCADE,
+    PRIMARY KEY (source_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS worker_experience_events (
+    task_id TEXT NOT NULL REFERENCES background_tasks(task_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES worker_experiences(experience_id) ON DELETE CASCADE,
+    action TEXT NOT NULL CHECK(action IN ('confirm','merge','correct','obsolete')),
+    replacement_id TEXT REFERENCES worker_experiences(experience_id) ON DELETE CASCADE,
+    artifact TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    PRIMARY KEY (source_id,task_id,action)
+);
+CREATE INDEX IF NOT EXISTS idx_worker_experience_events_task ON worker_experience_events(task_id);
+
+CREATE TABLE IF NOT EXISTS worker_experience_transfers (
+    source_id TEXT NOT NULL REFERENCES worker_experiences(experience_id) ON DELETE CASCADE,
+    receiver TEXT NOT NULL,
+    task_id TEXT NOT NULL REFERENCES background_tasks(task_id) ON DELETE CASCADE,
+    outcome TEXT NOT NULL CHECK(outcome IN ('adopted','rejected')),
+    local_id TEXT UNIQUE REFERENCES worker_experiences(experience_id) ON DELETE CASCADE,
+    evidence TEXT NOT NULL,
+    PRIMARY KEY(source_id, receiver)
+);
+CREATE INDEX IF NOT EXISTS idx_worker_transfers_task ON worker_experience_transfers(task_id);
+
 CREATE TABLE IF NOT EXISTS task_inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id TEXT NOT NULL,

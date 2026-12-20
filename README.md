@@ -1,12 +1,22 @@
-# 启明星（Qimingxing）— v2.5.0
+# 启明星（Qimingxing）— v2.6.0
 
-> **v2.5.0** 让前台对话和后台 Worker 协同处理复杂任务。你可以在快捷面板查看派发状态，在工作区跟进进度和交付物。使用说明见 [文档入口](docs/README.md)。
+> **v2.6.0** 支持自主分工、交叉复核和局部重规划。只需说明目标和验收条件，启明星就能判断哪些工作可以同时开展，并复用已验证的成果。[发布说明](docs/releases/release-notes-v2.6.0.md) · [文档入口](docs/README.md)
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
 ---
 
 ## 核心特性
+
+- **多 Worker 协作与动态重规划**
+  - 例如，要求“核对各门店两期净销售变化，再根据下周报价找出预算内最优推广组合”。模型可以分别核算经营指标和推广方案，交叉检查后由主责汇总。无需指定并行。
+  - 可按授权配置分支的数据范围、依赖和替补。复核缺失时可只重试复核，局部错误可调整分工并返工。已通过的分支保留原成果，最终交付仍须独立验收。
+  - 系统按当前会话中的历史质量、费用和技能选择角色。分工取决于任务与可用预算，单人完成也是有效选择。
+
+- **交付验证与经验复用**
+  - 经授权可回放 Python 纯函数、验证 SQLite 事务与撤销、复算 Excel 公式、在浏览器中检查页面和交互，并通过真实截图开展视觉复核。
+  - 本地复算和页面验证分别需要 LibreOffice、Playwright Chromium。视觉复核需要配置视觉模型。环境不可用时会保留未验证状态。
+  - 同一会话的 Worker 可试用彼此的经验，验证后再吸收。子任务样本如需修正，须独立复算，不得覆盖主任务的验收要求。
 
 - **前台对话与后台 Worker**
   - 模型可将独立核算、情景推演等任务交给后台，短追问和交互看板可留在前台。收到任务回执后，快捷面板显示任务状态。
@@ -197,6 +207,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
+- **v2.6.0**　自主拆解、并行分工、局部重规划、交付验证和经验复用。见 [发布说明](docs/releases/release-notes-v2.6.0.md)。
 - **v2.5.0**　新增前后台自主分工、纯推理 Worker、交付复核、持久化恢复和技能发现，改进快捷面板高度与内容展示。见 [版本差异](https://github.com/YYaa18/qimingxing/compare/v2.4.0...v2.5.0)。
 - **v2.4.0**：长程任务商业评测标准（QMX-LTQ）与 L3 套件、无损引用归档 + API 真实 Token 锚定 + 三层有效预算、7 项极致 KV-Cache 引擎、多后端联网检索（DeepSeek + Tavily）、双模式 Excel 公式验收、任务结果展示原生重构，以及事件触发器/连接器目录与弹性网关。详见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
 - **v2.3.0**：脉络（Veins）知识图谱工作区、活文档与智能表深度升级、全局自定义原生控件、交互式 UI Surface 与实机验收精修。详见 [docs/releases/release-notes-v2.3.0.md](docs/releases/release-notes-v2.3.0.md)。

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from brain.prompts import current_local_time_anchor
+from brain.workers.team import SCHEMA as TEAM_SCHEMA
 from brain.tools.base import (
     Tool,
     ToolExecutionContext,
@@ -78,6 +79,51 @@ class TaskDispatchTool(Tool):
                     "不要写分步步骤、工具名或参数配方，具体工具由 Worker 选择"
                 ),
             },
+            "delivery_check": {
+                "type": "object", "additionalProperties": False,
+                "description": (
+                    "用户授权隔离验证时，packs=[] 和 include_request=true 放在派发顶层，不得放入 delivery_check。先独立给定验收数据。"
+                    "python 纯函数 solve(data) 只传 kind 与 cases（1–8 组，逐项从原始输入独立复算各输出字段，勿将中间值与最终值混用）；input 直接是 data 值，expected 直接是返回值，严禁擅自加对象外壳。列表求和示例 cases=[{\"input\":[2,3],\"expected\":5}]。explore 仅限 HTML。excel 公式复算填 expected 和变更 variations，"
+                    "键用 Sheet!B2；html 离线页面填初始必显文字 required_text，用户允许交互验证时增加 interactions，系统会将各视图的页面截图送至视觉模型评审。与 sqlite_replay 互斥。"
+                ),
+                "properties": {
+                    "kind": {"type": "string", "enum": ["python", "excel", "html"]},
+                    "cases": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "properties": {
+                        "input": {}, "expected": {}}, "required": ["input", "expected"]}},
+                    "expected": {"type": "object"},
+                    "variations": {"type": "array", "items": {"type": "object", "properties": {
+                        "inputs": {"type": "object"}, "expected": {"type": "object"}}}},
+                    "required_text": {"type": "array", "items": {"type": "string"}},
+                    "explore": {"type": "boolean", "description": "交互验收默认由 Worker 追加探索测试。用户只允许指定步骤时设 false。"},
+                    "interactions": {
+                        "type": "array",
+                        "description": "按需求设计 1–12 步真实操作，含正常、异常和恢复。target 是控件 id，不带 #。"
+                        "expect 为输出元素 id 到完整可见文字的映射，null 表示消失。每次断言须有变化。"
+                        "填值或选择后若还需提交，可省略该步 expect。select 使用选项值，press 如 Enter。",
+                        "items": {"type": "object", "properties": {
+                            "action": {"type": "string", "enum": ["click", "fill", "select", "press"]},
+                            "target": {"type": "string"}, "value": {"type": "string"},
+                            "expect": {"type": "object"},
+                        }, "required": ["action", "target"]},
+                    },
+                }, "required": ["kind"],
+            },
+            "sqlite_replay": {
+                "type": "object",
+                "description": (
+                    "用户允许隔离验证单表 SQLite 正向与撤销脚本时使用。只传模拟数据，"
+                    "packs=[]、include_request=true。按目标先独立给定预期，首列唯一，"
+                    "before/after 为同序行数组，1–8 行，仅字符串、整数或 null。禁止执行时勿用。"
+                ),
+                "properties": {
+                    "table": {"type": "string"},
+                    "columns": {"type": "array", "items": {"type": "string"}},
+                    "before": {"type": "array", "items": {"type": "array", "items": {}}},
+                    "after": {"type": "array", "items": {"type": "array", "items": {}}},
+                },
+                "required": ["table", "columns", "before", "after"],
+                "additionalProperties": False,
+            },
             "include_request": {
                 "type": "boolean",
                 "description": "纯推理时附上本轮用户原文用于精确复核，免抄数据。不含历史或附件。",
@@ -108,9 +154,13 @@ class TaskDispatchTool(Tool):
             "worker_slug": {
                 "type": "string",
                 "description": (
-                    "纯推理使用 general，不选择要求外部来源的调研员。其他任务可选专职代理 slug（如 research_analyst / doc_secretary / sheet_architect / code_craftsman / browser_scout 或自定义 slug）"
+                    "根据本轮 Worker 分工证据选主责，未匹配用 general。纯推理不选必须联网的调研员。可选专职代理 slug（如 research_analyst / doc_secretary / sheet_architect / code_craftsman / browser_scout 或自定义 slug）"
                 ),
             },
+            "subtasks": TEAM_SCHEMA,
+            "consultant": {"type":"string", "description":"可选。互补复核 Worker 的 slug，不能与主责相同。仅推理，不能操作工具。"},
+            "consult_goal": {"type":"string", "description":"协作者独立分析的具体部分，主责将综合其意见。", "maxLength":500},
+            "routing_reason": {"type":"string", "description":"简述主责与可选协作者的选择依据，勿重复用户内容。"},
             "profile_id": {
                 "type": "string",
                 "description": (
@@ -196,7 +246,37 @@ class TaskDispatchTool(Tool):
         ]
         if len(clean_packs) != len(packs):
             return ToolResult(ok=False, output="包含未知能力包，请核对后重试", status="error")
+        handoff_turn = bool(arguments.get("handoff_turn") is True)
         reasoning_only = not clean_packs
+        if ctx.delivery_check_required and "delivery_check" not in arguments:
+            return ToolResult(ok=False, status="blocked", output="重试时请保留独立验收数据")
+        if "delivery_check" in arguments:
+            from brain.worker_stages.delivery_check import freeze_delivery
+            ctx.delivery_check_required = True
+            spec = arguments["delivery_check"]
+            if isinstance(spec, dict) and "interactions" in spec:
+                ctx.interactions_required = True
+            elif ctx.interactions_required:
+                return ToolResult(ok=False, status="blocked", output="重试时请保留页面交互验收")
+            if ("sqlite_replay" in arguments or not reasoning_only or handoff_turn
+                    or arguments.get("include_request") is not True):
+                return ToolResult(ok=False, status="blocked", output="请独立派发，空能力包并引用本轮原文")
+            try:
+                delivery = freeze_delivery(arguments["delivery_check"])
+            except ValueError as exc:
+                return ToolResult(ok=False, status="error", output=f"请修正验收数据：{exc}")
+        if ctx.sqlite_replay_required and "sqlite_replay" not in arguments:
+            return ToolResult(ok=False, status="blocked", output="不能在重试时移除已要求的隔离回放，请修正样本")
+        if "sqlite_replay" in arguments:
+            from brain.worker_stages.sqlite_replay import freeze_fixture
+
+            ctx.sqlite_replay_required = True
+            if not reasoning_only or handoff_turn or arguments.get("include_request") is not True:
+                return ToolResult(ok=False, status="blocked", output="隔离回放需独立派发、空能力包和本轮原文")
+            try:
+                fixture = freeze_fixture(arguments["sqlite_replay"])
+            except ValueError as exc:
+                return ToolResult(ok=False, status="error", output=f"请修正模拟验收数据：{exc}")
         if arguments.get("include_request") is True:
             if not reasoning_only or not ctx.dispatch_input or ctx.worker_mandate is not None:
                 return ToolResult(ok=False, output="仅前台纯推理派发可引用当轮原文", status="error")
@@ -233,7 +313,6 @@ class TaskDispatchTool(Tool):
                 summary="live 模式缺少域名白名单",
                 status="error",
             )
-        handoff_turn = bool(arguments.get("handoff_turn") is True)
         mandate = {
             "origin": "router_escalated" if handoff_turn else "explicit_user",
             "dispatch_kind": "turn_handoff" if handoff_turn else "new_subtask",
@@ -257,6 +336,16 @@ class TaskDispatchTool(Tool):
                     ok=False, status="blocked", summary="专职助手需要外部来源",
                     output="该助手要求真实来源链接。仅核算用户提供的数据请改用 general 和 packs=[]，不要新增联网权限。",
                 )
+        from brain.workers.routing import selection
+        try:
+            routing = selection(runner, ctx, arguments, worker_slug, clean_packs, handoff_turn)
+        except ValueError as exc:
+            return ToolResult(ok=False, status="blocked", output=str(exc))
+        if "delivery_check" in arguments:
+            from brain.worker_stages.replan import check_draft
+            issue = await check_draft(ctx, delivery)
+            if issue or ctx.cancel_event.is_set():
+                return ToolResult(ok=False, status="blocked", output=issue or "任务已取消，未派发")
         from brain.autonomy_flags import durable_hub_turn_mode
 
         turn_runtime = getattr(ctx, "turn_runtime", None)
@@ -335,6 +424,12 @@ class TaskDispatchTool(Tool):
             submit_kwargs["origin_turn_id"] = ctx.turn_id
         if inherited_skills:
             submit_kwargs["selected_skill_ids"] = inherited_skills
+        if "sqlite_replay" in arguments:
+            submit_kwargs["sqlite_replay"] = fixture
+        if "delivery_check" in arguments:
+            submit_kwargs["delivery_check"] = delivery
+        if routing:
+            submit_kwargs["routing"] = routing
         record = await runner.submit(**submit_kwargs)
         task_id = str(getattr(record, "task_id", "") or "").strip()
         # A transport response alone cannot prove a durable dispatch.
@@ -352,16 +447,27 @@ class TaskDispatchTool(Tool):
                 output="无法确认后台任务回执，请先查任务列表，不要重复提交或声称派发成功。",
                 metadata={"error_kind": "dispatch_unconfirmed"},
             )
+        ctx.sqlite_replay_required = False
+        ctx.delivery_check_required = False
+        ctx.draft_inputs = None
+        ctx.interactions_required = False
+        scope = f"能力包: {', '.join(clean_packs) or '纯推理'}"
+        steps = submit_kwargs.get("delivery_check", {}).get("interactions")
+        if steps:
+            scope = f"将在四种视图中分别执行 {len(steps)} 步离线交互验收"
         return ToolResult(
             ok=True,
             output=(
                 f"已派发隔离 Worker 任务 `{record.task_id}`（{record.title}），"
-                f"能力包: {', '.join(clean_packs) or '纯推理'}。完成后会汇报摘要与 Ref。"
+                f"{scope}。完成后会汇报摘要与 Ref。"
             ),
             summary=f"已派发 Worker {record.task_id}",
             status="ok",
             metadata={
                 "task_id": record.task_id,
+                "worker_slug": worker_slug,
+                "consultant": (routing or {}).get("consultant", ""),
+                "subtask_count": len((routing or {}).get("subtasks", [])),
                 "dispatch_kind": "new_subtask",
                 "packs": clean_packs,
             },
