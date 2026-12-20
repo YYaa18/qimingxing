@@ -23,13 +23,12 @@ async def consult(*, runner, record, checkpoint, messages, profile_name, budget,
             raise asyncio.CancelledError
         route["status"] = state
         patch = {"routing_v1": dict(route)}
-        if state == "received":
-            policy = dict(checkpoint.get("worker_policy_v1") or {})
-            policy["budget"] = budget.to_snapshot(phase="execute")
-            patch["worker_policy_v1"] = policy
+        policy = dict(checkpoint.get("worker_policy_v1") or {})
+        policy["budget"] = budget.to_snapshot(phase="execute")
+        patch["worker_policy_v1"] = policy
         row = await update(record.task_id, checkpoint=await merge(patch), current_step=label)
         if (not row or row.finished_at or row.status != "running"
-                or (row.checkpoint or {}).get("routing_v1") != route):
+                or any((row.checkpoint or {}).get(k) != v for k, v in patch.items())):
             raise RuntimeError("未能确认协作状态")
         checkpoint.update(patch)
         await runner._emit_status(row)
@@ -43,6 +42,11 @@ async def consult(*, runner, record, checkpoint, messages, profile_name, budget,
                   or worker_budget_rejection(restriction, [], profile=profile))
         if reason:
             raise RuntimeError(reason)
+        if budget.remaining_steps() <= 1:
+            raise RuntimeError("需保留主责执行步数")
+        if cancel.is_set() or not await lease():
+            raise asyncio.CancelledError
+        budget.record_step_used()
         await save("running", f"{advisor.identity.name} 正在独立复核…")
         router = pinned_router(network_restricted_router(runner.llm_router, restriction, ref))
         if cancel.is_set() or not await lease():

@@ -96,7 +96,7 @@ async def test_evidence_reaches_router_and_selected_pair():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode",["ok","budget","cancel","lease","pending_receipt","refusal","recovery"])
+@pytest.mark.parametrize("mode",["ok","budget","cancel","lease","pending_receipt","refusal","recovery","last_step"])
 async def test_consultation_budget_lease_receipt_and_replay(mode):
     adviser=spec("reviewer")
     cp=dict(worker_slug="finance",routing_v1=dict(task_id="T",lead="finance",consultant="reviewer",
@@ -108,7 +108,7 @@ async def test_consultation_budget_lease_receipt_and_replay(mode):
             content="需要考虑行内负数",usage=usage,refusal="no" if mode=="refusal" else "")))
     runner=SimpleNamespace(config=AppConfig(),llm_router=llm,_emit_status=AsyncMock(),_record_bg_usage=AsyncMock())
     mandate=WorkerMandate(max_cost_cny=0 if mode=="budget" else 1)
-    budget=TaskBudgetManager(mandate=mandate,max_steps=4,timeout_sec=60)
+    budget=TaskBudgetManager(mandate=mandate,max_steps=1 if mode=="last_step" else 4,timeout_sec=60)
     messages=[{"role":"user","content":"原文"}]
     cancel=asyncio.Event()
     if mode=="cancel":
@@ -135,7 +135,10 @@ async def test_consultation_budget_lease_receipt_and_replay(mode):
     expected=int(mode in ("ok","refusal"))
     assert llm.complete_with_tools.await_count==runner._record_bg_usage.await_count==expected
     assert budget.spent_cny()==.25*expected
+    if mode=="last_step":
+        assert budget.used_steps == 0
     if expected:
+        assert budget.used_steps == cp["worker_policy_v1"]["budget"]["used_steps"] == 1
         assert llm.complete_with_tools.await_args.kwargs["tools"]==[]
 
 

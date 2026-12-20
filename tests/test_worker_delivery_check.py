@@ -329,3 +329,22 @@ async def test_visual_critic_fail_closed_and_billing(fault):
         charge.assert_not_awaited()
     else:
         charge.assert_awaited_once_with(usage)
+
+
+def test_checked_publication_resumes_without_clobbering_or_following_links(tmp_path):
+    from brain.worker_runner import _publish_checked_file
+
+    code, receipt = tmp_path / "solution.py", tmp_path / "execution.json"
+    _publish_checked_file(code, b"first")
+    inode = code.stat().st_ino
+    _publish_checked_file(code, b"first")
+    _publish_checked_file(receipt, b"second")
+    assert code.stat().st_ino == inode and receipt.read_bytes() == b"second"
+    with pytest.raises(FileExistsError):
+        _publish_checked_file(code, b"other")
+    assert code.read_bytes() == b"first"
+    link = tmp_path / "link"
+    link.symlink_to(code)
+    with pytest.raises(FileExistsError):
+        _publish_checked_file(link, b"first")
+    assert not list(tmp_path.glob(".checked-*"))

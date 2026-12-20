@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import re
+import stat
+import tempfile
 import time
 import uuid
 from dataclasses import replace
@@ -126,9 +128,24 @@ from brain.plugins.scope import serialize_scope_set
 
 
 def _publish_checked_file(path: Path, payload: bytes) -> None:
-    """Only write a new verifier-owned file, never follow an existing link."""
-    with path.open("xb") as stream:
-        stream.write(payload)
+    """Publish atomically without overwriting another file, including on recovery."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".checked-") as tmp:
+        tmp.write(payload)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            # A crash can leave a complete file before the terminal receipt.
+            # Never open a link, FIFO or device as the previous delivery.
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as existing:
+                info = os.fstat(existing.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_size != len(payload)
+                        or existing.read(len(payload) + 1) != payload):
+                    raise
 
 
 class WorkerRunMixin:
