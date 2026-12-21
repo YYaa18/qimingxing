@@ -585,7 +585,7 @@ async def verify_semantic(
             effective_timeout = max(effective_timeout, 90.0)
 
         critic_goal_budget = _profile_goal_char_budget(prof)
-        delivered = (summary or "") if full_text_delivery else (summary or "")[:2500]
+        delivered = summary or ""
         if full_text_delivery:
             critic_goal_budget -= len(delivered)
             if critic_goal_budget < 1:
@@ -594,6 +594,15 @@ async def verify_semantic(
                     error="delivery_exceeds_verifier_context", usage=total_usage,
                     usage_recorded=usage_via_callback,
                 ), degraded=True)
+        elif len(delivered) > 2500:
+            # A chat answer (no artifacts) is the deliverable itself. Cutting it
+            # at a fixed 2500 chars trimmed URLs in half and dropped the closing
+            # statements, so the critic rejected complete deliveries. Only trim
+            # when the text would starve the goal within the critic budget, and
+            # mark the cut so the tail is not read as a broken link.
+            max_delivered = max(2500, critic_goal_budget - len(goal_full) - 4000)
+            if len(delivered) > max_delivered:
+                delivered = delivered[:max_delivered] + "\n…（正文过长，以下已截断）"
         goal_segments = _split_goal_segments(goal_full, critic_goal_budget)
         if len(goal_segments) > 6:
             return _finish(SemanticVerdict(
@@ -647,7 +656,9 @@ async def verify_semantic(
                 "纯文本分析以回答本身为交付物，按原始输入独立复算总数、单位、分母和临界条件，核对修订前后及缺失值。"
                 "指出具体不符项和依据，不因没有文件、未调用工具或等价措辞打回。涉及事务时检查缺行、失败回滚、重复执行、撤销时能否恢复原始空值及非零值。"
                 "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
-                "只有确定性检查已报错、执行证据不足或总结与可见证据矛盾时才判未通过。\n"
+                "执行证据记录是压缩节选（URL 可能缩写为 …、工具输出被截断），不得仅因证据节选被压缩或缩写就判未通过，"
+                "应依据最终总结与产物预览核对结论；"
+                "只有确定性检查已报错、关键结论在可见证据中无任何支撑或总结与可见证据矛盾时才判未通过。\n"
                 '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
                 f"{lesson_request}{review_request}"
                 f"{seg_header}\n{segment}\n\n"
