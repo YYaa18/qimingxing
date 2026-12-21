@@ -795,9 +795,10 @@ class MultiSearchProvider(SearchProvider):
                 last_exc = exc
                 if idx + 1 < len(order):
                     logger.warning(
-                        "web_search backend '%s' failed (%s); falling back to '%s'",
+                        "web_search backend '%s' failed (%s: %s); falling back to '%s'",
                         name,
                         type(exc).__name__,
+                        str(exc)[:300],
                         order[idx + 1],
                     )
         assert last_exc is not None
@@ -834,9 +835,10 @@ class MultiSearchProvider(SearchProvider):
                     )
                 elif idx + 1 < len(order):
                     logger.warning(
-                        "web_fetch backend '%s' failed (%s); trying '%s'",
+                        "web_fetch backend '%s' failed (%s: %s); trying '%s'",
                         name,
                         type(exc).__name__,
+                        str(exc)[:300],
                         order[idx + 1],
                     )
         assert last_exc is not None
