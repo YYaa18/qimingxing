@@ -893,9 +893,12 @@ final class WorkspaceStore: ObservableObject {
             let sandboxUsed: Bool? = task.sandboxUsed ? true : nil
             let verificationStatus = task.verificationStatus.isEmpty ? nil : task.verificationStatus
             let verificationIssues = task.verificationIssues.isEmpty ? nil : task.verificationIssues
+            let trimmedFullBody = task.resultBody.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fullResultBody: String? = trimmedFullBody.isEmpty ? nil : trimmedFullBody
             if let existing,
                existing.title == task.title,
                existing.body == body,
+               existing.resultBody == fullResultBody,
                existing.status == task.status,
                existing.progress == task.progressPct,
                existing.path == task.artifactPath,
@@ -933,7 +936,8 @@ final class WorkspaceStore: ObservableObject {
                 blockReason: blockReason,
                 watchdogReason: watchdogReason,
                 verificationStatus: verificationStatus,
-                verificationIssues: verificationIssues
+                verificationIssues: verificationIssues,
+                resultBody: fullResultBody
             ))
         }
     }

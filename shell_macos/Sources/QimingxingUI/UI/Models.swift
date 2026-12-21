@@ -121,6 +121,7 @@ struct BackgroundTaskItem: Identifiable, Equatable, Sendable {
     var triggerProvenance: TriggerProvenanceInfo? = nil
     var pendingApproval: AsyncParkedApprovalInfo? = nil
     var originTurnID: String = ""
+    var resultBody: String = ""
 
     var dispatchLabel: String {
         switch status {

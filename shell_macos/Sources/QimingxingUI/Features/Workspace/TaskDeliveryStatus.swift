@@ -214,7 +214,10 @@ struct TaskDeliveryAssessment: Equatable {
 
     /// Copy / export formatter that NEVER silently drops draft/failure warnings.
     static func copyableConclusionText(for item: WorkspaceItem, deliverableCount: Int = 0) -> String {
-        let body = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullBody = item.resultBody?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let body = fullBody.isEmpty
+            ? item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            : fullBody
         guard !body.isEmpty else { return "" }
         let assessment = assess(item, deliverableCount: deliverableCount)
         guard assessment.isDraft else { return body }

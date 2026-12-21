@@ -2571,6 +2571,11 @@
           "title": "Result Media",
           "type": "array"
         },
+        "result_body": {
+          "default": "",
+          "title": "Result Body",
+          "type": "string"
+        },
         "wiki_topic_path": {
           "default": "",
           "title": "Wiki Topic Path",
@@ -2639,6 +2644,11 @@
         "result_summary": {
           "default": "",
           "title": "Result Summary",
+          "type": "string"
+        },
+        "result_body": {
+          "default": "",
+          "title": "Result Body",
           "type": "string"
         },
         "artifact_path": {
