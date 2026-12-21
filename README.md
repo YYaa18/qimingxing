@@ -1,6 +1,6 @@
 # 启明星（Qimingxing）— v2.7.0
 
-> **v2.7.0** 启明星可以在动手前从原始需求推导验收标准，在交付前独立复核汇总结果，并从已验证的任务中提炼可复用的技能。[核心特性](#核心特性) · [文档入口](docs/README.md)
+> **v2.7.0** 启明星可以在动手前从原始需求推导验收标准，在交付前独立复核汇总结果，并从已验证的任务中提炼可复用的技能。[发布说明](docs/releases/release-notes-v2.7.0.md) · [文档入口](docs/README.md)
 
 原生 macOS AI 桌面助手与双核本地协同工作台（**Live Document 活文档 + AI Smart Table 智能表格**）。采用 **晨雾暖纸 + 拂晓深靛**（Stitch DESIGN_V2）视觉体系、Protocol v1.0 **12/12 全量 macOS Host Capabilities** 原生桥接、双 Surface（`live_doc` / `live_sheet`）协同协议，以及完全本地化的三层长期记忆与沙箱计算引擎。
 
@@ -216,7 +216,7 @@ cd shell_macos && swift test
 
 ## 版本历史
 
-- **v2.7.0**　新增任务前验收标准生成、汇总结果独立复核与局部返工，以及基于验收证据的自主复盘、技能生成和同会话复用。
+- **v2.7.0**　新增任务前验收标准生成、汇总结果独立复核与局部返工，以及基于验收证据的自主复盘、技能生成和同会话复用。见 [发布说明](docs/releases/release-notes-v2.7.0.md)。
 - **v2.6.0**　自主拆解、并行分工、局部重规划、交付验证和经验复用。见 [发布说明](docs/releases/release-notes-v2.6.0.md)。
 - **v2.5.0**　新增前后台自主分工、纯推理 Worker、交付复核、持久化恢复和技能发现，改进快捷面板高度与内容展示。见 [版本差异](https://github.com/YYaa18/qimingxing/compare/v2.4.0...v2.5.0)。
 - **v2.4.0**：长程任务商业评测标准（QMX-LTQ）与 L3 套件、无损引用归档 + API 真实 Token 锚定 + 三层有效预算、7 项极致 KV-Cache 引擎、多后端联网检索（DeepSeek + Tavily）、双模式 Excel 公式验收、任务结果展示原生重构，以及事件触发器/连接器目录与弹性网关。详见 [docs/releases/release-notes-v2.4.0.md](docs/releases/release-notes-v2.4.0.md)。
