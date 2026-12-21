@@ -2652,28 +2652,77 @@ class WorkerRunMixin:
                     except Exception:
                         logger.debug("Worker experience recall unavailable", exc_info=True)
 
-                if (context_checkpoint.get("routing_v1") or {}).get("team"):
-                    from brain.worker_stages.parallel import collaborate
+                def _delivery_body(summary_text, artifact_paths, *, complete):
+                    """Build the same user-facing text for team acceptance and publication."""
+                    base_summary_text = clean_result_narration(summary_text)
+                    if complete:
+                        base_summary_text = fallback_summary_from_deliverables(
+                            base_summary_text, artifact_paths
+                        )
+                    if complete and "execution.json" in verified_outputs:
+                        receipt = json.loads(verified_outputs["execution.json"])
+                        base_summary_text = (
+                            f"系统已隔离运行 {len(receipt['outputs'])} 组 Python 样本，全部匹配。"
+                            "逐例结果见 execution.json。\n\n" + base_summary_text
+                        )
+                    if complete and "boundary.json" in verified_outputs:
+                        count = len(json.loads(verified_outputs["boundary.json"])["outputs"])
+                        base_summary_text = (
+                            f"另有 {count} 组独立边界样本通过，见 boundary.json。\n" + base_summary_text
+                        )
+                    base_summary_text = with_doc_key_facts(base_summary_text, trace_steps)
+                    return base_summary_text
 
-                    team_span = _start_span(
-                        phase="execute", component="worker:parallel", summary="并行分工与交叉复核",
-                        attributes={"branches": len(context_checkpoint["routing_v1"]["team"]["nodes"])},
-                    )
-                    verified_team = False
+                team_review = None
+                review_route = context_checkpoint.get("routing_v1") or {}
+                if review_route.get("team") or review_route.get("original_request"):
+                    from brain.worker_stages.acceptance import prepare
+                    from brain.worker_stages.final_review import audit
+                    if any(r.get("status") == "pending" for r in context_checkpoint.get("final_reviews_v1", [])):
+                        raise RuntimeError("终验调用缺少回执，停止自动重放")
+                    common = dict(runner=self, record=record, checkpoint=context_checkpoint,
+                                  budget=budget_manager, usages=usages, lease=_ensure_exec_lease_active,
+                                  cancel=cancel_ev, merge=_checkpoint_with, update=_update_task_fenced)
+                    design_span = _start_span(phase="router", component="router:acceptance",
+                                              summary="按原始需求设计验收标准")
+                    standards = None
                     try:
-                        await collaborate(
-                            runner=self, record=record, checkpoint=context_checkpoint, messages=messages,
-                            profile_name=profile_name, budget=budget_manager, usages=usages,
-                            lease=_ensure_exec_lease_active, cancel=cancel_ev, merge=_checkpoint_with,
-                            update=_update_task_fenced,
-                        )
-                        verified_team = True
+                        standards = await prepare(**common)
+                        checkpoint["acceptance_v1"] = standards
                     finally:
-                        finish_trace_span(
-                            self.config, team_span, outcome="ok" if verified_team else "error",
-                            summary="分支全部通过" if verified_team else "分支未全部通过",
+                        finish_trace_span(self.config, design_span, outcome="ok" if standards else "error",
+                                          summary="已冻结验收标准" if standards else "未能确认验收标准")
+                    if review_route.get("team"):
+                        from brain.worker_stages.parallel import collaborate
+
+                        team_span = _start_span(
+                            phase="execute", component="worker:parallel", summary="并行分工与交叉复核",
+                            attributes={"branches": len(context_checkpoint["routing_v1"]["team"]["nodes"])},
                         )
-                    checkpoint["parallel_v1"] = context_checkpoint["parallel_v1"]
+                        verified_team = False
+                        try:
+                            await collaborate(**common, messages=messages, profile_name=profile_name)
+                            verified_team = True
+                        finally:
+                            finish_trace_span(
+                                self.config, team_span, outcome="ok" if verified_team else "error",
+                                summary="分支全部通过" if verified_team else "分支未全部通过",
+                            )
+                        checkpoint["parallel_v1"] = context_checkpoint["parallel_v1"]
+
+                    async def team_review(*, repair=None, **kwargs):
+                        if repair:
+                            return await collaborate(**common, messages=messages,
+                                                     profile_name=profile_name, repair=repair)
+                        from brain.worker_verifier import build_artifact_previews
+
+                        paths = kwargs.pop("paths")
+                        kwargs["answer"] = self.config.redact_secrets(
+                            _delivery_body(kwargs["answer"], paths, complete=True)
+                        ).strip()
+                        if paths:
+                            kwargs["evidence"]["artifact_previews"] = build_artifact_previews(paths)
+                        return await audit(**common, **kwargs)
 
                 if (context_checkpoint.get("routing_v1") or {}).get("consultant"):
                     from brain.worker_stages.consult import consult
@@ -2698,6 +2747,18 @@ class WorkerRunMixin:
                             summary="已接收协作意见" if received else "未取得协作意见",
                         )
                     checkpoint["routing_v1"] = context_checkpoint["routing_v1"]
+
+                if getattr(self, "skill_manager", None) is not None:
+                    from brain.worker_stages import reflection
+                    try:
+                        await reflection.recall(
+                            runner=self, record=record, checkpoint=context_checkpoint,
+                            messages=messages, budget=budget_manager, usages=usages,
+                            lease=_ensure_exec_lease_active, cancel=cancel_ev,
+                            merge=_checkpoint_with, update=_update_task_fenced,
+                        )
+                    except Exception:
+                        logger.debug("Scoped method unavailable", exc_info=True)
 
                 context_checkpoint["worker_authority_v1"] = current_authority
                 checkpoint["worker_authority_v1"] = current_authority
@@ -3174,6 +3235,7 @@ class WorkerRunMixin:
                         verify_record = copy.copy(record)
                         verify_record.goal_prompt = verify_goal
                     verify_stage = await run_verify_and_rework_stage(
+                        team_review=team_review,
                         verified_outputs=verified_outputs,
                         experience_candidates=experience_candidates,
                         record=verify_record,
@@ -3373,6 +3435,24 @@ class WorkerRunMixin:
                     if not outcome_reason:
                         outcome_reason = overflow_note
 
+                # Only publish the exact team body accepted by this task's latest review.
+                accepted_body = None
+                if team_review and verify_ok:
+                    from brain.worker_stages.final_review import digest
+
+                    accepted_body = self.config.redact_secrets(
+                        _delivery_body(summary_text, artifact_paths, complete=True)
+                    ).strip()
+                    reviews = live_pre_cp.get("final_reviews_v1") or []
+                    if (not reviews or reviews[-1].get("status") != "passed"
+                            or live_pre_cp.get("acceptance_v1") != standards
+                            or reviews[-1].get("standards_sha256") != standards["sha256"]
+                            or reviews[-1].get("answer_sha256") != digest(accepted_body)):
+                        verify_ok = False
+                        verification_status = "unverified"
+                        outcome_reason = "最终交付与独立验收回执不符"
+                        verify_issues.append(outcome_reason)
+
                 # W1.4 / T11: Check cancel preemption before finalizing outcome.
                 preempted_cancelled = cancel_ev.is_set() or (
                     latest_pre_commit is not None
@@ -3392,18 +3472,12 @@ class WorkerRunMixin:
                     redactor=self.config.redact_secrets,
                 )
 
-                base_summary_text = clean_result_narration(summary_text)
-                if outcome.task_status == "completed":
-                    base_summary_text = fallback_summary_from_deliverables(
-                        base_summary_text, artifact_paths
+                if accepted_body is not None and outcome.task_status == "completed":
+                    base_summary_text = accepted_body
+                else:
+                    base_summary_text = _delivery_body(
+                        summary_text, artifact_paths, complete=outcome.task_status == "completed"
                     )
-                if outcome.task_status == "completed" and "execution.json" in verified_outputs:
-                    receipt = json.loads(verified_outputs["execution.json"])
-                    base_summary_text = (
-                        f"系统已隔离运行 {len(receipt['outputs'])} 组 Python 样本，全部匹配。"
-                        "逐例结果见 execution.json。\n\n" + base_summary_text
-                    )
-                base_summary_text = with_doc_key_facts(base_summary_text, trace_steps)
                 summary_text = format_outcome_summary(
                     outcome,
                     base_summary_text,
@@ -3857,6 +3931,15 @@ class WorkerRunMixin:
                 )
                 if not learning_dispatched:
                     learning_dispatched = True
+                    if (run_mode == "prod" and self.config.tools.skills.auto_learn
+                            and not cancel_ev.is_set() and (is_committed_success or
+                                (committed_terminal_status == "failed" and outcome.verification == "rejected"))):
+                        schedule = getattr(getattr(self, "skill_manager", None), "schedule_worker_reflection", None)
+                        if callable(schedule):
+                            try:
+                                schedule(self, task_id, budget_manager, summary_text)
+                            except Exception:
+                                logger.debug("Worker reflection scheduling failed", exc_info=True)
                     if is_committed_success:
                         if (run_mode == "prod" and self.config.tools.skills.auto_learn
                                 and experience.scope(task_id, checkpoint)):

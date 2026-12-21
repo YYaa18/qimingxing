@@ -211,6 +211,24 @@ class SkillManager:
             return True
         return False
 
+    def schedule_worker_reflection(self, runner, task_id, budget, summary):
+        """Run off the delivery path, sharing the existing bounded learner lifecycle."""
+        from brain.worker_stages.reflection import learn
+
+        async def run():
+            async with self._lock:
+                try:
+                    await learn(runner, task_id, budget, summary)
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+                except Exception:
+                    logger.debug("Worker reflection unavailable", exc_info=True)
+
+        task = asyncio.create_task(run(), name=f"reflect-{task_id}")
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
     def schedule_learn_from_trace(
         self,
         *,
