@@ -746,9 +746,13 @@ async def verify_semantic(
                 {"role": "user", "content": prompt}
             ]
             deadline = time.monotonic() + effective_timeout
-            max_tool_rounds = 4
+            max_tool_rounds = 6
+            max_forced_tool_recoveries = 2
+            forced_tool_recoveries = 0
+            final_reminder_sent = False
             result = None
-            for round_idx in range(max_tool_rounds + 1):
+            round_idx = 0
+            while True:
                 if round_idx > 0 and callable(budget_check):
                     round_budget_rej = budget_check(prof)
                     if round_budget_rej:
@@ -759,11 +763,21 @@ async def verify_semantic(
                             rework_hint="", error=safe_rej, usage=total_usage,
                             usage_recorded=usage_via_callback,
                         ), degraded=True)
-                active_tools = (
-                    critic_tools
-                    if (use_index_view and round_idx < max_tool_rounds)
-                    else []
-                )
+                tool_phase = bool(use_index_view and round_idx < max_tool_rounds)
+                if use_index_view and not tool_phase and not final_reminder_sent:
+                    critic_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "证据检索阶段已结束。请不要再调用任何工具，"
+                                "立即仅依据以上证据只输出最终 JSON 判定："
+                                '{"passed": true|false, "issues": ["具体问题"], '
+                                '"rework_hint": "一句定向返工建议"}'
+                            ),
+                        }
+                    )
+                    final_reminder_sent = True
+                active_tools = critic_tools if tool_phase else []
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
@@ -780,13 +794,37 @@ async def verify_semantic(
                 await _capture_usage(getattr(result, "usage", None), "worker_critic")
                 tool_calls = list(getattr(result, "tool_calls", None) or [])
                 content_text = result.content or ""
-                if not tool_calls and active_tools:
-                    _cleaned, dsml_calls = parse_dsml_tool_calls(content_text)
-                    if dsml_calls:
-                        tool_calls = list(dsml_calls)
+                if not tool_calls:
+                    _cleaned, leaked_calls = parse_dsml_tool_calls(content_text)
+                    if leaked_calls:
+                        tool_calls = list(leaked_calls)
                         content_text = _cleaned
-                if not tool_calls or not active_tools:
+                if not tool_calls:
                     break
+                # Some models still emit a final JSON verdict alongside a stray
+                # tool call; accept the verdict instead of looping needlessly.
+                if content_text.strip():
+                    try:
+                        _parse_verdict(content_text)
+                    except Exception:
+                        pass
+                    else:
+                        result.content = content_text
+                        break
+                if not active_tools:
+                    evidence_tool_names = {"evidence_search", "evidence_read"}
+                    can_recover = (
+                        use_index_view
+                        and forced_tool_recoveries < max_forced_tool_recoveries
+                        and all(
+                            str(getattr(tc, "name", "") or "")
+                            in evidence_tool_names
+                            for tc in tool_calls
+                        )
+                    )
+                    if not can_recover:
+                        break
+                    forced_tool_recoveries += 1
                 assistant_message: Dict[str, Any] = {
                     "role": "assistant",
                     "content": content_text,
@@ -859,6 +897,7 @@ async def verify_semantic(
                             "content": tool_output,
                         }
                     )
+                round_idx += 1
             if result is None:
                 raise RuntimeError("Critic returned no result")
             parsed = _parse_verdict(result.content or "")

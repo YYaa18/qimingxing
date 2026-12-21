@@ -387,6 +387,66 @@ async def test_verify_stage_passes_evidence_entries_to_semantic_verifier() -> No
 
 
 @pytest.mark.asyncio
+async def test_critic_final_round_leaked_xml_tool_call_recovers_to_json() -> None:
+    model = LLMRouter(AppConfig())
+    calls: list[dict] = []
+
+    async def fake_complete_with_tools(messages, tools, **kwargs):
+        calls.append({"messages": list(messages), "tools": list(tools)})
+        call_no = len(calls)
+        if call_no <= 6:
+            return LLMCompletionResult(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(
+                        id=f"c{call_no}",
+                        name="evidence_search",
+                        arguments_json=json.dumps({"query": "spec"}),
+                    )
+                ],
+            )
+        if call_no == 7:
+            # Final no-tools round: StepFun leaks a suffixed XML tool call.
+            return LLMCompletionResult(
+                content=(
+                    "<tool_call_24b82c79>\n"
+                    "<function=evidence_read>\n"
+                    "<parameter=id>\n"
+                    "E01\n"
+                    "</parameter>\n"
+                    "</function>\n"
+                    "</tool_call_24b82c79>"
+                )
+            )
+        return _OK
+
+    model.complete_with_tools = fake_complete_with_tools  # type: ignore[method-assign]
+    verdict = await verify_semantic(
+        goal_prompt="调研",
+        acceptance_criteria=["完成"],
+        summary="完成",
+        artifact_paths=[],
+        router=model,
+        profile_name=None,
+        decision_router=None,
+        evidence_entries=_entries(12),
+    )
+    assert verdict.passed
+    assert len(calls) == 8
+    assert calls[0]["tools"]
+    assert calls[6]["tools"] == []
+    final_reminder = calls[6]["messages"][-1]
+    assert final_reminder["role"] == "user"
+    assert "请不要再调用任何工具" in final_reminder["content"]
+    # The leaked tool call was executed locally and fed back on the recovery round.
+    assert calls[7]["tools"] == []
+    assert any(
+        m.get("role") == "tool" and "gap:missing_price" in str(m.get("content"))
+        for m in calls[7]["messages"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_short_execution_evidence_stays_inline_without_tools() -> None:
     model = LLMRouter(AppConfig())
     calls: list[dict] = []
