@@ -24,7 +24,7 @@ _DSML_ANY_RE = re.compile(r"<[^>]*?DSML[^>]*?>")
 # StepFun / Qwen / OpenAI-compatible models can also leak XML <tool_call>
 # blocks into plain text when tool-call streaming is not converted upstream.
 _XML_TOOL_CALL_BLOCK_RE = re.compile(
-    r"<tool_call\b[^>]*>(.*?)</tool_call\s*>",
+    r"<tool_call(?=[\s_>])[^>]*>(.*?)</tool_call(?=[\s_>])[^>]*>",
     re.DOTALL | re.IGNORECASE,
 )
 _XML_FUNCTION_RE = re.compile(
@@ -36,7 +36,7 @@ _XML_PARAM_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _XML_TOOL_CALL_UNCLOSED_RE = re.compile(
-    r"<tool_call\b[^>]*>.*$",
+    r"<tool_call(?=[\s_>])[^>]*>.*$",
     re.DOTALL | re.IGNORECASE,
 )
 

@@ -608,16 +608,124 @@ class WorkerProgressTracker:
             f":gaps[{gap_sig}]:{last_kind}:{last_hash}"
         )
 
+    def build_verification_evidence_entries(
+        self,
+        base_refs: Sequence[str],
+        *,
+        trace_steps: Sequence[Any] = (),
+        redactor: Optional[Callable[[str], str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Build the complete, retrievable evidence catalog behind the Critic index.
+
+        Every successful non-meta tool step is retained without a fixed item
+        cap. The Critic prompt only receives a compact indexed summary and can
+        fetch full details/sources/archives through evidence_search/evidence_read.
+        """
+        entries: List[Dict[str, Any]] = []
+        for meta in list(self.artifact_versions.values()):
+            entries.append(
+                {
+                    "kind": "artifact",
+                    "name": str(meta.get("name") or ""),
+                    "version": int(meta.get("version") or 0),
+                    "size": int(meta.get("size") or 0),
+                    "step": int(meta.get("step") or 0),
+                }
+            )
+        for gap in self.gaps:
+            entries.append(
+                {
+                    "kind": "gap",
+                    "code": str(gap.get("code") or "open_gap"),
+                    "summary": redact_and_clip(
+                        str(gap.get("summary") or ""), redactor, limit=240
+                    ),
+                    "target_ref": redact_and_clip(
+                        str(gap.get("target_ref") or ""), redactor, limit=120
+                    ),
+                }
+            )
+        if int(self.truncated_gaps_count or 0) > 0:
+            entries.append(
+                {"kind": "gap_omitted", "count": int(self.truncated_gaps_count)}
+            )
+        for conflict in self.conflicts:
+            entries.append(
+                {
+                    "kind": "conflict",
+                    "summary": redact_and_clip(
+                        str(conflict.get("summary") or ""), redactor, limit=240
+                    ),
+                    "sources": redact_and_clip(
+                        str(conflict.get("sources") or ""), redactor, limit=200
+                    ),
+                }
+            )
+        if trace_steps:
+            for idx, step in enumerate(trace_steps, start=1):
+                if str(getattr(step, "status", "") or "") != "ok":
+                    continue
+                tool_name = str(getattr(step, "tool_name", "") or "").strip()
+                if not tool_name or tool_name in _META_TOOLS:
+                    continue
+                step_num = int(getattr(step, "step", idx) or idx)
+                summary_raw = str(getattr(step, "summary", "") or "")
+                preview_src = _extract_step_preview(step) or ""
+                text_body = preview_src if preview_src.strip() else summary_raw
+                sources = [
+                    redact_and_clip(src, redactor, limit=400)
+                    for src in _extract_step_sources(step)
+                ]
+                arguments = getattr(step, "arguments", None)
+                args_text = ""
+                if isinstance(arguments, dict) and arguments:
+                    try:
+                        args_text = json.dumps(
+                            arguments, ensure_ascii=False, sort_keys=True
+                        )
+                    except (TypeError, ValueError):
+                        args_text = str(arguments)
+                if args_text:
+                    args_text = redact_and_clip(args_text, redactor, limit=400)
+                entries.append(
+                    {
+                        "kind": "step",
+                        "step": step_num,
+                        "tool": tool_name,
+                        "status": "ok",
+                        "summary": redact_and_clip(
+                            summary_raw, redactor, limit=240
+                        ),
+                        "preview": redact_and_clip(
+                            text_body, redactor, limit=360
+                        ),
+                        "arguments": args_text,
+                        "sources": [src for src in sources if src],
+                        "obs_id": str(getattr(step, "obs_id", "") or ""),
+                    }
+                )
+        else:
+            for raw in base_refs or ():
+                text = redact_and_clip(
+                    str(raw or "").strip(), redactor, limit=400
+                )
+                if text:
+                    entries.append({"kind": "reference", "text": text})
+        return entries
+
     def build_verification_evidence(
         self,
         base_refs: Sequence[str],
         *,
         trace_steps: Sequence[Any] = (),
         max_items: int = 18,
-        max_chars: int = 1450,
+        max_chars: Optional[int] = 1450,
         redactor: Optional[Callable[[str], str]] = None,
     ) -> List[str]:
-        """Coverage-prioritized evidence list for Critic strictly fitted inside max_chars (W7.3a, P0-3, P1-1, P1-2).
+        """Coverage-prioritized evidence list for Critic fitted inside max_chars (W7.3a, P0-3, P1-1, P1-2).
+
+        ``max_chars=None`` (or <= 0) disables the character budget entirely so
+        the full evidence is delivered.
 
         Allocation order (strictly bounded by actual rendered length `"- " + line + "\\n"`):
         1) Reserve guaranteed space for the latest tail objective step (never evicted),
@@ -724,7 +832,11 @@ class WorkerProgressTracker:
                 final_ln = _fmt(final_ln, limit=cap)
             return final_ln
 
-        budget = max(300, int(max_chars))
+        budget = (
+            10**9
+            if max_chars is None or int(max_chars) <= 0
+            else max(300, int(max_chars))
+        )
 
         # Extract raw objective step descriptors (formatting deferred until we know remaining budget!)
         raw_step_specs: List[Tuple[int, str, str, List[str]]] = []

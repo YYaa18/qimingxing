@@ -183,7 +183,11 @@ def build_rework_messages(
     instruction: str,
 ) -> List[Dict[str, Any]]:
     """Add a rework turn without breaking strict user/assistant alternation."""
-    draft = (summary_text or "").strip()[:12000] or "（上一版交付草稿为空）"
+    raw_draft = (summary_text or "").strip()
+    draft = raw_draft[:12000]
+    if len(raw_draft) > len(draft):
+        draft += "\n…（上一版草稿过长，以下已截断）"
+    draft = draft or "（上一版交付草稿为空）"
     return list(messages) + [
         {"role": "assistant", "content": draft},
         {"role": "user", "content": instruction},
