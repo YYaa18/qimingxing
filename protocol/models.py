@@ -573,6 +573,7 @@ class TaskStatusPayload(ProtocolModel):
     current_step: str = ""
     active_count: int = 0
     result_summary: str = ""
+    result_body: str = ""
     artifact_path: str = ""
     bundle_path: str = ""
     result_files: List[str] = Field(default_factory=list)
@@ -602,6 +603,7 @@ class TaskStateChangedPayload(ProtocolModel):
     bundle_path: str = ""
     result_files: List[str] = Field(default_factory=list)
     result_media: List[MediaItem] = Field(default_factory=list)
+    result_body: str = ""
     wiki_topic_path: str = ""
     wiki_topic_title: str = ""
     verification_status: str = ""

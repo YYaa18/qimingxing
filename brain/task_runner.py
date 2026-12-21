@@ -140,6 +140,57 @@ def _serialize_plugin_scope(value: Any) -> list[dict[str, Any]]:
     return serialized
 
 
+_TASK_REPORT_BODY_MAX_CHARS = 200_000
+_TASK_REPORT_HEADER_MARKER = "\n\n---\n\n"
+
+
+def _task_report_path(task: Any) -> Optional[Path]:
+    candidates: List[Any] = []
+    files = getattr(task, "result_files", None)
+    if isinstance(files, (list, tuple)):
+        candidates.extend(files)
+    for attr in ("artifact_path", "bundle_path"):
+        value = getattr(task, attr, "")
+        if value:
+            candidates.append(value)
+    for raw in candidates:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        path = Path(text).expanduser()
+        try:
+            if path.is_dir():
+                path = path / "report.md"
+            if path.is_file() and path.name.lower() == "report.md":
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def task_report_body(task: Any, *, max_chars: int = _TASK_REPORT_BODY_MAX_CHARS) -> str:
+    """Read the full user-facing report body from report.md without its generated header."""
+    path = _task_report_path(task)
+    if path is None:
+        return ""
+    try:
+        if path.stat().st_size > max_chars * 4 + 4096:
+            return ""
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    if (
+        _TASK_REPORT_HEADER_MARKER in content
+        and content.startswith("# ")
+        and "- 任务 ID:" in content.split(_TASK_REPORT_HEADER_MARKER, 1)[0]
+    ):
+        content = content.split(_TASK_REPORT_HEADER_MARKER, 1)[1]
+    content = content.strip()
+    if not content or len(content) > max_chars:
+        return ""
+    return content
+
+
 def extract_task_verification(rec: Any) -> tuple[str, list[str]]:
     """Single source of truth for task verification status & issues shared by
     live WS events (`_emit_status`) and HTTP task list (`_task_payload`)."""
@@ -1704,6 +1755,11 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
         wiki_topic_title = str(checkpoint.get("wiki_topic_title") or "")
         rework_count = max(0, int(checkpoint.get("rework_count") or 0))
         sandbox_used = bool(checkpoint.get("sandbox_used"))
+        report_body = (
+            task_report_body(rec)
+            if rec.status in _TERMINAL_TASK_STATUSES
+            else ""
+        )
         ver_status, ver_issues = extract_task_verification(rec)
         if self.on_task_status is not None:
             payload = TaskStatusPayload(
@@ -1715,6 +1771,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                 current_step=rec.current_step,
                 active_count=self.active_count(),
                 result_summary=rec.result_summary,
+                result_body=report_body,
                 artifact_path=rec.artifact_path,
                 bundle_path=rec.bundle_path,
                 result_files=list(rec.result_files),
@@ -1758,6 +1815,7 @@ class BackgroundTaskRunner(WorkerRunMixin, WatchdogMixin):
                         bundle_path=rec.bundle_path,
                         result_files=list(rec.result_files),
                         result_media=result_media,
+                        result_body=report_body,
                         wiki_topic_path=wiki_topic_path,
                         wiki_topic_title=wiki_topic_title,
                         verification_status=ver_status,

@@ -11,7 +11,11 @@ from brain.rich_content import collect_media
 
 
 def _task_payload(t: Any) -> Dict[str, Any]:
-    from brain.task_runner import extract_task_verification
+    from brain.task_runner import (
+        extract_task_verification,
+        result_summary_preview,
+        task_report_body,
+    )
 
     checkpoint = t.checkpoint if isinstance(t.checkpoint, dict) else {}
     watchdog = getattr(t, "watchdog_state", None)
@@ -39,6 +43,10 @@ def _task_payload(t: Any) -> Dict[str, Any]:
     )
     ver_status, ver_issues = extract_task_verification(t)
     is_draft = ver_status == "failed" or t.status in ("failed", "cancelled", "stalled", "interrupted")
+    report_body = task_report_body(t)
+    summary_preview = (
+        result_summary_preview(report_body) if report_body else t.result_summary
+    )
     return {
         "task_id": t.task_id,
         "origin_turn_id": str(checkpoint.get("origin_turn_id") or ""),
@@ -49,7 +57,8 @@ def _task_payload(t: Any) -> Dict[str, Any]:
         "is_draft": is_draft,
         "progress_pct": t.progress_pct,
         "current_step": t.current_step,
-        "result_summary": t.result_summary,
+        "result_summary": summary_preview,
+        "result_body": report_body,
         "artifact_path": t.artifact_path,
         "bundle_path": t.bundle_path,
         "wiki_topic_path": str(checkpoint.get("wiki_topic_path") or ""),

@@ -120,22 +120,92 @@ def clean_result_narration(text: str) -> str:
     return cleaned.strip()
 
 
+def _markdown_safe_cut(text: str, limit: int) -> int:
+    """Largest prefix length <= limit that does not split a markdown table/code fence."""
+    if limit <= 0:
+        return 0
+    lines = text.splitlines(keepends=True)
+    offsets: List[int] = []
+    pos = 0
+    for line in lines:
+        offsets.append(pos)
+        pos += len(line)
+    cut_limit = limit
+    in_fence = False
+    fence_start = 0
+    i = 0
+    n = len(lines)
+    while i < n:
+        start = offsets[i]
+        if start >= limit:
+            break
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if not in_fence:
+                in_fence = True
+                fence_start = start
+            else:
+                in_fence = False
+            i += 1
+            continue
+        if stripped.startswith("|"):
+            block_start = start
+            j = i + 1
+            while j < n and lines[j].strip().startswith("|"):
+                j += 1
+            block_end = offsets[j - 1] + len(lines[j - 1])
+            if block_start < limit < block_end:
+                cut_limit = min(cut_limit, block_start)
+            i = j
+            continue
+        i += 1
+    if in_fence and fence_start < limit:
+        cut_limit = min(cut_limit, fence_start)
+    return max(0, min(cut_limit, limit))
+
+
+def _strip_trailing_markdown_heading(text: str) -> str:
+    result = text.rstrip()
+    while result:
+        last_line = result.rsplit("\n", 1)[-1].strip()
+        if re.match(r"^#{1,6}\s+\S", last_line):
+            result = result[: len(result) - len(last_line)].rstrip()
+            continue
+        break
+    return result
+
+
 def result_summary_preview(text: str, limit: int = 500) -> str:
-    """Truncate for the live card at a sentence boundary, not mid-word."""
+    """Truncate for compact cards at a clean markdown/sentence boundary."""
     cleaned = strip_leaked_tool_call_markup(str(text or "")).strip()
     if len(cleaned) <= limit:
         return cleaned
-    head = cleaned[: max(1, limit - 2)]
-    cut = max(
-        head.rfind("\n"),
-        head.rfind("。"),
-        head.rfind("；"),
-        head.rfind("！"),
-        head.rfind("？"),
-    )
-    if cut >= int(limit * 0.55):
-        return (head[: cut + 1].rstrip() + "\n…")[:limit]
-    return (head.rstrip() + "…")[:limit]
+    budget = max(1, limit - 2)
+    safe_limit = _markdown_safe_cut(cleaned, budget)
+    if safe_limit <= 0:
+        safe_limit = budget
+    window = cleaned[:safe_limit].rstrip()
+    para = window.rfind("\n\n")
+    if para >= int(limit * 0.55):
+        candidate = window[:para]
+    else:
+        punct = max(window.rfind(p) for p in "。；！？")
+        if punct >= int(limit * 0.55):
+            candidate = window[: punct + 1]
+        else:
+            newline = window.rfind("\n")
+            if newline >= int(limit * 0.55):
+                candidate = window[:newline]
+            else:
+                candidate = window
+    candidate = _strip_trailing_markdown_heading(candidate).rstrip()
+    if not candidate:
+        candidate = _strip_trailing_markdown_heading(window).rstrip() or cleaned[:budget].rstrip()
+    result = candidate + "\n…"
+    if len(result) > limit:
+        result = result[: max(1, limit - 1)].rstrip() + "…"
+    return result
 
 
 _UNUSABLE_SUMMARY_PLACEHOLDERS = (

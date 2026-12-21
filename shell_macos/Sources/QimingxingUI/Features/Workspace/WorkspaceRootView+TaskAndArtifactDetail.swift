@@ -40,7 +40,10 @@ extension WorkspaceRootView {
                             .fixedSize()
                     }
                     Spacer(minLength: QMXSpacing.sm)
-                    if item.kind == .task, !item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let copyableBody = (item.resultBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                        ? (item.resultBody ?? "")
+                        : item.body
+                    if item.kind == .task, !copyableBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         let copyText = TaskDeliveryAssessment.copyableConclusionText(
                             for: item,
                             deliverableCount: deliverables.count
@@ -328,8 +331,16 @@ private struct TaskResultEditorialView: View {
         return parts
     }
 
+    private var displayBody: String {
+        if let full = item.resultBody?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !full.isEmpty {
+            return full
+        }
+        return item.body
+    }
+
     private var showsBodyContent: Bool {
-        let trimmed = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = displayBody.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         if interceptionReason != nil && trimmed.hasPrefix("正在") {
             return false
@@ -543,7 +554,7 @@ private struct TaskResultEditorialView: View {
                 }
 
                 MarkdownMessageView(
-                    text: item.body,
+                    text: displayBody,
                     inlineMaxColumns: 4,
                     fontSize: 15,
                     onOpenTable: onOpenTable

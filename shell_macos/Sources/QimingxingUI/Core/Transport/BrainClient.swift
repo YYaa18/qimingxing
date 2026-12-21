@@ -675,7 +675,8 @@ final class BrainClient: ObservableObject {
                     verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
                     verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? [],
                     originTurnID: (payload["origin_turn_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? existing?.originTurnID ?? ""
+                        ?? existing?.originTurnID ?? "",
+                    resultBody: (payload["result_body"] as? String) ?? existing?.resultBody ?? ""
                 )
                 upsertBackgroundTask(item)
                 if incomingStatus == "queued",
@@ -721,7 +722,8 @@ final class BrainClient: ObservableObject {
                     verificationStatus: (payload["verification_status"] as? String) ?? existing?.verificationStatus ?? "",
                     verificationIssues: (payload["verification_issues"] as? [String]) ?? existing?.verificationIssues ?? [],
                     originTurnID: (payload["origin_turn_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? existing?.originTurnID ?? ""
+                        ?? existing?.originTurnID ?? "",
+                    resultBody: (payload["result_body"] as? String) ?? existing?.resultBody ?? ""
                 )
                 upsertBackgroundTask(item)
                 let previous = terminalTaskStatuses[taskId]
@@ -1402,7 +1404,8 @@ final class BrainClient: ObservableObject {
                             recoveryFallback: t["recovery_approval"],
                             taskApprovalId: t["approval_id"] as? String
                         ),
-                        originTurnID: (t["origin_turn_id"] as? String) ?? existing?.originTurnID ?? ""
+                        originTurnID: (t["origin_turn_id"] as? String) ?? existing?.originTurnID ?? "",
+                        resultBody: (t["result_body"] as? String) ?? existing?.resultBody ?? ""
                     )
                 }
             }
