@@ -1218,7 +1218,7 @@ async def run_verify_and_rework_stage(
                 ev_refs,
                 trace_steps=trace_steps,
                 max_items=18,
-                max_chars=1450,
+                max_chars=None,
                 redactor=redactor,
             )
         else:
@@ -1229,7 +1229,7 @@ async def run_verify_and_rework_stage(
                 ev_refs,
                 trace_steps=trace_steps,
                 max_items=18,
-                max_chars=1450,
+                max_chars=None,
                 redactor=redactor,
             )
         evidence_text = (

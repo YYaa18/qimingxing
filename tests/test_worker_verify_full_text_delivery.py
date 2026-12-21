@@ -95,3 +95,34 @@ async def test_decision_prescreen_also_gets_the_full_chat_delivery() -> None:
     )
     assert prescreen.state is not None
     assert "价格与库存仍未核实" in prescreen.state["summary"]
+
+
+def test_evidence_builder_without_max_chars_returns_full_evidence() -> None:
+    from brain.tools.base import ToolTraceStep
+    from brain.worker_stages.progress import WorkerProgressTracker
+
+    steps = [
+        ToolTraceStep(
+            step=i,
+            tool_name="web_fetch",
+            arguments={},
+            risk_level="safe",
+            status="ok",
+            summary="ok",
+            output_preview=("长内容" * 60) + str(i),
+            sources=[{"url": f"https://example.com/spec/{i}/" + "x" * 60}],
+        )
+        for i in range(1, 13)
+    ]
+    tracker = WorkerProgressTracker(original_goal="调研")
+    full = tracker.build_verification_evidence(
+        [], trace_steps=steps, max_items=18, max_chars=None
+    )
+    capped = tracker.build_verification_evidence(
+        [], trace_steps=steps, max_items=18, max_chars=1450
+    )
+    full_text = "\n".join(f"- {ln}" for ln in full)
+    capped_text = "\n".join(f"- {ln}" for ln in capped)
+    assert len(full_text) > 1450
+    assert len(full_text) > len(capped_text)
+    assert len(full) > len(capped)

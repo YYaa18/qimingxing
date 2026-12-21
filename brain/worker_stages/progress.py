@@ -614,10 +614,13 @@ class WorkerProgressTracker:
         *,
         trace_steps: Sequence[Any] = (),
         max_items: int = 18,
-        max_chars: int = 1450,
+        max_chars: Optional[int] = 1450,
         redactor: Optional[Callable[[str], str]] = None,
     ) -> List[str]:
-        """Coverage-prioritized evidence list for Critic strictly fitted inside max_chars (W7.3a, P0-3, P1-1, P1-2).
+        """Coverage-prioritized evidence list for Critic fitted inside max_chars (W7.3a, P0-3, P1-1, P1-2).
+
+        ``max_chars=None`` (or <= 0) disables the character budget entirely so
+        the full evidence is delivered.
 
         Allocation order (strictly bounded by actual rendered length `"- " + line + "\\n"`):
         1) Reserve guaranteed space for the latest tail objective step (never evicted),
@@ -724,7 +727,11 @@ class WorkerProgressTracker:
                 final_ln = _fmt(final_ln, limit=cap)
             return final_ln
 
-        budget = max(300, int(max_chars))
+        budget = (
+            10**9
+            if max_chars is None or int(max_chars) <= 0
+            else max(300, int(max_chars))
+        )
 
         # Extract raw objective step descriptors (formatting deferred until we know remaining budget!)
         raw_step_specs: List[Tuple[int, str, str, List[str]]] = []

@@ -540,7 +540,7 @@ async def verify_semantic(
                         budget_chars=decision_goal_budget,
                     ),
                     "artifacts": build_artifact_previews(artifact_paths),
-                    "execution_evidence": (execution_evidence or "")[:1500],
+                    "execution_evidence": execution_evidence or "",
                 },
                 questions=questions,
                 timeout_sec=min(2.0, float(timeout_sec)),
@@ -583,7 +583,7 @@ async def verify_semantic(
             logger.debug("Decision critic fast-pass degraded: %s", exc)
     criteria = "\n".join(f"- {item}" for item in criteria_items)
     evidence_block = (
-        f"\n\n执行证据记录：\n{execution_evidence[:1500]}"
+        f"\n\n执行证据记录：\n{execution_evidence}"
         if (execution_evidence or "").strip()
         else ""
     )
