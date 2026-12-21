@@ -356,6 +356,29 @@ def _profile_goal_char_budget(profile: Any, *, default_chars: int = 32_000) -> i
     return max(1_000, int(tokens * 1.5))
 
 
+def _bounded_delivery_text(
+    summary: str,
+    *,
+    goal_chars: int,
+    budget_chars: int,
+    max_chars: int = 2500,
+) -> str:
+    """Fit a chat delivery into the critic budget without a fixed hard cut.
+
+    A long answer is the deliverable itself: trimming it at a fixed 2500 chars
+    cut source URLs in half and dropped closing statements, so the critic
+    rejected complete deliveries. Keep the whole text whenever it fits and only
+    trim (with an explicit marker) when it would starve the goal.
+    """
+    delivered = summary or ""
+    if len(delivered) <= max_chars:
+        return delivered
+    allowed = max(max_chars, budget_chars - goal_chars - 4000)
+    if len(delivered) > allowed:
+        return delivered[:allowed] + "\n…（正文过长，以下已截断）"
+    return delivered
+
+
 def _split_goal_segments(goal_prompt: str, chunk_chars: int) -> List[str]:
     """Partition an oversized goal into non-overlapping segments covering 100% of text."""
     text = str(goal_prompt or "")
@@ -511,7 +534,11 @@ async def verify_semantic(
                 state={
                     "goal": goal_full,
                     "acceptance_criteria": criteria_items,
-                    "summary": summary[:2500],
+                    "summary": _bounded_delivery_text(
+                        summary,
+                        goal_chars=len(goal_full),
+                        budget_chars=decision_goal_budget,
+                    ),
                     "artifacts": build_artifact_previews(artifact_paths),
                     "execution_evidence": (execution_evidence or "")[:1500],
                 },
@@ -594,15 +621,12 @@ async def verify_semantic(
                     error="delivery_exceeds_verifier_context", usage=total_usage,
                     usage_recorded=usage_via_callback,
                 ), degraded=True)
-        elif len(delivered) > 2500:
-            # A chat answer (no artifacts) is the deliverable itself. Cutting it
-            # at a fixed 2500 chars trimmed URLs in half and dropped the closing
-            # statements, so the critic rejected complete deliveries. Only trim
-            # when the text would starve the goal within the critic budget, and
-            # mark the cut so the tail is not read as a broken link.
-            max_delivered = max(2500, critic_goal_budget - len(goal_full) - 4000)
-            if len(delivered) > max_delivered:
-                delivered = delivered[:max_delivered] + "\n…（正文过长，以下已截断）"
+        else:
+            delivered = _bounded_delivery_text(
+                delivered,
+                goal_chars=len(goal_full),
+                budget_chars=critic_goal_budget,
+            )
         goal_segments = _split_goal_segments(goal_full, critic_goal_budget)
         if len(goal_segments) > 6:
             return _finish(SemanticVerdict(

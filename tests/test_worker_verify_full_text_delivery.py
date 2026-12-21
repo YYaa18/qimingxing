@@ -64,3 +64,34 @@ async def test_oversized_chat_delivery_is_trimmed_to_leave_room_for_goal() -> No
     assert verdict.passed
     prompt = str(model.complete_with_tools.await_args)
     assert len(prompt) < 60_000  # trimmed, did not blow up the critic context
+
+
+@pytest.mark.asyncio
+async def test_decision_prescreen_also_gets_the_full_chat_delivery() -> None:
+    class _Prescreen:
+        available = True
+        profile = None
+
+        def __init__(self) -> None:
+            self.state = None
+
+        async def decide(self, *, state, questions, timeout_sec):
+            self.state = state
+            return {}, None, "fast_utility"
+
+    model = LLMRouter(AppConfig())
+    model.complete_with_tools = AsyncMock(return_value=_OK)
+    summary = "结论" + "说明" * 1500 + "\n价格与库存仍未核实。"
+    prescreen = _Prescreen()
+
+    await verify_semantic(
+        goal_prompt="调研支持 PCIe 5.0 的主板",
+        acceptance_criteria=["附完整来源链接"],
+        summary=summary,
+        artifact_paths=[],
+        router=model,
+        profile_name=None,
+        decision_router=prescreen,
+    )
+    assert prescreen.state is not None
+    assert "价格与库存仍未核实" in prescreen.state["summary"]
