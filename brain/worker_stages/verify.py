@@ -1213,6 +1213,8 @@ async def run_verify_and_rework_stage(
         _, ev_refs, _ = collect_credible_evidence(
             trace_steps, paths, redactor=redactor
         )
+        evidence_entries: Optional[List[Dict[str, Any]]] = None
+        entries_builder: Optional[Callable[..., List[Dict[str, Any]]]] = None
         if progress_tracker is not None:
             prioritized_refs = progress_tracker.build_verification_evidence(
                 ev_refs,
@@ -1220,6 +1222,9 @@ async def run_verify_and_rework_stage(
                 max_items=18,
                 max_chars=None,
                 redactor=redactor,
+            )
+            entries_builder = getattr(
+                progress_tracker, "build_verification_evidence_entries", None
             )
         else:
             from brain.worker_stages.progress import WorkerProgressTracker
@@ -1232,12 +1237,28 @@ async def run_verify_and_rework_stage(
                 max_chars=None,
                 redactor=redactor,
             )
+            entries_builder = getattr(
+                _tmp_prog, "build_verification_evidence_entries", None
+            )
+        if callable(entries_builder):
+            try:
+                evidence_entries = entries_builder(
+                    ev_refs,
+                    trace_steps=trace_steps,
+                    redactor=redactor,
+                )
+            except Exception:
+                logger.debug(
+                    "Verification evidence catalog unavailable", exc_info=True
+                )
+                evidence_entries = None
         evidence_text = (
             "\n".join(f"- {ref}" for ref in prioritized_refs)
             if prioritized_refs
             else "（无已验证工具步骤或磁盘产物）"
         )
         if replay_result.get("status") == "passed" and replay_key == "delivery_check":
+            evidence_entries = None
             evidence_text = ("独立执行验收通过：" + "、".join(replay_result["checks"])
                              + "。请核对样本与用户目标、边界、硬编码及其他要求。")
             if replay_result.get("kind") == "python" and verified_outputs:
@@ -1250,6 +1271,7 @@ async def run_verify_and_rework_stage(
                         + redact_and_clip(receipt.decode(), redactor, limit=1100)
                     )
         elif replay_result.get("status") == "passed":
+            evidence_entries = None
             evidence_text = (
                 "独立 SQLite 隔离回放通过：" + "、".join(replay_result["checks"])
                 + "。每项核对整张模拟表和事务关闭状态，重放和撤销均换连接。"
@@ -1366,6 +1388,12 @@ async def run_verify_and_rework_stage(
                     semantic_kwargs["experience_evidence"] = redact_and_clip(payload, redactor, limit=3600)
             if "execution_evidence" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["execution_evidence"] = evidence_text
+            if "evidence_entries" in sem_sig.parameters or has_varkw:
+                semantic_kwargs["evidence_entries"] = evidence_entries
+            if "observation_store" in sem_sig.parameters or has_varkw:
+                semantic_kwargs["observation_store"] = getattr(
+                    executor, "observation_store", None
+                )
             if "budget_check" in sem_sig.parameters or has_varkw:
                 semantic_kwargs["budget_check"] = _verify_budget_check
             if "on_usage" in sem_sig.parameters or has_varkw:

@@ -6,15 +6,17 @@ import inspect
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from brain.llm.gateway import is_slow_model_name
-from brain.llm_router import LLMRouter, LLMUsage
+from brain.llm_router import LLMRouter, LLMUsage, parse_dsml_tool_calls
 from brain.prompts import current_local_time_anchor
 from brain.tools.base import finish_trace_span, start_trace_span, trace_metrics
 from brain.utils import truncate_head_tail
+from brain.worker_evidence_index import INLINE_MODE_MAX_CHARS, EvidenceIndex
 
 logger = logging.getLogger("qimingxing.worker.verifier")
 
@@ -427,6 +429,8 @@ async def verify_semantic(
     fastpass_score: float = 4.0,
     trace_context: Optional[Dict[str, Any]] = None,
     execution_evidence: str = "",
+    evidence_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    observation_store: Any = None,
     full_text_delivery: bool = False,
     repair_evidence: str = "",
     experience_evidence: str = "",
@@ -490,6 +494,31 @@ async def verify_semantic(
     criteria_items = list(
         acceptance_criteria or ["结果完整、可交付、无编造"]
     )
+    evidence_index = EvidenceIndex(
+        evidence_entries or [],
+        observation_store=observation_store,
+        redactor=redactor,
+    )
+    if not evidence_index.has_entries and (execution_evidence or "").strip():
+        evidence_index = EvidenceIndex.from_text(
+            execution_evidence,
+            observation_store=observation_store,
+            redactor=redactor,
+        )
+    evidence_inline = (
+        evidence_index.render_inline() if evidence_index.has_entries else ""
+    )
+    use_index_view = bool(
+        evidence_index.has_entries
+        and len(evidence_inline) > INLINE_MODE_MAX_CHARS
+    )
+    if use_index_view:
+        evidence_prompt_text = evidence_index.render_view()
+    elif evidence_index.has_entries:
+        evidence_prompt_text = evidence_inline
+    else:
+        evidence_prompt_text = ""
+    evidence_state_text = evidence_prompt_text
     # Cheap System One pre-screen: only a configured real decision backend may
     # skip the generative Critic, and ONLY when every required criterion was
     # explicitly evaluated and the full goal fits without truncation.
@@ -540,7 +569,7 @@ async def verify_semantic(
                         budget_chars=decision_goal_budget,
                     ),
                     "artifacts": build_artifact_previews(artifact_paths),
-                    "execution_evidence": execution_evidence or "",
+                    "execution_evidence": evidence_state_text,
                 },
                 questions=questions,
                 timeout_sec=min(2.0, float(timeout_sec)),
@@ -582,11 +611,36 @@ async def verify_semantic(
         except Exception as exc:
             logger.debug("Decision critic fast-pass degraded: %s", exc)
     criteria = "\n".join(f"- {item}" for item in criteria_items)
-    evidence_block = (
-        f"\n\n执行证据记录：\n{execution_evidence}"
-        if (execution_evidence or "").strip()
-        else ""
-    )
+    if use_index_view:
+        evidence_block = (
+            f"\n\n执行证据索引（共 {evidence_index.entry_count} 条，仅含摘要；"
+            "详情、来源 URL 与归档原文请调用 evidence_search / evidence_read）：\n"
+            f"{evidence_prompt_text}"
+        )
+        critic_tools = evidence_index.tool_schemas()
+        evidence_note = (
+            "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失。"
+            "执行证据以索引视图给出（每条仅含编号、工具、简短摘要和来源数），"
+            "核对具体来源 URL、工具输出或原文前，请先调用 evidence_search / evidence_read 工具检索，"
+            "不得仅因索引未展示细节就判未通过；"
+            "只有确定性检查已报错、关键结论在可见证据及可检索证据中均无支撑、或总结与可见证据矛盾时才判未通过。\n"
+            "可用工具：evidence_search(query, limit) 检索全部证据；"
+            "evidence_read(id, query?, start_line?, max_lines?) 查看某条证据完整详情或检索归档原文。"
+            "需要核对时先调用工具，确认后只输出最终 JSON 判定。\n"
+        )
+    else:
+        evidence_block = (
+            f"\n\n执行证据记录：\n{evidence_prompt_text}"
+            if evidence_prompt_text.strip()
+            else ""
+        )
+        critic_tools = []
+        evidence_note = (
+            "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
+            "执行证据记录是压缩节选（URL 可能缩写为 …、工具输出被截断），不得仅因证据节选被压缩或缩写就判未通过，"
+            "应依据最终总结与产物预览核对结论；"
+            "只有确定性检查已报错、关键结论在可见证据中无任何支撑或总结与可见证据矛盾时才判未通过。\n"
+        )
     artifact_preview_text = build_artifact_previews(artifact_paths)
     try:
         critic_kwargs: Dict[str, Any] = {"profile_name": profile_name}
@@ -674,15 +728,12 @@ async def verify_semantic(
             )
             prompt = (
                 f"{current_local_time_anchor()}\n\n"
-                "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准、执行证据记录和产物预览判断"
+                "你是独立交付验收 Critic，不参与执行。请只依据任务目标、验收标准、执行证据和产物预览判断"
                 "本次交付是否真正完成。不要因为总结写得漂亮或模型自述完成就放行；"
                 "总结声称存在但产物或执行记录中没有的证据、以及内容/数值/类型与目标不符的情况都算未通过。"
                 "纯文本分析以回答本身为交付物，按原始输入独立复算总数、单位、分母和临界条件，核对修订前后及缺失值。"
                 "指出具体不符项和依据，不因没有文件、未调用工具或等价措辞打回。涉及事务时检查缺行、失败回滚、重复执行、撤销时能否恢复原始空值及非零值。"
-                "注意：产物预览是头尾抽样，长文件中段会被省略；不得仅因预览中看不到某段内容就判定缺失，"
-                "执行证据记录是压缩节选（URL 可能缩写为 …、工具输出被截断），不得仅因证据节选被压缩或缩写就判未通过，"
-                "应依据最终总结与产物预览核对结论；"
-                "只有确定性检查已报错、关键结论在可见证据中无任何支撑或总结与可见证据矛盾时才判未通过。\n"
+                f"{evidence_note}"
                 '只输出 JSON：{"passed": true|false, "issues": ["具体问题"], "rework_hint": "一句定向返工建议"}\n\n'
                 f"{lesson_request}{review_request}"
                 f"{seg_header}\n{segment}\n\n"
@@ -691,17 +742,125 @@ async def verify_semantic(
                 f"产物预览：\n{artifact_preview_text}"
                 f"{evidence_block}{review_schema}"
             )
-            result = await asyncio.wait_for(
-                router.complete_with_tools(
-                    [{"role": "user", "content": prompt}],
-                    [],
-                    **critic_kwargs,
-                ),
-                timeout=effective_timeout,
-            )
-            # R6-P1: Persist returned usage IMMEDIATELY BEFORE parsing JSON so
-            # invalid JSON or subsequent segment timeout never drops incurred cost.
-            await _capture_usage(getattr(result, "usage", None), "worker_critic")
+            critic_messages: List[Dict[str, Any]] = [
+                {"role": "user", "content": prompt}
+            ]
+            deadline = time.monotonic() + effective_timeout
+            max_tool_rounds = 4
+            result = None
+            for round_idx in range(max_tool_rounds + 1):
+                if round_idx > 0 and callable(budget_check):
+                    round_budget_rej = budget_check(prof)
+                    if round_budget_rej:
+                        safe_rej = _redact_clip(round_budget_rej, redactor, limit=240)
+                        return _finish(SemanticVerdict(
+                            passed=False, status="unverified",
+                            issues=[f"预算已耗尽，无法继续独立语义验收（{safe_rej}）"],
+                            rework_hint="", error=safe_rej, usage=total_usage,
+                            usage_recorded=usage_via_callback,
+                        ), degraded=True)
+                active_tools = (
+                    critic_tools
+                    if (use_index_view and round_idx < max_tool_rounds)
+                    else []
+                )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                result = await asyncio.wait_for(
+                    router.complete_with_tools(
+                        critic_messages,
+                        active_tools,
+                        **critic_kwargs,
+                    ),
+                    timeout=remaining,
+                )
+                # R6-P1: Persist returned usage IMMEDIATELY BEFORE parsing JSON so
+                # invalid JSON or subsequent segment timeout never drops incurred cost.
+                await _capture_usage(getattr(result, "usage", None), "worker_critic")
+                tool_calls = list(getattr(result, "tool_calls", None) or [])
+                content_text = result.content or ""
+                if not tool_calls and active_tools:
+                    _cleaned, dsml_calls = parse_dsml_tool_calls(content_text)
+                    if dsml_calls:
+                        tool_calls = list(dsml_calls)
+                        content_text = _cleaned
+                if not tool_calls or not active_tools:
+                    break
+                assistant_message: Dict[str, Any] = {
+                    "role": "assistant",
+                    "content": content_text,
+                    "tool_calls": [],
+                }
+                call_ids: List[str] = []
+                for call_idx, tc in enumerate(tool_calls):
+                    call_id = str(
+                        getattr(tc, "id", "") or f"call_{round_idx}_{call_idx}"
+                    )
+                    call_ids.append(call_id)
+                    function_entry: Dict[str, Any] = {
+                        "name": str(getattr(tc, "name", "") or ""),
+                        "arguments": str(
+                            getattr(tc, "arguments_json", "") or "{}"
+                        ),
+                    }
+                    tool_call_entry: Dict[str, Any] = {
+                        "id": call_id,
+                        "type": "function",
+                        "function": function_entry,
+                    }
+                    thought_signature = str(
+                        getattr(tc, "thought_signature", "") or ""
+                    )
+                    if thought_signature:
+                        tool_call_entry["thought_signature"] = thought_signature
+                    assistant_message["tool_calls"].append(tool_call_entry)
+                reasoning_content = str(
+                    getattr(result, "reasoning_content", "") or ""
+                )
+                if reasoning_content:
+                    assistant_message["reasoning_content"] = reasoning_content
+                server_tool_calls = getattr(result, "server_tool_calls", None)
+                if server_tool_calls:
+                    assistant_message["server_tool_calls"] = server_tool_calls
+                critic_messages.append(assistant_message)
+                for call_idx, tc in enumerate(tool_calls):
+                    if call_idx >= 8:
+                        tool_output = (
+                            "已跳过：单轮最多执行 8 个证据工具调用，"
+                            "请聚焦关键条目后重新调用。"
+                        )
+                    else:
+                        try:
+                            tool_args = (
+                                tc.parsed_arguments()
+                                if hasattr(tc, "parsed_arguments")
+                                else {}
+                            )
+                        except Exception:
+                            tool_args = {}
+                        try:
+                            tool_output = evidence_index.execute_tool(
+                                str(getattr(tc, "name", "") or ""), tool_args
+                            )
+                        except Exception as exc:
+                            tool_output = (
+                                "证据工具执行失败："
+                                + _redact_clip(
+                                    f"{type(exc).__name__}: {exc}",
+                                    redactor,
+                                    limit=200,
+                                )
+                            )
+                    critic_messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_ids[call_idx],
+                            "content": tool_output,
+                        }
+                    )
+            if result is None:
+                raise RuntimeError("Critic returned no result")
             parsed = _parse_verdict(result.content or "")
             passed_val = parsed["passed"]
             issues = [

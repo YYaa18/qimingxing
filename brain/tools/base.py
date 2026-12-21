@@ -230,6 +230,7 @@ class ToolTraceStep:
     media_paths: List[str] = field(default_factory=list)
     media_items: List[Dict[str, Any]] = field(default_factory=list)
     sources: List[Dict[str, Any]] = field(default_factory=list)
+    obs_id: str = ""
 
 
 @dataclass

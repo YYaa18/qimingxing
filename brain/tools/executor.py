@@ -1218,6 +1218,7 @@ class ToolExecutor:
                     else None
                 )
                 if dup_ref is not None:
+                    outcome.trace_step.obs_id = dup_ref.obs_id
                     tool_output = observation_store.format_duplicate_ref(
                         dup_ref, tc.name
                     )
@@ -1231,6 +1232,7 @@ class ToolExecutor:
                         result.output,
                         summary=result.summary,
                     )
+                    outcome.trace_step.obs_id = obs_ref.obs_id
                     tool_output = observation_store.format_stub(obs_ref, result.output)
                 elif (
                     observation_store is not None
@@ -1242,6 +1244,7 @@ class ToolExecutor:
                         result.output,
                         summary=result.summary,
                     )
+                    outcome.trace_step.obs_id = obs_ref.obs_id
                     tool_output = observation_store.format_inline_with_ref(obs_ref, result.output)
                 else:
                     tool_output = truncate_head_tail(
