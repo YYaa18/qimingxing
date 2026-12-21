@@ -366,6 +366,7 @@ class ToolExecutor:
         suppressed_tools: set[str] = set()
         schema_evicted_tools: set[str] = set()
         suppressed_violation_counts: Dict[str, int] = {}
+        convergence_forced = False
         last_stage0_step = -999
         model_span_id = ""
         base_parent_span_id = ctx.parent_span_id
@@ -1071,15 +1072,23 @@ class ToolExecutor:
             parallel_results: Dict[int, tuple[ToolResult, int]] = {}
             dispatch_notice = ""
             steered_messages: List[str] = []
+            round_suppressed_violations: set[str] = set()
+            forced_convergence_reminder = ""
             for call_idx, tc in enumerate(res.tool_calls):
                 if ctx.is_cancelled():
                     raise asyncio.CancelledError("Turn cancelled during tool dispatch")
                 if tc.name in suppressed_tools and call_idx not in parallel_results:
-                    suppressed_violation_counts[tc.name] = (
-                        suppressed_violation_counts.get(tc.name, 0) + 1
-                    )
-                    if suppressed_violation_counts[tc.name] >= 2:
-                        schema_evicted_tools.add(tc.name)
+                    # One violation per tool per model round: several parallel calls
+                    # to the same tool are a single decision, not N attempts to
+                    # ignore the block (counted one-by-one they tripped the breaker
+                    # on the first stubborn round).
+                    if tc.name not in round_suppressed_violations:
+                        round_suppressed_violations.add(tc.name)
+                        suppressed_violation_counts[tc.name] = (
+                            suppressed_violation_counts.get(tc.name, 0) + 1
+                        )
+                        if suppressed_violation_counts[tc.name] >= 2:
+                            schema_evicted_tools.add(tc.name)
                     suppress_msg = (
                         f"BLOCKED_CONVERGENCE: 工具 `{tc.name}` 已在本任务收敛阶段暂停调用"
                         "（避免重复空转）。请直接基于已获取的证据与 obs_id 归档完成目标文件落盘与最终汇报。"
@@ -1116,14 +1125,28 @@ class ToolExecutor:
                         output_preview=suppress_msg,
                         pitfall_code="LOOP_REPEAT",
                     )
-                    if sum(suppressed_violation_counts.values()) >= 4:
+                    if (
+                        sum(suppressed_violation_counts.values()) >= 4
+                        and not convergence_forced
+                    ):
+                        # Converge instead of hard-failing: a deep-research task
+                        # that ignored the convergence nudge still has evidence and
+                        # partial deliverables. Lock every suppressed tool out of
+                        # the schema and tell the model to write up what it has.
+                        convergence_forced = True
                         logger.warning(
-                            "Loop breaker tripped after repeated calls to suppressed tools: %s",
+                            "Convergence breaker: evicting suppressed tools and forcing delivery: %s",
                             suppressed_violation_counts,
                         )
-                        circuit_broken = True
-                        circuit_break_reason = "repeated_noop"
-                        stopped_reason = "circuit_breaker"
+                        schema_evicted_tools.update(suppressed_tools)
+                        forced_convergence_reminder = (
+                            "<system-reminder>\n"
+                            "【收敛熔断】检索/抓取工具已暂停但仍在被调用，系统已锁定并移除这些工具。"
+                            "请立即停止检索与抓取，基于已收集的证据与 obs_id 归档，"
+                            "调用文件写入工具（如 doc_generate / shell_exec）落盘全部目标文件，"
+                            "或直接向用户输出最终结论；无法核实的内容请明确标注「无法确认」。\n"
+                            "</system-reminder>"
+                        )
                     continue
                 if (circuit_broken or steered_messages) and call_idx not in parallel_results:
                     skip_reason = (
@@ -1326,6 +1349,11 @@ class ToolExecutor:
                     incoming_steers = [str(s).strip() for s in (ctx.pop_steer_messages() or []) if str(s).strip()]
                     if incoming_steers:
                         steered_messages.extend(incoming_steers)
+
+            if forced_convergence_reminder:
+                working_messages.append(
+                    {"role": "user", "content": forced_convergence_reminder}
+                )
 
             if any(tc.name == "tool_expand" for tc in res.tool_calls):
                 fresh_schema = _resolve_active_schema() if tools_schema is None else registry.to_openai_tools()
