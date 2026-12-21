@@ -223,6 +223,16 @@ CREATE TABLE IF NOT EXISTS background_tasks (
 CREATE INDEX IF NOT EXISTS idx_routing_history ON background_tasks(source_session_id,finished_at DESC);
 CREATE INDEX IF NOT EXISTS idx_worker_task_cost ON usage_ledger(session_id,turn_id);
 
+CREATE TABLE IF NOT EXISTS worker_reflections (
+    task_id TEXT PRIMARY KEY REFERENCES background_tasks(task_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
+    finished_at REAL NOT NULL,
+    outcome TEXT NOT NULL CHECK(outcome IN ('completed','failed')),
+    reflection_json TEXT,
+    skill_md TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_worker_reflection_scope ON worker_reflections(session_id,finished_at DESC);
+
 CREATE TABLE IF NOT EXISTS worker_experiences (
     experience_id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES background_tasks(task_id) ON DELETE CASCADE,

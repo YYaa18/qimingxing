@@ -572,6 +572,7 @@ async def run_verify_and_rework_stage(
     check_lease_fn: Optional[Callable[[], Awaitable[bool]]] = None,
     verified_outputs: Optional[Dict[str, bytes]] = None,
     experience_candidates: Optional[List[Dict[str, Any]]] = None,
+    team_review: Optional[Callable[..., Awaitable[Any]]] = None,
 ) -> VerifyStageResult:
     """Two-layer pre-delivery verification (deterministic + semantic Critic) with bounded rework."""
     task_id = record.task_id
@@ -1008,6 +1009,26 @@ async def run_verify_and_rework_stage(
                 timeout=30 if left is None else min(left, 30),
             )
             files = replay_result.pop("_files", {})
+            if team_review and replay_result["status"] == "passed" and spec["kind"] == "python":
+                from .acceptance import validate
+                cases = validate(record, checkpoint)["cases"]
+                left = _remaining_wall_sec()
+                if not cases or not await _lease_active() or (left is not None and left <= 0):
+                    replay_result.update(status="unverified", issue="无法核对预先冻结的边界样本")
+                else:
+                    extra = await check_delivery(
+                        summary_text, dict(kind="python", cases=cases),
+                        timeout=30 if left is None else min(left, 30))
+                    if extra["status"] == "passed":
+                        checked = json.loads(extra["_files"]["execution.json"])
+                        for sample, output in zip(cases, checked["outputs"], strict=True):
+                            output.update(sample)
+                        receipt = json.dumps(checked, ensure_ascii=False, allow_nan=False).encode()
+                        files["boundary.json"] = receipt
+                        replay_result["sha256"]["boundary.json"] = hashlib.sha256(receipt).hexdigest()
+                        replay_result["checks"].append(f"独立边界样本 {len(cases)} 组")
+                    else:
+                        replay_result.update(status=extra["status"], issue="独立边界检验：" + extra["issue"])
             if replay_result.get("issue"):
                 replay_result["issue"] = redact_and_clip(replay_result["issue"], redactor, limit=320)
             if replay_result["status"] == "passed" and explore:
@@ -1103,13 +1124,38 @@ async def run_verify_and_rework_stage(
             }
         )
 
+    final_review = None
+
     async def _critic_pass(
         paths: List[str],
         *,
         criteria_for_round: List[str],
     ) -> Optional[SemanticVerdict]:
         nonlocal phase_routing_used, exec_usage_slot
-        if is_mock or not semantic_needed:
+        nonlocal final_review
+        final_review = None
+        if team_review and deterministic_ok and config.background_tasks.critic_enabled:
+            span = start_span(phase="verify", component="verifier:team_final",
+                              summary="按用户原始需求核验最终交付")
+            try:
+                final_review = await team_review(
+                    answer=summary_text, paths=paths, goal=record.goal_prompt,
+                    evidence=dict(criteria=criteria_for_round,
+                                  boundary=(verified_outputs or {}).get("boundary.json", b"").decode(),
+                                  checks=replay_result.get("checks", []),
+                                  execution=(verified_outputs or {}).get("execution.json", b"").decode()))
+                checkpoint.update(await checkpoint_with({}))
+            except Exception:
+                logger.debug("Team final review unavailable", exc_info=True)
+                final_review = None
+                return SemanticVerdict(passed=False, status="unverified", error="team_review_unavailable",
+                                       issues=["未能完成独立终验，保留当前成果"])
+            finally:
+                finish_trace_span(config, span, outcome="ok" if final_review and final_review["passed"] else "error",
+                                  summary="终验通过" if final_review and final_review["passed"] else "终验未通过")
+            if not final_review["passed"]:
+                return SemanticVerdict(passed=False, issues=final_review["issues"])
+        if not team_review and (is_mock or not semantic_needed):
             return None
         if not config.background_tasks.critic_enabled:
             logger.info(
@@ -1548,15 +1594,36 @@ async def run_verify_and_rework_stage(
                 "请根据以下验收反馈修正脚本，重新提交两段完整 sql 围栏，不要修改样本或调用外部工具。"
                 "只改被拒绝的问题，保留已通过的行为。\n- " + "\n- ".join(verify_issues[:5])
             )
+        text_team = (team_review is not None and mandate.reasoning_only and replay_contract is None
+                     and not artifact_paths and not mandate.writable_paths)
+        if text_team:
+            rework_instruction = ("本任务仅交付正文，不调用工具。按原始要求重新提交完整答复，修正以下问题。\n- "
+                                  + "\n- ".join(verify_issues))
         if semantic is not None and semantic.rework_hint:
             rework_instruction += "\n定向返工提示：" + semantic.rework_hint[:300]
+        if final_review and not final_review["passed"]:
+            if final_review["affected"]:
+                try:
+                    await team_review(repair=final_review)
+                    checkpoint.update(await checkpoint_with({}))
+                    active_warm_messages = None
+                except Exception:
+                    logger.debug("Final review branch repair unavailable", exc_info=True)
+                    verification_status = "unverified"
+                    semantic_error = "team_repair_unavailable"
+                    verify_issues.append("受影响分支未能全部重新通过，停止汇总")
+                    progress_state["in_rework"] = False
+                    break
+            rework_instruction += "\n请按最新分支结果和原始需求修正最终稿，保留正确内容，完整交付。"
+            if not text_team and len(verify_issues) > 5:
+                rework_instruction += "\n" + "\n".join(verify_issues[5:])
         if progress_tracker is not None:
             rw_anchor = progress_tracker.build_rework_context_note(
                 issues=verify_issues, redactor=redactor
             )
             if rw_anchor:
                 rework_instruction += "\n\n" + rw_anchor
-        if replay_contract is None:
+        if replay_contract is None and not text_team:
             rework_instruction += "\n\n" + describe_deliverable_disk_state(trace_steps)
         if trace_id and trace_query_service is not None:
             try:
@@ -1783,7 +1850,9 @@ async def run_verify_and_rework_stage(
 
         summary_text = (rework.final_text or "").strip() or prev_summary_text
         # Pure text is checked by replaying the revised scripts, not file timestamps.
-        disk_ok, disk_issue = (True, "") if replay_contract is not None else verify_rework_disk_change(
+        disk_ok, disk_issue = (True, "") if replay_contract is not None or (
+            text_team and not artifact_paths
+        ) else verify_rework_disk_change(
             pre_rework_state, artifact_paths, rework.final_text or "",
         )
         verify_ok, verify_issues = _run_verify_delivery(summary_text, artifact_paths)

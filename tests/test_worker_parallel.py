@@ -98,6 +98,18 @@ async def test_team_dispatch(tmp_path, mode):
                     if mode=="python" and goal=="B":
                         expr = "sum(data)" if authors.count("B")==1 else "max(data)"
                         answer=f"```python\ndef solve(data): return {expr}\n```"
+            elif "Router 的验收设计员" in text:
+                assert not authors
+                answer=json.dumps(dict(criteria=[dict(quote="求和", test="复算",
+                    boundary="含负值", counterexample="只累加正数")], cases=[dict(input=[-20,7], expected=-13)]))
+            elif "独立样本复算员" in text:
+                assert "-13" not in text
+                answer=json.dumps(dict(expected=[-13], reason="7-20"))
+            elif "Router 的独立终验员" in text:
+                data = json.loads(messages[-1]["content"])
+                assert data["original_request"] == ctx.dispatch_input and data["execution"]["execution"]
+                answer=json.dumps(dict(passed=True, checks=[
+                    dict(id="C1", requirement="列表求和", evidence="sum(data)", ok=True, kind="ok", branches=[])]))
             elif "独立交付验收 Critic" in text:
                 answer='{"passed":true,"issues":[]}'
             else:

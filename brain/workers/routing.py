@@ -142,6 +142,8 @@ def selection(runner, ctx, args, lead, packs, handoff):
         roles = {s: c.get("role", "") for s, c in ctx.worker_cards.items() if not c.get("needs_url")}
         if len(roles) >= 2:
             decision["planning_roles"] = roles
+    if (parallel or decision.get("planning_roles")) and ctx.dispatch_input:
+        decision["original_request"] = ctx.config.redact_secrets(ctx.dispatch_input)
     if parallel:
         decision["subtasks"] = args["subtasks"]
     if helper:

@@ -413,6 +413,58 @@ class SkillsUsageMixin:
                 for row in rows
             ]
 
+    async def claim_worker_reflection(self, record) -> bool:
+        """One learning call per terminal task, including across runner processes."""
+        async with self._lock:
+            conn = self._ensure_conn()
+            with conn:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO worker_reflections(task_id, session_id, finished_at, outcome) "
+                    "SELECT task_id,source_session_id,finished_at,status FROM background_tasks "
+                    "WHERE task_id=? AND source_session_id=? AND finished_at=? AND status=?",
+                    (record.task_id, record.source_session_id, record.finished_at, record.status))
+                return cur.rowcount == 1
+
+    async def finish_worker_reflection(self, record, reflection, markdown) -> bool:
+        from brain.worker_stages.reflection import valid_source
+        async with self._lock:
+            conn = self._ensure_conn()
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT * FROM background_tasks WHERE task_id=?", (record.task_id,)).fetchone()
+                if not row or not valid_source(_row_to_background_task(row), reflection):
+                    return False
+                if (row["status"] != record.status or row["source_session_id"] != record.source_session_id
+                        or row["finished_at"] != record.finished_at or row["result_summary"] != record.result_summary
+                        or (markdown and row["status"] != "completed")):
+                    return False
+                result = conn.execute(
+                    "UPDATE worker_reflections SET reflection_json=?, skill_md=? "
+                    "WHERE task_id=? AND session_id=? AND finished_at=? AND outcome=? AND reflection_json IS NULL",
+                    (json.dumps(reflection, ensure_ascii=False), markdown, record.task_id,
+                     record.source_session_id, record.finished_at, record.status))
+                return result.rowcount == 1
+
+    async def list_worker_reflections(self, session_id, *, skills_only=False, limit=20):
+        from brain.worker_stages.reflection import valid_source
+        if not session_id:
+            return []
+        async with self._lock:
+            rows = self._ensure_conn().execute(
+                "SELECT b.*, r.reflection_json, r.skill_md FROM worker_reflections r JOIN background_tasks b "
+                "ON b.task_id=r.task_id AND b.finished_at=r.finished_at AND b.status=r.outcome "
+                "AND b.source_session_id=r.session_id WHERE r.session_id=? AND r.reflection_json IS NOT NULL "
+                "AND (?=0 OR (r.skill_md<>'' AND r.outcome='completed')) "
+                "ORDER BY r.finished_at DESC LIMIT ?", (session_id, int(skills_only), min(100,max(1,limit)))).fetchall()
+            items = []
+            for row in rows:
+                note = json.loads(row["reflection_json"])
+                if valid_source(_row_to_background_task(row), note):
+                    items.append(dict(task_id=row["task_id"], status=row["status"],
+                                      finished_at=row["finished_at"], reflection=note,
+                                      markdown=row["skill_md"]))
+            return items
+
     async def save_worker_experience(self, task_id: str, *, redact) -> None:
         """Project only the authoritative committed task. Retries are idempotent."""
         from brain.memory.experience_evolution import evolve
